@@ -17,7 +17,7 @@ import { UsageScanner } from "../usage/usage-scanner";
 /**
  * 空闲开销的微基准（BTL-275）：只在 SHIPHERD_PERF_BENCH=1 时跑，打印数字给 PR 说明用，不做断言。
  * 每一项量的是空闲时反复发生的那一下：一次自动提交的写、一次 usage 扫描写了几次库、找一个还没有记录文件的 session、
- * 开 session 时算 MCP 审批、第一次 lessons:state、读一次进程表。栈 tick 的数字在 stack-service.test.ts，
+ * 开 session 时算 MCP 审批、第一次 lessons:state、读一次进程表。栈 tick 的数字在 stack-service.markers.test.ts，
  * 窗口隐藏时的推送和整体 CPU 在 e2e/perf-idle.spec.ts。
  */
 const bench = process.env.SHIPHERD_PERF_BENCH === "1";

@@ -53,7 +53,7 @@ function messagesIn(s: Sandbox, cwd: string): Record<string, string[]> {
  * Shipherd 总控给 feature 总控发消息：终端开着时直接发；终端关了（闲置时自动关掉、Shipherd 重启过）时 list_sessions 里没有它，
  * 但 send_message 按 feature 名字照样能发：Shipherd 接着它最近的对话打开，再把消息交进去。
  */
-test("Shipherd control messages a feature coordinator by name, reopening it when its terminal was closed", async ({ makeSandbox, launch }) => {
+test("Shipherd control messages a feature coordinator by name, reopening it when its terminal was closed", { tag: "@smoke" }, async ({ makeSandbox, launch }) => {
   test.setTimeout(180_000);
   const s = makeSandbox();
   s.env = { SHIPHERD_ACTIVITY_TICK_MS: "200", SHIPHERD_GATE_TYPING_QUIET_MS: "1000" };
@@ -106,7 +106,7 @@ test("Shipherd control messages a feature coordinator by name, reopening it when
 /**
  * 刚开的 feature 总控没人打过字：claude 停在空输入框上，不会有 Stop。Shipherd 总控给它发消息不能被当成“忙”挡回来（BTL-190 follow-up D）。
  */
-test("Shipherd control messages an open feature coordinator nobody has typed into", async ({ makeSandbox, launch }) => {
+test("Shipherd control messages an open feature coordinator nobody has typed into", { tag: "@smoke" }, async ({ makeSandbox, launch }) => {
   test.setTimeout(180_000);
   const s = makeSandbox();
   s.env = { SHIPHERD_ACTIVITY_TICK_MS: "200", SHIPHERD_GATE_TYPING_QUIET_MS: "1000" };
@@ -152,7 +152,7 @@ test("Shipherd control messages an open feature coordinator nobody has typed int
  * 原来全局总控发的消息一直排着送不进去，要用户手动叫它看信箱。现在屏幕上画着空输入框、安静够了就校正成停着，
  * 消息直接送进去；回复的那一轮也丢了 Stop，回复照样带着 requestId 以【回复】回到全局总控。
  */
-test("Shipherd control reaches an open coordinator whose Stop got lost, and gets its reply back (BTL-279)", async ({ makeSandbox, launch }) => {
+test("Shipherd control reaches an open coordinator whose Stop got lost, and gets its reply back (BTL-279)", { tag: "@smoke" }, async ({ makeSandbox, launch }) => {
   test.setTimeout(180_000);
   const s = makeSandbox();
   s.env = { SHIPHERD_ACTIVITY_TICK_MS: "200", SHIPHERD_GATE_TYPING_QUIET_MS: "1000", SHIPHERD_IDLE_QUIET_MS: "2000" };

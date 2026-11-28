@@ -37,7 +37,7 @@ function messagesOf(s: Sandbox, cwd: string, id: string): string[] {
  * 休眠（WS-M B）：停着、看不见的总控被结束掉，只留下对话记录；子 session 给它的汇报把它唤醒（claude --resume），
  * 汇报送进去，休眠前的对话还在。
  */
-test("a hibernated feature coordinator wakes for a report, gets it, and still has its conversation", async ({ makeSandbox, launch }) => {
+test("a hibernated feature coordinator wakes for a report, gets it, and still has its conversation", { tag: "@smoke" }, async ({ makeSandbox, launch }) => {
   test.setTimeout(180_000);
   const s = makeSandbox();
   s.env = { SHIPHERD_ACTIVITY_TICK_MS: "200", SHIPHERD_GATE_TYPING_QUIET_MS: "1000", SHIPHERD_HIBERNATE_AFTER_MS: "3000" };

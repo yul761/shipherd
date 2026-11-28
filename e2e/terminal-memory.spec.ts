@@ -14,7 +14,7 @@ async function typeLine(page: Page, line: string): Promise<void> {
  * WS-M D：页面上只挂着看得见的那个终端的 xterm；BTL-242 起切走只是摘下来（最近看过的 4 个留着），
  * 切回来挂回同一个 xterm，不从快照重建，之前的输出还在。
  */
-test("only the visible terminal is on the page, switching back re-attaches the kept xterm, and the Now page shows each session's memory", async ({ makeSandbox, launch }) => {
+test("only the visible terminal is on the page, switching back re-attaches the kept xterm, and the Now page shows each session's memory", { tag: "@smoke" }, async ({ makeSandbox, launch }) => {
   const s = makeSandbox();
   const { page } = await launch(s);
   await completeWizard(page, s);

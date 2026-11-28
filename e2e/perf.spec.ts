@@ -148,6 +148,8 @@ async function measure(page: Page): Promise<Measured> {
 test("perf: three working sessions on the home page and a ticket page", async ({ makeSandbox, launch }) => {
   test.setTimeout(300_000);
   const s = makeSandbox();
+  // 量的是产品：PrWatcher 用产品默认的 15 秒一轮，不用 e2e 的 2 秒（fixtures.ts 的 SHIPHERD_PR_TICK_MS）。
+  s.env.SHIPHERD_PR_TICK_MS = "15000";
   const { page } = await launch(s);
   await page.addInitScript(REACT_HOOK);
   await page.reload();

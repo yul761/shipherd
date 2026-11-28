@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
@@ -22,17 +22,24 @@ interface Job {
   environment?: string;
   env?: Record<string, string>;
   permissions?: Record<string, string>;
-  strategy?: { "fail-fast"?: boolean; matrix: { os: string[] } };
+  name?: string;
+  "timeout-minutes"?: number;
+  strategy?: { "fail-fast"?: boolean; matrix: { os?: string[]; include?: Array<{ os: string; shard: string; workers: number }> } };
   steps: Step[];
 }
 interface Workflow {
-  concurrency?: { "cancel-in-progress": string };
+  concurrency?: { group?: string; "cancel-in-progress": string };
   on: Record<string, { inputs?: Record<string, { type?: string; default?: unknown }> } | null | undefined>;
   permissions: Record<string, string>;
   jobs: Record<string, Job>;
 }
 
 const runs = (job: Job) => job.steps.map((s) => s.run ?? "").filter(Boolean);
+/** 第一个 run 里有 cmd 这条命令（后面是空白、分号或结尾）的步骤的下标，多行的 run 也算；没有是 -1。 */
+const stepWith = (job: Job, cmd: string) => {
+  const re = new RegExp(`(^|[\\s;])${cmd.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?=$|[\\s;])`, "m");
+  return job.steps.findIndex((s) => re.test(s.run ?? ""));
+};
 const SIGNING_SECRETS = ["CSC_LINK", "CSC_KEY_PASSWORD", "APPLE_API_KEY_P8", "APPLE_API_KEY_ID", "APPLE_API_ISSUER"];
 const DEVELOPER_ID = "steps.signing.outputs.mode == 'developer-id'";
 /** BTL-259：环境 release 的部署策略只放行分支 main 和 v* tag，workflow 里判断「这次能不能签名」用的是同一个条件。 */
@@ -43,13 +50,92 @@ describe("CI workflows (design 1.3, 11)", () => {
   const release = parse(read(".github/workflows/release.yml")) as Workflow;
 
   it("tests on macOS and Windows with every check, the E2E suite included", () => {
-    const test = ci.jobs.test;
-    expect(test.strategy?.matrix.os).toEqual(["macos-15", "windows-latest"]);
-    expect(test.strategy?.["fail-fast"]).toBe(false);
-    for (const cmd of ["pnpm install --frozen-lockfile", "pnpm typecheck", "pnpm lint", "pnpm test", "pnpm build", "pnpm build:hook", "pnpm e2e:only"]) {
-      expect(runs(test), cmd).toContain(cmd);
+    // BTL-281：类型检查和 lint 一个 job；单测两个平台各一个；E2E macOS 分 3 片、Windows 一个；都不因为别的失败而取消。
+    expect(runs(ci.jobs.check)).toEqual(["pnpm install --frozen-lockfile --ignore-scripts", "pnpm typecheck", "pnpm lint"]);
+    const unit = ci.jobs.unit;
+    expect(unit.strategy?.matrix.os).toEqual(["macos-15", "windows-latest"]);
+    expect(unit.strategy?.["fail-fast"]).toBe(false);
+    for (const cmd of ["pnpm install --frozen-lockfile", "pnpm exec install-electron", "pnpm test"]) expect(stepWith(unit, cmd), cmd).toBeGreaterThan(-1);
+    const e2e = ci.jobs.e2e;
+    expect(e2e.strategy?.["fail-fast"]).toBe(false);
+    expect(e2e.strategy?.matrix.include).toEqual([
+      { os: "macos-15", shard: "1/3", workers: 2 },
+      { os: "macos-15", shard: "2/3", workers: 2 },
+      { os: "macos-15", shard: "3/3", workers: 2 },
+      { os: "windows-latest", shard: "1/1", workers: 1 },
+    ]);
+    for (const cmd of ["pnpm install --frozen-lockfile", "pnpm exec install-electron", "pnpm build", "pnpm build:hook", "pnpm e2e:only"]) expect(stepWith(e2e, cmd), cmd).toBeGreaterThan(-1);
+    for (const job of [ci.jobs.check, unit, e2e]) {
+      expect(job.steps.some((s) => s.uses?.startsWith("actions/setup-node@") && s.with?.["node-version-file"] === ".node-version")).toBe(true);
+      expect(job["timeout-minutes"]).toBeGreaterThan(0);
     }
-    expect(test.steps.some((s) => s.uses?.startsWith("actions/setup-node@") && s.with?.["node-version-file"] === ".node-version")).toBe(true);
+    // 装包、release 的 ci-gate 要等的是 push 到 main 的这次 run：所有检查都过了才打包。
+    expect(ci.jobs.package.needs).toEqual(["check", "unit", "e2e"]);
+    expect(ci.jobs.package.if).toBe("github.event_name == 'push'");
+  });
+
+  it("runs on pull requests, pushes to main, nightly and by hand, and only the nightly / manual run includes the slow parts (BTL-281)", () => {
+    expect(Object.keys(ci.on).sort()).toEqual(["pull_request", "push", "schedule", "workflow_dispatch"]);
+    expect((ci.on.push as unknown as { branches: string[] }).branches).toEqual(["main"]);
+    expect(ci.on.schedule as unknown as Array<{ cron: string }>).toHaveLength(1);
+    // Windows 跳过 stack-service*.test.ts，除了 nightly 和手动跑。
+    const test = ci.jobs.unit.steps[stepWith(ci.jobs.unit, "if [ \"$TIMING\"")];
+    expect(test.shell).toBe("bash");
+    expect(test.env?.SHIPHERD_UNIT_EXCLUDE).toBe(
+      "${{ runner.os == 'Windows' && github.event_name != 'schedule' && github.event_name != 'workflow_dispatch' && 'src/main/stacks/stack-service.*.test.ts' || '' }}",
+    );
+    expect(test.run).toContain("pnpm test --project unit");
+    // 排除的 glob 要真的对上拆开后的 stack-service 测试文件（改名了它就悄悄什么都不排除）。
+    const stackTests = readdirSync(`${root}src/main/stacks`).filter((n) => /^stack-service\..+\.test\.ts$/.test(n));
+    expect(stackTests.length).toBeGreaterThan(1);
+    expect(readdirSync(`${root}src/main/stacks`).filter((n) => n.startsWith("stack-service") && n.endsWith(".test.ts"))).toEqual(stackTests);
+    // nightly 的 Windows 要跑 stack-service（4.3.0 时 Windows 单测约 33 分钟）。
+    expect(ci.jobs.unit["timeout-minutes"]).toBeGreaterThanOrEqual(75);
+    // 性能 spec：平时的 e2e 步骤不开；nightly / 手动跑时每个系统单独跑一次，一个 worker，结果总是上传。
+    const e2e = ci.jobs.e2e.steps[stepWith(ci.jobs.e2e, "pnpm e2e:only \"${args[@]}\"")];
+    for (const k of ["SHIPHERD_E2E_PERF", "SHIPHERD_PERF_BENCH"]) expect(e2e.env?.[k], k).toBeUndefined();
+    const nightly = "(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && startsWith(matrix.shard, '1/')";
+    const perf = ci.jobs.e2e.steps.find((s) => s.name === "Perf specs (nightly / manual)") as Step & { if?: string };
+    expect(perf.if).toBe(nightly);
+    expect(perf.env?.SHIPHERD_E2E_PERF).toBe("1");
+    expect(perf.env?.SHIPHERD_PERF_BENCH).toBe("1");
+    expect(perf.run).toContain("--workers=1 --output=test-results/perf-run");
+    const upload = ci.jobs.e2e.steps.find((s) => s.name === "Upload the perf numbers") as Step & { if?: string };
+    expect(upload.if).toBe(`always() && ${nightly}`);
+    // 每个系统正好有一个分片是 1/N。
+    const shards = ci.jobs.e2e.strategy?.matrix.include ?? [];
+    for (const os of ["macos-15", "windows-latest"]) expect(shards.filter((m) => m.os === os && m.shard.startsWith("1/")), os).toHaveLength(1);
+    // Windows 在 PR 上只跑 @smoke。
+    expect(e2e.run).toContain(`if [ "$RUNNER_OS" = "Windows" ] && [ "$EVENT" = "pull_request" ]; then args+=(--grep @smoke); fi`);
+    expect(e2e.run).toContain('--shard="$SHARD" --workers="$WORKERS"');
+  });
+
+  it("runs the timing tests on a pull request only when it touches secrets.ts, dedupe.ts or their tests (BTL-281)", () => {
+    const scope = ci.jobs.unit.steps.find((s) => s.name === "Decide whether the timing tests run") as Step & { id?: string };
+    expect(scope.id).toBe("scope");
+    expect(scope.env?.BASE).toBe("${{ github.event.pull_request.base.sha }}");
+    // 默认跑；只有 pull_request 才可能改成不跑（push 到 main、nightly、手动都跑）。
+    const run = scope.run ?? "";
+    expect(run.split("\n")[0].trim()).toBe("timing=true");
+    expect(run).toContain('if [ "$EVENT" = "pull_request" ]; then');
+    expect(run.match(/timing=false/g)).toHaveLength(1);
+    expect(run.indexOf("timing=false")).toBeGreaterThan(run.indexOf('if [ "$EVENT" = "pull_request" ]'));
+    expect(scope.env?.EVENT).toBe("${{ github.event_name }}");
+    // grep 读文件，不接在 git diff 的管道后面（pipefail 下 SIGPIPE 会把命中当成没命中）。
+    expect(run).not.toMatch(/git diff[^\n]*\|\s*grep/);
+    const pattern = /grep -qE '([^']+)'/.exec(run)?.[1];
+    expect(pattern).toBeDefined();
+    const re = new RegExp(pattern as string);
+    for (const f of ["src/main/infoflow/secrets.ts", "src/main/infoflow/dedupe.ts", "src/main/infoflow/secrets.test.ts", "src/main/infoflow/dedupe.test.ts", "src/main/infoflow/secrets.timing.test.ts", "src/main/infoflow/dedupe.timing.test.ts"]) {
+      expect(re.test(f), f).toBe(true);
+    }
+    for (const f of ["src/main/infoflow/extract.ts", "src/main/infoflow/secrets-ui.ts", "src/renderer/src/secrets.ts", "docs/src/main/infoflow/secrets.ts"]) expect(re.test(f), f).toBe(false);
+    // 这些 timing 文件就是 timing 项目的全部（新加一个就要把它的源文件也写进上面的判断）。
+    expect(readdirSync(`${root}src/main/infoflow`).filter((n) => n.endsWith(".timing.test.ts")).sort()).toEqual(["dedupe.timing.test.ts", "secrets.timing.test.ts"]);
+  });
+
+  it("keeps a nightly run from replacing a pending push run on main", () => {
+    expect(ci.concurrency?.group).toBe("ci-${{ github.event_name }}-${{ github.ref }}");
   });
 
   it("builds installers on both platforms and only drafts a release, from a pushed tag", () => {
@@ -187,8 +273,7 @@ describe("CI workflows (design 1.3, 11)", () => {
     expect(release.jobs.build.environment).toBe(`\${{ startsWith(matrix.os, 'macos') && ${SIGNING_REF} && 'release' || '' }}`);
     // The release job runs only for a pushed v* tag, which the environment allows; it needs it to tell whether CSC_LINK is set.
     expect(release.jobs.release.environment).toBe("release");
-    expect(ci.jobs.test.environment).toBeUndefined();
-    expect(ci.jobs.package.environment).toBeUndefined();
+    for (const job of Object.values(ci.jobs)) expect(job.environment).toBeUndefined();
   });
 
   it("fails a manual run that requires signing on any ref but main or a v* tag, before building anything (BTL-259)", () => {
@@ -206,15 +291,18 @@ describe("CI workflows (design 1.3, 11)", () => {
   });
 
   it("checks Git Bash on Windows and uploads E2E logs when the suite fails", () => {
-    const steps = ci.jobs.test.steps;
+    const steps = ci.jobs.e2e.steps;
     const bash = steps.find((s) => s.if === "runner.os == 'Windows'" && /bash --version/.test(s.run ?? ""));
     expect(bash?.shell).toBe("bash");
-    const e2e = steps.find((s) => s.run === "pnpm e2e:only");
+    const at = stepWith(ci.jobs.e2e, "pnpm e2e:only");
+    const e2e = steps[at];
     for (const k of ["TMPDIR", "TEMP", "TMP"]) expect(e2e?.env?.[k], k).toBe("${{ runner.temp }}");
-    expect(steps.indexOf(e2e as Step)).toBeGreaterThan(steps.findIndex((s) => s.run === "pnpm build:hook"));
+    expect(at).toBeGreaterThan(steps.findIndex((s) => s.run === "pnpm build:hook"));
     const upload = steps.find((s) => s.uses?.startsWith("actions/upload-artifact@") && s.if === "failure()");
     expect(String(upload?.with?.path)).toContain("test-results/");
     expect(String(upload?.with?.path)).toContain("shipherd-e2e-");
+    // 几个分片各传各的，名字不能撞。
+    expect(upload?.with?.name).toBe("e2e-${{ matrix.os }}-${{ strategy.job-index }}");
   });
 
   it("uploads only the named installers, never the NSIS uninstaller stub", () => {
@@ -227,11 +315,10 @@ describe("CI workflows (design 1.3, 11)", () => {
   });
 
   it("downloads the Electron binary before running the tests in every job that runs them", () => {
-    for (const job of [ci.jobs.test, release.jobs.build]) {
-      const r = runs(job);
-      const download = r.indexOf("pnpm exec install-electron");
+    for (const [job, cmd] of [[ci.jobs.unit, "pnpm test"], [ci.jobs.e2e, "pnpm e2e:only"], [release.jobs.build, "pnpm test"]] as const) {
+      const download = stepWith(job, "pnpm exec install-electron");
       expect(download).toBeGreaterThan(-1);
-      expect(download).toBeLessThan(r.indexOf("pnpm test"));
+      expect(download).toBeLessThan(stepWith(job, cmd));
     }
   });
 
@@ -265,8 +352,8 @@ describe("CI workflows (design 1.3, 11)", () => {
     const uses = Object.values(release.jobs).flatMap((j) => j.steps.map((s) => s.uses).filter(Boolean)) as string[];
     expect(uses.length).toBeGreaterThan(0);
     for (const u of uses) expect(u, u).toMatch(/^[\w.-]+\/[\w.-]+@[0-9a-f]{40}$/);
-    const pnpm = ci.jobs.test.steps.concat(ci.jobs.package.steps).filter((s) => s.uses?.startsWith("pnpm/action-setup@"));
-    expect(pnpm.length).toBe(2);
+    const pnpm = Object.values(ci.jobs).flatMap((j) => j.steps).filter((s) => s.uses?.startsWith("pnpm/action-setup@"));
+    expect(pnpm.length).toBe(Object.keys(ci.jobs).length);
     for (const s of pnpm) expect(s.uses).toMatch(/@[0-9a-f]{40}$/);
     expect(read(".github/workflows/release.yml")).toMatch(/@[0-9a-f]{40} # v\d+\.\d+\.\d+/);
   });

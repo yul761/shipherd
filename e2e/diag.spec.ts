@@ -4,7 +4,7 @@ import { S } from "../src/renderer/src/strings";
 import { completeWizard, expect, openSettingsTab, test } from "./fixtures";
 
 /** 设置 → 环境检查 →「导出诊断」（BTL-242）：写一份 JSON，有性能窗口和 main.log 的最后几行。 */
-test("export diagnostics writes a JSON file with perf counters and the log tail", async ({ makeSandbox, launch }) => {
+test("export diagnostics writes a JSON file with perf counters and the log tail", { tag: "@smoke" }, async ({ makeSandbox, launch }) => {
   const s = makeSandbox();
   const { app, page } = await launch(s);
   await completeWizard(page, s);
@@ -25,7 +25,7 @@ test("export diagnostics writes a JSON file with perf counters and the log tail"
 });
 
 /** 渲染进程崩了（BTL-262）：记下原因和退出码，自动重新加载，导出诊断里能看到这条记录。 */
-test("a renderer crash is logged with its reason, the window reloads, and the diagnostics show it", async ({ makeSandbox, launch }) => {
+test("a renderer crash is logged with its reason, the window reloads, and the diagnostics show it", { tag: "@smoke" }, async ({ makeSandbox, launch }) => {
   const s = makeSandbox();
   const { app, page } = await launch(s);
   await completeWizard(page, s);
@@ -62,7 +62,7 @@ test("a renderer crash is logged with its reason, the window reloads, and the di
  * 自动重新加载用完了（BTL-262 审查）：崩溃对话框按 Esc 只关掉窗口，app 和 session 照常跑，不退出；
  * 从托盘 / Dock（activate）再打开时新建一个窗口，自动重新加载重新计数。
  */
-test("after the reloads run out, Esc on the crash dialog closes only the window and a new one opens from the tray", async ({ makeSandbox, launch }) => {
+test("after the reloads run out, Esc on the crash dialog closes only the window and a new one opens from the tray", { tag: "@smoke" }, async ({ makeSandbox, launch }) => {
   const s = makeSandbox();
   const { app, page } = await launch(s);
   await completeWizard(page, s);

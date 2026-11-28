@@ -4367,7 +4367,8 @@ async function bootstrap(): Promise<void> {
   });
   void healthReady.then(() => {
     if (headlessAbort.signal.aborted) return;
-    prWatcher.start();
+    // SHIPHERD_PR_TICK_MS 只给 e2e 用（BTL-281）：很多 spec 要等两轮 tick（先从分支找到 PR，下一轮再读它），不想每轮等 15 秒。
+    prWatcher.start(Number(process.env.SHIPHERD_PR_TICK_MS) || undefined);
     reviewPoller.start();
     // 窗口切到前台：请你 review 的离上次超过 1 分钟就补查（R9）。
     unbindReviewFocus = bindFocusCatchUp(app, reviewPoller);
