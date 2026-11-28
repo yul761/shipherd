@@ -94,7 +94,8 @@ jobs:
           TIMING: ${{ steps.scope.outputs.timing }}
           SHIPHERD_UNIT_EXCLUDE: ${{ runner.os == 'Windows' && github.event_name != 'schedule' && github.event_name != 'workflow_dispatch' && 'src/main/stacks/stack-service.*.test.ts' || '' }}
         run: |
-          if [ "$TIMING" = "true" ]; then pnpm test; else pnpm test --project unit; fi
+          # pnpm's own `test` command rejects --project: call vitest directly.
+          if [ "$TIMING" = "true" ]; then pnpm test; else pnpm exec vitest run --project unit; fi
 
   e2e:
     strategy:

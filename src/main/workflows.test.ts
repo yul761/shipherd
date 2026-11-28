@@ -84,7 +84,9 @@ describe("CI workflows (design 1.3, 11)", () => {
     expect(test.env?.SHIPHERD_UNIT_EXCLUDE).toBe(
       "${{ runner.os == 'Windows' && github.event_name != 'schedule' && github.event_name != 'workflow_dispatch' && 'src/main/stacks/stack-service.*.test.ts' || '' }}",
     );
-    expect(test.run).toContain("pnpm test --project unit");
+    expect(test.run).toContain("pnpm exec vitest run --project unit");
+    // pnpm 9 的 `pnpm test` 是它自己的命令，不认 --project 这类选项（CI 上报 Unknown option）：选项不能直接跟在 pnpm test 后面。
+    for (const job of Object.values(ci.jobs)) for (const r of runs(job)) expect(r, r).not.toMatch(/pnpm test\s+--?[A-Za-z]/);
     // 排除的 glob 要真的对上拆开后的 stack-service 测试文件（改名了它就悄悄什么都不排除）。
     const stackTests = readdirSync(`${root}src/main/stacks`).filter((n) => /^stack-service\..+\.test\.ts$/.test(n));
     expect(stackTests.length).toBeGreaterThan(1);
