@@ -1,0 +1,283 @@
+import { createHash } from "node:crypto";
+import { normalizeBody, stripVariant } from "../../shared/memory";
+import { maskSecrets } from "../infoflow/secrets";
+import type { BrainDb } from "./brain-db";
+
+/** 账本里一条的种类：要点的五种（BTL-272），加上交接、汇报（status）和记忆里的笔记（note）。 */
+export type BrainKind = "decision" | "convention" | "constraint" | "state_change" | "fyi" | "status" | "note";
+export type BrainSpeaker = "user" | "agent" | "shipherd";
+/**
+ * 从哪来：infoflow 抽的要点；statecore 是在 StateCore 某个 scope 里看到的笔记（模型 remember 的、Shipherd 同步的、启动时回填的）；
+ * archive 是 epic 记忆存档里的；handoff、report 是交接和汇报。
+ */
+export type BrainOrigin = "infoflow" | "statecore" | "archive" | "handoff" | "report" | "remember";
+export type BrainStatus = "active" | "superseded" | "retracted";
+
+export interface NewBrainEntry {
+  /** 账本的范围：global | epic:<id> | ticket:<key>（见 brain-scope.ts）。 */
+  scope: string;
+  kind: BrainKind;
+  /** 原文；写入前一律打码。 */
+  text: string;
+  speaker: BrainSpeaker;
+  sourceSession?: string | null;
+  sourceTicket?: string | null;
+  sourceEpic?: number | null;
+  origin: BrainOrigin;
+  /** 在来源里的标识：同一个 (origin, originRef) 只记一次，重放、重启不重复写。 */
+  originRef: string;
+  /** 说这话的时间（毫秒）。 */
+  saidAt: number;
+  /** 在 StateCore 里对应的那条笔记的原文（打码前）：只存它的哈希，用来和 StateCore 对上。 */
+  note?: string | null;
+  factKey?: string | null;
+}
+
+export interface BrainEntry {
+  id: number;
+  scope: string;
+  kind: BrainKind;
+  text: string;
+  speaker: BrainSpeaker;
+  sourceSession: string | null;
+  sourceTicket: string | null;
+  sourceEpic: number | null;
+  origin: BrainOrigin;
+  originRef: string;
+  saidAt: number;
+  storedAt: number;
+  status: BrainStatus;
+  supersededBy: number | null;
+  supersedeReason: string | null;
+  /** 最近一次状态变化（新记、作废、撤回）的时间：第 3 步给总控的变化流按它取。 */
+  changedAt: number;
+  noteKey: string | null;
+  factKey: string | null;
+}
+
+export interface BrainScopeRow {
+  scope: string;
+  kind: "global" | "epic" | "ticket" | "product" | "repo";
+  label: string | null;
+  /** 属于哪些产品（product:<id>，没归进产品的仓库是 repo:<slug>，还没读到仓库身份的是 repo:?）。 */
+  productIds: string[];
+  epicId: number | null;
+  ticketStatus: string | null;
+}
+
+interface Row {
+  id: number;
+  scope: string;
+  kind: BrainKind;
+  text: string;
+  speaker: BrainSpeaker;
+  source_session: string | null;
+  source_ticket: string | null;
+  source_epic: number | null;
+  origin: BrainOrigin;
+  origin_ref: string;
+  said_at: number;
+  stored_at: number;
+  status: BrainStatus;
+  superseded_by: number | null;
+  supersede_reason: string | null;
+  changed_at: number;
+  note_key: string | null;
+  fact_key: string | null;
+}
+
+const toEntry = (r: Row): BrainEntry => ({
+  id: Number(r.id),
+  scope: r.scope,
+  kind: r.kind,
+  text: r.text,
+  speaker: r.speaker,
+  sourceSession: r.source_session,
+  sourceTicket: r.source_ticket,
+  sourceEpic: r.source_epic === null ? null : Number(r.source_epic),
+  origin: r.origin,
+  originRef: r.origin_ref,
+  saidAt: Number(r.said_at),
+  storedAt: Number(r.stored_at),
+  status: r.status,
+  supersededBy: r.superseded_by === null ? null : Number(r.superseded_by),
+  supersedeReason: r.supersede_reason,
+  changedAt: Number(r.changed_at),
+  noteKey: r.note_key,
+  factKey: r.fact_key,
+});
+
+/**
+ * 笔记原文 → 对照用的 key：按 StateCore 的去重规则规范化后取哈希（原文可能有没打码的密钥，不能原样存）。
+ * 写入时加的「 #2」区分后缀不算：要点记的是原来那句，StateCore 里存的是带后缀的那句，两边要对得上。
+ */
+export function noteKey(text: string): string {
+  return createHash("sha256").update(normalizeBody(stripVariant(text))).digest("hex").slice(0, 32);
+}
+
+/** 账本的读写。只有主进程用；node:sqlite 是同步的，每个方法本身就是一次完整的读改写，不跨 await。 */
+export class BrainStore {
+  constructor(
+    private readonly db: BrainDb,
+    private readonly now: () => number,
+  ) {}
+
+  /** 所有写入都走这里：打码、按 (origin, originRef) 只记一次。返回这一条（已经有的就是原来那条）和是不是这次新记的。 */
+  record(e: NewBrainEntry): { entry: BrainEntry; created: boolean } {
+    const now = this.now();
+    const res = this.db
+      .prepare(
+        `INSERT OR IGNORE INTO entries (scope, kind, text, speaker, source_session, source_ticket, source_epic, origin, origin_ref,
+           said_at, stored_at, status, changed_at, note_key, fact_key)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?)`,
+      )
+      .run(
+        e.scope, e.kind, maskSecrets(e.text), e.speaker, e.sourceSession ?? null, e.sourceTicket ?? null, e.sourceEpic ?? null, e.origin, e.originRef,
+        e.saidAt, now, now, e.note ? noteKey(e.note) : null, e.factKey ?? null,
+      );
+    const entry = this.byOrigin(e.origin, e.originRef);
+    if (!entry) throw new Error(`brain: entry ${e.origin}:${e.originRef} not found after insert`);
+    return { entry, created: Number(res.changes) > 0 };
+  }
+
+  get(id: number): BrainEntry | null {
+    const r = this.db.prepare(`SELECT * FROM entries WHERE id = ?`).get(id) as Row | undefined;
+    return r ? toEntry(r) : null;
+  }
+
+  byOrigin(origin: BrainOrigin, ref: string): BrainEntry | null {
+    const r = this.db.prepare(`SELECT * FROM entries WHERE origin = ? AND origin_ref = ?`).get(origin, ref) as Row | undefined;
+    return r ? toEntry(r) : null;
+  }
+
+  /** 这个范围里还有效的，最新的在前。 */
+  active(scope: string): BrainEntry[] {
+    return (this.db.prepare(`SELECT * FROM entries WHERE scope = ? AND status = 'active' ORDER BY said_at DESC, id DESC`).all(scope) as unknown as Row[]).map(toEntry);
+  }
+
+  /** 这个范围里对应这条 StateCore 笔记的、还有效的那条（factKey 或原文对得上，取最新的）。 */
+  activeNote(scope: string, m: { note?: string; factKey?: string }): BrainEntry | null {
+    const key = m.note !== undefined ? noteKey(m.note) : null;
+    const r = this.db
+      .prepare(
+        `SELECT * FROM entries WHERE scope = ? AND status = 'active' AND ((? IS NOT NULL AND fact_key = ?) OR (? IS NOT NULL AND note_key = ?))
+         ORDER BY said_at DESC, id DESC LIMIT 1`,
+      )
+      .get(scope, m.factKey ?? null, m.factKey ?? null, key, key) as Row | undefined;
+    return r ? toEntry(r) : null;
+  }
+
+  /** 这个范围里对上这条笔记（factKey 或原文）的最近一次变化的条目，不管现在是什么状态。 */
+  lastNote(scope: string, m: { note?: string; factKey?: string }): BrainEntry | null {
+    const key = m.note !== undefined ? noteKey(m.note) : null;
+    const r = this.db
+      .prepare(
+        `SELECT * FROM entries WHERE scope = ? AND ((? IS NOT NULL AND fact_key = ?) OR (? IS NOT NULL AND note_key = ?))
+         ORDER BY changed_at DESC, id DESC LIMIT 1`,
+      )
+      .get(scope, m.factKey ?? null, m.factKey ?? null, key, key) as Row | undefined;
+    return r ? toEntry(r) : null;
+  }
+
+  setFactKey(id: number, factKey: string): void {
+    this.db.prepare(`UPDATE entries SET fact_key = ? WHERE id = ? AND (fact_key IS NULL OR fact_key <> ?)`).run(factKey, id, factKey);
+  }
+
+  /**
+   * 一条从 StateCore 看到的笔记后来才知道是哪条要点写的（先对过 scope、要点才记进来）：补上要点带来的种类、说话人、来源和时间，
+   * 来源改成 infoflow。没有对上的（不是 statecore 来的、已经不是 active）返回 false。
+   */
+  adopt(id: number, e: NewBrainEntry): boolean {
+    const res = this.db
+      .prepare(
+        `UPDATE entries SET kind = ?, text = ?, speaker = ?, source_session = ?, source_ticket = ?, source_epic = ?, origin = ?, origin_ref = ?, said_at = ?
+         WHERE id = ? AND origin = 'statecore' AND status = 'active'
+           AND NOT EXISTS (SELECT 1 FROM entries WHERE origin = ? AND origin_ref = ?)`,
+      )
+      .run(
+        e.kind, maskSecrets(e.text), e.speaker, e.sourceSession ?? null, e.sourceTicket ?? null, e.sourceEpic ?? null, e.origin, e.originRef, e.saidAt,
+        id, e.origin, e.originRef,
+      );
+    return Number(res.changes) > 0;
+  }
+
+  /** old 被 by 取代（还是 active 才改）。 */
+  supersede(oldId: number, byId: number, reason: string): boolean {
+    if (oldId === byId) return false;
+    const res = this.db
+      .prepare(`UPDATE entries SET status = 'superseded', superseded_by = ?, supersede_reason = ?, changed_at = ? WHERE id = ? AND status = 'active'`)
+      .run(byId, reason, this.now(), oldId);
+    return Number(res.changes) > 0;
+  }
+
+  /** 撤回（用户撤销、模型 forget）：还是 active 才改。 */
+  /** at：撤回实际发生的时间（模型 forget 的 hook 时间），对账时拿它和之后又记的时间比先后；不给就是现在。 */
+  retract(id: number, reason: string, at: number = this.now()): boolean {
+    const res = this.db.prepare(`UPDATE entries SET status = 'retracted', supersede_reason = ?, changed_at = ? WHERE id = ? AND status = 'active'`).run(reason, at, id);
+    return Number(res.changes) > 0;
+  }
+
+  /** 在一个事务里做完（读、判断、写之间不让别的写插进来）。 */
+  tx<T>(fn: () => T): T {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const r = fn();
+      this.db.exec("COMMIT");
+      return r;
+    } catch (e) {
+      this.db.exec("ROLLBACK");
+      throw e;
+    }
+  }
+
+  count(scope?: string): number {
+    const r = (scope === undefined
+      ? this.db.prepare(`SELECT COUNT(*) AS n FROM entries WHERE status = 'active'`).get()
+      : this.db.prepare(`SELECT COUNT(*) AS n FROM entries WHERE status = 'active' AND scope = ?`).get(scope)) as { n: number };
+    return Number(r.n);
+  }
+
+  /** 范围目录写一行；内容没变的不写（updated_at 不动）。返回是否改了。 */
+  upsertScope(row: BrainScopeRow): boolean {
+    const products = JSON.stringify([...row.productIds].sort());
+    const old = this.scopeRow(row.scope);
+    if (old && old.kind === row.kind && old.label === row.label && JSON.stringify([...old.productIds].sort()) === products && old.epicId === row.epicId && old.ticketStatus === row.ticketStatus) {
+      return false;
+    }
+    this.db
+      .prepare(
+        `INSERT INTO scopes (scope, kind, label, product_ids, epic_id, ticket_status, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(scope) DO UPDATE SET kind = excluded.kind, label = excluded.label, product_ids = excluded.product_ids,
+           epic_id = excluded.epic_id, ticket_status = excluded.ticket_status, updated_at = excluded.updated_at`,
+      )
+      .run(row.scope, row.kind, row.label, products, row.epicId, row.ticketStatus, this.now());
+    return true;
+  }
+
+  scopeRow(scope: string): BrainScopeRow | null {
+    const r = this.db.prepare(`SELECT * FROM scopes WHERE scope = ?`).get(scope) as
+      | { scope: string; kind: BrainScopeRow["kind"]; label: string | null; product_ids: string; epic_id: number | null; ticket_status: string | null }
+      | undefined;
+    if (!r) return null;
+    return { scope: r.scope, kind: r.kind, label: r.label, productIds: JSON.parse(r.product_ids) as string[], epicId: r.epic_id === null ? null : Number(r.epic_id), ticketStatus: r.ticket_status };
+  }
+
+  scopeNames(): string[] {
+    return (this.db.prepare(`SELECT scope FROM scopes ORDER BY scope`).all() as { scope: string }[]).map((r) => r.scope);
+  }
+
+  meta(key: string): string | null {
+    const r = this.db.prepare(`SELECT value FROM meta WHERE key = ?`).get(key) as { value: string } | undefined;
+    return r ? r.value : null;
+  }
+
+  setMeta(key: string, value: string): void {
+    this.db.prepare(`INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).run(key, value);
+  }
+
+  /** 源数据里已经没有的范围（产品删了、仓库不再出现）：从目录里删掉。条目不动。 */
+  dropScopes(scopes: readonly string[]): void {
+    const del = this.db.prepare(`DELETE FROM scopes WHERE scope = ?`);
+    for (const s of scopes) del.run(s);
+  }
+}

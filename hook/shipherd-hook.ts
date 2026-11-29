@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { classifyPrState, classifyShip } from "../src/shared/gate-command";
 import type { HookEnvelope } from "../src/shared/hook-envelope";
+import { MEMORY_WRITE_MATCHER, supersededFromToolResponse } from "../src/shared/memory-write";
 import { homeFromEnv } from "../src/main/paths";
 import { envValue } from "../src/shared/legacy-env";
 import { renameWithRetrySync } from "../src/main/util/fs-retry";
@@ -32,18 +33,29 @@ function trimAgentPayload(payload: unknown): unknown {
 }
 
 const REMEMBER_LIMIT = 4000;
+const FACT_KEY_LIMIT = 200;
+const MEMORY_WRITE_RE = new RegExp(`^${MEMORY_WRITE_MATCHER}$`);
 
-/** feature 记忆的 remember（约定广播，BTL-245）：只留存进去的那段话和 consolidate，tool_response 不带。 */
+/**
+ * 三个记忆 server 的 remember / forget（约定广播 BTL-245、大脑账本 BTL-280）：只留存进去的那段话、consolidate、forget 的 factKey，
+ * 和 remember 的结果里被取代的那条旧笔记（superseded）。其余的 tool_response 不带。
+ */
 function trimRememberPayload(payload: unknown): unknown {
   if (!payload || typeof payload !== "object") return payload;
   const p = payload as Record<string, unknown>;
-  if (p.hook_event_name !== "PostToolUse" || p.tool_name !== "mcp__shipherd-feature__remember") return payload;
+  if (p.hook_event_name !== "PostToolUse" || typeof p.tool_name !== "string" || !MEMORY_WRITE_RE.test(p.tool_name)) return payload;
   const input = p.tool_input && typeof p.tool_input === "object" ? (p.tool_input as Record<string, unknown>) : {};
+  const superseded = p.tool_name.endsWith("__remember") ? supersededFromToolResponse(p.tool_response) : null;
   return {
     hook_event_name: p.hook_event_name,
     session_id: p.session_id,
     tool_name: p.tool_name,
-    tool_input: { text: typeof input.text === "string" ? input.text.slice(0, REMEMBER_LIMIT) : null, consolidate: input.consolidate === true },
+    tool_input: {
+      text: typeof input.text === "string" ? input.text.slice(0, REMEMBER_LIMIT) : null,
+      consolidate: input.consolidate === true,
+      ...(typeof input.factKey === "string" && { factKey: input.factKey.slice(0, FACT_KEY_LIMIT) }),
+    },
+    ...(superseded !== null && { superseded: superseded.slice(0, REMEMBER_LIMIT) }),
   };
 }
 

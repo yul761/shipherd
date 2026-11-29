@@ -2,9 +2,11 @@ import type { RememberWriteResult } from "../../shared/fork";
 import type { Handoff } from "../../shared/handoff";
 import { EPIC_PLAN_MAX_CHARS } from "../../shared/control";
 import {
-  epicScope, featureScope, MAX_NOTE_VARIANT, noteBody, noteId, noteText, parseNote, plainNoteBody, ticketScope, truncateUnits, WORKSPACE_SCOPE,
+  epicScope, featureScope, MAX_NOTE_VARIANT, noteBody, noteId, noteText, NOTES_GROUP, parseNote, plainNoteBody, ticketScope, truncateUnits, WORKSPACE_SCOPE,
   type ShipherdNote, type MemoryView, type WhyEntry,
 } from "../../shared/memory";
+import { brainEpicScope, brainTicketScope } from "../brain/brain-scope";
+import type { BrainService } from "../brain/brain-service";
 import { currentLang } from "../i18n";
 import type { EpicArchiveEntry, EpicArchiveRepo } from "../db/epic-archive-repo";
 import type { FeatureHandoffsRepo } from "../db/feature-handoffs-repo";
@@ -24,8 +26,6 @@ import { NOTES_CAP, withScope, type ScopeHandle } from "./statecore";
 export const EPIC_ARCHIVE_AT = 26;
 export const EPIC_ARCHIVE_KEEP = 20;
 export const EPIC_ARCHIVE_MAX = 40;
-/** 只有 StateCore 的 Notes 分组算笔记位（statecore.ts 的 NOTES_GROUP）。 */
-const NOTES_GROUP = "Notes";
 
 const epicHeads = () =>
   currentLang() === "en"
@@ -64,6 +64,8 @@ export interface MemoryServiceDeps {
   /** 一次同步成功之后调用（主进程用它通知界面刷新记忆标签）。 */
   onSynced?: (key: string) => void;
   log?: (msg: string, err?: unknown) => void;
+  /** 大脑账本（BTL-280）：交接记成 status；写了 StateCore 的 scope 排一次对账，把新笔记记进去。 */
+  brain?: Pick<BrainService, "scopeWritten" | "status">;
 }
 
 /** StateCore 里交接的摘要（设计文档 8.3：summary = done_today）。 */
@@ -221,6 +223,13 @@ export class MemoryService {
       }
       await this.reconcile(key, s, desired);
     });
+    if (latest) {
+      this.d.brain?.status({
+        scope: brainTicketScope(key), origin: "handoff", originRef: `ticket:${latest.id}`, text: handoffSummary(latest.payload),
+        saidAt: latest.createdAt, sourceSession: latest.sessionId, sourceTicket: key,
+      });
+    }
+    this.d.brain?.scopeWritten(ticketScope(key));
 
     const learnings = fresh.flatMap((h) => h.payload.learnings.map(noteBody).filter(Boolean).map((l) => `[learning:${noteId(key)}] ${l}`));
     if (learnings.length > 0) {
@@ -230,6 +239,7 @@ export class MemoryService {
       await withScope({ dataDir: this.d.dataDir, scope: WORKSPACE_SCOPE }, async (s) => {
         for (const text of kept) await s.remember(text);
       });
+      this.d.brain?.scopeWritten(WORKSPACE_SCOPE);
     }
     const last = fresh.at(-1);
     if (last) this.d.sync.setCursor(key, last.id, this.d.now());
@@ -321,6 +331,13 @@ export class MemoryService {
       await s.handoff({ summary, nextSteps: p?.next_steps.map((n) => n.text) ?? [], openQuestions: p?.open_questions ?? [] }, stamp);
       return true;
     });
+    this.d.brain?.scopeWritten(key);
+    if (latest && p?.summary.trim()) {
+      this.d.brain?.status({
+        scope: brainEpicScope(featureId), origin: "handoff", originRef: `feature:${latest.id}`, text: p.summary,
+        saidAt: latest.createdAt, sourceSession: latest.sessionId, sourceEpic: featureId,
+      });
+    }
     if (!touched) return;
     try {
       this.d.onSynced?.(key);
@@ -460,11 +477,13 @@ export class MemoryService {
         if (!this.d.enabled()) return { result: "disabled", dupOf: null };
         const body = plainNoteBody(text);
         if (!body) return { result: "failed", dupOf: null };
-        return withScope({ dataDir: this.d.dataDir, scope }, async (s) => {
+        const r = await withScope({ dataDir: this.d.dataDir, scope }, async (s) => {
           const dupOf = findDup ? findDup((await s.facts()).map((i) => i.text)) : null;
           if (dupOf !== null) return { result: "dup" as const, dupOf };
           return { result: await this.writeNote(s, scope, body), dupOf: null };
         });
+        if (r.result === "written") this.d.brain?.scopeWritten(scope);
+        return r;
       },
       { result: "failed", dupOf: null },
     );

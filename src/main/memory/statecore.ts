@@ -1,6 +1,6 @@
 import { createEmbeddedBackend } from "statecore-mcp/lib";
 import { z } from "zod";
-import type { MemoryHandoff, MemoryItem, WhyEntry } from "../../shared/memory";
+import { NOTES_GROUP, type MemoryHandoff, type MemoryItem, type WhyEntry } from "../../shared/memory";
 import { statecoreEnv } from "./statecore-env";
 
 /**
@@ -70,8 +70,6 @@ type Backend = ReturnType<typeof createEmbeddedBackend>;
 
 /** StateCore 比较 notes 是否相同的规则（addNoteFact 里的 norm）。 */
 const noteNorm = (s: string): string => s.trim().replace(/\s+/g, " ").toLowerCase();
-/** StateCore 默认 facet pack 里 notes 的展示分组。 */
-const NOTES_GROUP = "Notes";
 
 /** StateCore 1.0.0 存交接时的正文格式（formatHandoff）。 */
 function handoffContent(h: { summary: string; nextSteps: string[]; openQuestions: string[] }): string {

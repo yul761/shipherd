@@ -1,3 +1,5 @@
+import { brainEpicScope, brainTicketScope, GLOBAL_SCOPE } from "../brain/brain-scope";
+import type { BrainService } from "../brain/brain-service";
 import type { ReportKind } from "../../shared/control";
 import type { InboxItemView, InboxRole, InboxScope, InboxView, NowNotice, NowTarget, Session, Ticket } from "../../shared/types";
 import type { InboxArchiveScope, InboxFilter, InboxItem, InboxOwner, InboxRepo } from "../db/inbox-repo";
@@ -42,6 +44,8 @@ export interface InboxServiceDeps {
   onSuperseded?(ids: number[]): void;
   /** 选择（ws-j）：report kind choice 存进「替你做的选择」；ask_user 先看有没有匹配的默认答案。 */
   choices?: Pick<ChoiceService, "recordRule" | "match" | "recordDefault">;
+  /** 大脑账本（BTL-280）：汇报记成它所在范围的 status。 */
+  brain?: Pick<BrainService, "status">;
 }
 
 /** 刚记下的一条 ask_user。 */
@@ -156,7 +160,12 @@ export class InboxService {
     const owner = this.owner(s);
     const noCoordinator = kind !== "progress" && !mayHaveCoordinator(roleOf(s), owner);
     const queued = kind !== "progress" && !noCoordinator;
-    const id = this.d.repo.addReport({ ...owner, text, kind, status: queued ? "pending" : "dismissed", createdAt: this.d.now() });
+    const createdAt = this.d.now();
+    const id = this.d.repo.addReport({ ...owner, text, kind, status: queued ? "pending" : "dismissed", createdAt });
+    this.d.brain?.status({
+      scope: owner.ticketKey !== null ? brainTicketScope(owner.ticketKey) : owner.featureId !== null ? brainEpicScope(owner.featureId) : GLOBAL_SCOPE,
+      origin: "report", originRef: String(id), text, saidAt: createdAt, sourceSession: s.id, sourceTicket: owner.ticketKey, sourceEpic: owner.featureId,
+    });
     this.d.notify();
     if (queued) this.queueReport(id);
     return { id, queued, noCoordinator };
