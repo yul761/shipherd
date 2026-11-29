@@ -89,14 +89,16 @@ export class BrainService {
     return this.d.store !== null && !this.stopped;
   }
 
-  /** 账本写入出错只记日志：大脑是附加的记录，不能让调用方（infoflow、汇报、记忆同步）跟着失败。 */
-  private write(label: string, fn: (s: BrainStore) => void): void {
+  /** 账本写入出错只记日志：大脑是附加的记录，不能让调用方（infoflow、汇报、记忆同步）跟着失败。返回写成了没有。 */
+  private write(label: string, fn: (s: BrainStore) => void): boolean {
     const s = this.d.store;
-    if (!s || this.stopped) return;
+    if (!s || this.stopped) return false;
     try {
       fn(s);
+      return true;
     } catch (e) {
       this.d.log(`brain: ${label} failed`, e);
+      return false;
     }
   }
 
@@ -295,7 +297,9 @@ export class BrainService {
   /**
    * 对一遍这个范围在 StateCore 里现在的笔记：账本里没有的记进来（statecore），有的补上 factKey（之后 forget 只给 factKey）。
    * 不在 StateCore 里的不动（可能是被挤掉、挪进了存档）。Shipherd 的 [decision:…] 笔记换了说法时，旧说法被新的取代。
-   * [followup:…] 是待办状态，交接里有，不进账本。返回读没读到 StateCore。
+   * [followup:…] 是待办状态，交接里有，不进账本。返回读到了 StateCore、也写进了账本没有。
+   * 摘要起点（startDigests）以前就在 StateCore 里的（StateCore 给的时间更早，或者没给时间），除了这次 remember 自己那条，
+   * 都是回填、对账读进来的历史：标成 history，总控的摘要不推。起点以后 session、Shipherd 新写的不算，不管是哪条路径读进来的。
    */
   private async reconcileNow(scope: string, hint?: NoteHint): Promise<boolean> {
     const sc = statecoreScopeOf(scope);
@@ -311,18 +315,22 @@ export class BrainService {
     const present = new Set(notes.map((i) => noteKey(i.text)));
     const hinted = hint ? noteKey(hint.note) : null;
     const now = this.d.now();
-    this.write(`reconciling ${scope}`, (s) =>
+    return this.write(`reconciling ${scope}`, (s) =>
       s.tx(() => {
+        const from = s.digestsStartedAt() ?? now;
         for (const i of notes) {
           const managed = parseNote(i.text);
           const existing = s.activeNote(scope, { factKey: i.factKey, note: i.text });
+          const own = hint && hinted === noteKey(i.text) ? hint : null;
+          const created = (i.createdAt && Date.parse(i.createdAt)) || null;
+          const history = own === null && (created === null || created < from);
           let id: number;
           if (existing) {
             s.setFactKey(existing.id, i.factKey);
+            // 之前的对账（同一轮并行的另一次 remember、Shipherd 的同步）先把它记进来了，那时还不知道是谁写的：现在对上了，补上来源。
+            if (own && existing.sourceSession === null) s.claimSource(existing.id, own);
             id = existing.id;
           } else {
-            const own = hint && hinted === noteKey(i.text) ? hint : null;
-            const created = (i.createdAt && Date.parse(i.createdAt)) || null;
             // 账本里这句最近一次是被撤回的（撤销、forget），而且没有撤回之后「又记了一次」的证据（模型在撤回之后 remember 了它，
             // 或者 StateCore 给的时间在撤回之后）：读到的是撤回之前的旧结果、或者 forget 没成功，不把撤回翻回来。
             const last = s.lastNote(scope, { factKey: i.factKey, note: i.text });
@@ -332,6 +340,7 @@ export class BrainService {
               scope, kind: managed?.kind === "decision" ? "decision" : "note", text: i.text, speaker: "agent",
               ...(own && { sourceSession: own.sourceSession, sourceTicket: own.sourceTicket, sourceEpic: own.sourceEpic }),
               origin: "statecore", originRef: `${scope}:${i.factKey}:${i.createdAt ?? ""}`, saidAt: own ? own.saidAt : at, note: i.text, factKey: i.factKey,
+              history,
             };
             let r = s.record(e);
             // 忘掉以后又记了同一句、StateCore 没给时间（没登记的条目）：来源标识和撤回的那条一样，另记一条新的。
@@ -342,20 +351,19 @@ export class BrainService {
           for (const old of s.active(scope)) {
             if (old.id === id || old.noteKey === null || present.has(old.noteKey)) continue;
             const p = parseNote(old.text);
-            if (p?.kind === "decision" && p.id === managed.id) s.supersede(old.id, id, "statecore_revision");
+            if (p?.kind === "decision" && p.id === managed.id) s.supersede(old.id, id, "statecore_revision", { history });
           }
         }
       }),
     );
-    return true;
   }
 
   /** epic 存档里的笔记（从 StateCore 挪出去的、旧 epic 抄过来的）：账本里这个范围没有同一句的才记。 */
-  private backfillArchive(featureId: number): void {
+  private backfillArchive(featureId: number): boolean {
     const scope = brainEpicScope(featureId);
     const entries = this.d.archive(featureId).filter((e) => e.text.trim());
-    if (entries.length === 0) return;
-    this.write(`backfilling archive of ${scope}`, (s) =>
+    if (entries.length === 0) return true;
+    return this.write(`backfilling archive of ${scope}`, (s) =>
       s.tx(() => {
         for (const e of entries) {
           // 账本里这句已经有过（不管现在是有效、被取代还是撤回了）：存档是旧的快照，不能把它翻回有效。
@@ -382,8 +390,9 @@ export class BrainService {
       const mark = `backfilled:${t.scope}`;
       if (t.done && this.d.store?.meta(mark)) continue;
       await this.enqueue(`backfilling ${t.scope}`, async () => {
-        const ok = await this.reconcileNow(t.scope);
-        if (t.featureId !== undefined) this.backfillArchive(t.featureId);
+        // 读到了、也写进去了才记成回填过（写失败的下次还要再读）；读不到、写不进的范围下次读到时，起点以前的照样标成历史。
+        let ok = await this.reconcileNow(t.scope);
+        if (t.featureId !== undefined) ok = this.backfillArchive(t.featureId) && ok;
         if (ok && t.done) this.write(`marking ${t.scope}`, (s) => s.setMeta(mark, String(this.d.now())));
       });
       await pause();

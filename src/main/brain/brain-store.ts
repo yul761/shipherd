@@ -34,6 +34,8 @@ export interface NewBrainEntry {
   factKey?: string | null;
   /** 要点是 high 的（第 3 步：总控摘要里有它就叫醒关着的总控）。 */
   important?: boolean;
+  /** 摘要起点以前就在 StateCore 里的历史（回填、对账读进来的，不是哪个 session 这次写的）：总控的摘要不推（见 history_seq）。 */
+  history?: boolean;
 }
 
 export interface BrainEntry {
@@ -59,6 +61,8 @@ export interface BrainEntry {
   /** 最近一次变化的序号（第 3 步）：每次新记、认领、作废、撤回都取一个更大的，总控的游标按它走。 */
   seq: number;
   important: boolean;
+  /** 现在这个状态是读进来的历史（之后再变过就不是了）。 */
+  history: boolean;
 }
 
 /** 一个总控角色（epic:<id>、shipherd）的游标：送到了哪个序号；seenAt 是送到的那份摘要算出来的时间。 */
@@ -98,6 +102,7 @@ interface Row {
   fact_key: string | null;
   seq: number;
   important: number;
+  history_seq: number | null;
 }
 
 const toEntry = (r: Row): BrainEntry => ({
@@ -121,6 +126,7 @@ const toEntry = (r: Row): BrainEntry => ({
   factKey: r.fact_key,
   seq: Number(r.seq),
   important: Number(r.important) === 1,
+  history: r.history_seq !== null && Number(r.history_seq) === Number(r.seq),
 });
 
 /**
@@ -186,15 +192,16 @@ export class BrainStore {
   /** 所有写入都走这里：打码、按 (origin, originRef) 只记一次。返回这一条（已经有的就是原来那条）和是不是这次新记的。 */
   record(e: NewBrainEntry): { entry: BrainEntry; created: boolean } {
     const now = this.now();
+    const seq = this.nextSeq();
     const res = this.db
       .prepare(
         `INSERT OR IGNORE INTO entries (scope, kind, text, speaker, source_session, source_ticket, source_epic, origin, origin_ref,
-           said_at, stored_at, status, changed_at, note_key, fact_key, seq, seq_at, important)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?)`,
+           said_at, stored_at, status, changed_at, note_key, fact_key, seq, seq_at, important, history_seq)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         e.scope, e.kind, maskSecrets(e.text), e.speaker, e.sourceSession ?? null, e.sourceTicket ?? null, e.sourceEpic ?? null, e.origin, e.originRef,
-        e.saidAt, now, now, e.note ? noteKey(e.note) : null, e.factKey ?? null, this.nextSeq(), now, e.important ? 1 : 0,
+        e.saidAt, now, now, e.note ? noteKey(e.note) : null, e.factKey ?? null, seq, now, e.important ? 1 : 0, e.history ? seq : null,
       );
     const entry = this.byOrigin(e.origin, e.originRef);
     if (!entry) throw new Error(`brain: entry ${e.origin}:${e.originRef} not found after insert`);
@@ -274,12 +281,13 @@ export class BrainStore {
     return changed;
   }
 
-  /** old 被 by 取代（还是 active 才改）。 */
-  supersede(oldId: number, byId: number, reason: string): boolean {
+  /** old 被 by 取代（还是 active 才改）。history：这次取代本身也是回填读到的历史（StateCore 里早就换了说法），摘要不推。 */
+  supersede(oldId: number, byId: number, reason: string, o: { history?: boolean } = {}): boolean {
     if (oldId === byId) return false;
+    const seq = this.nextSeq();
     const res = this.db
-      .prepare(`UPDATE entries SET status = 'superseded', superseded_by = ?, supersede_reason = ?, changed_at = ?, seq = ?, seq_at = ? WHERE id = ? AND status = 'active'`)
-      .run(byId, reason, this.now(), this.nextSeq(), this.now(), oldId);
+      .prepare(`UPDATE entries SET status = 'superseded', superseded_by = ?, supersede_reason = ?, changed_at = ?, seq = ?, seq_at = ?, history_seq = ? WHERE id = ? AND status = 'active'`)
+      .run(byId, reason, this.now(), seq, this.now(), o.history ? seq : null, oldId);
     const changed = Number(res.changes) > 0;
     if (changed) this.changed();
     return changed;
@@ -307,12 +315,65 @@ export class BrainStore {
   }
 
   /**
-   * 一个新角色从哪开始收：它的第一个总控建起来之前（at 之前）最后一次变化的序号，不早于升级到第 3 步那一刻（digest_from）。
-   * 之后又变过的条目当前的 seq 会更大，算出来的只会偏早（多送几条），不会漏。
+   * 一个新角色从哪开始收：它的第一个总控建起来之前（at 之前）最后一次变化的序号，不早于摘要开始的那一刻（digest_from，见 startDigests）。
+   * 之后又变过的条目当前的 seq 会更大，算出来的只会偏早（多送几条），不会漏；回填写进来的历史按 history_seq 跳过。
    */
   baselineSeq(at: number): number {
     const before = Number((this.db.prepare(`SELECT COALESCE(MAX(seq), 0) AS n FROM entries WHERE seq_at < ?`).get(at) as { n: number }).n);
     return Math.max(before, Number(this.meta("digest_from") ?? 0));
+  }
+
+  /** 修复版（BTL-283）的摘要起点定下了没有。 */
+  digestsStarted(): boolean {
+    return this.meta("digest_started") !== null;
+  }
+
+  /** 摘要起点定下的那一刻（毫秒）：StateCore 里在这之前就有的笔记是历史。还没定的返回 null。 */
+  digestsStartedAt(): number | null {
+    const v = this.meta("digest_started");
+    return v === null ? null : Number(v);
+  }
+
+  /**
+   * 启动时、回填开始以前调一次：总控的摘要从现在账本的末尾开始（digest_from 改成当前最大的序号）。之后从 StateCore 读进来的、
+   * 在这一刻以前就有的笔记（回填、对账读到的历史）按条标成 history（见 history_seq），不靠序号挡；这之后 session 和 Shipherd 新写的照常推。
+   * 4.4.0 的账本是新建的（4.3.0 没有账本），迁移算出的 digest_from 是 0，历史是之后才回填进来的，没有 history 标记：4.4.0 给总控建的游标都在 0。
+   * 这时还停在旧起点、从没往前走过的游标（seq 不超过旧的 digest_from）一起挪到末尾；往前走过的（送出过摘要的）不动，它后面的照常送。
+   * 只做一次，返回这次做了没有。
+   */
+  startDigests(): boolean {
+    const started = this.tx(() => {
+      if (this.digestsStarted()) return false;
+      const end = this.maxSeq();
+      const from = Number(this.meta("digest_from") ?? 0);
+      const now = this.now();
+      this.db.prepare(`UPDATE cursors SET seq = ?, seen_at = MAX(seen_at, ?), updated_at = ? WHERE seq <= ? AND seq < ?`).run(end, now, now, from, end);
+      this.setMeta("digest_from", String(end));
+      this.setMeta("digest_started", String(now));
+      return true;
+    });
+    if (started) this.changed();
+    return started;
+  }
+
+  /**
+   * 对账先把一条 StateCore 笔记记进来、还不知道是谁写的，之后才对上写它的那次 remember（同一轮并行 remember 了几条，
+   * 第一次对账就读到了后面几条）：补上来源和说的时间。不算一次新变化（序号不变，见过它的总控不会再看一遍），
+   * 但排着的摘要要重算（说不定是收件的总控自己写的）；当成历史记进来的除外（见上面）。已经有来源的不改。
+   */
+  claimSource(id: number, src: { sourceSession: string; sourceTicket: string | null; sourceEpic: number | null; saidAt: number }): boolean {
+    // 先被当成历史记进来的（StateCore 没给时间、或者时钟对不上）：摘要一直跳过它，谁都没见过；现在知道是 session 新写的，取一个新序号，照常推。
+    const seq = this.nextSeq();
+    const res = this.db
+      .prepare(
+        `UPDATE entries SET source_session = ?, source_ticket = ?, source_epic = ?, said_at = ?,
+           seq_at = CASE WHEN history_seq = seq THEN ? ELSE seq_at END, seq = CASE WHEN history_seq = seq THEN ? ELSE seq END, history_seq = NULL
+         WHERE id = ? AND source_session IS NULL AND origin = 'statecore'`,
+      )
+      .run(src.sourceSession, src.sourceTicket, src.sourceEpic, src.saidAt, this.now(), seq, id);
+    const changed = Number(res.changes) > 0;
+    if (changed) this.changed();
+    return changed;
   }
 
   cursor(role: string): BrainCursor | null {

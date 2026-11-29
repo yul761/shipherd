@@ -17,10 +17,12 @@ const SHIPHERD: BrainCaller = { shipherd: true };
 const row = (scope: string, kind: BrainScopeRow["kind"], label: string | null, productIds: string[] = [], epicId: number | null = null): BrainScopeRow => ({ scope, kind, label, productIds, epicId, ticketStatus: kind === "ticket" ? "active" : null });
 
 /** Web（product:1）里的 epic:7 Auth → A-1；Mobile（product:2）里的 epic:8 Pay → B-1。总控：lead7 是 epic:7 的，ship 是全局的。 */
-function world() {
+function world(o: { started?: boolean } = {}) {
   let t = NOW;
   const db = openBrainDb(":memory:");
   const store = new BrainStore(db, () => t);
+  // 默认账本已经回填完（摘要已经开始）；started: false 是升级后第一次启动、回填还没跑完。
+  if (o.started !== false) store.startDigests();
   for (const r of [
     row("global", "global", null),
     row("product:1", "product", "Web"),
@@ -96,6 +98,109 @@ describe("brain.db version 3", () => {
     store.retract(1, "undo");
     expect(store.get(1)?.seq).toBe(4);
     db.close();
+  });
+});
+
+describe("brain.db version 4", () => {
+  it("adds history marks without marking anything already there", () => {
+    const file = join(tempDir(), "brain.db");
+    const old = openBrainDb(file, BRAIN_MIGRATIONS.slice(0, 3));
+    old.prepare(
+      `INSERT INTO entries (scope, kind, text, speaker, origin, origin_ref, said_at, stored_at, status, changed_at, seq, seq_at) VALUES ('global', 'note', 'a', 'agent', 'statecore', 'a', 1, 1, 'active', 1, 1, 1)`,
+    ).run();
+    old.close();
+    const db = openBrainDb(file);
+    expect((db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(BRAIN_MIGRATIONS.length);
+    expect(new BrainStore(db, () => 2).get(1)).toMatchObject({ seq: 1, history: false });
+    db.close();
+  });
+});
+
+describe("digests after an upgrade", () => {
+  /** 升级前就有的笔记：回填进账本（来源是 StateCore，没有 session），seq_at 是回填那一刻。marked：修复版回填时标成了历史。 */
+  const history = (w: ReturnType<typeof world>, n: number, marked: boolean) => {
+    for (let i = 0; i < n; i++) w.add("epic:7", "decision", `22 天前的决定 ${i}`, { origin: "statecore", sourceSession: null, history: marked });
+  };
+
+  it("skips the history the backfill reads but sends what was written meanwhile, to coordinators that existed long before", () => {
+    const w = world();
+    // 起点在回填开始以前（账本是新建的，是 0）；回填在后台把历史写进来，中间有 session 新记了一条；总控早就建好了（since 是一小时前）。
+    expect(w.store.meta("digest_from")).toBe("0");
+    history(w, 5, true);
+    w.add("ticket:A-1", "decision", "回填时新定的");
+    history(w, 3, true);
+    w.digest.refresh();
+    expect(w.body("epic:7")).toContain("【大脑 · 1 条变化】");
+    expect(w.body("epic:7")).toContain("回填时新定的");
+    expect(w.body("epic:7")).not.toContain("22 天前");
+    // 历史之后又被新的说法取代：不再是历史，总控照常知道（它从 StateCore 记忆里读得到那条旧的）。
+    const id = w.store.active("epic:7").find((e) => e.text === "22 天前的决定 0")?.id ?? 0;
+    const by = w.add("epic:7", "decision", "新的说法");
+    w.store.supersede(id, by, "statecore_revision");
+    expect(w.store.get(id)?.history).toBe(false);
+    w.digest.refresh();
+    expect(w.body("epic:7")).toContain("【大脑 · 3 条变化】");
+    expect(w.body("epic:7")).toContain("新的说法");
+    expect(w.body("epic:7")).toContain("22 天前的决定 0");
+    // 回填读到的历史里本来就换过说法：这次取代也是历史，不推。
+    const [a, b] = w.store.active("epic:7").filter((e) => e.history);
+    w.store.supersede(b.id, a.id, "statecore_revision", { history: true });
+    w.digest.refresh();
+    expect(w.body("epic:7")).toContain("【大脑 · 3 条变化】");
+  });
+
+  it("sends a note first read in as history once a session's remember claims it, though the coordinator's cursor is already past it", () => {
+    const w = world();
+    const id = w.add("epic:7", "note", "并行记的第二条", { origin: "statecore", sourceSession: null, history: true });
+    w.digest.refresh();
+    // 没什么要说的：游标直接越过了这条。
+    expect(w.body("epic:7")).toBeNull();
+    const seq = w.store.get(id)?.seq ?? 0;
+    expect(w.store.cursor("epic:7")?.seq).toBe(seq);
+    expect(w.store.claimSource(id, { sourceSession: "s-a1", sourceTicket: "A-1", sourceEpic: 7, saidAt: w.now() })).toBe(true);
+    expect(w.store.get(id)).toMatchObject({ history: false, sourceSession: "s-a1" });
+    expect(w.store.get(id)?.seq).toBeGreaterThan(seq);
+    w.digest.refresh();
+    expect(w.body("epic:7")).toContain("并行记的第二条");
+  });
+
+  it("moves a 4.4.0 cursor still at the empty-ledger floor to the end and withdraws its queued history page at start, but keeps a cursor that has moved", () => {
+    const w = world({ started: false });
+    // 4.4.0 回填进来的历史没有标记。
+    history(w, 6, false);
+    // 4.4.0 的样子：两个总控的游标都建在 0；epic:7 的送出过几页、推到了 4，shipherd 的从没送出过，排着一页历史。
+    w.store.ensureCursor("epic:7", { seq: 0, seenAt: w.now() });
+    w.store.ensureCursor("shipherd", { seq: 0, seenAt: w.now() });
+    w.store.advanceCursor("epic:7", { seq: 4, seenAt: w.now() });
+    w.box.set(brainDigestRef("shipherd"), { to: "ship", body: "【大脑 · 6 条变化】历史", meta: { role: "shipherd", upTo: 6, seenAt: w.now(), wake: false } });
+    // 修复版启动：起点定下、游标挪好，排着的历史页当场撤掉（不等定时器，hook 来不及把它送出去）。
+    vi.useFakeTimers();
+    w.digest.start();
+    w.digest.stop();
+    expect(w.store.digestsStarted()).toBe(true);
+    expect(w.store.cursor("shipherd")?.seq).toBe(6);
+    expect(w.store.cursor("epic:7")?.seq).toBe(4);
+    expect(w.body("shipherd")).toBeNull();
+    // epic:7 已经送到 4：5、6 是它还没看过的，照常推。
+    expect(w.body("epic:7")).toContain("【大脑 · 2 条变化】");
+    // 只定一次：之后的启动不再挪。
+    expect(w.store.startDigests()).toBe(false);
+  });
+
+  it("drops an entry from the queued digest once it turns out the coordinator wrote it itself", () => {
+    const w = world();
+    // 对账先读到了 StateCore 里的这条（还不知道是谁写的），总控的 remember hook 后到。
+    const id = w.add("epic:7", "note", "总控自己刚记的", { origin: "statecore", sourceSession: null });
+    w.digest.refresh();
+    expect(w.body("epic:7")).toContain("总控自己刚记的");
+    const seq = w.store.get(id)?.seq;
+    expect(w.store.claimSource(id, { sourceSession: "lead7", sourceTicket: null, sourceEpic: 7, saidAt: w.now() })).toBe(true);
+    w.digest.refresh();
+    expect(w.body("epic:7")).toBeNull();
+    // 不算一次新的变化：别的总控（全局）不会再看到它一遍。
+    expect(w.store.get(id)).toMatchObject({ sourceSession: "lead7", seq });
+    // 已经有来源的不改。
+    expect(w.store.claimSource(id, { sourceSession: "other", sourceTicket: null, sourceEpic: 7, saidAt: w.now() })).toBe(false);
   });
 });
 
