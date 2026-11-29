@@ -201,11 +201,19 @@ export class BrainDigest {
     const ref = brainDigestRef(r.role);
     const cursor = s.cursor(r.role) ?? s.ensureCursor(r.role, { seq: s.baselineSeq(r.since), seenAt: now });
     const kinds = r.role === "shipherd" ? GLOBAL_DIGEST_KINDS : undefined;
-    const { rows, more, top } = s.read((db) => brainChangeRows(db, r.caller, { afterSeq: cursor.seq, kinds, excludeOrigins: ["archive", "report"] }, { now, en }));
+    const filter = { kinds, excludeOrigins: ["archive", "report"] as const };
+    const { rows, more, top, ahead } = s.read((db) => {
+      const page = brainChangeRows(db, r.caller, { afterSeq: cursor.seq, ...filter }, { now, en });
+      // 一页装不下：后面的更正、撤回、重要的也先拿来（不然攒了 200 条普通变化，之后的更正永远叫不醒总控）。
+      // 游标照样只推到这一页的末尾，它们下一份还会再出现一次。
+      const last = page.rows.at(-1)?.row.seq;
+      const later = page.more && last !== undefined ? brainChangeRows(db, r.caller, { afterSeq: last, ...filter, urgent: true }, { now, en }).rows.filter((x) => x.row.seq <= page.top) : [];
+      return { ...page, ahead: later };
+    });
     // 后面还有没取的：只算到取到的最后一条；否则到查的那一刻账本的末尾（这个角色看不到的变化不用再看）。
     const upTo = more && rows.length > 0 ? rows[rows.length - 1].row.seq : Math.max(top, cursor.seq);
     const mine = (session: string | null) => session !== null && this.d.roleOf(session) === r.role;
-    const shown = rows.filter((x) => {
+    const shown = [...rows, ...ahead].filter((x) => {
       if (mine(x.row.sourceSession)) return false;
       const direct = this.d.sentTo(x.row.origin, x.row.originRef).some(mine);
       if (x.change.status === "active") return !direct;

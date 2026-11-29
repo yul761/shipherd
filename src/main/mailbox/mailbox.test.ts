@@ -416,6 +416,33 @@ describe("Mailbox", () => {
     expect(w.typed).toEqual(["t1:start", "t1:sent"]);
   });
 
+  it("a stopped coordinator is not typed into for a quiet brain digest alone; the hook brings it, and a waking digest or another message goes in as usual (BTL-280)", async () => {
+    const w = world();
+    w.add("lead", false);
+    w.setWaiting("lead", true);
+    const digest = (wake: boolean) => ({ kind: "brain" as const, from: null, to: "lead", featureId: 1, body: wake ? "更正：不做注册" : "A-1 进度一半", ref: "brain:epic:1", meta: { role: "epic:1", upTo: 3, seenAt: 1, wake } });
+    w.mb.send(digest(false));
+    await w.mb.stopped("lead");
+    expect(w.delivered).toEqual([]);
+    // 它下一次调用工具（或发话、开始）时，hook 带进去。
+    const run = w.hook("lead");
+    expect(JSON.parse(run.out).hookSpecificOutput.additionalContext).toContain("A-1 进度一半");
+    run.commit();
+    w.mb.sweep("lead");
+    expect(w.repo.queued()).toEqual([]);
+    // 有别的消息要贴：摘要一起带上。
+    w.mb.send(digest(false));
+    w.mb.send(msg("lead", "看一下 A-1"));
+    await w.mb.stopped("lead");
+    expect(w.delivered).toHaveLength(1);
+    expect(w.delivered[0].text).toMatch(/A-1 进度一半[\s\S]*看一下 A-1|看一下 A-1[\s\S]*A-1 进度一半/);
+    // 有更正、重要的（wake）：照常直接输入。
+    w.mb.send(digest(true));
+    await w.mb.stopped("lead");
+    expect(w.delivered).toHaveLength(2);
+    expect(w.delivered[1].text).toContain("更正：不做注册");
+  });
+
   it("never refuses: a blocked or closed target keeps the message queued until it can take it", async () => {
     const w = world();
     w.add("t1", true);

@@ -754,6 +754,9 @@ export class Mailbox {
     }
     const queued = this.queuedFor(head).filter((m) => !this.interrupting.has(m.id));
     if (queued.length === 0) return;
+    // 只剩不叫醒的大脑摘要（wake=false，BTL-280）：不为它单独直接输入、让停着的总控开一轮（ticket 每存一条笔记就会来一份）。
+    // 留在磁盘上，等它下一次发话、开始、恢复、调用工具时由 hook 带进去；有别的消息要贴时一起带上，有更正、重要的（wake）照常送。
+    if (queued.every((m) => m.kind === "brain" && !wakesTarget(m))) return;
     if (this.inputting.has(term)) {
       // 正在往里贴前一批：这些没在那一批里，等它那一轮的工具调用（hook）或者停下来。
       this.block(head, queued.filter((m) => !this.inFlight.has(m.id)), "auto_input");

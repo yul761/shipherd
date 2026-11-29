@@ -525,11 +525,11 @@ export interface BrainChangeRow {
 /**
  * 序号 afterSeq 之后、调用者能看的变化，按序号正序，最多 FETCH_LIMIT 条。brain_changes 和总控摘要共用（可见范围、种类和 brain_search 同一套）。
  * top 是开始查时账本末尾的序号：只取到它为止，查的时候新写进来的留给下一次（游标不会跳过它们）。
- * excludeOrigins：不要的来源（摘要不推 epic 存档回填的旧笔记）。
+ * excludeOrigins：不要的来源（摘要不推 epic 存档回填的旧笔记）。urgent：只要更正、撤回和重要的（摘要看一页之后还有没有要叫醒总控的）。
  */
 export function brainChangeRows(
   db: DatabaseSync, caller: BrainCaller,
-  input: Omit<BrainChangesInput, "maxChars"> & { excludeOrigins?: readonly BrainEntry["origin"][] },
+  input: Omit<BrainChangesInput, "maxChars"> & { excludeOrigins?: readonly BrainEntry["origin"][]; urgent?: boolean },
   o: { now: number; en: boolean },
 ): { rows: BrainChangeRow[]; more: boolean; top: number; head: ReturnType<typeof brainFilter>["head"] } {
   const top = Number((db.prepare(`SELECT COALESCE(MAX(seq), 0) AS n FROM entries`).get() as { n: number }).n);
@@ -549,6 +549,7 @@ export function brainChangeRows(
     where.push(`e.origin NOT IN (${input.excludeOrigins.map(() => "?").join(",")})`);
     args.push(...input.excludeOrigins);
   }
+  if (input.urgent) where.push(`(e.status <> 'active' OR e.important = 1)`);
   const rows = db.prepare(`SELECT e.* FROM entries e WHERE ${where.join(" AND ")} ORDER BY e.seq LIMIT ${FETCH_LIMIT + 1}`).all(...args) as unknown as EntryRow[];
   return {
     more: rows.length > FETCH_LIMIT,

@@ -394,6 +394,26 @@ describe("BrainDigest", () => {
     expect(quiet.box.get(brainDigestRef("epic:7"))?.meta.wake).toBe(false);
   });
 
+  it("wakes for a correction or an important point that comes after more than one page of ordinary changes, without moving the cursor past the page", () => {
+    const w = world();
+    const old = w.add("epic:7", "decision", "先做注册");
+    w.digest.refresh();
+    w.deliver("epic:7");
+    for (let i = 0; i < 205; i++) w.add("ticket:A-1", "decision", `普通决定 ${i}`);
+    const late = w.add("global", "constraint", "生产库只读", { important: true });
+    w.store.retract(old, "undo");
+    w.digest.refresh();
+    const m = w.box.get(brainDigestRef("epic:7"));
+    expect(m?.meta.wake).toBe(true);
+    expect(m?.body).toContain("生产库只读");
+    expect(m?.body).toContain("先做注册");
+    // 游标只推到第一页的末尾：没列的普通决定下一份接着送。
+    w.deliver("epic:7");
+    expect(w.store.cursor("epic:7")?.seq).toBeLessThan(w.store.get(late)?.seq ?? 0);
+    w.digest.refresh();
+    expect(w.body("epic:7")).toContain("普通决定 204");
+  });
+
   it("merges the changes of a short while into one refresh", () => {
     vi.useFakeTimers();
     const w = world();
