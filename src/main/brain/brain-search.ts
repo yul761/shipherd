@@ -333,6 +333,9 @@ interface EntryRow {
   superseded_by: number | null;
   supersede_reason: string | null;
   changed_at: number;
+  seq: number;
+  seq_at: number;
+  important: number;
 }
 
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -379,32 +382,45 @@ function scopeCondition(scopes: Map<string, readonly BrainKind[] | null>, kinds:
  * 查账本（只读；db 可以是主进程的连接，也可以是 MCP 进程只读打开的）。有 query 时按相关度排、同样相关的新的在前；没有 query 时按说出口的时间倒序。
  * 结果按 maxChars 装（每条按它 JSON 的长度算），装不下的条数和原因写在 omitted 里。
  */
-export function brainSearch(db: DatabaseSync, caller: BrainCaller, input: BrainSearchInput, o: { now: number; en: boolean }): BrainSearchOutput {
+/**
+ * brain_search、brain_changes 和总控摘要共用的取数条件：调用者能看的范围（和 scopes 取交集）、种类、状态。
+ * where 为 null：交集是空的，什么都不用查。
+ */
+function brainFilter(
+  db: DatabaseSync, caller: BrainCaller, f: { scopes?: string[]; kinds?: readonly BrainKind[]; statuses: readonly BrainStatus[] },
+): { dir: BrainDirectory; vis: BrainVisibility; where: string[] | null; args: (string | number)[]; head: Pick<BrainSearchOutput, "scopesSearched" | "scopesSearchedMore" | "notSearched"> } {
   const dir = BrainDirectory.read(db);
-  const { scopes, notSearched } = brainSearchScopes(dir, caller, input.scopes);
+  const { scopes, notSearched } = brainSearchScopes(dir, caller, f.scopes);
   const vis = brainVisibility(dir, caller);
-  const statuses = statusesOf(input.include);
-  const newest = db.prepare(`SELECT MAX(stored_at) AS m FROM entries`).get() as { m: number | null };
-  const freshness = { newestStoredAt: newest.m === null ? null : iso(Number(newest.m)) };
   const scopesSearched = scopes === "all" ? ("all" as const) : [...scopes.keys()].sort();
-  const listed: string[] | "all" = scopesSearched === "all" ? "all" : scopesSearched.slice(0, SCOPES_LISTED_MAX);
   const head = {
-    scopesSearched: listed,
+    scopesSearched: scopesSearched === "all" ? ("all" as const) : scopesSearched.slice(0, SCOPES_LISTED_MAX),
     ...(scopesSearched !== "all" && scopesSearched.length > SCOPES_LISTED_MAX && { scopesSearchedMore: scopesSearched.length - SCOPES_LISTED_MAX }),
     ...(notSearched.length > 0 && { notSearched }),
   };
-
-  const where: string[] = [`e.status IN (${statuses.map(() => "?").join(",")})`];
-  const args: (string | number)[] = [...statuses];
+  const where: string[] = [`e.status IN (${f.statuses.map(() => "?").join(",")})`];
+  const args: (string | number)[] = [...f.statuses];
   if (scopes !== "all") {
-    const c = scopeCondition(scopes, input.kinds);
-    if (!c) return { results: [], ...head, omitted: null, freshness };
+    const c = scopeCondition(scopes, f.kinds);
+    if (!c) return { dir, vis, where: null, args, head };
     where.push(c.sql);
     args.push(...c.args);
-  } else if (input.kinds) {
-    where.push(`e.kind IN (${input.kinds.map(() => "?").join(",")})`);
-    args.push(...input.kinds);
+  } else if (f.kinds) {
+    where.push(`e.kind IN (${f.kinds.map(() => "?").join(",")})`);
+    args.push(...f.kinds);
   }
+  return { dir, vis, where, args, head };
+}
+
+const newestStored = (db: DatabaseSync) => {
+  const newest = db.prepare(`SELECT MAX(stored_at) AS m FROM entries`).get() as { m: number | null };
+  return { newestStoredAt: newest.m === null ? null : iso(Number(newest.m)) };
+};
+
+export function brainSearch(db: DatabaseSync, caller: BrainCaller, input: BrainSearchInput, o: { now: number; en: boolean }): BrainSearchOutput {
+  const { dir, vis, where, args, head } = brainFilter(db, caller, { scopes: input.scopes, kinds: input.kinds, statuses: statusesOf(input.include) });
+  const freshness = newestStored(db);
+  if (!where) return { results: [], ...head, omitted: null, freshness };
   if (input.since !== undefined) {
     where.push(`e.said_at >= ?`);
     args.push(input.since);
@@ -450,6 +466,132 @@ export function brainSearch(db: DatabaseSync, caller: BrainCaller, input: BrainS
         }
       : null;
   return { results, ...head, omitted, freshness };
+}
+
+// ---- 变化流（第 3 步）----
+
+/** 变化流的游标：c<序号>（brain_changes 的 nextCursor、总控摘要里写的起点）。 */
+export const brainCursor = (seq: number): string => `c${seq}`;
+
+/** brain_changes 的 since：游标 c<序号>，或者 ISO 时间、30m / 24h / 7d。认不出为 null。 */
+export function parseBrainChangesSince(s: string, now: number): { afterSeq: number } | { since: number } | null {
+  const m = /^\s*c(\d{1,15})\s*$/i.exec(s);
+  if (m) {
+    const n = Number(m[1]);
+    return Number.isSafeInteger(n) ? { afterSeq: n } : null;
+  }
+  const t = parseBrainSince(s, now);
+  return t === null ? null : { since: t };
+}
+
+/** 不给 since 时看多久以内的变化。 */
+export const BRAIN_CHANGES_DEFAULT_MS = 24 * 3_600_000;
+
+export interface BrainChangesInput {
+  /** 这个序号之后的（不含）。 */
+  afterSeq?: number;
+  /** 毫秒时间戳：这之后发生的变化（按变化真正写进账本的时间，不按 forget 的 hook 时间）。 */
+  since?: number;
+  scopes?: string[];
+  kinds?: readonly BrainKind[];
+  maxChars?: number;
+}
+
+export interface BrainChange extends BrainSearchResult {
+  /** 这次变化写进账本的时间。 */
+  changedAt: string;
+  /** 要点是 high 的。 */
+  important?: true;
+}
+
+export interface BrainChangesOutput {
+  /** 按变化的先后，早的在前。 */
+  changes: BrainChange[];
+  /** 下次从这里接着看（since 传它）：后面还有没装下的时是最后一条的位置，否则是现在账本的末尾。 */
+  nextCursor: string;
+  scopesSearched: string[] | "all";
+  scopesSearchedMore?: number;
+  notSearched?: NotSearched[];
+  omitted: { count: number; why: string } | null;
+  freshness: { newestStoredAt: string | null };
+}
+
+/** 一条变化（摘要要看来源和存进来的时间，所以带着原始的行）。 */
+export interface BrainChangeRow {
+  row: { seq: number; storedAt: number; sourceSession: string | null; origin: BrainEntry["origin"]; originRef: string };
+  change: BrainChange;
+}
+
+/**
+ * 序号 afterSeq 之后、调用者能看的变化，按序号正序，最多 FETCH_LIMIT 条。brain_changes 和总控摘要共用（可见范围、种类和 brain_search 同一套）。
+ * top 是开始查时账本末尾的序号：只取到它为止，查的时候新写进来的留给下一次（游标不会跳过它们）。
+ * excludeOrigins：不要的来源（摘要不推 epic 存档回填的旧笔记）。urgent：只要更正、撤回和重要的（摘要看一页之后还有没有要叫醒总控的）。
+ */
+export function brainChangeRows(
+  db: DatabaseSync, caller: BrainCaller,
+  input: Omit<BrainChangesInput, "maxChars"> & { excludeOrigins?: readonly BrainEntry["origin"][]; urgent?: boolean },
+  o: { now: number; en: boolean },
+): { rows: BrainChangeRow[]; more: boolean; top: number; head: ReturnType<typeof brainFilter>["head"] } {
+  const top = Number((db.prepare(`SELECT COALESCE(MAX(seq), 0) AS n FROM entries`).get() as { n: number }).n);
+  const { dir, vis, where, args, head } = brainFilter(db, caller, { scopes: input.scopes, kinds: input.kinds, statuses: ["active", "superseded", "retracted"] });
+  if (!where) return { rows: [], more: false, top, head };
+  where.push(`e.seq <= ?`);
+  args.push(top);
+  if (input.afterSeq !== undefined) {
+    where.push(`e.seq > ?`);
+    args.push(input.afterSeq);
+  }
+  if (input.since !== undefined) {
+    where.push(`e.seq_at >= ?`);
+    args.push(input.since);
+  }
+  if (input.excludeOrigins && input.excludeOrigins.length > 0) {
+    where.push(`e.origin NOT IN (${input.excludeOrigins.map(() => "?").join(",")})`);
+    args.push(...input.excludeOrigins);
+  }
+  if (input.urgent) where.push(`(e.status <> 'active' OR e.important = 1)`);
+  const rows = db.prepare(`SELECT e.* FROM entries e WHERE ${where.join(" AND ")} ORDER BY e.seq LIMIT ${FETCH_LIMIT + 1}`).all(...args) as unknown as EntryRow[];
+  return {
+    more: rows.length > FETCH_LIMIT,
+    top,
+    head,
+    rows: rows.slice(0, FETCH_LIMIT).map((r) => ({
+      row: { seq: Number(r.seq), storedAt: Number(r.stored_at), sourceSession: r.source_session, origin: r.origin, originRef: r.origin_ref },
+      change: { ...toResult(db, dir, vis, r, o), changedAt: iso(Number(r.seq_at)), ...(Number(r.important) === 1 && { important: true as const }) },
+    })),
+  };
+}
+
+/** brain_changes：自上次以来的变化（总控补课用），按 maxChars 装，带 nextCursor。不给 since 时是最近 24 小时的。 */
+export function brainChanges(db: DatabaseSync, caller: BrainCaller, input: BrainChangesInput, o: { now: number; en: boolean }): BrainChangesOutput {
+  const since = input.afterSeq === undefined && input.since === undefined ? o.now - BRAIN_CHANGES_DEFAULT_MS : input.since;
+  const { rows, more, top, head } = brainChangeRows(db, caller, { ...input, since }, o);
+  const budget = Math.min(Math.max(input.maxChars ?? BRAIN_SEARCH_DEFAULT_CHARS, 500), BRAIN_SEARCH_MAX_CHARS);
+  const changes: BrainChange[] = [];
+  let used = 0;
+  let last: number | null = null;
+  for (const r of rows) {
+    const size = JSON.stringify(r.change).length;
+    // 第一条总要给：不然一条就超过 maxChars 时游标永远停在原地。
+    if (changes.length > 0 && used + size > budget) break;
+    used += size;
+    changes.push(r.change);
+    last = r.row.seq;
+  }
+  const left = rows.length - changes.length;
+  const full = left > 0;
+  // 都装下了、后面也没有：游标指到查的那一刻账本的末尾（看不到的变化不用再翻一遍）。
+  const nextCursor = brainCursor(full || more ? (last ?? input.afterSeq ?? 0) : Math.max(top, input.afterSeq ?? 0));
+  const omitted =
+    full || more
+      ? {
+          count: left,
+          why: o.en
+            ? `${full ? `maxChars (${budget}) is full` : `more than ${FETCH_LIMIT} changes`}; call again with since: "${nextCursor}"`
+            : `${full ? `已经装满 maxChars（${budget}）` : `变化超过 ${FETCH_LIMIT} 条`}；用 since: "${nextCursor}" 接着看`,
+        }
+      : null;
+  return { changes, nextCursor, ...head, omitted, freshness: newestStored(db) };
 }
 
 function scopeInfo(dir: BrainDirectory, scope: string): BrainResultScope {

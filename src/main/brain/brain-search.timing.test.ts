@@ -5,10 +5,17 @@ import { BrainStore } from "./brain-store";
 
 /*
  * brain_search 的计时（BTL-280 第 2 步验收）：10 万条、20 个 epic、200 个 ticket 的账本上，几种典型查询（中文词、英文前缀、
- * 很常见的词、只按时间倒序、点名范围、ticket session 带种类限制的可见范围）各跑若干次，p95 要在 50ms 以内；超过 35ms 打一条警告，
+ * 很常见的词、只按时间倒序、点名范围、ticket session 带种类限制的可见范围）各跑若干次，p95 要在 50ms 以内（CI 上的上限见 LIMIT_MS）；超过 35ms 打一条警告，
  * 提前看到变慢。每种查询先不计时跑一遍（预热语句缓存）。
  */
 const ROWS = 100_000;
+/*
+ * 上限本地和 CI 不一样：50ms 是在开发机上验收的（本机长句 p95 约 22ms）。CI runner 比本机慢 2–7 倍，而且每次慢多少不一样
+ * （同一份代码长句 p50 有过 41ms，也有过 79–83ms、p95 148ms），绝对 50ms 在 CI 上会时过时挂，所以 CI 上只设一条防大退化的线。
+ * 250ms 是这样核过的：本机把 FTS 换成对 entries 全表 LIKE、按命中词数排序（索引没用上时的样子），长句 p50 150ms，
+ * 放到 CI 上至少 300ms，会挂；正常的 CI 最慢见过 148ms，不会挂。35ms 的警告两边都打。
+ */
+const LIMIT_MS = process.env.CI ? 250 : 50;
 
 function rng(seed: number) {
   let s = seed >>> 0;
@@ -59,7 +66,7 @@ function build() {
 }
 
 describe("brain_search on a 100k-entry ledger (BTL-280)", () => {
-  it("answers each kind of query with p95 under 50ms", () => {
+  it(`answers each kind of query with p95 under ${LIMIT_MS}ms`, () => {
     const { db, indexMs } = build();
     console.log(`brain timing: indexing ${ROWS} entries took ${indexMs.toFixed(0)}ms`);
     const cases: [string, BrainCaller, BrainSearchInput][] = [
@@ -92,6 +99,6 @@ describe("brain_search on a 100k-entry ledger (BTL-280)", () => {
       all.push(...times);
     }
     all.sort((a, b) => a - b);
-    expect(all[Math.ceil(all.length * 0.95) - 1]).toBeLessThan(50);
+    expect(all[Math.ceil(all.length * 0.95) - 1]).toBeLessThan(LIMIT_MS);
   }, 120_000);
 });

@@ -183,6 +183,10 @@ describe("InfoflowRepo (BTL-272)", () => {
     expect(repo.factDelivered(["t"], 51, 60)).toBe(false);
     expect(repo.factDelivered(["u"], 40, 60)).toBe(false);
     expect(repo.factDelivered([], 0, 100)).toBe(false);
+    // 大脑摘要（BTL-280）也是别处来的要点：回应它的那一轮同样不再转发。
+    msgs.enqueue({ id: "b1", kind: "brain", fromSession: null, toSession: "u", featureId: null, body: "x", queuedAt: 1 });
+    msgs.delivered("b1", { at: 55, via: "input", toSession: "u", baseReplyId: null });
+    expect(repo.factDelivered(["u"], 40, 60)).toBe(true);
   });
 
   it("records each delivery once and reads its mailbox status", () => {

@@ -67,7 +67,7 @@ describe("the ticket memory MCP only reaches interactive sessions (P4-R6)", () =
   });
 
   it("interactive sessions (ticket, feature, fix all go through mcpSettings) pre-allow ask_user and report (BTL-190 2+3)", () => {
-    const at = indexSource.indexOf("mcpSettings: (dirs, sessionId) =>");
+    const at = indexSource.indexOf("mcpSettings: (dirs, sessionId, o) =>");
     expect(at).toBeGreaterThan(0);
     const block = indexSource.slice(at, indexSource.indexOf("checksAbsence,", at));
     expect(block).toContain("projectMcpApprovalSettings(");

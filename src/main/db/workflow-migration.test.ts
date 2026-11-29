@@ -21,11 +21,12 @@ describe("workflow migrations (BTL-273)", () => {
     expect(AT).toBe(65);
     expect(MIGRATIONS[AT - 1]).toContain("CREATE TABLE infoflow_turns");
     expect(DRAFT).toBe(66);
-    expect(DRAFT).toBe(MIGRATIONS.length - 1);
+    // BTL-280 的 brain 消息种类（68）排在它后面。
+    expect(MIGRATIONS[DRAFT + 1]).toContain("'fact','brain'");
     expect(MIGRATIONS[DRAFT].startsWith(CHECKED_ADD_COLUMNS)).toBe(true);
     const db = before();
     expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 65 });
-    expect(migrate(db)).toBe(67);
+    expect(migrate(db, 67)).toBe(67);
     for (const t of ["workflow_layers", "workflow_progress", "workflow_bot_requests", "workflow_notices"]) expect(cols(db, t).length, t).toBeGreaterThan(0);
     expect(cols(db, "stack_layers")).toContain("workflow_draft_at");
   });

@@ -1936,7 +1936,7 @@ const ZH = {
   messagesNone: "还没有消息。",
   messageStatus: { queued: "已排队", delivered: "已送达", replied: "已回复" } as Record<MessageStatus, string>,
   messageKind: {
-    instruction: "指令", report: "汇报", answer: "回答", shipherd: "全局总控", reply: "回复", review: "预审结果", comments: "评论", convention: "约定", ci: "CI 结果", merge: "合并通知", stack: "栈冲突", patrol: "每日巡检", cost: "花费", refresh: "换新", user: "你发的", fact: "信息",
+    instruction: "指令", report: "汇报", answer: "回答", shipherd: "全局总控", reply: "回复", review: "预审结果", comments: "评论", convention: "约定", ci: "CI 结果", merge: "合并通知", stack: "栈冲突", patrol: "每日巡检", cost: "花费", refresh: "换新", user: "你发的", fact: "信息", brain: "大脑",
   } as Record<MessageKind, string>,
   messageVia: { hook: "工具调用间隙送到", input: "直接输入" } as Record<"hook" | "input", string>,
   messageInterrupt: "叫停",

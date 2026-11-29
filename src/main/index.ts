@@ -96,6 +96,7 @@ import { broadcastConvention } from "./mailbox/broadcast";
 import { openBrainDb, type BrainDb } from "./brain/brain-db";
 import { BrainService } from "./brain/brain-service";
 import { BrainStore } from "./brain/brain-store";
+import { BRAIN_DIGEST_PREFIX, BrainDigest, digestRoles, roleOfSession } from "./brain/brain-digest";
 import { memoryWriteFromEnvelope } from "../shared/memory-write";
 import { sessionName } from "./mailbox/names";
 import { hasSessionMail as sessionMailWakes, headsWithWakingMail } from "./mailbox/wake";
@@ -1623,7 +1624,7 @@ async function bootstrap(): Promise<void> {
     baseEnv: process.env,
     mcpConfig: memoryMcpConfig,
     // 装着的 shipherd-hook 是旧版本（不认 gate）时不挂 gate hook：旧程序会把每条 Bash 命令当成普通 hook 事件写进收件箱。
-    mcpSettings: (dirs, sessionId) => {
+    mcpSettings: (dirs, sessionId, o) => {
       const cc = checksConfig(settings);
       // 给这个 session 的档案规则记下来：省掉了几次确认只按这些、只从现在起算。
       const profileRules = profiles.rulesForDirs(dirs);
@@ -1633,6 +1634,7 @@ async function bootstrap(): Promise<void> {
         profileRules,
         gateCommand: hookInstalled() ? hookCommand(paths.hookBin, process.platform) : undefined,
         mailboxCommand: hookInstalled() ? mailboxHookCommand(hookCommand(paths.hookBin, process.platform), paths.mailbox, process.platform) : undefined,
+        brainDigest: o?.coordinator === true && brainStore !== null,
         lessons: hookInstalled()
           ? { command: lessonsHookCommand(hookCommand(paths.hookBin, process.platform), paths.lessonDrip, process.platform), resetCommand: lessonsResetCommand(hookCommand(paths.hookBin, process.platform), paths.lessonDrip, process.platform) }
           : undefined,
@@ -2311,13 +2313,15 @@ async function bootstrap(): Promise<void> {
     },
     // 关着的总控的角色由谁担着（BTL-279）：新开的全局总控、同一个 epic 开着的另一个总控。回复和汇报改投给它。
     successor: (id) => {
+      // 担着哪个总控角色：和大脑摘要（roleOfSession）同一个判断。
       const h = sessions.head(id);
-      if (!h || h.ticketKey !== null) return null;
-      if (h.shipherd) {
+      const role = roleOfSession(h);
+      if (!h || role === null) return null;
+      if (role === "shipherd") {
         const r = sessionService.runningShipherd();
         return r && r.id !== h.id ? r.id : null;
       }
-      if (!h.coordinator || h.featureId === null) return null;
+      if (h.featureId === null) return null;
       return sessions.listFeatureCoordinators(h.featureId).find((x) => x.id !== h.id && x.coordinator && x.replacedBy === null && !x.dismissed && gateTerm(x.id) !== null)?.id ?? null;
     },
     delivered: (m) => {
@@ -2338,9 +2342,10 @@ async function bootstrap(): Promise<void> {
     live: (id) => pty.isOpen(id) || isHibernated(id),
     closed: (t) => effectiveStatus(t) === "closed",
   });
+  const flowRepo = new InfoflowRepo(db);
   const infoflow = new InfoflowService({
     brain,
-    repo: new InfoflowRepo(db),
+    repo: flowRepo,
     conv: convRepo,
     head: (id) => sessions.head(id),
     enabled: () => settings.get("flowExtract") !== "0",
@@ -2404,6 +2409,37 @@ async function bootstrap(): Promise<void> {
     now: Date.now,
     log: logger,
   });
+  // 大脑账本给总控的变化摘要（BTL-280 第 3 步）：账本一变（2 秒内的合成一份）就重算每个总控角色排着的那条，送到了游标才往前走。
+  const brainDigest = new BrainDigest({
+    store: brainStore,
+    roles: () =>
+      // 收件人和信息流给总控发要点同一个选法（同一个函数、同一份「开着或休眠」判断）。
+      digestRoles({
+        features: features.list().map((f) => f.id),
+        coordinator: (id) => flowLookups.recipients.coordinator(id),
+        shipherd: () => flowLookups.recipients.shipherd(),
+        history: (role) => (role === "shipherd" ? sessions.listShipherd() : sessions.listFeatureCoordinators(Number(role.slice("epic:".length)))),
+      }),
+    roleOf: (id) => roleOfSession(sessions.head(id)),
+    // infoflow 已经直接送到过谁（那些总控不用再在摘要里看一遍）：只算真送到了的，排着、撤回、删掉的不算。
+    sentTo: (origin, ref) =>
+      origin === "infoflow" && /^\d{1,15}$/.test(ref)
+        ? flowRepo.deliveries([Number(ref)]).filter((x) => x.status === "delivered" || x.status === "replied").map((x) => x.toSession)
+        : [],
+    send: (m) => mailbox.send({ kind: "brain", from: null, to: m.to, featureId: m.featureId, body: m.body, ref: m.ref, meta: m.meta }),
+    withdraw: (ref) => mailbox.withdraw(ref),
+    queued: () =>
+      mailbox.queuedRefs(BRAIN_DIGEST_PREFIX).flatMap((ref) => {
+        const m = mailbox.queuedByRef(ref);
+        return m ? [{ ref, to: m.toSession, body: m.body, meta: m.meta }] : [];
+      }),
+    strings: () => M().brainDigest,
+    en: () => currentLang() === "en",
+    now: Date.now,
+    log: logger,
+  });
+  mailbox.on(BRAIN_DIGEST_PREFIX, (m) => brainDigest.delivered(m.meta));
+  if (brainStore) brainStore.onChange = () => brainDigest.soon();
   // 对话 tab（UI 重做第 5 层）：发给开发 session（输入框、分叉的结论）。BTL-248 起排进信箱（kind user），停着的原样直接输入。
   const devSender = new DevSender({ sessions, mailbox, sanitize: sanitizeTask, now: Date.now, log: logger });
   /**
@@ -4478,6 +4514,7 @@ async function bootstrap(): Promise<void> {
     .catch((e: unknown) => logger("brain: backfill failed", e));
   // 信箱上次退出时留下的投影（hook 已经写出去的 .done、认领到一半的）：按库重建。送达回调都注册好了才做。
   mailbox.rebuild();
+  brainDigest.start();
   const discoveryTimer = setInterval(() => void runDiscovery(), DISCOVERY_INTERVAL_MS);
   const intakeTimer = setInterval(() => intakeTick(), 60_000);
   void healthReady.then(() => intakeTick(true));
@@ -4614,6 +4651,7 @@ async function bootstrap(): Promise<void> {
     bgScheduler.dispose();
     memory.stop();
     brain.stop();
+    brainDigest.stop();
     inbox.stop();
     controlInbox.stop();
     // 先删 alive.json：之后的 hook 不再等一个要退出的 Shipherd。

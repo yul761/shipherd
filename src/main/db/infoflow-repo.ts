@@ -131,13 +131,13 @@ export class InfoflowRepo {
     return rows.map(turnFromRow);
   }
 
-  /** 这些 session 在 [from, to] 里收到过信息流转发的要点（回应它的话不再转发）。 */
+  /** 这些 session 在 [from, to] 里收到过信息流转发的要点或大脑摘要（回应它的话不再转发，BTL-280：摘要里的也是别处来的）。 */
   factDelivered(sessionIds: readonly string[], from: number, to: number): boolean {
     if (sessionIds.length === 0) return false;
     return (
       this.db
         .prepare(
-          `SELECT 1 FROM session_messages WHERE kind = 'fact' AND to_session IN (${sessionIds.map(() => "?").join(", ")}) AND delivered_at >= ? AND delivered_at <= ? LIMIT 1`,
+          `SELECT 1 FROM session_messages WHERE kind IN ('fact', 'brain') AND to_session IN (${sessionIds.map(() => "?").join(", ")}) AND delivered_at >= ? AND delivered_at <= ? LIMIT 1`,
         )
         .get(...sessionIds, from, to) !== undefined
     );

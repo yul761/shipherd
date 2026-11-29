@@ -1,0 +1,430 @@
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { MAIN_STRINGS } from "../strings";
+import { tempDir } from "../test-utils";
+import { BRAIN_MIGRATIONS, openBrainDb } from "./brain-db";
+import type { Session } from "../../shared/types";
+import { infoflowLookups, type InfoflowLookupDeps } from "../infoflow/wiring";
+import { BrainDigest, brainDigestRef, digestRoles, roleOfSession, type BrainDigestMeta, type DigestRole } from "./brain-digest";
+import { brainChanges, type BrainCaller } from "./brain-search";
+import { BrainStore, type BrainKind, type BrainScopeRow, type NewBrainEntry } from "./brain-store";
+
+const NOW = Date.parse("2026-11-28T12:00:00.000Z");
+const MIN = 60_000;
+const LEAD7: BrainCaller = { featureId: 7 };
+const SHIPHERD: BrainCaller = { shipherd: true };
+
+const row = (scope: string, kind: BrainScopeRow["kind"], label: string | null, productIds: string[] = [], epicId: number | null = null): BrainScopeRow => ({ scope, kind, label, productIds, epicId, ticketStatus: kind === "ticket" ? "active" : null });
+
+/** Web（product:1）里的 epic:7 Auth → A-1；Mobile（product:2）里的 epic:8 Pay → B-1。总控：lead7 是 epic:7 的，ship 是全局的。 */
+function world() {
+  let t = NOW;
+  const db = openBrainDb(":memory:");
+  const store = new BrainStore(db, () => t);
+  for (const r of [
+    row("global", "global", null),
+    row("product:1", "product", "Web"),
+    row("product:2", "product", "Mobile"),
+    row("epic:7", "epic", "Auth", ["product:1"], 7),
+    row("epic:8", "epic", "Pay", ["product:2"], 8),
+    row("ticket:A-1", "ticket", "A-1 login", ["product:1"], 7),
+    row("ticket:B-1", "ticket", "B-1 checkout", ["product:2"], 8),
+  ]) store.upsertScope(r);
+  let n = 0;
+  const add = (scope: string, kind: BrainKind, text: string, o: Partial<NewBrainEntry> = {}) => {
+    t += MIN;
+    return store.record({ scope, kind, text, speaker: "agent", sourceSession: "s-a1", origin: "brain", originRef: `r${++n}`, saidAt: t, ...o }).entry.id;
+  };
+  let roles: DigestRole[] = [
+    { role: "epic:7", caller: LEAD7, to: "lead7", featureId: 7, since: NOW - 60 * MIN },
+    { role: "shipherd", caller: SHIPHERD, to: "ship", featureId: null, since: NOW - 60 * MIN },
+  ];
+  const roleOf = new Map([["lead7", "epic:7"], ["lead7-old", "epic:7"], ["ship", "shipherd"]]);
+  const sent = new Map<string, string[]>();
+  const box = new Map<string, { to: string; body: string; meta: BrainDigestMeta }>();
+  const digest = new BrainDigest({
+    store,
+    roles: () => roles,
+    roleOf: (s) => roleOf.get(s) ?? null,
+    sentTo: (origin, ref) => sent.get(`${origin}:${ref}`) ?? [],
+    send: (m) => box.set(m.ref, { to: m.to, body: m.body, meta: m.meta }),
+    withdraw: (ref) => box.delete(ref),
+    queued: () => [...box].map(([ref, m]) => ({ ref, to: m.to, body: m.body, meta: m.meta })),
+    strings: () => MAIN_STRINGS.zh.brainDigest,
+    en: () => false,
+    now: () => t,
+    log: () => {},
+  });
+  const body = (role: string) => box.get(brainDigestRef(role))?.body ?? null;
+  /** hook 把排着的那份送进去了：信箱删掉它、回调送达。 */
+  const deliver = (role: string) => {
+    const m = box.get(brainDigestRef(role));
+    if (!m) throw new Error(`nothing queued for ${role}`);
+    box.delete(brainDigestRef(role));
+    digest.delivered(m.meta);
+    return m;
+  };
+  return { db, store, digest, add, box, body, deliver, sent, tick: (ms: number) => (t += ms), now: () => t, setRoles: (r: DigestRole[]) => (roles = r) };
+}
+
+afterEach(() => vi.useRealTimers());
+
+describe("brain.db version 3", () => {
+  it("numbers the entries already there, starts digests from the upgrade, and numbers every later change after them", () => {
+    const file = join(tempDir(), "brain.db");
+    const old = openBrainDb(file, BRAIN_MIGRATIONS.slice(0, 2));
+    for (const [i, ref] of ["a", "b"].entries()) {
+      old.prepare(
+        `INSERT INTO entries (scope, kind, text, speaker, origin, origin_ref, said_at, stored_at, status, changed_at) VALUES ('global', 'note', ?, 'agent', 'brain', ?, 1, ?, 'active', ?)`,
+      ).run(ref, ref, 100 + i, 100 + i);
+    }
+    // 第 2 步时就撤回过的：changed_at 是 hook 的时间，比记下的还早。
+    old.exec(`UPDATE entries SET status = 'retracted', changed_at = 50 WHERE origin_ref = 'b'`);
+    old.close();
+
+    const db = openBrainDb(file);
+    expect(db.prepare(`SELECT origin_ref, seq, seq_at FROM entries ORDER BY id`).all().map((r) => ({ ...r }))).toEqual([
+      { origin_ref: "a", seq: 1, seq_at: 100 },
+      { origin_ref: "b", seq: 2, seq_at: 101 },
+    ]);
+    const store = new BrainStore(db, () => 200);
+    expect(store.meta("digest_from")).toBe("2");
+    // 一个总控在升级以前很久就建了：也只从升级那一刻开始收。
+    expect(store.baselineSeq(0)).toBe(2);
+    const c = store.record({ scope: "global", kind: "note", text: "c", speaker: "agent", origin: "brain", originRef: "c", saidAt: 200 }).entry;
+    expect(c.seq).toBe(3);
+    store.retract(1, "undo");
+    expect(store.get(1)?.seq).toBe(4);
+    db.close();
+  });
+});
+
+describe("brainChanges", () => {
+  it("lists a forget whose hook time is before the entry was stored, after the cursor and by when it happened", () => {
+    const w = world();
+    const id = w.add("ticket:A-1", "decision", "登录走 OAuth");
+    const after = brainChanges(w.db, LEAD7, { since: w.now() - MIN }, { now: w.now(), en: false });
+    expect(after.changes.map((c) => c.id)).toEqual([id]);
+    w.tick(10 * MIN);
+    // 模型的 forget 是在记下之前就发出的（hook 时间更早）。
+    w.store.retract(id, "forget", w.now() - 60 * MIN);
+    const next = brainChanges(w.db, LEAD7, { afterSeq: Number(after.nextCursor.slice(1)) }, { now: w.now(), en: false });
+    expect(next.changes.map((c) => [c.id, c.status])).toEqual([[id, "retracted"]]);
+    expect(next.changes[0].changedAt).toBe(new Date(w.now()).toISOString());
+    expect(brainChanges(w.db, LEAD7, { since: w.now() - MIN }, { now: w.now(), en: false }).changes.map((c) => c.id)).toEqual([id]);
+  });
+
+  it("shows only what brain_search would show the caller, and pages through everything with nextCursor", () => {
+    const w = world();
+    const mine = [w.add("ticket:A-1", "note", "A-1 的笔记"), w.add("global", "convention", "用 pnpm")];
+    w.add("ticket:B-1", "decision", "支付走 Stripe");
+    for (let i = 0; i < 30; i++) mine.push(w.add("epic:7", "note", `Auth 的长笔记 ${i} ${"很长的一段话".repeat(20)}`));
+    const o = { now: w.now(), en: false };
+    const seen: number[] = [];
+    let since: string | undefined;
+    for (let page = 0; page < 20; page++) {
+      const r = brainChanges(w.db, LEAD7, since ? { afterSeq: Number(since.slice(1)), maxChars: 2000 } : { maxChars: 2000 }, o);
+      seen.push(...r.changes.map((c) => c.id));
+      if (!r.omitted) break;
+      expect(r.omitted.why).toContain(r.nextCursor);
+      since = r.nextCursor;
+    }
+    expect(seen).toEqual(mine);
+    // 都看完了：游标在账本末尾，接着看什么都没有。
+    const end = brainChanges(w.db, LEAD7, { afterSeq: Number(since?.slice(1) ?? 0) }, o);
+    expect(brainChanges(w.db, LEAD7, { afterSeq: Number(end.nextCursor.slice(1)) }, o)).toMatchObject({ changes: [], omitted: null });
+    // 不给 since：最近 24 小时。
+    w.tick(25 * 60 * MIN);
+    expect(brainChanges(w.db, LEAD7, {}, { now: w.now(), en: false }).changes).toEqual([]);
+  });
+});
+
+describe("digestRoles", () => {
+  const s = (id: string, o: Partial<Session> = {}): Session => ({
+    id, ticketKey: null, cwd: "/", origin: "shipherd", gitBranch: null, firstPrompt: null, lastActivityAt: 0, waitingForInput: false, replacedBy: null,
+    dismissed: false, createdAt: 100, repoId: null, coordinator: true, spawnedBy: null, featureId: 7, fixesSession: null, model: null, shipherd: false,
+    lessonRunId: null, ...o,
+  });
+  /** 用信息流真正的收件人选法（infoflowLookups）：摘要和要点必须送到同一个总控。 */
+  function roles(all: Session[], live: Set<string>) {
+    const head = (id: string): Session | null => {
+      let h = all.find((x) => x.id === id) ?? null;
+      while (h?.replacedBy) h = all.find((x) => x.id === h?.replacedBy) ?? null;
+      return h;
+    };
+    const coordinators = (f: number) => all.filter((x) => x.featureId === f && x.ticketKey === null && !x.shipherd);
+    const ships = () => all.filter((x) => x.shipherd);
+    const r = infoflowLookups({
+      tickets: { get: () => null, listByFeature: () => [] },
+      features: { get: () => null, list: () => [] },
+      blocks: { list: () => [], get: () => null },
+      sessions: { head, listByTicket: () => [], listByFeature: coordinators, listFeatureCoordinators: coordinators, listShipherd: ships, listByTickets: () => new Map() } as InfoflowLookupDeps["sessions"],
+      live: (id) => live.has(id),
+      closed: () => false,
+    }).recipients;
+    const out = digestRoles({
+      features: [7, 8, 9],
+      coordinator: (f) => r.coordinator(f),
+      shipherd: () => r.shipherd(),
+      history: (role) => (role === "shipherd" ? ships() : coordinators(Number(role.slice(5)))),
+    });
+    return { out, flow: r };
+  }
+
+  it("addresses each role to the coordinator infoflow sends its points to: hibernated before a newer closed one, along the replacement chain, never a dismissed one", () => {
+    // 最近活动的在前：gone 被用户关掉了；newer 关着；sleepy 休眠着（live）；old 换新成了 sleepy。
+    const all = [
+      s("gone", { dismissed: true, createdAt: 400 }), s("newer", { createdAt: 300 }), s("sleepy", { createdAt: 200 }), s("old", { replacedBy: "sleepy", createdAt: 50 }),
+      s("gone8", { featureId: 8, dismissed: true }), s("ship", { shipherd: true, coordinator: false, featureId: null, createdAt: 5 }),
+    ];
+    const { out, flow } = roles(all, new Set(["sleepy"]));
+    // epic 8 只有被用户关掉的：没有角色（排着的摘要会被撤回）；epic 9 没有总控。
+    expect(out).toEqual([
+      { role: "epic:7", caller: { featureId: 7 }, to: "sleepy", featureId: 7, since: 50 },
+      { role: "shipherd", caller: { shipherd: true }, to: "ship", featureId: null, since: 5 },
+    ]);
+    expect(flow.coordinator(7)?.id).toBe("sleepy");
+    // 都关着：和信息流一样排给最近的那个。
+    const closed = roles(all, new Set());
+    expect(closed.out[0].to).toBe("newer");
+    expect(closed.flow.coordinator(7)?.id).toBe("newer");
+    expect([roleOfSession(all[1]), roleOfSession(s("t", { ticketKey: "A-1", coordinator: false })), roleOfSession(all[5]), roleOfSession(null)]).toEqual(["epic:7", null, "shipherd", null]);
+  });
+});
+
+describe("BrainDigest", () => {
+  it("gives an epic coordinator its epic, products and global, rewrites the queued one in place, and moves on only past what was delivered", () => {
+    const w = world();
+    const login = w.add("ticket:A-1", "decision", "登录接口返回 session cookie");
+    w.add("global", "convention", "提交信息用中文");
+    w.add("ticket:B-1", "decision", "支付走 Stripe");
+    w.add("product:2", "constraint", "Mobile 最低 iOS 16");
+    w.add("ticket:A-1", "note", "A-1 进度一半");
+    w.digest.refresh();
+    const lead = w.body("epic:7") ?? "";
+    expect(lead).toContain("登录接口返回 session cookie");
+    expect(lead).toContain("提交信息用中文");
+    expect(lead).toContain("A-1 进度一半");
+    expect(lead).not.toContain("Stripe");
+    expect(lead).not.toContain("iOS 16");
+    expect(lead).toContain(`#${login}`);
+    // 全局总控：所有范围的决定、约定、限制，不要笔记。
+    const ship = w.body("shipherd") ?? "";
+    expect(ship).toContain("Stripe");
+    expect(ship).toContain("iOS 16");
+    expect(ship).not.toContain("A-1 进度一半");
+
+    // 排着的时候又有变化：还是一条，原地改写成两条都有的。
+    const first = w.box.get(brainDigestRef("epic:7"))?.meta as BrainDigestMeta;
+    const later = w.add("epic:7", "decision", "Auth 先不做注册");
+    // hook 在改写之前就把旧的那份送进去了：游标只推到旧那份算到的位置。
+    w.box.set(brainDigestRef("epic:7"), { to: "lead7", body: lead, meta: first });
+    w.deliver("epic:7");
+    w.digest.refresh();
+    expect(w.box.size).toBe(2);
+    const again = w.body("epic:7") ?? "";
+    expect(again).toContain("Auth 先不做注册");
+    expect(again).not.toContain("session cookie");
+    expect(again).toContain(`brain_changes({ since: "c${first.upTo}" })`);
+    expect(w.store.cursor("epic:7")?.seq).toBe(first.upTo);
+
+    w.deliver("epic:7");
+    expect(w.store.cursor("epic:7")?.seq).toBeGreaterThanOrEqual(w.store.get(later)?.seq ?? Infinity);
+    w.digest.refresh();
+    expect(w.body("epic:7")).toBeNull();
+  });
+
+  it("leaves out its own, reports, archived notes, points infoflow already sent it, a newer handoff replacing an older one, and what it never saw; and withdraws when nothing is left", () => {
+    const w = world();
+    w.add("epic:7", "decision", "总控自己定的", { sourceSession: "lead7-old" });
+    w.add("ticket:A-1", "status", "汇报：做完了", { origin: "report" });
+    w.add("epic:7", "note", "存档里的旧笔记", { origin: "archive" });
+    const routed = w.add("ticket:A-1", "decision", "已经直接发过的要点", { origin: "infoflow", originRef: "41" });
+    w.sent.set("infoflow:41", ["lead7"]);
+    const h1 = w.add("ticket:A-1", "status", "交接一", { origin: "handoff" });
+    w.digest.refresh();
+    expect(w.body("epic:7")).toContain("交接一");
+    for (const text of ["总控自己定的", "汇报：做完了", "存档里的旧笔记", "已经直接发过的要点"]) expect(w.body("epic:7")).not.toContain(text);
+    // 全局总控照样看得到 epic 总控自己定的。
+    expect(w.body("shipherd")).toContain("总控自己定的");
+    w.deliver("epic:7");
+
+    const h2 = w.add("ticket:A-1", "status", "交接二", { origin: "handoff" });
+    w.store.supersede(h1, h2, "newer_status");
+    // 送到以后才记下、还没送就撤回了：总控没见过，不用告诉它撤回。
+    const brief = w.add("ticket:A-1", "fyi", "一闪而过的知会");
+    w.store.retract(brief, "undo");
+    // 直接发过的要点后来被更正：照样推。
+    const fix = w.add("ticket:A-1", "decision", "要点改了");
+    w.store.supersede(routed, fix, "revised");
+    w.digest.refresh();
+    const body = w.body("epic:7") ?? "";
+    expect(body).toContain("交接二");
+    expect(body).not.toContain("交接一");
+    expect(body).not.toContain("一闪而过");
+    expect(body).toContain(`更正：#${routed}「已经直接发过的要点」作废，以 #${fix} 为准`);
+
+    // 这份送进去了；之后又记了一条，排着还没送就撤回了：总控没见过它，排着的那份撤掉，游标直接走到末尾。
+    w.deliver("epic:7");
+    const flash = w.add("ticket:A-1", "note", "又一条");
+    w.digest.refresh();
+    expect(w.body("epic:7")).toContain("又一条");
+    w.store.retract(flash, "undo");
+    w.digest.refresh();
+    expect(w.body("epic:7")).toBeNull();
+    expect(w.store.cursor("epic:7")?.seq).toBe(w.store.maxSeq());
+    // 送进去过的那条后来撤回：要告诉它。
+    w.store.retract(fix, "undo");
+    w.digest.refresh();
+    expect(w.body("epic:7")).toContain(`撤回：#${fix}「要点改了」`);
+  });
+
+  it("tells the coordinator when a point infoflow sent it directly is retracted, even though no digest ever listed it", () => {
+    const w = world();
+    w.add("ticket:A-1", "note", "先送一份");
+    w.digest.refresh();
+    w.deliver("epic:7");
+    // 送到以后才记下的要点，信息流直接送到了总控：摘要里不重复，排着的撤掉。
+    const routed = w.add("ticket:A-1", "decision", "直接送到的要点", { origin: "infoflow", originRef: "42" });
+    w.sent.set("infoflow:42", ["lead7"]);
+    w.digest.refresh();
+    expect(w.body("epic:7")).toBeNull();
+    w.store.retract(routed, "forget", w.now() - 10 * MIN);
+    w.digest.refresh();
+    expect(w.body("epic:7")).toContain(`撤回：#${routed}「直接送到的要点」`);
+  });
+
+  it("does not rewrite the queued digest while what it says is unchanged, only refreshes its ages after a while", () => {
+    const w = world();
+    w.add("ticket:A-1", "decision", "接口用 snake_case");
+    w.digest.refresh();
+    const first = w.box.get(brainDigestRef("epic:7"));
+    w.tick(5 * MIN);
+    // 别的范围的变化（epic:7 看不到）、只是时间过去：都不重写，正在送的那份还对得上。
+    w.add("ticket:B-1", "decision", "支付走 Stripe");
+    w.digest.refresh();
+    expect(w.box.get(brainDigestRef("epic:7"))).toBe(first);
+    w.tick(30 * MIN);
+    w.digest.refresh();
+    expect(w.box.get(brainDigestRef("epic:7"))).not.toBe(first);
+    expect(w.body("epic:7")).toContain("接口用 snake_case");
+  });
+
+  it("starts a new role when its first coordinator was created, without dropping what changed later in an older entry", () => {
+    const w = world();
+    const before = w.add("ticket:A-1", "decision", "建总控之前定的");
+    w.add("ticket:A-1", "decision", "也是之前定的");
+    w.tick(MIN);
+    w.setRoles([{ role: "epic:7", caller: LEAD7, to: "lead7", featureId: 7, since: w.now() }]);
+    w.tick(MIN);
+    const after = w.add("ticket:A-1", "decision", "建了以后定的");
+    w.store.supersede(before, after, "revised");
+    w.digest.refresh();
+    const body = w.body("epic:7") ?? "";
+    expect(body).toContain("建了以后定的");
+    expect(body).toContain(`更正：#${before}「建总控之前定的」作废`);
+    expect(body).not.toContain("也是之前定的");
+    // 起点当场记下：重启以后从同一个地方接着算。
+    const cursor = w.store.cursor("epic:7");
+    expect(cursor).not.toBeNull();
+    w.digest.refresh();
+    expect(w.store.cursor("epic:7")).toEqual(cursor);
+  });
+
+  it("wakes a closed coordinator only for a correction or an important point", () => {
+    const w = world();
+    const a = w.add("ticket:A-1", "decision", "普通的决定");
+    w.digest.refresh();
+    expect(w.box.get(brainDigestRef("epic:7"))?.meta.wake).toBe(false);
+    w.add("ticket:A-1", "constraint", "生产库只读", { important: true });
+    w.digest.refresh();
+    expect(w.box.get(brainDigestRef("epic:7"))?.meta.wake).toBe(true);
+    expect(w.body("epic:7")).toContain("[限制 · 重要] 生产库只读");
+    w.deliver("epic:7");
+    w.store.retract(a, "undo");
+    w.digest.refresh();
+    expect(w.box.get(brainDigestRef("epic:7"))?.meta.wake).toBe(true);
+  });
+
+  it("follows the coordinator that now holds the role, and withdraws the digest of a role that has none", () => {
+    const w = world();
+    w.add("ticket:A-1", "decision", "登录走 OAuth");
+    w.digest.refresh();
+    w.setRoles([{ role: "epic:7", caller: LEAD7, to: "lead7-new", featureId: 7, since: NOW }]);
+    w.digest.refresh();
+    expect(w.box.get(brainDigestRef("epic:7"))?.to).toBe("lead7-new");
+    expect(w.body("shipherd")).toBeNull();
+  });
+
+  it("lists only the start of each change when there are many, and says how to read the rest", () => {
+    const w = world();
+    for (let i = 0; i < 80; i++) w.add("ticket:A-1", "note", `第 ${i} 条笔记：${"细节".repeat(100)}`);
+    w.digest.refresh();
+    const body = w.body("epic:7") ?? "";
+    expect(body.length).toBeLessThanOrEqual(3600);
+    expect(body).toContain("每条只列了开头");
+    expect(body).toMatch(/还有 \d+ 条没列出来/);
+    expect(body).toContain("【大脑 · 80 条变化】");
+  });
+
+  it("keeps corrections and important points in a crowded digest, and wakes only for what it actually lists", () => {
+    const w = world();
+    const old = w.add("epic:7", "decision", "先做注册");
+    w.digest.refresh();
+    w.deliver("epic:7");
+    // 一次取得完（不到 200 条），但正文放不下。
+    for (let i = 0; i < 120; i++) w.add("ticket:A-1", "note", `第 ${i} 条笔记：${"细节".repeat(100)}`);
+    // 排在最后一组（全局）、最后记下的：以前会被前面的笔记挤掉，但照样叫醒总控。
+    w.add("global", "constraint", "生产库只读", { important: true });
+    w.store.retract(old, "undo");
+    w.digest.refresh();
+    const m = w.box.get(brainDigestRef("epic:7"));
+    const body = m?.body ?? "";
+    expect(body.length).toBeLessThanOrEqual(3600);
+    expect(body).toContain("生产库只读");
+    expect(body).toContain("先做注册");
+    expect(m?.meta.wake).toBe(true);
+    // 列出来的加上没列的，正好是全部。
+    const listed = body.split("\n").filter((l) => l.startsWith("- ")).length;
+    expect(listed + Number(/还有 (\d+) 条没列出来/.exec(body)?.[1])).toBe(122);
+    // 只有普通笔记：再多也不叫醒。
+    const quiet = world();
+    for (let i = 0; i < 120; i++) quiet.add("ticket:A-1", "note", `第 ${i} 条笔记：${"细节".repeat(100)}`);
+    quiet.digest.refresh();
+    expect(quiet.box.get(brainDigestRef("epic:7"))?.meta.wake).toBe(false);
+  });
+
+  it("wakes for a correction or an important point that comes after more than one page of ordinary changes, without moving the cursor past the page", () => {
+    const w = world();
+    const old = w.add("epic:7", "decision", "先做注册");
+    w.digest.refresh();
+    w.deliver("epic:7");
+    for (let i = 0; i < 205; i++) w.add("ticket:A-1", "decision", `普通决定 ${i}`);
+    const late = w.add("global", "constraint", "生产库只读", { important: true });
+    w.store.retract(old, "undo");
+    w.digest.refresh();
+    const m = w.box.get(brainDigestRef("epic:7"));
+    expect(m?.meta.wake).toBe(true);
+    expect(m?.body).toContain("生产库只读");
+    expect(m?.body).toContain("先做注册");
+    // 游标只推到第一页的末尾：没列的普通决定下一份接着送。
+    w.deliver("epic:7");
+    expect(w.store.cursor("epic:7")?.seq).toBeLessThan(w.store.get(late)?.seq ?? 0);
+    w.digest.refresh();
+    expect(w.body("epic:7")).toContain("普通决定 204");
+  });
+
+  it("merges the changes of a short while into one refresh", () => {
+    vi.useFakeTimers();
+    const w = world();
+    const refresh = vi.spyOn(w.digest, "refresh");
+    w.store.onChange = () => w.digest.soon();
+    w.add("ticket:A-1", "decision", "一");
+    w.add("ticket:A-1", "decision", "二");
+    vi.advanceTimersByTime(1999);
+    expect(refresh).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(w.body("epic:7")).toContain("二");
+  });
+});

@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { tempDir } from "../test-utils";
-import { openBrainDb, type BrainDb } from "./brain-db";
+import { BRAIN_MIGRATIONS, openBrainDb, type BrainDb } from "./brain-db";
 import { closeBrainReaders, readBrain } from "./brain-reader";
 import { brainAge, brainIndexText, brainMatchExpr, brainSearch, brainTerms, brainWhy, parseBrainSince, type BrainCaller, type BrainSearchInput } from "./brain-search";
 import { BrainService, type BrainServiceDeps } from "./brain-service";
@@ -372,7 +372,7 @@ describe("readBrain (the MCP process's read-only connection)", () => {
     // 别的版本的库（主进程升级了、或装回了旧版本）：软失败，不当成空结果。
     main.exec("PRAGMA user_version = 99");
     expect(readBrain(file, q)).toEqual({ ok: false, why: "version" });
-    main.exec("PRAGMA user_version = 2");
+    main.exec(`PRAGMA user_version = ${BRAIN_MIGRATIONS.length}`);
     expect(readBrain(file, q)).toEqual({ ok: true, value: 4 });
     // 只读连接写不了。
     expect(readBrain(file, (db) => db.exec("DELETE FROM entries"))).toMatchObject({ ok: false, why: "error" });

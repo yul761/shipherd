@@ -84,8 +84,11 @@ export interface SessionServiceDeps {
    * 交互 session 的 --settings 文件：直接启用仓库 .mcp.json 里的 server，不停在选择对话框上（用户在 dirs 里禁用过的照旧禁用）。
    * 返回 null 时不加 --settings。
    */
-  /** sessionId：这份 settings 给哪个 session（权限档案按它记启动时给了哪些规则）。 */
-  mcpSettings?: (dirs: string[], sessionId: string) => string | null;
+  /**
+   * sessionId：这份 settings 给哪个 session（权限档案按它记启动时给了哪些规则）。
+   * coordinator：epic 总控、全局总控（用户发话、开始 / 清空 / 压缩时送大脑的变化摘要，BTL-280）。
+   */
+  mcpSettings?: (dirs: string[], sessionId: string, o?: { coordinator?: boolean }) => string | null;
   /**
    * 这个 session 为什么跑不了确定性检查（addendum 第 7 节）；null = 能跑，或者根本没有打开的检查。
    * 每次启动都记到 session 行上（新开和恢复都算）；不给就不记。
@@ -605,7 +608,8 @@ export class SessionService {
     const launch = resolveLaunch(claudePath, [], this.d.platform, { ...this.d.launchFs, pathValue });
     const termId = head ? head.id : this.d.newId();
     const mcpConfigPath = this.configPath(target.label, () => target.mcpConfig(termId), claudePath, launch.viaCmd);
-    const settingsPath = this.configPath(target.label, () => this.d.mcpSettings?.([cwd, ...target.repoPaths], termId) ?? null, claudePath, launch.viaCmd, "MCP approval settings");
+    const coordinator = target.guideKind === "coordinator" || target.guideKind === "shipherd";
+    const settingsPath = this.configPath(target.label, () => this.d.mcpSettings?.([cwd, ...target.repoPaths], termId, { coordinator }) ?? null, claudePath, launch.viaCmd, "MCP approval settings");
     const guidePath = this.configPath(target.label, () => this.d.guidePath?.(target.guideKind, target.guideRepoPaths, undefined, { termId, editDirs: target.editDirs ?? [] }) ?? null, claudePath, launch.viaCmd, "session guide");
     const addDirs = this.workspaceAddDirs(target, claudePath, launch.viaCmd);
     let args: string[];

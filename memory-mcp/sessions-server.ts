@@ -13,7 +13,10 @@ import { isModelName, isTier } from "../src/shared/model-routing";
 import { WORKFLOW_STEPS } from "../src/shared/workflow";
 import { WORKFLOW_STEP_NOTE_LIMIT, isWorkflowCoordinatorOp, parseWorkflowCoordinatorOp, parseWorkflowTicketOp } from "../src/shared/workflow-control";
 import { BRAIN_KINDS, BRAIN_REMEMBER_KINDS, BRAIN_REMEMBER_MAX, BRAIN_SCOPE_REF_MAX, isBrainKind, isBrainRememberKind, type BrainKind } from "../src/shared/brain";
-import { BRAIN_QUERY_MAX, BRAIN_SCOPES_MAX, BRAIN_SEARCH_DEFAULT_CHARS, BRAIN_SEARCH_MAX_CHARS, brainMatchExpr, brainSearch, brainWhy, parseBrainSince, type BrainSearchInput } from "../src/main/brain/brain-search";
+import {
+  BRAIN_QUERY_MAX, BRAIN_SCOPES_MAX, BRAIN_SEARCH_DEFAULT_CHARS, BRAIN_SEARCH_MAX_CHARS, brainChanges, brainMatchExpr, brainSearch, brainWhy, parseBrainChangesSince, parseBrainSince,
+  type BrainChangesInput, type BrainSearchInput,
+} from "../src/main/brain/brain-search";
 import { readBrain } from "../src/main/brain/brain-reader";
 
 /**
@@ -457,8 +460,44 @@ export const BRAIN_REMEMBER_TOOL_EN = {
   },
 } as const;
 
-export const BRAIN_TOOLS = [BRAIN_SEARCH_TOOL, BRAIN_WHY_TOOL, BRAIN_REMEMBER_TOOL] as const;
-export const BRAIN_TOOLS_EN = [BRAIN_SEARCH_TOOL_EN, BRAIN_WHY_TOOL_EN, BRAIN_REMEMBER_TOOL_EN] as const;
+/** 第 3 步：自上次以来账本里变了什么（新记的、被取代的、撤回的），按变化的先后，带游标。总控收到的「大脑」摘要最后一句就指向它。 */
+export const BRAIN_CHANGES_TOOL = {
+  name: "brain_changes",
+  description:
+    "看大脑账本自某个时刻以来的变化：新记的、被取代的、被撤回的，早的在前，每条带 status 和变化写进账本的时间 changedAt。" +
+    "since 给游标（上次结果里的 nextCursor，或者摘要最后一句给的 c<数字>），或者 ISO 时间、30m、24h、7d；不给就是最近 24 小时。" +
+    "装不下的条数在 omitted 里，用 nextCursor 接着看。范围、种类、可见性和 brain_search 一样。只读。",
+  inputSchema: {
+    type: "object",
+    properties: {
+      since: { type: "string", description: "可选：游标 c<数字>（nextCursor），或者 ISO 时间、30m、24h、7d；不给就是最近 24 小时" },
+      scopes: BRAIN_SEARCH_TOOL.inputSchema.properties.scopes,
+      kinds: BRAIN_SEARCH_TOOL.inputSchema.properties.kinds,
+      maxChars: BRAIN_SEARCH_TOOL.inputSchema.properties.maxChars,
+    },
+    additionalProperties: false,
+  },
+} as const;
+
+export const BRAIN_CHANGES_TOOL_EN = {
+  ...BRAIN_CHANGES_TOOL,
+  description:
+    "See what changed in the brain ledger since a point: entries recorded, superseded or retracted, oldest first, each with its status and changedAt, when the change reached the ledger. " +
+    "since is a cursor (nextCursor from the last result, or the c<number> the digest's last line gives), or an ISO time or 30m, 24h, 7d; without it, the last 24 hours. " +
+    "How many didn't fit is in omitted; continue from nextCursor. Scopes, kinds and visibility work as in brain_search. Read-only.",
+  inputSchema: {
+    ...BRAIN_CHANGES_TOOL.inputSchema,
+    properties: {
+      since: { type: "string", description: "optional: a cursor c<number> (nextCursor), or an ISO time or 30m, 24h, 7d; without it, the last 24 hours" },
+      scopes: BRAIN_SEARCH_TOOL_EN.inputSchema.properties.scopes,
+      kinds: BRAIN_SEARCH_TOOL_EN.inputSchema.properties.kinds,
+      maxChars: BRAIN_SEARCH_TOOL_EN.inputSchema.properties.maxChars,
+    },
+  },
+} as const;
+
+export const BRAIN_TOOLS = [BRAIN_SEARCH_TOOL, BRAIN_WHY_TOOL, BRAIN_REMEMBER_TOOL, BRAIN_CHANGES_TOOL] as const;
+export const BRAIN_TOOLS_EN = [BRAIN_SEARCH_TOOL_EN, BRAIN_WHY_TOOL_EN, BRAIN_REMEMBER_TOOL_EN, BRAIN_CHANGES_TOOL_EN] as const;
 
 /** start_session 的 model 参数（两种总控共用）：档位或模型名，主进程按模型路由选实际的模型。 */
 const MODEL_PROP = {
@@ -1562,6 +1601,7 @@ const TEXT = {
     badLessonsArgs: "lessons 的 paths 要是最多 50 个非空字符串，query 最多 200 个字符",
     badBrainSearch: `brain_search 的参数：query 是最多 ${BRAIN_QUERY_MAX} 字的字符串，里面要有字母、数字或汉字；scopes 是最多 ${BRAIN_SCOPES_MAX} 个非空字符串（${BRAIN_SCOPE_FORMS_ZH}）；kinds 是 ${BRAIN_KINDS.join("、")} 里的几个；since 是 ISO 时间或 30m、24h、7d；include 是 superseded、retracted；maxChars 是 500 到 ${BRAIN_SEARCH_MAX_CHARS} 的整数`,
     badBrainWhy: "brain_why 需要 id：brain_search 结果里的 id（正整数）",
+    badBrainChanges: `brain_changes 的参数：since 是游标 c<数字>（上次的 nextCursor），或者 ISO 时间、30m、24h、7d；scopes 是最多 ${BRAIN_SCOPES_MAX} 个非空字符串（${BRAIN_SCOPE_FORMS_ZH}）；kinds 是 ${BRAIN_KINDS.join("、")} 里的几个；maxChars 是 500 到 ${BRAIN_SEARCH_MAX_CHARS} 的整数`,
     badBrainRemember: `brain_remember 需要 text（不能为空，最多 ${BRAIN_REMEMBER_MAX} 字，超了不截断）和 scope（${BRAIN_SCOPE_FORMS_ZH.replace("、all", "")}）；kind 是 ${BRAIN_REMEMBER_KINDS.join("、")} 之一`,
     brainUnavailable: (why: string) => `大脑暂不可用（${why === "missing" ? "账本还没建" : why === "version" ? "账本是别的 Shipherd 版本的" : "账本读不了"}），这不是空结果，过一会儿再试`,
     brainNoEntry: "没有这一条，或者它不在你能看的范围里",
@@ -1618,6 +1658,7 @@ const TEXT = {
     badLessonsArgs: "lessons takes paths as up to 50 non-empty strings and query as at most 200 characters",
     badBrainSearch: `brain_search: query is a string of at most ${BRAIN_QUERY_MAX} characters with at least one letter, digit or CJK character; scopes is up to ${BRAIN_SCOPES_MAX} non-empty strings (${BRAIN_SCOPE_FORMS_EN}); kinds is a non-empty list of ${BRAIN_KINDS.join(", ")}; since is an ISO time or like 30m, 24h, 7d; include is superseded and/or retracted; maxChars is a whole number from 500 to ${BRAIN_SEARCH_MAX_CHARS}`,
     badBrainWhy: "brain_why needs id: an entry id from brain_search (a positive whole number)",
+    badBrainChanges: `brain_changes: since is a cursor c<number> (the last nextCursor), or an ISO time or like 30m, 24h, 7d; scopes is up to ${BRAIN_SCOPES_MAX} non-empty strings (${BRAIN_SCOPE_FORMS_EN}); kinds is a non-empty list of ${BRAIN_KINDS.join(", ")}; maxChars is a whole number from 500 to ${BRAIN_SEARCH_MAX_CHARS}`,
     badBrainRemember: `brain_remember needs text (not empty, at most ${BRAIN_REMEMBER_MAX} characters, not cut short) and scope (${BRAIN_SCOPE_FORMS_EN.replace(", all", "")}); kind is one of ${BRAIN_REMEMBER_KINDS.join(", ")}`,
     brainUnavailable: (why: string) => `The brain is unavailable right now (${why === "missing" ? "the ledger has not been created yet" : why === "version" ? "the ledger is from another Shipherd version" : "the ledger could not be read"}); this is not an empty result. Try again later`,
     brainNoEntry: "No such entry, or it is outside what you can see",
@@ -1717,7 +1758,7 @@ export class SessionsServer {
       "shipherd" in scope ? { v: CONTROL_VERSION, shipherd: true, from: this.o.from } as const
       : "featureId" in scope ? { v: CONTROL_VERSION, featureId: scope.featureId, from: this.o.from } as const
       : { v: CONTROL_VERSION, ticketKey: scope.ticketKey, from: this.o.from } as const;
-    if (this.o.brainDb && (params.name === "brain_search" || params.name === "brain_why")) return this.brainRead(this.o.brainDb, params.name, args);
+    if (this.o.brainDb && (params.name === "brain_search" || params.name === "brain_why" || params.name === "brain_changes")) return this.brainRead(this.o.brainDb, params.name, args);
     const req =
       this.brainRemember(base, params.name, args)
       ?? this.inboxRequest(base, params.name, args)
@@ -1738,14 +1779,18 @@ export class SessionsServer {
     return { content: text };
   }
 
-  /** brain_search、brain_why：在这个进程里只读查账本（调用者是配置里的作用域）。参数不对、账本读不了都明说，不当成空结果。 */
-  private brainRead(file: string, tool: "brain_search" | "brain_why", args: Record<string, unknown>): object {
+  /** brain_search、brain_why、brain_changes：在这个进程里只读查账本（调用者是配置里的作用域）。参数不对、账本读不了都明说，不当成空结果。 */
+  private brainRead(file: string, tool: "brain_search" | "brain_why" | "brain_changes", args: Record<string, unknown>): object {
     let run: (db: Parameters<typeof brainSearch>[0]) => object | null;
     const o = { now: Date.now(), en: this.en };
     if (tool === "brain_why") {
       const id = args.id;
       if (typeof id !== "number" || !Number.isSafeInteger(id) || id <= 0) return toolError(this.text.badBrainWhy);
       run = (db) => brainWhy(db, this.o.scope, id);
+    } else if (tool === "brain_changes") {
+      const input = this.brainChangesInput(args, o.now);
+      if (typeof input === "string") return toolError(input);
+      run = (db) => brainChanges(db, this.o.scope, input, o);
     } else {
       const input = this.brainSearchInput(args, o.now);
       if (typeof input === "string") return toolError(input);
@@ -1755,6 +1800,23 @@ export class SessionsServer {
     if (!r.ok) return toolError(this.text.brainUnavailable(r.why));
     if (r.value === null) return toolError(this.text.brainNoEntry);
     return { content: [{ type: "text" as const, text: JSON.stringify(r.value) }] };
+  }
+
+  /** brain_changes 的参数：since、scopes、kinds、maxChars 的规则和 brain_search 同一份（since 多认游标）。 */
+  private brainChangesInput(args: Record<string, unknown>, now: number): BrainChangesInput | string {
+    const bad = this.text.badBrainChanges;
+    const { since, ...rest } = args;
+    // 别的参数照 brain_search 的规则验（多给了 query、include 也不悄悄忽略）。
+    if ("query" in rest || "include" in rest) return bad;
+    const common = this.brainSearchInput(rest, now);
+    if (typeof common === "string") return bad;
+    const out: BrainChangesInput = { ...common };
+    if (since !== undefined) {
+      const c = typeof since === "string" ? parseBrainChangesSince(since, now) : null;
+      if (c === null) return bad;
+      Object.assign(out, c);
+    }
+    return out;
   }
 
   /** brain_search 的参数：不合规返回错误文字（不悄悄丢掉、不截断）。 */

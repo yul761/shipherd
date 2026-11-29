@@ -1886,5 +1886,44 @@ export const MIGRATIONS: string[] = [
   // 由 session 按流程改成可以 review。有它的层 PR 是 draft 也算提升好了：reconcilePrs 不改回 draft 层，promoteBottom 不再提升（不然会一轮轮重复提升）。
   // 只加列，用 addColumns 写。
   addColumns("stack_layers", ["workflow_draft_at INTEGER"]),
+  // 68（BTL-280 第 3 步）：信箱多一种消息 brain（大脑账本给总控的变化摘要）。kind 的 CHECK 要加上它，和 65 一样重建 session_messages：
+  // 列、值、索引原样搬过去（之后别的迁移给这张表加了列，这里也要一起列上）。
+  `
+  CREATE TABLE session_messages_new (
+    id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL CHECK (kind IN ('instruction','report','answer','shipherd','reply','review','comments','convention','ci','merge','stack','patrol','cost','refresh','user','fact','brain')),
+    from_session TEXT,
+    to_session TEXT NOT NULL,
+    feature_id INTEGER,
+    body TEXT NOT NULL,
+    interrupt INTEGER NOT NULL DEFAULT 0,
+    ref TEXT,
+    meta TEXT,
+    status TEXT NOT NULL DEFAULT 'queued' CHECK (status IN ('queued','delivered','replied')),
+    via TEXT CHECK (via IN ('hook','input')),
+    expects_reply INTEGER NOT NULL DEFAULT 0,
+    base_reply_id TEXT,
+    reply_text TEXT,
+    queued_at INTEGER NOT NULL,
+    delivered_at INTEGER,
+    replied_at INTEGER,
+    blocked_reason TEXT,
+    blocked_since INTEGER,
+    stuck_receipt_at INTEGER,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    last_attempt_at INTEGER,
+    last_attempt TEXT
+  );
+  INSERT INTO session_messages_new (id, kind, from_session, to_session, feature_id, body, interrupt, ref, meta, status, via,
+    expects_reply, base_reply_id, reply_text, queued_at, delivered_at, replied_at, blocked_reason, blocked_since, stuck_receipt_at,
+    attempts, last_attempt_at, last_attempt)
+    SELECT id, kind, from_session, to_session, feature_id, body, interrupt, ref, meta, status, via,
+    expects_reply, base_reply_id, reply_text, queued_at, delivered_at, replied_at, blocked_reason, blocked_since, stuck_receipt_at,
+    attempts, last_attempt_at, last_attempt FROM session_messages ORDER BY rowid;
+  DROP TABLE session_messages;
+  ALTER TABLE session_messages_new RENAME TO session_messages;
+  CREATE INDEX session_messages_status ON session_messages (status, to_session);
+  CREATE INDEX session_messages_queued_at ON session_messages (queued_at);
+  CREATE UNIQUE INDEX session_messages_queued_ref ON session_messages (ref) WHERE ref IS NOT NULL AND status = 'queued';
+  `,
 ];
-

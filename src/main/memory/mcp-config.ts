@@ -35,7 +35,7 @@ export const SESSIONS_AUTO_ALLOW: readonly string[] = [
   // 工作流程（BTL-273）：session 标自己做完一步、总控看流程和预设，都只动 Shipherd 里的记录。改流程的 set_workflow 照样要确认。
   "workflow_step_done", "get_workflow", "list_workflow_presets",
   // BTL-280：查大脑账本（只读）、记一条进账本（只写 Shipherd 自己的账本，能写到哪一层 Shipherd 按身份判断）。
-  "brain_search", "brain_why", "brain_remember",
+  "brain_search", "brain_why", "brain_remember", "brain_changes",
 ].map((tool) => `mcp__${SESSIONS_SERVER}__${tool}`);
 
 /** 怎么启动打包好的 StateCore MCP：command 是 Shipherd 自己的 Electron（process.execPath），script 是 bundle。 */

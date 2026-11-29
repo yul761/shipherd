@@ -40,8 +40,8 @@ export const PROBE_DENSE_MS = 10 * 60_000;
 /** 退避的第一个间隔，每看一次翻一倍，最长 PROBE_MAX_GAP_MS。 */
 export const PROBE_FIRST_GAP_MS = 20_000;
 export const PROBE_MAX_GAP_MS = 5 * 60_000;
-/** 跟着角色走、不跟着对话走的消息（BTL-279）：收件的总控关了、另一个接替了它，就改投给接替的那个。 */
-const FOLLOWS_ROLE = new Set<string>(["reply", "report"]);
+/** 跟着角色走、不跟着对话走的消息（BTL-279）：收件的总控关了、另一个接替了它，就改投给接替的那个。brain 是给总控角色的账本摘要（BTL-280）。 */
+const FOLLOWS_ROLE = new Set<string>(["reply", "report", "brain"]);
 /**
  * 「在确认」（unsure：记录说在干活、屏幕上画着空输入框、没有转圈和确认框，只是还没安静够久）挡了这么久就送进去（BTL-279）：
  * 判断不准时倾向送达。安静够 45 秒的早就放行了，挡这么久的是输出一直有点动静（状态栏、后台日志）的。
@@ -507,7 +507,7 @@ export class Mailbox {
         for (const m of missing) {
           // 用户自己的话经 hook 送：说明一句是用户说的，不是别的 session 写的（BTL-248）。
           const text = m.kind === "user" ? `${M().mailboxUser}\n${this.render(m)}` : this.render(m);
-          const file: MailboxFile = { id: m.id, text, intro: M().mailboxIntro, rev: revOf(m) };
+          const file: MailboxFile = { id: m.id, text, intro: M().mailboxIntro, rev: revOf(m), kind: m.kind };
           const name = messageFileName(m.queuedAt, m.id);
           // 先写临时文件再改名：hook 不会读到写了一半的。
           this.fs.write(join(dir, `${name}.tmp`), JSON.stringify(file));
@@ -754,6 +754,9 @@ export class Mailbox {
     }
     const queued = this.queuedFor(head).filter((m) => !this.interrupting.has(m.id));
     if (queued.length === 0) return;
+    // 只剩不叫醒的大脑摘要（wake=false，BTL-280）：不为它单独直接输入、让停着的总控开一轮（ticket 每存一条笔记就会来一份）。
+    // 留在磁盘上，等它下一次发话、开始、恢复、调用工具时由 hook 带进去；有别的消息要贴时一起带上，有更正、重要的（wake）照常送。
+    if (queued.every((m) => m.kind === "brain" && !wakesTarget(m))) return;
     if (this.inputting.has(term)) {
       // 正在往里贴前一批：这些没在那一批里，等它那一轮的工具调用（hook）或者停下来。
       this.block(head, queued.filter((m) => !this.inFlight.has(m.id)), "auto_input");

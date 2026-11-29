@@ -32,6 +32,8 @@ export interface NewBrainEntry {
   /** 在 StateCore 里对应的那条笔记的原文（打码前）：只存它的哈希，用来和 StateCore 对上。 */
   note?: string | null;
   factKey?: string | null;
+  /** 要点是 high 的（第 3 步：总控摘要里有它就叫醒关着的总控）。 */
+  important?: boolean;
 }
 
 export interface BrainEntry {
@@ -54,6 +56,15 @@ export interface BrainEntry {
   changedAt: number;
   noteKey: string | null;
   factKey: string | null;
+  /** 最近一次变化的序号（第 3 步）：每次新记、认领、作废、撤回都取一个更大的，总控的游标按它走。 */
+  seq: number;
+  important: boolean;
+}
+
+/** 一个总控角色（epic:<id>、shipherd）的游标：送到了哪个序号；seenAt 是送到的那份摘要算出来的时间。 */
+export interface BrainCursor {
+  seq: number;
+  seenAt: number;
 }
 
 export interface BrainScopeRow {
@@ -85,6 +96,8 @@ interface Row {
   changed_at: number;
   note_key: string | null;
   fact_key: string | null;
+  seq: number;
+  important: number;
 }
 
 const toEntry = (r: Row): BrainEntry => ({
@@ -106,6 +119,8 @@ const toEntry = (r: Row): BrainEntry => ({
   changedAt: Number(r.changed_at),
   noteKey: r.note_key,
   factKey: r.fact_key,
+  seq: Number(r.seq),
+  important: Number(r.important) === 1,
 });
 
 /**
@@ -123,11 +138,27 @@ export function bodyKey(text: string): string {
 
 /** 账本的读写。只有主进程用；node:sqlite 是同步的，每个方法本身就是一次完整的读改写，不跨 await。 */
 export class BrainStore {
+  /** 有了变化（新记、认领、作废、撤回）就调：总控摘要按它重算（第 3 步）。在写入事务里调，只能排个定时器，不能读写库。 */
+  onChange: (() => void) | null = null;
+
   constructor(
     private readonly db: BrainDb,
     private readonly now: () => number,
   ) {
     this.ensureIndex();
+  }
+
+  /** 下一次变化的序号。只有主进程写库、node:sqlite 是同步的：取号和写入之间不会插进别的写。 */
+  private nextSeq(): number {
+    return Number((this.db.prepare(`SELECT COALESCE(MAX(seq), 0) + 1 AS n FROM entries`).get() as { n: number }).n);
+  }
+
+  private changed(): void {
+    try {
+      this.onChange?.();
+    } catch {
+      // 只是排定时器；出错也不能让写入回滚。
+    }
   }
 
   /**
@@ -158,18 +189,21 @@ export class BrainStore {
     const res = this.db
       .prepare(
         `INSERT OR IGNORE INTO entries (scope, kind, text, speaker, source_session, source_ticket, source_epic, origin, origin_ref,
-           said_at, stored_at, status, changed_at, note_key, fact_key)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?)`,
+           said_at, stored_at, status, changed_at, note_key, fact_key, seq, seq_at, important)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         e.scope, e.kind, maskSecrets(e.text), e.speaker, e.sourceSession ?? null, e.sourceTicket ?? null, e.sourceEpic ?? null, e.origin, e.originRef,
-        e.saidAt, now, now, e.note ? noteKey(e.note) : null, e.factKey ?? null,
+        e.saidAt, now, now, e.note ? noteKey(e.note) : null, e.factKey ?? null, this.nextSeq(), now, e.important ? 1 : 0,
       );
     const entry = this.byOrigin(e.origin, e.originRef);
     if (!entry) throw new Error(`brain: entry ${e.origin}:${e.originRef} not found after insert`);
     const created = Number(res.changes) > 0;
     // 索引的是打过码的原文（和 entries.text 一样），查不出密钥。
-    if (created) this.index(entry.id, entry.text);
+    if (created) {
+      this.index(entry.id, entry.text);
+      this.changed();
+    }
     return { entry, created };
   }
 
@@ -223,16 +257,20 @@ export class BrainStore {
   adopt(id: number, e: NewBrainEntry): boolean {
     const res = this.db
       .prepare(
-        `UPDATE entries SET kind = ?, text = ?, speaker = ?, source_session = ?, source_ticket = ?, source_epic = ?, origin = ?, origin_ref = ?, said_at = ?
+        `UPDATE entries SET kind = ?, text = ?, speaker = ?, source_session = ?, source_ticket = ?, source_epic = ?, origin = ?, origin_ref = ?, said_at = ?,
+           important = ?, seq = ?, seq_at = ?
          WHERE id = ? AND origin = 'statecore' AND status = 'active'
            AND NOT EXISTS (SELECT 1 FROM entries WHERE origin = ? AND origin_ref = ?)`,
       )
       .run(
         e.kind, maskSecrets(e.text), e.speaker, e.sourceSession ?? null, e.sourceTicket ?? null, e.sourceEpic ?? null, e.origin, e.originRef, e.saidAt,
-        id, e.origin, e.originRef,
+        e.important ? 1 : 0, this.nextSeq(), this.now(), id, e.origin, e.originRef,
       );
     const changed = Number(res.changes) > 0;
-    if (changed) this.index(id, maskSecrets(e.text));
+    if (changed) {
+      this.index(id, maskSecrets(e.text));
+      this.changed();
+    }
     return changed;
   }
 
@@ -240,16 +278,68 @@ export class BrainStore {
   supersede(oldId: number, byId: number, reason: string): boolean {
     if (oldId === byId) return false;
     const res = this.db
-      .prepare(`UPDATE entries SET status = 'superseded', superseded_by = ?, supersede_reason = ?, changed_at = ? WHERE id = ? AND status = 'active'`)
-      .run(byId, reason, this.now(), oldId);
-    return Number(res.changes) > 0;
+      .prepare(`UPDATE entries SET status = 'superseded', superseded_by = ?, supersede_reason = ?, changed_at = ?, seq = ?, seq_at = ? WHERE id = ? AND status = 'active'`)
+      .run(byId, reason, this.now(), this.nextSeq(), this.now(), oldId);
+    const changed = Number(res.changes) > 0;
+    if (changed) this.changed();
+    return changed;
   }
 
   /** 撤回（用户撤销、模型 forget）：还是 active 才改。 */
-  /** at：撤回实际发生的时间（模型 forget 的 hook 时间），对账时拿它和之后又记的时间比先后；不给就是现在。 */
+  /**
+   * at：撤回实际发生的时间（模型 forget 的 hook 时间），对账时拿它和之后又记的时间比先后；不给就是现在。
+   * 变化的序号和 seq_at 照样取现在：at 可能比这条记下的时间还早，总控的游标按序号走，不会因为它「发生得早」就漏掉。
+   */
   retract(id: number, reason: string, at: number = this.now()): boolean {
-    const res = this.db.prepare(`UPDATE entries SET status = 'retracted', supersede_reason = ?, changed_at = ? WHERE id = ? AND status = 'active'`).run(reason, at, id);
+    const res = this.db
+      .prepare(`UPDATE entries SET status = 'retracted', supersede_reason = ?, changed_at = ?, seq = ?, seq_at = ? WHERE id = ? AND status = 'active'`)
+      .run(reason, at, this.nextSeq(), this.now(), id);
+    const changed = Number(res.changes) > 0;
+    if (changed) this.changed();
+    return changed;
+  }
+
+  // ---- 总控的游标（第 3 步）----
+
+  /** 现在最大的变化序号（没有条目为 0）。 */
+  maxSeq(): number {
+    return Number((this.db.prepare(`SELECT COALESCE(MAX(seq), 0) AS n FROM entries`).get() as { n: number }).n);
+  }
+
+  /**
+   * 一个新角色从哪开始收：它的第一个总控建起来之前（at 之前）最后一次变化的序号，不早于升级到第 3 步那一刻（digest_from）。
+   * 之后又变过的条目当前的 seq 会更大，算出来的只会偏早（多送几条），不会漏。
+   */
+  baselineSeq(at: number): number {
+    const before = Number((this.db.prepare(`SELECT COALESCE(MAX(seq), 0) AS n FROM entries WHERE seq_at < ?`).get(at) as { n: number }).n);
+    return Math.max(before, Number(this.meta("digest_from") ?? 0));
+  }
+
+  cursor(role: string): BrainCursor | null {
+    const r = this.db.prepare(`SELECT seq, seen_at FROM cursors WHERE role = ?`).get(role) as { seq: number; seen_at: number } | undefined;
+    return r ? { seq: Number(r.seq), seenAt: Number(r.seen_at) } : null;
+  }
+
+  /** 第一次见到这个角色时记下起点（已经有了不动）。返回现在的游标。 */
+  ensureCursor(role: string, c: BrainCursor): BrainCursor {
+    this.db.prepare(`INSERT OR IGNORE INTO cursors (role, seq, seen_at, updated_at) VALUES (?, ?, ?, ?)`).run(role, c.seq, c.seenAt, this.now());
+    return this.cursor(role) as BrainCursor;
+  }
+
+  /** 送到了一份摘要：游标只往前走（晚到的旧摘要不往回拨）。返回动了没有。 */
+  advanceCursor(role: string, c: BrainCursor): boolean {
+    const res = this.db
+      .prepare(
+        `INSERT INTO cursors (role, seq, seen_at, updated_at) VALUES (?, ?, ?, ?)
+         ON CONFLICT(role) DO UPDATE SET seq = excluded.seq, seen_at = MAX(seen_at, excluded.seen_at), updated_at = excluded.updated_at WHERE excluded.seq > cursors.seq`,
+      )
+      .run(role, c.seq, c.seenAt, this.now());
     return Number(res.changes) > 0;
+  }
+
+  /** 只读的查询（摘要按 brain-search 的同一套规则取变化）。 */
+  read<T>(fn: (db: BrainDb) => T): T {
+    return fn(this.db);
   }
 
   /** 在一个事务里做完（读、判断、写之间不让别的写插进来）。 */

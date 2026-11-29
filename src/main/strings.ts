@@ -862,6 +862,24 @@ const ZH = {
     prsChanged: "要关的 PR 变了，按现在这份再确认一次",
     unclosable: (pr: string, error: string) => `${pr}：${error}`,
     interrupted: "上次关到一半 Shipherd 退出了，这个 PR 还开着",
+  },  // 大脑账本给总控的变化摘要（BTL-280 第 3 步）
+  brainDigest: {
+    head: (n: number, earliest: string) =>
+      `【大脑 · ${n} 条变化】上次送到以后，账本里和你有关的变化（最早一条是 ${earliest}）。比这更早写的交接里没有这些，以这里为准：`,
+    titlesOnly: "太长了，每条只列了开头。",
+    more: (n: number) => (n > 0 ? `还有 ${n} 条没列出来。` : "后面还有。"),
+    tail: (cursor: string) => `要看全文：brain_changes({ since: "${cursor}" })；一条的来龙去脉：brain_why({ id })。`,
+    entry: (kind: string, text: string, meta: string) => `[${kind}] ${text}（${meta}）`,
+    superseded: (id: number, text: string, by: number | null) => (by === null ? `更正：#${id}「${text}」作废了` : `更正：#${id}「${text}」作废，以 #${by} 为准`),
+    retracted: (id: number, text: string) => `撤回：#${id}「${text}」不作数了`,
+    important: "重要",
+    group: {
+      epic: (label: string) => `epic「${label}」`,
+      ticket: (label: string) => `ticket ${label}`,
+      product: (label: string) => `产品「${label}」`,
+      global: "全局",
+    },
+    kinds: { decision: "决定", convention: "约定", constraint: "限制", state_change: "状态变化", fyi: "知会", status: "进度", note: "笔记" },
   },
 };
 
@@ -1656,6 +1674,24 @@ const EN: MainStrings = {
     prsChanged: "The PRs to close changed; confirm again with this list",
     unclosable: (pr: string, error: string) => `${pr}: ${error}`,
     interrupted: "Shipherd quit halfway through closing; this PR is still open",
+  },  // The brain ledger's digest of changes for coordinators (BTL-280 step 3)
+  brainDigest: {
+    head: (n: number, earliest: string) =>
+      `[Brain · ${n} change${n === 1 ? "" : "s"}] What changed in the ledger for you since the last delivery (the earliest ${earliest}). A handoff written before that doesn't have these; go by this:`,
+    titlesOnly: "Too long, so each one is cut to its start.",
+    more: (n: number) => (n > 0 ? `${n} more not listed.` : "There are more."),
+    tail: (cursor: string) => `Full text: brain_changes({ since: "${cursor}" }); the history of one: brain_why({ id }).`,
+    entry: (kind: string, text: string, meta: string) => `[${kind}] ${text} (${meta})`,
+    superseded: (id: number, text: string, by: number | null) => (by === null ? `Correction: #${id} "${text}" no longer holds` : `Correction: #${id} "${text}" no longer holds; go by #${by}`),
+    retracted: (id: number, text: string) => `Retracted: #${id} "${text}" no longer counts`,
+    important: "important",
+    group: {
+      epic: (label: string) => `Epic "${label}"`,
+      ticket: (label: string) => `Ticket ${label}`,
+      product: (label: string) => `Product "${label}"`,
+      global: "Global",
+    },
+    kinds: { decision: "decision", convention: "convention", constraint: "constraint", state_change: "state change", fyi: "FYI", status: "progress", note: "note" },
   },
 };
 
