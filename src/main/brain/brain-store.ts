@@ -307,7 +307,7 @@ export class BrainStore {
   }
 
   /**
-   * 一个新角色从哪开始收：它的第一个总控建起来之前（at 之前）最后一次变化的序号，不早于升级到第 3 步那一刻（digest_from）。
+   * 一个新角色从哪开始收：它的第一个总控建起来之前（at 之前）最后一次变化的序号，不早于账本第一次回填完的那一刻（digest_from，见 startDigests）。
    * 之后又变过的条目当前的 seq 会更大，算出来的只会偏早（多送几条），不会漏。
    */
   baselineSeq(at: number): number {
