@@ -306,6 +306,22 @@ describe("WorkflowService: telling the coordinator a PR can merge (BTL-282)", ()
     expect(toCoord(t)).toHaveLength(2);
   });
 
+  it("a new head withdraws the undelivered one even while the coordinator is gone; it's told on head B when it's back", async () => {
+    const t = setup();
+    t.prs.push(pr({ id: 7, ticketKey: "X-1", repoId: 1, headSha: "aaaaaaa1", ci: "passing" }));
+    await t.svc.evaluate("X-1");
+    expect(t.queued.has(MERGE)).toBe(true);
+    t.setCoordinator(null);
+    Object.assign(t.prs[0], { headSha: "bbbbbbb2", ci: "passing" });
+    await t.svc.evaluate("X-1");
+    expect(t.queued.has(MERGE)).toBe(false);
+    expect(toCoord(t)).toHaveLength(1);
+    t.setCoordinator("coord-4");
+    await t.svc.evaluate("X-1");
+    expect(toCoord(t).map((s) => s.body)).toEqual([expect.stringContaining("aaaaaaa"), expect.stringContaining("bbbbbbb")]);
+    expect(t.queued.get(MERGE)?.body).toContain("bbbbbbb");
+  });
+
   it("only the PRs that are ready: drafts (upper stack layers) don't count; all drafts means no notice", async () => {
     const t = setup();
     t.prs.push(pr({ id: 7, ticketKey: "X-1", repoId: 1, ci: "passing", isDraft: true }));
