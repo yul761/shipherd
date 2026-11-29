@@ -218,10 +218,20 @@ describe("MemoryMonitor", () => {
   });
 });
 
-describe("sampleIntervalMs (BTL-242)", () => {
-  it("samples every 2 minutes on Windows, where each sample is a PowerShell process-table query", () => {
-    expect(sampleIntervalMs("win32")).toBe(120_000);
+describe("sampleIntervalMs (BTL-242, BTL-284)", () => {
+  it("samples every minute on Windows when the process table is read natively, like macOS", () => {
+    expect(sampleIntervalMs("win32", () => true)).toBe(SAMPLE_INTERVAL_MS);
     expect(sampleIntervalMs("darwin")).toBe(SAMPLE_INTERVAL_MS);
     expect(sampleIntervalMs("linux")).toBe(SAMPLE_INTERVAL_MS);
+  });
+
+  it("keeps every 2 minutes on Windows when the native reader cannot load and each sample is a PowerShell query", () => {
+    expect(sampleIntervalMs("win32", () => false)).toBe(120_000);
+  });
+
+  it("only asks about the native reader on Windows", () => {
+    let asked = 0;
+    sampleIntervalMs("darwin", () => (asked++, false));
+    expect(asked).toBe(0);
   });
 });

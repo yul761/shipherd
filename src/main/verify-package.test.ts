@@ -14,6 +14,8 @@ const WIN_FILES = [
   ...["pty.node", "conpty.node", "conpty_console_list.node", "conpty/conpty.dll", "conpty/OpenConsole.exe", "winpty.dll", "winpty-agent.exe"].map(
     (f) => `win-unpacked/resources/app.asar.unpacked/node_modules/node-pty/prebuilds/win32-x64/${f}`,
   ),
+  // 读进程表的原生模块（BTL-284）：缺了会悄悄退回 PowerShell。
+  "win-unpacked/resources/app.asar.unpacked/node_modules/@koromix/koffi-win32-x64/win32_x64/koffi.node",
   "Shipherd-Setup-1.0.0.exe",
 ];
 
@@ -35,8 +37,9 @@ describe("verify-package (Task 7 carry-over: what the NSIS package must contain)
   });
 
   it("names the hook, memory MCP and every conpty file that is missing", () => {
-    const keep = WIN_FILES.filter((f) => !/shipherd-hook|OpenConsole|statecore-mcp/.test(f));
+    const keep = WIN_FILES.filter((f) => !/shipherd-hook|OpenConsole|statecore-mcp|koffi/.test(f));
     const missing = missingFromPackage("win32", make(keep)).join("\n");
+    expect(missing).toContain("koffi.node");
     expect(missing).toContain("shipherd-hook.exe");
     expect(missing).toContain("OpenConsole.exe");
     expect(missing).toContain("statecore-mcp.cjs");

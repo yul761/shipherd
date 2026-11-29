@@ -143,7 +143,8 @@ jobs:
       # build and build:hook already ran above, so skip the pree2e rebuild (e2e:only).
       # macOS runners need no display; Windows runs Electron natively.
       # Windows runs only the @smoke tests on a pull request. The perf specs skip themselves here (their switches are off).
-      # pwsh, not bash: Shipherd reads the process table with Windows PowerShell 5.1, which inherits PSModulePath from here.
+      # pwsh, not bash: when its native reader (BTL-284) cannot load, Shipherd falls back to reading the process table
+      # (and switching EcoQoS) with Windows PowerShell 5.1, which inherits PSModulePath from here.
       # pwsh puts its own module dirs first (CimCmdlets is found at once); from Git Bash it gets the machine value, Az
       # first, and with the sandbox's empty LOCALAPPDATA (no module analysis cache) Get-CimInstance takes 22-30 s, past
       # Shipherd's 15 s timeout, so no memory sample ever lands (BTL-281, measured on windows-latest).

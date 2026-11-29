@@ -17,7 +17,8 @@ function csp(): Plugin {
 
 export default defineConfig({
   main: {
-    build: { rollupOptions: { external: ["node-pty"] } },
+    // 原生模块不打包进 bundle，运行时从 node_modules 加载。koffi 只在 Windows 上用到（BTL-284）。
+    build: { rollupOptions: { external: ["node-pty", "koffi"] } },
   },
   preload: {},
   renderer: {

@@ -16,9 +16,16 @@ files:
   - "!**/node_modules/node-pty/lib/**/*.test.js"
   - "!**/node_modules/node-pty/src/**"
   - "!**/node_modules/node-pty/deps/**"
+  # koffi（BTL-284，Windows 读进程表的 FFI）：运行时只要 JS 入口和 @koromix/koffi-<平台> 里的 koffi.node，C++ / 汇编源码、文档、构建脚本都不要。
+  - "!**/node_modules/koffi/{doc,lib,vendor}/**"
+  - "!**/node_modules/koffi/src/koffi/src/**/*.{cc,hh,inc,S,asm,def}"
+  - "!**/node_modules/koffi/src/koffi/CMakeLists.txt"
+  - "!**/node_modules/koffi/cnoke.cjs"
+  - "!**/node_modules/@koromix/koffi-*/**/*.lib"
 # 原生模块不能在 asar 里执行。
 asarUnpack:
   - "**/node_modules/node-pty/**"
+  - "**/node_modules/@koromix/koffi-*/**"
 extraResources:
   - from: build/hook
     to: hook
@@ -61,6 +68,9 @@ mac:
   files:
     - "!**/node_modules/node-pty/prebuilds/win32-*/**"
     - "!**/node_modules/node-pty/prebuilds/darwin-x64/**"
+    # koffi 只在 Windows 上加载（BTL-284）：macOS 的包里不放，也就不用跟着签名和公证。
+    - "!**/node_modules/koffi/**"
+    - "!**/node_modules/@koromix/**"
 dmg:
   artifactName: "Shipherd-${version}-${arch}.${ext}"
   # 有 Developer ID 时 dmg 本身也签名（release.yml 再把 dmg 交给公证并 staple）；ad-hoc 打包时找不到身份，自动跳过。

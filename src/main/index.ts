@@ -246,7 +246,7 @@ import { registryTier } from "./routing/router";
 import { watcherGuideLines } from "./procs/watcher-policy";
 import { createProcServices, type ProcServices } from "./procs/proc-services";
 import { platformKill } from "./procs/orphans";
-import { readProcTable, timedProcTable } from "./procs/proc-table";
+import { procTableReader, readProcTable, timedProcTable } from "./procs/proc-table";
 import { procTreeFrom } from "./sessions/proc-tree";
 import { minuteRefresh } from "./diag/change-watch";
 import { MemorySamplesRepo } from "./db/memory-samples-repo";
@@ -1528,12 +1528,14 @@ async function bootstrap(): Promise<void> {
     },
     log: logger,
   });
+  // 要现读进程表的（活动探测、休眠）共用一个带日志的读者：Windows 上原生读法退回 PowerShell 时记一条（BTL-284）。
+  const readFreshProcTable = procTableReader(process.platform, (m) => logger(m));
   const activityMonitor = new ActivityMonitor({
     sessions, tickets, features, pty, hub: transcriptHub,
     transcriptFile: (id) => transcriptLocator.find(id),
     // 子孙进程的 CPU 从和内存采样共用的进程表里读（BTL-275）：原来每个 session 每次探测各起一个 ps。
     procTree: (() => {
-      const freshTable = timedProcTable(() => readProcTable(process.platform), Date.now);
+      const freshTable = timedProcTable(readFreshProcTable, Date.now);
       return procTreeFrom(() => (procs ? procs.table() : freshTable()), process.platform, freshTable);
     })(),
     judge: (input) => judgeStuck(judgeDeps, input, input.sessionId ? (sessions.head(input.sessionId)?.ticketKey ?? null) : null),
@@ -3632,7 +3634,7 @@ async function bootstrap(): Promise<void> {
       reviewPending: prPending(h.ticketKey, "review"),
     }),
     sessions,
-    readTable: () => readProcTable(process.platform),
+    readTable: readFreshProcTable,
     pid: (termId) => pty.pid(termId),
     isOpen: (termId) => pty.isOpen(termId),
     started: (termId) => pty.started(termId),

@@ -45,6 +45,7 @@
   "dependencies": {
     "@xterm/headless": "6.0.0",
     "cross-spawn": "7.0.6",
+    "koffi": "3.3.8",
     "node-pty": "1.1.0",
     "statecore-mcp": "1.1.0",
     "zod": "4.6.7"

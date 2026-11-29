@@ -1,11 +1,13 @@
 import { execFile } from "node:child_process";
 import { PROC_CLASSES, type ProcClass, type TopProc, type TreeSummary } from "../../shared/mem-usage";
+import { fallbackLog, winNative } from "./win-native";
 
 export type { ProcClass, TopProc, TreeSummary };
 
 /**
  * 整张进程表（WS-M 设计 §1）：内存采样（A）、优先级（E）、孤儿清理（F）和 watcher 明细（I）共用。
- * macOS / Linux 用 ps，Windows 用一次 PowerShell 的 Win32_Process。start 只当作身份用（pid 会被复用），不解析成时间。
+ * macOS / Linux 用 ps；Windows 在 Shipherd 进程里直接调系统接口（win-native.ts，BTL-284），不行再起一次 PowerShell 读 Win32_Process。
+ * start 只当作身份用（pid 会被复用），不解析成时间。
  */
 export interface ProcInfo {
   pid: number;
@@ -105,12 +107,40 @@ function describeRunError(e: unknown): string {
   return how ? `${how}: ${msg}` : msg;
 }
 
+/** Windows 的原生读法（BTL-284）：读不了就抛错。默认是 win-native.ts 的那个，第一次用时才加载。 */
+export type NativeProcTable = () => ProcTable;
+
+const defaultNative: NativeProcTable = () => winNative().procTable();
+
+export interface ReadProcTableOptions {
+  /** Windows 上先用的原生读法；null 只用 PowerShell。 */
+  native?: NativeProcTable | null;
+  /** 原生读法出错（或者一行都没读到）、这次退回 PowerShell 时的原因。 */
+  fallback?: (reason: string) => void;
+}
+
 /**
  * 读整张进程表；命令失败、或者输出里一行进程都读不出来，返回 null（这一次采样跳过），原因交给 fail。
  * 一张空表不会是真的（至少有我们自己），当成失败。
+ * Windows 先用原生读法；它出错或者给了空表，原因交给 fallback，这次改起 PowerShell，下次还先试原生的。
  */
-export async function readProcTable(platform: NodeJS.Platform = process.platform, run: RunCommand = runCommand, fail: (reason: string) => void = () => {}): Promise<ProcTable | null> {
+export async function readProcTable(
+  platform: NodeJS.Platform = process.platform,
+  run: RunCommand = runCommand,
+  fail: (reason: string) => void = () => {},
+  o: ReadProcTableOptions = {},
+): Promise<ProcTable | null> {
   const win = platform === "win32";
+  const native = o.native === undefined ? defaultNative : o.native;
+  if (win && native) {
+    try {
+      const t = native();
+      if (t.size > 0) return t;
+      o.fallback?.("the native reader returned no processes");
+    } catch (e) {
+      o.fallback?.(e instanceof Error ? e.message : String(e));
+    }
+  }
   const cmd = win ? powershellExe() : "ps";
   const args = win ? ["-NoProfile", "-NonInteractive", "-Command", WIN_SCRIPT] : ["-A", "-o", "pid=,ppid=,pgid=,rss=,cputime=,lstart=,args="];
   let out: string;
@@ -128,12 +158,20 @@ export async function readProcTable(platform: NodeJS.Platform = process.platform
   return table;
 }
 
-/** readProcTable 加上日志：同一个原因只记一次（每分钟采一次，坏着的话不刷屏），恢复了记一条。 */
-export function procTableReader(platform: NodeJS.Platform, log: (msg: string) => void, run: RunCommand = runCommand): () => Promise<ProcTable | null> {
+/**
+ * readProcTable 加上日志：同一个原因只记一次（每分钟采一次，坏着的话不刷屏），恢复了记一条。
+ * Windows 上原生读法退回 PowerShell 的原因也这样记（BTL-284）。
+ */
+export function procTableReader(platform: NodeJS.Platform, log: (msg: string) => void, run: RunCommand = runCommand, native?: NativeProcTable | null): () => Promise<ProcTable | null> {
   let last: string | null = null;
+  const nativeLog = fallbackLog(log, "process table: the native reader");
   return async () => {
     let reason: string | null = null;
-    const t = await readProcTable(platform, run, (r) => void (reason = r));
+    let fellBack: string | null = null;
+    const t = await readProcTable(platform, run, (r) => void (reason = r), { native, fallback: (r) => void (fellBack = r) });
+    if (fellBack !== null) nativeLog.failed(fellBack);
+    // 没退回、又读到了表：是原生读法读的。
+    else if (t) nativeLog.ok();
     if (reason !== null) {
       if (reason !== last) log(`process table: ${reason}`);
       last = reason;

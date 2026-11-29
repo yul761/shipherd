@@ -4,6 +4,7 @@ import type { MemorySamplesRepo } from "../db/memory-samples-repo";
 import type { SessionsRepo } from "../db/sessions-repo";
 import type { SettingsRepo } from "../db/settings-repo";
 import { backgroundPriorityOn, memoryMonitorOn, orphanCleanupOn, refreshMemoryMb } from "../settings/settings-values";
+import { winNativeReady } from "./win-native";
 import { MemoryMonitor, sampleIntervalMs, type AppMetric, type MonitorSample } from "./memory-monitor";
 import { MemoryRefresh } from "./memory-refresh";
 import { OrphanSweeper, platformKill } from "./orphans";
@@ -112,7 +113,7 @@ export function createProcServices(d: ProcServicesDeps): ProcServices {
     visible: (termId) => visible.has(termId) && d.windowShown(),
     idle: (head) => idleActivity(d.activity(head)),
     exempt: (head) => d.pinned?.(head) ?? false,
-    backend: platformBackend(platform),
+    backend: platformBackend(platform, (m) => d.log(m)),
     log: d.log,
   });
   const memRefresh = new MemoryRefresh({
@@ -155,7 +156,8 @@ export function createProcServices(d: ProcServicesDeps): ProcServices {
     },
     start: () => {
       void orphans.sweepAtStartup().catch((e: unknown) => d.log("orphan startup sweep failed", e));
-      monitor.start(sampleIntervalMs(platform));
+      // Windows 上原生读法加载不了（退回 PowerShell）时采得慢一些（BTL-284）。
+      monitor.start(sampleIntervalMs(platform, winNativeReady));
       // 启动后很快采第一次（「现在」页不用等一分钟才有数）。
       setTimeout(() => void monitor.tick(), 5_000).unref?.();
     },
