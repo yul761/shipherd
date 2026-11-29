@@ -94,7 +94,7 @@ describe("CI workflows (design 1.3, 11)", () => {
     // nightly 的 Windows 要跑 stack-service（4.3.0 时 Windows 单测约 33 分钟）。
     expect(ci.jobs.unit["timeout-minutes"]).toBeGreaterThanOrEqual(75);
     // 性能 spec：平时的 e2e 步骤不开；nightly / 手动跑时每个系统单独跑一次，一个 worker，结果总是上传。
-    const e2e = ci.jobs.e2e.steps[stepWith(ci.jobs.e2e, "pnpm e2e:only \"${args[@]}\"")];
+    const e2e = ci.jobs.e2e.steps[stepWith(ci.jobs.e2e, "pnpm e2e:only @opts")];
     for (const k of ["SHIPHERD_E2E_PERF", "SHIPHERD_PERF_BENCH"]) expect(e2e.env?.[k], k).toBeUndefined();
     const nightly = "(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && startsWith(matrix.shard, '1/')";
     const perf = ci.jobs.e2e.steps.find((s) => s.name === "Perf specs (nightly / manual)") as Step & { if?: string };
@@ -108,8 +108,16 @@ describe("CI workflows (design 1.3, 11)", () => {
     const shards = ci.jobs.e2e.strategy?.matrix.include ?? [];
     for (const os of ["macos-15", "windows-latest"]) expect(shards.filter((m) => m.os === os && m.shard.startsWith("1/")), os).toHaveLength(1);
     // Windows 在 PR 上只跑 @smoke。
-    expect(e2e.run).toContain(`if [ "$RUNNER_OS" = "Windows" ] && [ "$EVENT" = "pull_request" ]; then args+=(--grep @smoke); fi`);
-    expect(e2e.run).toContain('--shard="$SHARD" --workers="$WORKERS"');
+    expect(e2e.run).toContain(`if ($env:RUNNER_OS -eq 'Windows' -and $env:EVENT -eq 'pull_request') { $opts += '--grep', '@smoke' }`);
+    expect(e2e.run).toContain('$opts = @("--shard=$env:SHARD", "--workers=$env:WORKERS")');
+  });
+
+  it("runs every E2E step in pwsh, never Git Bash: Windows PowerShell needs pwsh's PSModulePath to read the process table in time (BTL-281)", () => {
+    // From Git Bash, Get-CimInstance in the sandbox took 22-30 s on windows-latest (Shipherd gives up at 15 s), so the
+    // memory card never showed; from pwsh 0.4 s. Every step that launches Shipherd must not run in bash.
+    const steps = ci.jobs.e2e.steps.filter((s) => /pnpm e2e(:only)?\b/.test(s.run ?? ""));
+    expect(steps.length).toBe(2);
+    for (const s of steps) expect(s.shell, s.name).toBe("pwsh");
   });
 
   it("runs the timing tests on a pull request only when it touches secrets.ts, dedupe.ts or their tests (BTL-281)", () => {

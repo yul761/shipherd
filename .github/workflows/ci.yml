@@ -143,12 +143,16 @@ jobs:
       # build and build:hook already ran above, so skip the pree2e rebuild (e2e:only).
       # macOS runners need no display; Windows runs Electron natively.
       # Windows runs only the @smoke tests on a pull request. The perf specs skip themselves here (their switches are off).
+      # pwsh, not bash: Shipherd reads the process table with Windows PowerShell 5.1, which inherits PSModulePath from here.
+      # pwsh puts its own module dirs first (CimCmdlets is found at once); from Git Bash it gets the machine value, Az
+      # first, and with the sandbox's empty LOCALAPPDATA (no module analysis cache) Get-CimInstance takes 22-30 s, past
+      # Shipherd's 15 s timeout, so no memory sample ever lands (BTL-281, measured on windows-latest).
       - name: End-to-end tests with a fake claude
-        shell: bash
+        shell: pwsh
         run: |
-          args=(--shard="$SHARD" --workers="$WORKERS")
-          if [ "$RUNNER_OS" = "Windows" ] && [ "$EVENT" = "pull_request" ]; then args+=(--grep @smoke); fi
-          pnpm e2e:only "${args[@]}"
+          $opts = @("--shard=$env:SHARD", "--workers=$env:WORKERS")
+          if ($env:RUNNER_OS -eq 'Windows' -and $env:EVENT -eq 'pull_request') { $opts += '--grep', '@smoke' }
+          pnpm e2e:only @opts
         env:
           SHARD: ${{ matrix.shard }}
           WORKERS: ${{ matrix.workers }}
@@ -160,7 +164,8 @@ jobs:
       # the numbers. Their own output dir, so this run does not clean the traces above.
       - name: Perf specs (nightly / manual)
         if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && startsWith(matrix.shard, '1/')
-        shell: bash
+        # pwsh for the same reason as the step above.
+        shell: pwsh
         run: pnpm e2e:only --workers=1 --output=test-results/perf-run e2e/perf.spec.ts e2e/perf-idle.spec.ts e2e/perf-refresh.spec.ts
         env:
           SHIPHERD_E2E_PERF: "1"
