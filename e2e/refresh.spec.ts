@@ -106,7 +106,7 @@ async function withLogs(s: Sandbox, body: () => Promise<void>): Promise<void> {
 for (const { title, judgeDelayMs } of [
   { title: "a long session is refreshed automatically and resumes from memory", judgeDelayMs: 0 },
   { title: "an automatic refresh waits out a slow needs-you judge instead of stopping", judgeDelayMs: 3000 },
-]) test(title, async ({ makeSandbox, launch }) => {
+]) test(title, { tag: "@smoke" }, async ({ makeSandbox, launch }) => {
   const s = makeSandbox();
   // 换新之前的每条回复都说上下文有 5000，超过阈值 1000；/clear 之后回到 500，不会再换一次。
   s.env = { ...FAST, FAKE_CLAUDE_CONTEXT_TOKENS: "5000", FAKE_CLAUDE_JUDGE_DELAY_MS: String(judgeDelayMs) };
@@ -141,7 +141,7 @@ for (const { title, judgeDelayMs } of [
   });
 });
 
-test("the refresh button works and a draft blocks it", async ({ makeSandbox, launch }) => {
+test("the refresh button works and a draft blocks it", { tag: "@smoke" }, async ({ makeSandbox, launch }) => {
   const s = makeSandbox();
   // 默认阈值（15 万）远高于假 claude 的上下文：不会自动换新，只有按钮。
   s.env = FAST;

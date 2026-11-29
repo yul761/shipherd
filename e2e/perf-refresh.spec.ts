@@ -31,6 +31,8 @@ const sumOps = (windows: PerfWindow[], key: "ops" | "invokes"): Record<string, T
 test("a refresh on real-scale data", async ({ makeSandbox, launch }, info) => {
   test.setTimeout(10 * 60_000);
   const s = makeSandbox();
+  // 量的是产品：PrWatcher 用产品默认的 15 秒一轮，不用 e2e 的 2 秒（fixtures.ts 的 SHIPHERD_PR_TICK_MS）。
+  s.env.SHIPHERD_PR_TICK_MS = "15000";
   const first = await launch(s);
   await completeWizard(first.page, s);
   await first.app.close();

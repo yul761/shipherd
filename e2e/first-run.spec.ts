@@ -17,7 +17,7 @@ const goHome = (page: Page) => page.locator(".sidebar").getByRole("button", { na
  * - hook 那一步的主按钮是「安装并继续」，向导只有两步再加完成页。
  * - 新建 ticket 不填仓库：概况提示先添加仓库；加上以后「开第一个 session」直接开起来。
  */
-test("first run on a fresh machine: wizard, a ticket with no repo, the first session and the first Your turn card", async ({ makeSandbox, launch }) => {
+test("first run on a fresh machine: wizard, a ticket with no repo, the first session and the first Your turn card", { tag: "@smoke" }, async ({ makeSandbox, launch }) => {
   const s = makeSandbox(isWin ? { claudeOffPath: true } : { claudeOffPath: true, gh: { branches: {}, prs: {}, loggedOut: true } });
   s.env = { SHIPHERD_ACTIVITY_TICK_MS: "200" };
   const { page } = await launch(s);

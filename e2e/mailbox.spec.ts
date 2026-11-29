@@ -50,7 +50,7 @@ async function create(page: Page, open: Locator, label: string, name: string, di
  * 信箱（BTL-245）：Shipherd 总控给一个正在干活的 epic 总控发消息，不再被「对方在忙，稍后再试」挡回来；
  * 消息排进它的信箱，它下一次调用工具时由 PostToolUse hook 作为 additionalContext 带进去，两条合成一次。界面上的消息列表记成已送达。
  */
-test("a busy coordinator gets queued messages at its next tool call, merged into one", async ({ makeSandbox, launch }) => {
+test("a busy coordinator gets queued messages at its next tool call, merged into one", { tag: "@smoke" }, async ({ makeSandbox, launch }) => {
   test.setTimeout(180_000);
   const s = makeSandbox();
   s.env = { SHIPHERD_ACTIVITY_TICK_MS: "200", SHIPHERD_GATE_TYPING_QUIET_MS: "1000" };
@@ -133,7 +133,7 @@ test("a busy coordinator gets queued messages at its next tool call, merged into
  * epic 总控的 send_message 只发给自己管的 session（BTL-245）；总控存进 epic 记忆的约定推给同一个 epic 里别的 session，不推给自己。
  * 子 session 停着：两条都经安全输入送进去。
  */
-test("a coordinator messages its ticket session, and its convention reaches the session but not itself", async ({ makeSandbox, launch }) => {
+test("a coordinator messages its ticket session, and its convention reaches the session but not itself", { tag: "@smoke" }, async ({ makeSandbox, launch }) => {
   test.setTimeout(180_000);
   const s = makeSandbox();
   s.env = { SHIPHERD_ACTIVITY_TICK_MS: "200", SHIPHERD_GATE_TYPING_QUIET_MS: "1000" };

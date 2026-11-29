@@ -1,19 +1,9 @@
-import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { S } from "../src/renderer/src/strings";
 import { completeWizard, expect, openSettingsTab, test } from "./fixtures";
 
-test("first run: the wizard finds claude, installs hooks into the given config dir and lands on the first-run home", async ({ makeSandbox, launch }) => {
-  const s = makeSandbox();
-  const { page } = await launch(s);
-  await completeWizard(page, s);
-  await expect(page.getByTestId("first-run-home")).toBeVisible();
-  const settings = readFileSync(join(s.claudeConfigDir, "settings.json"), "utf8");
-  expect(settings).toContain("shipherd-hook");
-  expect(readFileSync(join(s.claudeConfigDir, "commands", "handoff.md"), "utf8")).toContain("shipherd-handoff");
-  // hook 程序装进了沙盒的 SHIPHERD_HOME。
-  expect(existsSync(join(s.shipherdHome, "bin", process.platform === "win32" ? "shipherd-hook.exe" : "shipherd-hook"))).toBe(true);
-});
+// 「向导找到 claude、装好 hook、落到首次使用首页」那条删了（BTL-281）：向导到首页这一路 first-run.spec.ts 走了（Windows 冒烟也跑它），
+// settings.json、handoff.md、hook 程序装到哪在 src/main/hooks/installer.test.ts 和 handoff/command.test.ts。
 
 test("the wizard does not let the user continue without a working claude", async ({ makeSandbox, launch }) => {
   const s = makeSandbox();

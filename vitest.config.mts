@@ -13,6 +13,11 @@ const base = {
   env: { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "maintenance.auto", GIT_CONFIG_VALUE_0: "false" },
 } as const;
 
+// SHIPHERD_UNIT_EXCLUDE（BTL-281）：逗号分隔的 glob，从 unit 里再去掉这些文件。CI 在 Windows 的 PR 上用它跳过 git 很重的
+// stack-service*.test.ts（那边每个 git 进程约 80ms，这几个文件要二十多分钟），push 到 main 也跳过，只在 nightly 和手动跑。vitest 的 --exclude
+// 管不到 projects 里各自写的 exclude，所以走环境变量。
+const extraExclude = (process.env.SHIPHERD_UNIT_EXCLUDE ?? "").split(",").map((g) => g.trim()).filter(Boolean);
+
 export default defineConfig({
   test: {
     // *.timing.test.ts measure a time bound (secrets: 200 KB in under 50 ms). Run alongside the other files the machine
@@ -24,7 +29,7 @@ export default defineConfig({
           ...base,
           name: "unit",
           include: ["src/**/*.test.ts", "hook/**/*.test.ts", "memory-mcp/**/*.test.ts", "e2e/demo/*.test.ts"],
-          exclude: [...configDefaults.exclude, "**/*.timing.test.ts"],
+          exclude: [...configDefaults.exclude, "**/*.timing.test.ts", ...extraExclude],
         },
       },
       {

@@ -1,25 +1,55 @@
 name: CI
 
+# Three tiers (BTL-281):
+# - pull_request: typecheck + lint; unit tests on both platforms (Windows without the git-heavy stack-service*.test.ts,
+#   the timing project only when the PR touches secrets/dedupe); E2E on macOS in 3 shards, on Windows the @smoke set.
+# - push to main (what release.yml's ci-gate waits on): every unit test and every E2E test on both platforms, except
+#   Windows' stack-service*.test.ts; then the installers.
+# - schedule (nightly) and workflow_dispatch: everything, the Windows stack-service tests included, then the perf specs
+#   alone on one worker (their numbers are uploaded).
 on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    - cron: "23 18 * * *"
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+# The event is in the group: a nightly run on main must not replace a pending push run (release.yml waits on that one).
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  test:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        with:
+          version: 9.15.0
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      # Types and lint need no native module: skip the postinstall rebuild of node-pty for Electron.
+      - name: Install (no install scripts)
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: pnpm typecheck
+      - name: Lint (includes the egress rules, design 7.1)
+        run: pnpm lint
+
+  unit:
     strategy:
       fail-fast: false
       matrix:
         os: [macos-15, windows-latest]
     runs-on: ${{ matrix.os }}
-    # Windows: the git-heavy stack-service tests alone take ~30 minutes (each git process ~80ms there), e2e ~10 more.
+    # The nightly Windows run includes the stack-service tests (~25 of its ~33 minutes in 4.3.0).
     timeout-minutes: 75
     steps:
       - uses: actions/checkout@v7
@@ -34,14 +64,66 @@ jobs:
       - name: Install (rebuilds node-pty for Electron)
         run: pnpm install --frozen-lockfile
       # Electron 44 has no postinstall: the binary is downloaded on the first require("electron"). Download it here so
-      # the memory MCP test (R1, launched under Electron) and the E2E tests never download it mid-run.
+      # the memory MCP test (R1, launched under Electron) never downloads it mid-run.
       - name: Download the Electron binary
         run: pnpm exec install-electron
-      - run: pnpm typecheck
-      - name: Lint (includes the egress rules, design 7.1)
-        run: pnpm lint
+      # The timing project (*.timing.test.ts, a time bound on secrets/dedupe) runs on a pull request only when it touches
+      # those files or their tests. The checkout is the PR's merge commit; diff it against the base it was merged onto.
+      - name: Decide whether the timing tests run
+        id: scope
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          timing=true
+          if [ "$EVENT" = "pull_request" ]; then
+            git fetch --no-tags --depth=1 origin "$BASE"
+            # Into a file first: grep -q stops reading at the first match, and under pipefail the SIGPIPE that git diff
+            # then gets would turn a match into "no match".
+            git diff --name-only "$BASE" HEAD > "$RUNNER_TEMP/changed.txt"
+            if ! grep -qE '^src/main/infoflow/(secrets|dedupe)(\.timing)?(\.test)?\.ts$' "$RUNNER_TEMP/changed.txt"; then timing=false; fi
+          fi
+          echo "timing=$timing" >> "$GITHUB_OUTPUT"
+          echo "timing tests: $timing"
+      # Windows: the stack-service*.test.ts files spawn thousands of git processes (~80ms each there, ~25 minutes in
+      # all); they run there only in the nightly / manual run. macOS runs them on every PR.
       - name: Unit and integration tests (includes the privacy invariant, a release blocker)
-        run: pnpm test
+        shell: bash
+        env:
+          TIMING: ${{ steps.scope.outputs.timing }}
+          SHIPHERD_UNIT_EXCLUDE: ${{ runner.os == 'Windows' && github.event_name != 'schedule' && github.event_name != 'workflow_dispatch' && 'src/main/stacks/stack-service.*.test.ts' || '' }}
+        run: |
+          # pnpm's own `test` command rejects --project: call vitest directly.
+          if [ "$TIMING" = "true" ]; then pnpm test; else pnpm exec vitest run --project unit; fi
+
+  e2e:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # macos-15 has 3 vCPUs: 3 shards of 2 workers each.
+          - { os: macos-15, shard: 1/3, workers: 2 }
+          - { os: macos-15, shard: 2/3, workers: 2 }
+          - { os: macos-15, shard: 3/3, workers: 2 }
+          - { os: windows-latest, shard: 1/1, workers: 1 }
+    name: e2e (${{ matrix.os }}, ${{ matrix.shard }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        with:
+          version: 9.15.0
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - name: Install (rebuilds node-pty for Electron)
+        run: pnpm install --frozen-lockfile
+      # Download the Electron binary before the E2E tests, so no test downloads it mid-run.
+      - name: Download the Electron binary
+        run: pnpm exec install-electron
       - run: pnpm build
       - name: Build shipherd-hook (Node SEA for this platform)
         run: pnpm build:hook
@@ -60,17 +142,52 @@ jobs:
         run: echo "E2E_TMP=${RUNNER_TEMP//\\//}" >> "$GITHUB_ENV"
       # build and build:hook already ran above, so skip the pree2e rebuild (e2e:only).
       # macOS runners need no display; Windows runs Electron natively.
+      # Windows runs only the @smoke tests on a pull request. The perf specs skip themselves here (their switches are off).
+      # pwsh, not bash: Shipherd reads the process table with Windows PowerShell 5.1, which inherits PSModulePath from here.
+      # pwsh puts its own module dirs first (CimCmdlets is found at once); from Git Bash it gets the machine value, Az
+      # first, and with the sandbox's empty LOCALAPPDATA (no module analysis cache) Get-CimInstance takes 22-30 s, past
+      # Shipherd's 15 s timeout, so no memory sample ever lands (BTL-281, measured on windows-latest).
       - name: End-to-end tests with a fake claude
-        run: pnpm e2e:only
+        shell: pwsh
+        run: |
+          $opts = @("--shard=$env:SHARD", "--workers=$env:WORKERS")
+          if ($env:RUNNER_OS -eq 'Windows' -and $env:EVENT -eq 'pull_request') { $opts += '--grep', '@smoke' }
+          pnpm e2e:only @opts
         env:
+          SHARD: ${{ matrix.shard }}
+          WORKERS: ${{ matrix.workers }}
+          EVENT: ${{ github.event_name }}
           TMPDIR: ${{ runner.temp }}
           TEMP: ${{ runner.temp }}
           TMP: ${{ runner.temp }}
+      # Nightly / manual: the perf specs, once per OS (the first shard), alone with one worker so no other Electron skews
+      # the numbers. Their own output dir, so this run does not clean the traces above.
+      - name: Perf specs (nightly / manual)
+        if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && startsWith(matrix.shard, '1/')
+        # pwsh for the same reason as the step above.
+        shell: pwsh
+        run: pnpm e2e:only --workers=1 --output=test-results/perf-run e2e/perf.spec.ts e2e/perf-idle.spec.ts e2e/perf-refresh.spec.ts
+        env:
+          SHIPHERD_E2E_PERF: "1"
+          SHIPHERD_PERF_BENCH: "1"
+          TMPDIR: ${{ runner.temp }}
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+      - name: Upload the perf numbers
+        if: always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && startsWith(matrix.shard, '1/')
+        uses: actions/upload-artifact@v7
+        with:
+          name: perf-${{ matrix.os }}
+          path: |
+            test-results/perf/
+            test-results/perf-run/**/*.txt
+          if-no-files-found: ignore
+          retention-days: 30
       - name: Upload E2E traces and kept sandboxes (the hook binary is already deleted from them)
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: e2e-${{ matrix.os }}
+          name: e2e-${{ matrix.os }}-${{ strategy.job-index }}
           path: |
             test-results/
             ${{ env.E2E_TMP }}/shipherd-e2e-*/
@@ -79,7 +196,7 @@ jobs:
           retention-days: 7
 
   package:
-    needs: test
+    needs: [check, unit, e2e]
     if: github.event_name == 'push'
     strategy:
       fail-fast: false

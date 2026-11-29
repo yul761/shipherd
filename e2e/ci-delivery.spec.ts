@@ -11,7 +11,7 @@ import { completeWizard, expect, FAKE_GH_ORIGIN, makeGitRepo, terminalText, test
  * → CiDelivery 按归属递给这个 session（以前因为分支不是 ticket 分支，一直不递）。
  * Windows 上跳过：假 gh 是 sh 包装，resolveGh 只认 gh.exe。
  */
-test("a PR opened from a worktree branch gets its CI result delivered to the session that pushed it", async ({ makeSandbox, launch }) => {
+test("a PR opened from a worktree branch gets its CI result delivered to the session that pushed it", { tag: "@smoke" }, async ({ makeSandbox, launch }) => {
   test.skip(process.platform === "win32", "the fake gh is an sh wrapper; resolveGh only accepts gh.exe on Windows");
   const url = "https://github.com/acme/app/pull/34";
   const s = makeSandbox({

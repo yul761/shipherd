@@ -16,7 +16,7 @@ async function stubDialogs(app: ElectronApplication, file: string): Promise<void
 /**
  * 导入导出（契约 4.3）：从一个 SHIPHERD_HOME 导出，导入到另一个，先看预览（新增 / 冲突），再合并，最后整批撤销。
  */
-test("an export imports into another SHIPHERD_HOME with a diff preview, and the import can be undone", async ({ makeSandbox, launch }) => {
+test("an export imports into another SHIPHERD_HOME with a diff preview, and the import can be undone", { tag: "@smoke" }, async ({ makeSandbox, launch }) => {
   // 1. 第一个 Shipherd：一条已确认、一条待确认的规矩，全局准入策略改一个键（走设置页的编辑器）。
   const a = makeSandbox();
   const first = await launch(a);

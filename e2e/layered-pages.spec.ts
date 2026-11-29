@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 import { join } from "node:path";
 import { S } from "../src/renderer/src/strings";
-import { completeWizard, create, expandPrStages, expect, FAKE_GH_ORIGIN, makeGitRepo, newButton, openTab, openTicketTab, pageTab, terminalText, test, type FakeGhFixture, type Sandbox } from "./fixtures";
+import { completeWizard, create, expect, makeGitRepo, newButton, openTab, openTicketTab, pageTab, terminalText, test } from "./fixtures";
 
 /**
  * UI 重做第 3 层：ticket、feature 页分成页签。ticket 页默认停在「概况」、记着上次停在哪个页签；
@@ -48,47 +48,8 @@ test("a new ticket without a PR opens on its overview and remembers the terminal
   await expect(page.locator(".terminal-wrap")).toHaveCount(1);
 });
 
-const PR_URL = "https://github.com/acme/app/pull/52";
-/** E2E-2 的分支上有一个开着的 PR，CI 挂了，没有 session 在修：轮到你（没人推进）。 */
-const failingCi: FakeGhFixture = {
-  branches: { "feature/E2E-2": [{ number: 52, url: PR_URL, state: "OPEN", headRefName: "feature/E2E-2", createdAt: "2026-11-18T08:00:00Z", mergedAt: null, closedAt: null }] },
-  prs: {
-    [PR_URL]: {
-      number: 52, url: PR_URL, state: "OPEN", headRefName: "feature/E2E-2", createdAt: "2026-11-18T08:00:00Z", mergedAt: null, closedAt: null,
-      isDraft: false, reviewDecision: "", headRefOid: "eeee5555eeee", author: { login: "dev" }, reviews: [], comments: [], commits: [],
-      statusCheckRollup: [{ __typename: "CheckRun", name: "test", status: "COMPLETED", conclusion: "FAILURE", detailsUrl: "https://github.com/acme/app/actions/runs/91/job/1" }],
-    },
-  },
-  runs: {
-    "91": {
-      attempt: 1, status: "completed", conclusion: "failure",
-      jobs: [{ name: "test", status: "completed", conclusion: "failure", startedAt: "2026-11-18T08:00:00Z", completedAt: "2026-11-18T08:03:00Z", steps: [{ name: "Run tests", conclusion: "failure", number: 4 }] }],
-    },
-  },
-  logs: { "91": "FAIL src/a.test.ts\n  expected 1 to be 2" },
-};
-
-test("a ticket whose CI failed opens from its home card on the PR tab", async ({ makeSandbox, launch }) => {
-  test.skip(process.platform === "win32", "the fake gh is an sh wrapper; resolveGh only accepts gh.exe on Windows");
-  const s: Sandbox = makeSandbox({ gh: failingCi });
-  const repo = makeGitRepo(join(s.dir, "proj", "app"), FAKE_GH_ORIGIN);
-  const { page } = await launch(s);
-  await completeWizard(page, s);
-  await newTicket(page, "E2E-2", repo);
-  // 进 ticket 页时停在「概况」；去首页，等 PR 读到、卡片出来。
-  await expect(pageTab(page, S.lay.tabOverview)).toHaveAttribute("aria-selected", "true");
-  await goHome(page);
-  const card = page.getByTestId("turn-card").filter({ has: page.locator(".where .key", { hasText: /^E2E-2$/ }) });
-  await expect(card).toHaveAttribute("data-kind", "unattended", { timeout: 60_000 });
-  await expect(card.locator(".sentence")).toHaveText(S.turn.unattended.ci_failing);
-
-  // 「去看看」：直接落在「PR 详情」，看得到这个 PR。
-  await card.getByRole("button", { name: S.hm.act.look, exact: true }).click();
-  await expect(page.getByRole("heading", { name: "E2E-2", exact: true })).toBeVisible();
-  await expect(pageTab(page, S.lay.tabPr)).toHaveAttribute("aria-selected", "true");
-  await expandPrStages(page);
-  await expect(page.locator(".ticket-pr-stages .pr-link")).toHaveText(["#52"]);
-});
+// 「CI 挂了的 ticket 从首页卡片进来落在 PR 页签」那条删了（BTL-281）：CI 挂了是哪种轮次在 src/shared/turn.test.ts，
+// 卡片那句话在 turn-text.test.ts，落到哪个页签在 ticket-view.test.ts（ticketLanding）、ticket-tabs.test.ts 和 components/ticket-page-landing.test.ts。
 
 test("the feature's control tab: the terminal on the left, the conversation on the right, inside the tab", async ({ makeSandbox, launch }) => {
   const s = makeSandbox();

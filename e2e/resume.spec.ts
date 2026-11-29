@@ -104,7 +104,7 @@ async function startChild(boss: Awaited<ReturnType<typeof epicWithCoordinator>>[
 const wakeOf = async (boss: Awaited<ReturnType<typeof epicWithCoordinator>>["boss"], id: string) =>
   json<{ id: string; wake?: string }[]>(await boss.call("list_sessions")).find((r) => r.id === id)?.wake;
 
-test("a coordinator's message resumes a closed session in the background once, and waits when memory is short", async ({ makeSandbox, launch }) => {
+test("a coordinator's message resumes a closed session in the background once, and waits when memory is short", { tag: "@smoke" }, async ({ makeSandbox, launch }) => {
   test.setTimeout(240_000);
   const s = makeSandbox();
   s.env = { SHIPHERD_ACTIVITY_TICK_MS: "200", SHIPHERD_GATE_TYPING_QUIET_MS: "1000" };
@@ -149,7 +149,7 @@ test("a coordinator's message resumes a closed session in the background once, a
   }
 });
 
-test("a session the user ended with × is resumed in the background when its coordinator sends to it afterwards (BTL-279, was BTL-256)", async ({ makeSandbox, launch }) => {
+test("a session the user ended with × is resumed in the background when its coordinator sends to it afterwards (BTL-279, was BTL-256)", { tag: "@smoke" }, async ({ makeSandbox, launch }) => {
   test.setTimeout(180_000);
   const s = makeSandbox();
   s.env = { SHIPHERD_ACTIVITY_TICK_MS: "200", SHIPHERD_GATE_TYPING_QUIET_MS: "1000" };
@@ -175,7 +175,7 @@ test("a session the user ended with × is resumed in the background when its coo
   }
 });
 
-test("with the setting on, a restart resumes the managed sessions that were open", async ({ makeSandbox, launch }) => {
+test("with the setting on, a restart resumes the managed sessions that were open", { tag: "@smoke" }, async ({ makeSandbox, launch }) => {
   test.setTimeout(240_000);
   const s = makeSandbox();
   s.env = { SHIPHERD_ACTIVITY_TICK_MS: "200", SHIPHERD_GATE_TYPING_QUIET_MS: "1000" };

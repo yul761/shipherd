@@ -10,7 +10,7 @@ import { completeWizard, expect, terminalText, test, newButton, openAllWork, ope
  * 定位都用精确匹配或 role（Ruling P5-PF4）：S.memoryHandoff 是 S.memoryHint 的子串，S.home、
  * S.runHandoff、S.newSession、S.newTicket 也都出现在别的提示文字里。
  */
-test("new ticket → session → hook → handoff → memory → Now page → back to the same terminal", async ({ makeSandbox, launch }) => {
+test("new ticket → session → hook → handoff → memory → Now page → back to the same terminal", { tag: "@smoke" }, async ({ makeSandbox, launch }) => {
   const s = makeSandbox();
   const { page, console: messages } = await launch(s);
   const mainLog = join(s.shipherdHome, "logs", "main.log");

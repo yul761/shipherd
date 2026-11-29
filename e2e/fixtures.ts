@@ -311,6 +311,9 @@ export function sandboxEnv(s: Sandbox): Record<string, string> {
   // 开新 session 前的内存准入（工作流 W）不看 CI 机器的真实内存（macOS runner 只有 7 GB 左右，开着 Electron 就不够了）：
   // 定死一个够开很多个的读数。测「内存不够」的 spec 在 s.env 里换成小的。
   env.SHIPHERD_E2E_AVAILABLE_MB = "65536";
+  // PrWatcher 默认 15 秒一轮（BTL-281）：ci-delivery、ticket-close、comment-loop 这些 spec 要等一两轮，e2e 里改成 2 秒。
+  // 要换成别的值的 spec 在 s.env 里覆盖。
+  env.SHIPHERD_PR_TICK_MS = "2000";
   if (s.lang) env.SHIPHERD_LANG = s.lang;
   return { ...env, ...s.env };
 }

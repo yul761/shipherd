@@ -32,9 +32,13 @@ vi.mock("node:fs", async (orig) => {
 function dbAt(dir: string, version: number, name = "app.db"): string {
   const file = join(dir, name);
   const db = new DatabaseSync(file);
-  db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
+  // 一个事务、不 fsync（BTL-281）：几十条迁移逐条提交、每条都落盘，Windows runner 上这个文件要 64 秒（本地 1 秒多）。
+  // 这只是造一个停在 version 的库，崩溃安全不重要；被测的 openDatabase 和备份照旧按自己的设置落盘。
+  db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA synchronous = OFF;");
+  db.exec("BEGIN");
   for (let i = 0; i < Math.min(version, LATEST); i++) db.exec(MIGRATIONS[i]);
   db.exec(`PRAGMA user_version = ${version}`);
+  db.exec("COMMIT");
   db.exec("CREATE TABLE probe (v TEXT); INSERT INTO probe VALUES ('kept')");
   db.close();
   return file;
