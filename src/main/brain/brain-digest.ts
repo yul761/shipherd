@@ -32,7 +32,7 @@ export interface DigestRole {
   /** epic:<id> 或 shipherd。 */
   role: string;
   caller: BrainCaller;
-  /** 现在担着这个角色的总控（head）：开着的优先，都关着就是最近的那个。 */
+  /** 现在担着这个角色的总控（head）：和信息流给总控发要点同一个选法（开着或休眠的优先，都没有就是最近的那个）。 */
   to: string;
   featureId: number | null;
   /** 这个角色第一个总控建起来的时间：还没有游标时从这一刻开始收。 */
@@ -102,23 +102,25 @@ export function roleOfSession(h: RoleSession | null): string | null {
 }
 
 /**
- * 现在有哪些总控角色、各由谁担着：每个没归档的 epic、全局，至少有一个没被用户关掉（×）的总控 head 才算。
- * 开着的优先（最近活动的在前），都关着就是最近的那个（排着等它打开、或有更正时叫醒它）。since 是这个角色最早的总控建起来的时间。
+ * 现在有哪些总控角色、各由谁担着：每个 epic、全局，信息流选得出总控收件人的才算。
+ * 收件人直接用信息流的（infoflowLookups 的 recipients.coordinator / shipherd：沿替换链取 head、不要用户关掉（×）的，
+ * 开着或休眠的优先，都没有就是最近的那个），摘要和要点总是送到同一个总控。since 是这个角色最早的总控建起来的时间。
  */
 export function digestRoles(d: {
   features: readonly number[];
-  coordinators(featureId: number): RoleSession[];
-  shipherd(): RoleSession[];
-  open(id: string): boolean;
+  /** 信息流给这个 epic 的总控发要点时选的收件人。 */
+  coordinator(featureId: number): RoleSession | null;
+  /** 信息流给全局总控发要点时选的收件人。 */
+  shipherd(): RoleSession | null;
+  /** 这个角色名下的全部 session（含被换掉的、关掉的）：只用来算 since。 */
+  history(role: string): RoleSession[];
 }): DigestRole[] {
   const out: DigestRole[] = [];
-  const add = (role: string, caller: BrainCaller, featureId: number | null, all: RoleSession[]) => {
-    const heads = all.filter((x) => x.replacedBy === null && !x.dismissed && roleOfSession(x) === role);
-    if (heads.length === 0) return;
-    const to = heads.find((x) => d.open(x.id)) ?? heads[0];
-    out.push({ role, caller, to: to.id, featureId, since: Math.min(...all.map((x) => x.createdAt)) });
+  const add = (role: string, caller: BrainCaller, featureId: number | null, to: RoleSession | null) => {
+    if (!to || roleOfSession(to) !== role) return;
+    out.push({ role, caller, to: to.id, featureId, since: Math.min(to.createdAt, ...d.history(role).map((x) => x.createdAt)) });
   };
-  for (const f of d.features) add(`epic:${f}`, { featureId: f }, f, d.coordinators(f).filter((x) => x.coordinator));
+  for (const f of d.features) add(`epic:${f}`, { featureId: f }, f, d.coordinator(f));
   add("shipherd", { shipherd: true }, null, d.shipherd());
   return out;
 }
@@ -221,12 +223,12 @@ export class BrainDigest {
     const old = this.d.queued().find((q) => q.ref === ref);
     const was = old && isDigestMeta(old.meta) ? old.meta : null;
     if (old && was && was.sig === sig && old.to === r.to && now - was.seenAt < DIGEST_STALE_MS) return;
-    const body = this.render(s.directory(), shown, more, brainCursor(cursor.seq), now, en);
-    const wake = shown.some((x) => x.change.status !== "active" || x.change.important === true);
+    // 叫醒只看真正写进正文的（超长时裁掉的不算）；渲染时更正、撤回、重要的先占位置，不会被普通笔记挤掉。
+    const { body, wake } = this.render(s.directory(), shown, more, brainCursor(cursor.seq), now, en);
     this.d.send({ to: r.to, featureId: r.featureId, body, ref, meta: { role: r.role, upTo, seenAt: now, wake, sig } });
   }
 
-  private render(dir: BrainDirectory, shown: BrainChangeRow[], more: boolean, from: string, now: number, en: boolean): string {
+  private render(dir: BrainDirectory, shown: BrainChangeRow[], more: boolean, from: string, now: number, en: boolean): { body: string; wake: boolean } {
     const t = this.d.strings();
     const groupOf = (scope: string): { key: string; title: string; order: number } => {
       const row = dir.get(scope);
@@ -250,6 +252,7 @@ export class BrainDigest {
       const where = c.scope.id.startsWith("ticket:") ? `${c.scope.id.slice("ticket:".length)} · ` : "";
       return `- ${t.entry(`${t.kinds[c.kind] ?? c.kind}${c.important ? ` · ${t.important}` : ""}`, clip(c.text, max), `${where}${c.age} · #${c.id}`)}`;
     };
+    const urgent = (x: BrainChangeRow) => x.change.status !== "active" || x.change.important === true;
     const groups = new Map<string, { title: string; order: number; items: BrainChangeRow[] }>();
     for (const x of shown) {
       const g = groupOf(x.change.scope.id);
@@ -258,29 +261,29 @@ export class BrainDigest {
       groups.set(g.key, had);
     }
     const ordered = [...groups.values()].sort((a, b) => a.order - b.order);
+    const groupOfRow = new Map(ordered.flatMap((g) => g.items.map((x) => [x, g] as const)));
     const earliest = Math.min(...shown.map((x) => Date.parse(x.change.changedAt)));
     const head = t.head(shown.length, brainAge(earliest, now, en));
-    const build = (max: number, budget: number | null): { text: string; left: number } => {
-      const out: string[] = [];
+    const build = (max: number, budget: number | null): { text: string; kept: Set<BrainChangeRow> } => {
+      // 先定哪些放得下：更正、撤回、重要的先占（不管在哪一组），再按分组顺序放普通的；放不下一条就停。
+      const kept = new Set<BrainChangeRow>();
+      const titled = new Set<object>();
       let size = head.length;
-      let left = 0;
-      for (const g of ordered) {
-        const lines: string[] = [];
-        for (const x of g.items) {
-          const l = line(x, max);
-          if (budget !== null && (left > 0 || size + l.length + g.title.length + 4 > budget)) {
-            left++;
-            continue;
-          }
-          lines.push(l);
-          size += l.length + 1;
-        }
-        if (lines.length > 0) {
-          out.push(`${g.title}\n${lines.join("\n")}`);
-          size += g.title.length + 2;
-        }
+      const queue = [...ordered.flatMap((g) => g.items.filter(urgent)), ...ordered.flatMap((g) => g.items.filter((x) => !urgent(x)))];
+      for (const x of queue) {
+        const g = groupOfRow.get(x);
+        const cost = line(x, max).length + 1 + (g && !titled.has(g) ? (g.title.length + 4) : 0);
+        if (budget !== null && size + cost > budget) break;
+        kept.add(x);
+        if (g) titled.add(g);
+        size += cost;
       }
-      return { text: out.join("\n\n"), left };
+      // 再按分组、原来的顺序写出来。
+      const out = ordered.flatMap((g) => {
+        const lines = g.items.filter((x) => kept.has(x)).map((x) => line(x, max));
+        return lines.length > 0 ? [`${g.title}\n${lines.join("\n")}`] : [];
+      });
+      return { text: out.join("\n\n"), kept };
     };
     let list = build(FULL_TEXT, null);
     let titles = false;
@@ -288,8 +291,8 @@ export class BrainDigest {
       titles = true;
       list = build(TITLE_TEXT, DIGEST_MAX_CHARS - 300);
     }
-    const left = list.left;
+    const left = shown.length - list.kept.size;
     const tail = [titles ? t.titlesOnly : "", left > 0 || more ? t.more(left) : "", t.tail(from)].filter(Boolean).join(" ");
-    return `${head}\n\n${list.text}\n\n${tail}`;
+    return { body: `${head}\n\n${list.text}\n\n${tail}`, wake: [...list.kept].some(urgent) };
   }
 }

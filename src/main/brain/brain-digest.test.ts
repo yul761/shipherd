@@ -3,7 +3,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { MAIN_STRINGS } from "../strings";
 import { tempDir } from "../test-utils";
 import { BRAIN_MIGRATIONS, openBrainDb } from "./brain-db";
-import { BrainDigest, brainDigestRef, digestRoles, roleOfSession, type BrainDigestMeta, type DigestRole, type RoleSession } from "./brain-digest";
+import type { Session } from "../../shared/types";
+import { infoflowLookups, type InfoflowLookupDeps } from "../infoflow/wiring";
+import { BrainDigest, brainDigestRef, digestRoles, roleOfSession, type BrainDigestMeta, type DigestRole } from "./brain-digest";
 import { brainChanges, type BrainCaller } from "./brain-search";
 import { BrainStore, type BrainKind, type BrainScopeRow, type NewBrainEntry } from "./brain-store";
 
@@ -138,23 +140,55 @@ describe("brainChanges", () => {
 });
 
 describe("digestRoles", () => {
-  const s = (id: string, o: Partial<RoleSession> = {}): RoleSession => ({ id, ticketKey: null, featureId: 7, coordinator: true, shipherd: false, replacedBy: null, dismissed: false, createdAt: 100, ...o });
-  it("gives each epic with a live coordinator and the global coordinator one role, addressed to an open head, dated from its first coordinator", () => {
-    const epic7 = [s("old", { replacedBy: "new", createdAt: 50 }), s("closed", { createdAt: 300 }), s("new", { createdAt: 200 }), s("x", { dismissed: true, createdAt: 10 }), s("t", { ticketKey: "A-1", coordinator: false })];
-    const roles = digestRoles({
+  const s = (id: string, o: Partial<Session> = {}): Session => ({
+    id, ticketKey: null, cwd: "/", origin: "shipherd", gitBranch: null, firstPrompt: null, lastActivityAt: 0, waitingForInput: false, replacedBy: null,
+    dismissed: false, createdAt: 100, repoId: null, coordinator: true, spawnedBy: null, featureId: 7, fixesSession: null, model: null, shipherd: false,
+    lessonRunId: null, ...o,
+  });
+  /** 用信息流真正的收件人选法（infoflowLookups）：摘要和要点必须送到同一个总控。 */
+  function roles(all: Session[], live: Set<string>) {
+    const head = (id: string): Session | null => {
+      let h = all.find((x) => x.id === id) ?? null;
+      while (h?.replacedBy) h = all.find((x) => x.id === h?.replacedBy) ?? null;
+      return h;
+    };
+    const coordinators = (f: number) => all.filter((x) => x.featureId === f && x.ticketKey === null && !x.shipherd);
+    const ships = () => all.filter((x) => x.shipherd);
+    const r = infoflowLookups({
+      tickets: { get: () => null, listByFeature: () => [] },
+      features: { get: () => null, list: () => [] },
+      blocks: { list: () => [], get: () => null },
+      sessions: { head, listByTicket: () => [], listByFeature: coordinators, listFeatureCoordinators: coordinators, listShipherd: ships, listByTickets: () => new Map() } as InfoflowLookupDeps["sessions"],
+      live: (id) => live.has(id),
+      closed: () => false,
+    }).recipients;
+    const out = digestRoles({
       features: [7, 8, 9],
-      coordinators: (f) => (f === 7 ? epic7 : f === 8 ? [s("gone", { featureId: 8, dismissed: true })] : []),
-      shipherd: () => [s("ship", { shipherd: true, featureId: null, createdAt: 5 })],
-      open: (id) => id === "new" || id === "ship",
+      coordinator: (f) => r.coordinator(f),
+      shipherd: () => r.shipherd(),
+      history: (role) => (role === "shipherd" ? ships() : coordinators(Number(role.slice(5)))),
     });
+    return { out, flow: r };
+  }
+
+  it("addresses each role to the coordinator infoflow sends its points to: hibernated before a newer closed one, along the replacement chain, never a dismissed one", () => {
+    // 最近活动的在前：gone 被用户关掉了；newer 关着；sleepy 休眠着（live）；old 换新成了 sleepy。
+    const all = [
+      s("gone", { dismissed: true, createdAt: 400 }), s("newer", { createdAt: 300 }), s("sleepy", { createdAt: 200 }), s("old", { replacedBy: "sleepy", createdAt: 50 }),
+      s("gone8", { featureId: 8, dismissed: true }), s("ship", { shipherd: true, coordinator: false, featureId: null, createdAt: 5 }),
+    ];
+    const { out, flow } = roles(all, new Set(["sleepy"]));
     // epic 8 只有被用户关掉的：没有角色（排着的摘要会被撤回）；epic 9 没有总控。
-    expect(roles).toEqual([
-      { role: "epic:7", caller: { featureId: 7 }, to: "new", featureId: 7, since: 10 },
+    expect(out).toEqual([
+      { role: "epic:7", caller: { featureId: 7 }, to: "sleepy", featureId: 7, since: 50 },
       { role: "shipherd", caller: { shipherd: true }, to: "ship", featureId: null, since: 5 },
     ]);
-    // 都关着：排给最近的那个（listFeatureCoordinators 里排在前面的）。
-    expect(digestRoles({ features: [7], coordinators: () => epic7, shipherd: () => [], open: () => false })[0].to).toBe("closed");
-    expect([roleOfSession(epic7[2]), roleOfSession(epic7[4]), roleOfSession(s("ship", { shipherd: true })), roleOfSession(null)]).toEqual(["epic:7", null, "shipherd", null]);
+    expect(flow.coordinator(7)?.id).toBe("sleepy");
+    // 都关着：和信息流一样排给最近的那个。
+    const closed = roles(all, new Set());
+    expect(closed.out[0].to).toBe("newer");
+    expect(closed.flow.coordinator(7)?.id).toBe("newer");
+    expect([roleOfSession(all[1]), roleOfSession(s("t", { ticketKey: "A-1", coordinator: false })), roleOfSession(all[5]), roleOfSession(null)]).toEqual(["epic:7", null, "shipherd", null]);
   });
 });
 
@@ -331,6 +365,33 @@ describe("BrainDigest", () => {
     expect(body).toContain("每条只列了开头");
     expect(body).toMatch(/还有 \d+ 条没列出来/);
     expect(body).toContain("【大脑 · 80 条变化】");
+  });
+
+  it("keeps corrections and important points in a crowded digest, and wakes only for what it actually lists", () => {
+    const w = world();
+    const old = w.add("epic:7", "decision", "先做注册");
+    w.digest.refresh();
+    w.deliver("epic:7");
+    // 一次取得完（不到 200 条），但正文放不下。
+    for (let i = 0; i < 120; i++) w.add("ticket:A-1", "note", `第 ${i} 条笔记：${"细节".repeat(100)}`);
+    // 排在最后一组（全局）、最后记下的：以前会被前面的笔记挤掉，但照样叫醒总控。
+    w.add("global", "constraint", "生产库只读", { important: true });
+    w.store.retract(old, "undo");
+    w.digest.refresh();
+    const m = w.box.get(brainDigestRef("epic:7"));
+    const body = m?.body ?? "";
+    expect(body.length).toBeLessThanOrEqual(3600);
+    expect(body).toContain("生产库只读");
+    expect(body).toContain("先做注册");
+    expect(m?.meta.wake).toBe(true);
+    // 列出来的加上没列的，正好是全部。
+    const listed = body.split("\n").filter((l) => l.startsWith("- ")).length;
+    expect(listed + Number(/还有 (\d+) 条没列出来/.exec(body)?.[1])).toBe(122);
+    // 只有普通笔记：再多也不叫醒。
+    const quiet = world();
+    for (let i = 0; i < 120; i++) quiet.add("ticket:A-1", "note", `第 ${i} 条笔记：${"细节".repeat(100)}`);
+    quiet.digest.refresh();
+    expect(quiet.box.get(brainDigestRef("epic:7"))?.meta.wake).toBe(false);
   });
 
   it("merges the changes of a short while into one refresh", () => {

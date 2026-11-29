@@ -2313,13 +2313,15 @@ async function bootstrap(): Promise<void> {
     },
     // 关着的总控的角色由谁担着（BTL-279）：新开的全局总控、同一个 epic 开着的另一个总控。回复和汇报改投给它。
     successor: (id) => {
+      // 担着哪个总控角色：和大脑摘要（roleOfSession）同一个判断。
       const h = sessions.head(id);
-      if (!h || h.ticketKey !== null) return null;
-      if (h.shipherd) {
+      const role = roleOfSession(h);
+      if (!h || role === null) return null;
+      if (role === "shipherd") {
         const r = sessionService.runningShipherd();
         return r && r.id !== h.id ? r.id : null;
       }
-      if (!h.coordinator || h.featureId === null) return null;
+      if (h.featureId === null) return null;
       return sessions.listFeatureCoordinators(h.featureId).find((x) => x.id !== h.id && x.coordinator && x.replacedBy === null && !x.dismissed && gateTerm(x.id) !== null)?.id ?? null;
     },
     delivered: (m) => {
@@ -2411,11 +2413,12 @@ async function bootstrap(): Promise<void> {
   const brainDigest = new BrainDigest({
     store: brainStore,
     roles: () =>
+      // 收件人和信息流给总控发要点同一个选法（同一个函数、同一份「开着或休眠」判断）。
       digestRoles({
         features: features.list().map((f) => f.id),
-        coordinators: (id) => sessions.listFeatureCoordinators(id),
-        shipherd: () => sessions.listShipherd(),
-        open: (id) => gateTerm(id) !== null,
+        coordinator: (id) => flowLookups.recipients.coordinator(id),
+        shipherd: () => flowLookups.recipients.shipherd(),
+        history: (role) => (role === "shipherd" ? sessions.listShipherd() : sessions.listFeatureCoordinators(Number(role.slice("epic:".length)))),
       }),
     roleOf: (id) => roleOfSession(sessions.head(id)),
     // infoflow 已经直接送到过谁（那些总控不用再在摘要里看一遍）：只算真送到了的，排着、撤回、删掉的不算。
