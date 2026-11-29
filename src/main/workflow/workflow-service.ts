@@ -26,6 +26,9 @@ import { WF } from "./strings";
 
 /** 没有 CI 的仓库：PR 开了这么久还读不到 check，就当 CI 这一步不用等。 */
 export const NO_CI_GRACE_MS = 10 * 60_000;
+/** 「CI 这一步过了」：流程的 ci_green 和告诉总控可以合（BTL-282）用同一个判断。合了的算过；没有 CI 的仓库开了 NO_CI_GRACE_MS 还读不到 check 也算。 */
+const ciOk = (p: TicketPr, now: number): boolean =>
+  p.state === "merged" || p.ci === "passing" || (p.ci === "none" && p.checkedAt > 0 && now - (p.openedAt ?? p.linkedAt) >= NO_CI_GRACE_MS);
 /** bot 的 review 比请求早一点也算这一轮的（请求的时间是 gh 返回的时间）。 */
 const RESPONSE_SLACK_MS = 60_000;
 /** 请求行的 error 写这个：对外动作开关关着，交给 session 请的（提醒里说开关在哪）。 */
@@ -63,7 +66,8 @@ export interface WorkflowServiceDeps {
   /** 分支现在的提交（本地 ref）；读不到 null。 */
   headSha(dir: string, branch: string): Promise<string | null>;
   level(ticketKey: string): AutomationLevel;
-  mailbox: { send(i: { kind: "shipherd"; from: null; to: string; featureId: number | null; body: string; ref: string }): unknown; withdraw(ref: string): void };
+  /** withdraw：撤回了一条还排着的为 true（已经送到了、本来就没有为 false）。 */
+  mailbox: { send(i: { kind: "shipherd"; from: null; to: string; featureId: number | null; body: string; ref: string }): unknown; withdraw(ref: string): boolean };
   /** 这个 ticket 的开发 session（开着、休眠着都行）；没有 null。 */
   recipient(ticketKey: string): string | null;
   /** epic 的总控 session；没有 null。 */
@@ -367,9 +371,7 @@ export class WorkflowService {
       if (p.done) out.set("pre_review", p.detail);
     }
     if (prs.length > 0) {
-      const ciOk = (p: TicketPr) =>
-        p.state === "merged" || p.ci === "passing" || (p.ci === "none" && p.checkedAt > 0 && now - (p.openedAt ?? p.linkedAt) >= NO_CI_GRACE_MS);
-      if (prs.every(ciOk)) out.set("ci_green", prList);
+      if (prs.every((p) => ciOk(p, now))) out.set("ci_green", prList);
       if (prs.every((p) => p.state === "merged" || p.review === "approved")) out.set("human_review", prList);
       if (open.length === 0) out.set("merge", prList);
     }
@@ -484,18 +486,24 @@ export class WorkflowService {
     if (n > 0) this.d.log(`workflow: ${n} bot review request(s) were cut off by the last quit; asking again`);
   }
 
-  /** 启动时：有流程的进行中 ticket 都过一遍（提醒按库里记的那条判断，不重复送）。 */
+  /** 启动时：进行中的 ticket 都过一遍（提醒按库里记的那条判断，不重复送）。没设流程的也过：关着时 CI 绿了的要告诉总控（BTL-282）。 */
   async evaluateAll(): Promise<void> {
-    if (!this.anyWorkflow()) return;
     for (const t of this.d.tickets.list()) if (!ticketFinished(t)) await this.evaluate(t.key);
   }
 
   private async evaluateNow(ticketKey: string): Promise<void> {
     const t = this.d.tickets.get(ticketKey);
-    const eff = t ? this.effective(ticketKey) : null;
-    if (!t || !eff || ticketFinished(t)) {
-      // 流程被清掉了、ticket 已经完成（手动标 done、归档）：排着的提醒先撤回，不再往下判断。
+    if (!t || ticketFinished(t)) {
+      // ticket 已经完成（手动标 done、归档）：排着的提醒先撤回，不再往下判断。
       this.withdrawNotice(ticketKey);
+      return;
+    }
+    // 没有流程的时候（最常见）先问一行：PR 每读一次都会走到这里。
+    const eff = this.anyWorkflow() ? this.effective(ticketKey) : null;
+    if (!eff) {
+      // 没设流程、流程被清掉了：不给 session 提醒步骤；可以合了照样告诉总控（BTL-282）。
+      this.withdrawSessionNotice(ticketKey);
+      this.notifyCoordinator(t, null, null);
       return;
     }
     const w = eff.workflow;
@@ -584,35 +592,53 @@ export class WorkflowService {
     this.notifyCoordinator(t, w, current);
   }
 
-  private notifyCoordinator(t: Ticket, w: Workflow, current: WorkflowStepId | null): void {
+  /**
+   * 告诉 epic 总控可以合了（BTL-282）：没设流程时，或者流程由总控合、走到了合并时，ticket 开着的、不是 draft 的 PR 在现在的 head 上
+   * CI 都过了，就叫醒总控。有流程、没流程是同一条（同一个 ref、库里同一条记录），总控不会收到两条。
+   * 记录是这组 PR 和 head（不是正文）：同一组 head 只送一次，重启、换语言、流程加上去或去掉都不重送。
+   * 不该合了（push 了新 head、CI 又在跑或红了、合了、流程退回去了）：还排着没送到的撤回、记录清掉，等再绿了重送；
+   * 已经送到的留着记录，同一个 head 重跑 CI 红了又绿不再送。
+   */
+  private notifyCoordinator(t: Ticket, w: Workflow | null, current: WorkflowStepId | null): void {
     const key = MERGE_NOTICE(t.key);
+    const ref = MERGE_REF(t.key);
     const prev = this.d.repo.notice(key);
-    const want = current === "merge" && mergeByOf(w) === "coordinator" && t.featureId !== null;
-    if (!want) {
-      if (prev) {
-        this.d.mailbox.withdraw(MERGE_REF(t.key));
-        this.d.repo.setNotice(key, null, this.d.now());
-      }
+    const ready = this.mergeReady(t, w, current);
+    if (ready === null) {
+      if (prev && this.d.mailbox.withdraw(ref)) this.d.repo.setNotice(key, null, this.d.now());
       return;
     }
-    const prs = this.prsOf(t.key).filter((p) => p.state === "open").map((p) => p.url);
-    const body = WF().coordinatorMerge(t.key, prs);
-    if (prev?.notice === body) return;
-    if (prev) this.d.mailbox.withdraw(MERGE_REF(t.key));
+    const sig = ready.map((p) => `${p.id}@${p.headSha}`).join(",");
+    if (prev?.notice === sig) return;
+    // 换了 head：排着的旧的先撤回，再看有没有总控收（没有也要先撤，记录留着旧的，总控回来时按新的送）。
+    if (prev) this.d.mailbox.withdraw(ref);
     const to = this.d.coordinator(t.featureId!);
-    if (to === null) {
-      if (prev) this.d.repo.setNotice(key, null, this.d.now());
-      return;
-    }
-    this.d.mailbox.send({ kind: "shipherd", from: null, to, featureId: t.featureId, body, ref: MERGE_REF(t.key) });
-    this.d.repo.setNotice(key, body, this.d.now());
+    if (to === null) return;
+    const body = WF().coordinatorMerge(t.key, ready.map((p) => ({ number: p.number, url: p.url, sha7: (p.headSha ?? "").slice(0, 7), ci: p.ci === "passing" ? "passing" : "none" })), w !== null);
+    this.d.mailbox.send({ kind: "shipherd", from: null, to, featureId: t.featureId, body, ref });
+    this.d.repo.setNotice(key, sig, this.d.now());
   }
 
-  private withdrawNotice(ticketKey: string): void {
+  /** 可以叫总控来合的 PR（按 id 排好）；还不该叫为 null。流程由用户合、没有合并这一步、ticket 不在 epic 里的都不叫。 */
+  private mergeReady(t: Ticket, w: Workflow | null, current: WorkflowStepId | null): TicketPr[] | null {
+    if (t.featureId === null) return null;
+    if (w !== null && (current !== "merge" || mergeByOf(w) !== "coordinator")) return null;
+    // draft（栈的上层）还不是要合的；没有 head 的不知道绿的是哪一版。
+    const ready = this.prsOf(t.key).filter((p) => p.state === "open" && !p.isDraft);
+    const now = this.d.now();
+    if (ready.length === 0 || !ready.every((p) => p.headSha !== null && ciOk(p, now))) return null;
+    return ready.sort((a, b) => a.id - b.id);
+  }
+
+  private withdrawSessionNotice(ticketKey: string): void {
     if (this.d.repo.notice(ticketKey)) {
       this.d.mailbox.withdraw(NOTICE_REF(ticketKey));
       this.d.repo.setNotice(ticketKey, null, this.d.now());
     }
+  }
+
+  private withdrawNotice(ticketKey: string): void {
+    this.withdrawSessionNotice(ticketKey);
     if (this.d.repo.notice(MERGE_NOTICE(ticketKey))) {
       this.d.mailbox.withdraw(MERGE_REF(ticketKey));
       this.d.repo.setNotice(MERGE_NOTICE(ticketKey), null, this.d.now());
@@ -635,10 +661,11 @@ export class WorkflowService {
       case "implement":
       case "self_review":
       case "pre_review":
-      case "ci_green":
       case "address_comments":
       case "human_review":
         return s.doIt[step.id];
+      case "ci_green":
+        return s.doIt.ci_green(mergeByOf(w));
       case "open_pr":
         // 和 gh pr create 的闸门同一个判断：预审排在前面才要求这次的提交过预审。
         return s.doIt.open_pr(step.draft === true) + (preReviewGatesPr(w) ? s.openPrNeedsPreReview : "");

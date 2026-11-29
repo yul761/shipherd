@@ -37,7 +37,7 @@ function setup(o: { time?: string; now?: number } = {}) {
     running: () => st.running,
     latest: () => st.latest,
     open: async (req) => (opened.push(req), st.openResult),
-    mailbox: { send: (x) => (sent.push(x), { id: "m", state: "busy" }), withdraw: (ref) => void withdrawn.push(ref) },
+    mailbox: { send: (x) => (sent.push(x), { id: "m", state: "busy" }), withdraw: (ref) => withdrawn.push(ref) > 0 },
     headOf: (termId) => `head-of-${termId}`,
     opened: async (sessionId, termId) => (typed.push([sessionId, termId]), st.openedResult),
     message: () => "巡检一下",

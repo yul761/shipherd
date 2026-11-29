@@ -35,7 +35,7 @@ function setup() {
     preReviews: { latestFor: () => null, latestForBranch: () => null },
     headSha: async () => null,
     level: () => "semi",
-    mailbox: { send: () => {}, withdraw: () => {} },
+    mailbox: { send: () => {}, withdraw: () => false },
     recipient: () => null,
     coordinator: () => null,
     session: (id) => sessions.get(id) ?? null,
