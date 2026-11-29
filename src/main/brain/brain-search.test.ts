@@ -149,6 +149,12 @@ describe("brainSearch", () => {
     expect(search(db, SHIPHERD, { query: "Safa" }).results.map((x) => x.id)).toEqual([ids.safari]);
     // 没有关键词：按说出口的时间倒序。
     expect(search(db, A1).results.map((x) => x.id)).toEqual([ids.libLayer, ids.safari, ids.oauth, ids.lib, ids.cookie, ids.token, ids.pnpm]);
+
+    // 两个词都出现在一半以上的条目里时，bm25 的分数只有 1e-6 这个量级：命中两个词的旧条目仍要排在只命中一个词的新条目前面。
+    const many = ledger();
+    for (let i = 0; i < 110; i++) many.store.record({ scope: "global", kind: "note", text: `session token rotation ${i}`, speaker: "agent", sourceSession: "s", sourceTicket: null, origin: "brain", originRef: `both-${i}`, saidAt: NOW - 1000 * MIN + i });
+    for (let i = 0; i < 95; i++) many.store.record({ scope: "global", kind: "note", text: `session cleanup ${i}`, speaker: "agent", sourceSession: "s", sourceTicket: null, origin: "brain", originRef: `one-${i}`, saidAt: NOW - i });
+    expect(search(many.db, SHIPHERD, { query: "session token" }).results[0].text).toContain("token");
   });
 
   it("filters by kind and time, and a kind the caller may not see in a scope stays hidden", () => {

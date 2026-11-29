@@ -412,9 +412,15 @@ export function brainSearch(db: DatabaseSync, caller: BrainCaller, input: BrainS
   const match = input.query ? brainMatchExpr(input.query) : null;
   const rows = (match
     ? db.prepare(
-        // 相关度取一位小数：差不多相关的几条按说出口的时间新的在前（同一件事改过口，最新的说法排前面）。
-        `SELECT e.* FROM entries_fts JOIN entries e ON e.id = entries_fts.rowid WHERE entries_fts MATCH ? AND ${where.join(" AND ")}
-         ORDER BY ROUND(bm25(entries_fts), 1), e.said_at DESC, e.id DESC LIMIT ${FETCH_LIMIT + 1}`,
+        // 相关度按和最相关那条的比值取一位小数：差不多相关的几条按说出口的时间新的在前（同一件事改过口，最新的说法排前面）。
+        // 用比值不用绝对值：词出现在一半以上的条目里时 bm25 只有 1e-6 这个量级，直接取小数会全变成 0，命中词数就不起作用了。
+        // 排序只带 id、时间和分数，排出前几条再回表取整行。
+        `SELECT e.* FROM (
+           SELECT id, said_at, ROUND(score / MIN(score) OVER (), 1) AS band FROM (
+             SELECT e.id, e.said_at, bm25(entries_fts) AS score FROM entries_fts JOIN entries e ON e.id = entries_fts.rowid
+             WHERE entries_fts MATCH ? AND ${where.join(" AND ")})
+           ORDER BY band DESC, said_at DESC, id DESC LIMIT ${FETCH_LIMIT + 1}) top
+         JOIN entries e ON e.id = top.id ORDER BY top.band DESC, top.said_at DESC, top.id DESC`,
       ).all(match, ...args)
     : db.prepare(`SELECT e.* FROM entries e WHERE ${where.join(" AND ")} ORDER BY e.said_at DESC, e.id DESC LIMIT ${FETCH_LIMIT + 1}`).all(...args)) as unknown as EntryRow[];
 
