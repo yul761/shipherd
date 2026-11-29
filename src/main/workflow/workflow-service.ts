@@ -97,6 +97,8 @@ export class WorkflowService {
   private readonly resolver: LayeredResolver<WorkflowHolder>;
   /** 每个 ticket 的 evaluate 串起来跑：两次并发的判断不能各请一次 bot、各送一次提醒。 */
   private readonly chains = new Map<string, Promise<void>>();
+  /** 没设流程的 ticket 上次判断时 PR 行的样子（prRead 用）。 */
+  private readonly readSig = new Map<string, string>();
 
   constructor(private readonly d: WorkflowServiceDeps) {
     this.resolver = new LayeredResolver<WorkflowHolder>({
@@ -467,6 +469,24 @@ export class WorkflowService {
   // ---------------------------------------------------------------- 判断、提醒、请 bot
 
   /** 重新判断一个 ticket（PR 读到了、预审出结果了、session 标了一步、流程改了、session 开了）。同一个 ticket 串行。 */
+  /**
+   * PR 读到了（每一轮都会来）。有流程的照旧每次判断（步骤还看 review 轮次、评论这些不在 PR 行里的东西）。
+   * 没有流程的只有「可以合了告诉总控」要判断，它只看这几样：PR 行的状态、CI、head、draft，CI 算不算过（没有 CI 的宽限到没到），ticket 在不在 epic 里。
+   * 都和上次判断时一样就不重算，也不碰库（BTL-275 压下去的空闲开销）。记在内存里：重启后第一次读会判断一次，不会重复送（库里记着送过的 head）。
+   */
+  prRead(ticketKey: string): Promise<void> {
+    if (this.anyWorkflow() && this.effective(ticketKey)) {
+      this.readSig.delete(ticketKey);
+      return this.evaluate(ticketKey);
+    }
+    const t = this.d.tickets.get(ticketKey);
+    const now = this.d.now();
+    const sig = !t ? "" : `${t.featureId}|${ticketFinished(t)}|${this.prsOf(ticketKey).map((p) => `${p.id}:${p.state}:${p.ci}:${p.headSha}:${p.isDraft}:${ciOk(p, now)}`).join(",")}`;
+    if (this.readSig.get(ticketKey) === sig) return Promise.resolve();
+    this.readSig.set(ticketKey, sig);
+    return this.evaluate(ticketKey);
+  }
+
   evaluate(ticketKey: string): Promise<void> {
     const prev = this.chains.get(ticketKey) ?? Promise.resolve();
     const next = prev.then(() => this.evaluateNow(ticketKey)).catch((e: unknown) => this.d.log(`workflow: evaluating ${ticketKey} failed`, e));

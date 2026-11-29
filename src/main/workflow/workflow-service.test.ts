@@ -353,6 +353,30 @@ describe("WorkflowService: telling the coordinator a PR can merge (BTL-282)", ()
     await t.svc.evaluateAll();
     expect(toCoord(t)).toHaveLength(1);
   });
+
+  it("a PR read with no workflow re-checks only when the PR row changed (BTL-275 idle cost), and when a no-CI grace runs out", async () => {
+    const t = setup();
+    t.tick(10 * NO_CI_GRACE_MS);
+    t.prs.push(pr({ id: 7, ticketKey: "X-1", repoId: 1, headSha: "abcdef1234567", ci: "pending" }));
+    await t.svc.prRead("X-1");
+    const reads = vi.spyOn(t.repo, "notice");
+    const writes = vi.spyOn(t.repo, "setNotice");
+    // 同样的 PR 行再读几轮：不重算，也不写库
+    await t.svc.prRead("X-1");
+    await t.svc.prRead("X-1");
+    expect(reads).not.toHaveBeenCalled();
+    expect(writes).not.toHaveBeenCalled();
+    t.prs[0].ci = "passing";
+    await t.svc.prRead("X-1");
+    expect(toCoord(t)).toHaveLength(1);
+    // 没有 CI 的仓库：PR 行一直没变，开满宽限的那一读也要判断
+    Object.assign(t.prs[0], { headSha: "1234567aaa", ci: "none", openedAt: t.now(), checkedAt: t.now() });
+    await t.svc.prRead("X-1");
+    expect(toCoord(t)).toHaveLength(1);
+    t.tick(NO_CI_GRACE_MS);
+    await t.svc.prRead("X-1");
+    expect(toCoord(t).map((s) => s.body)).toEqual([expect.stringContaining("abcdef1"), expect.stringContaining("PR #7 没有 CI（head 1234567）")]);
+  });
 });
 
 describe("WorkflowService: gate", () => {

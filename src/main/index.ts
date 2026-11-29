@@ -3150,7 +3150,8 @@ async function bootstrap(): Promise<void> {
         }
       }
       void assessment.observe(rows, pr).catch((e: unknown) => logger("assess: observing a PR failed", e));
-      for (const key of new Set(rows.map((r) => r.ticketKey))) workflowSoon(key);
+      // 没设流程的 ticket 只在 PR 行变了时才判断（prRead），每一轮的空闲读不重算、不写库。
+      for (const key of new Set(rows.map((r) => r.ticketKey))) if (key) void workflow.prRead(key);
       return commentLoop.observe(rows, pr, where);
     },
     onHumanComment: (ticketKey, prNumber, count) => {
