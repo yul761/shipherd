@@ -322,6 +322,23 @@ describe("WorkflowService: telling the coordinator a PR can merge (BTL-282)", ()
     expect(t.queued.get(MERGE)?.body).toContain("bbbbbbb");
   });
 
+  it("a notice withdrawn while the coordinator is gone doesn't count as told: the PR left after a merge is still told", async () => {
+    const t = setup();
+    t.prs.push(pr({ id: 6, ticketKey: "X-1", repoId: 1, headSha: "aaaaaaa1", ci: "passing" }), pr({ id: 7, ticketKey: "X-1", repoId: 1, headSha: "bbbbbbb2", ci: "passing" }));
+    await t.svc.evaluate("X-1");
+    expect(t.queued.has(MERGE)).toBe(true);
+    t.setCoordinator(null);
+    t.prs[1].headSha = "ccccccc3";
+    await t.svc.evaluate("X-1");
+    expect(t.queued.has(MERGE)).toBe(false);
+    t.prs[1].state = "merged";
+    await t.svc.evaluate("X-1");
+    t.setCoordinator("coord-4");
+    await t.svc.evaluate("X-1");
+    expect(toCoord(t)).toHaveLength(2);
+    expect(t.queued.get(MERGE)?.body).toContain("#6");
+  });
+
   it("only the PRs that are ready: drafts (upper stack layers) don't count; all drafts means no notice", async () => {
     const t = setup();
     t.prs.push(pr({ id: 7, ticketKey: "X-1", repoId: 1, ci: "passing", isDraft: true }));

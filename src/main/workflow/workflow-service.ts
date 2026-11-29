@@ -651,10 +651,14 @@ export class WorkflowService {
       this.d.repo.setNotice(key, sig, this.d.now());
       return;
     }
-    // 换了 head：排着的旧的先撤回，再看有没有总控收（没有也要先撤，记录留着旧的，总控回来时按新的送）。
-    if (prev) this.d.mailbox.withdraw(ref);
+    // 换了 head：排着的旧的先撤回，再看有没有总控收（没有也要先撤）。撤回的那条没送到，记录跟着清掉，
+    // 不然之后剩下的 PR 是旧记录的子集，会被当成说过；hook 已经拿走的（撤不回）算送到，记录留着。
+    const pulled = prev !== null && this.d.mailbox.withdraw(ref);
     const to = this.d.coordinator(t.featureId!);
-    if (to === null) return;
+    if (to === null) {
+      if (pulled) this.d.repo.setNotice(key, null, this.d.now());
+      return;
+    }
     const body = WF().coordinatorMerge(t.key, ready.map((p) => ({ number: p.number, url: p.url, sha7: (p.headSha ?? "").slice(0, 7), ci: p.ci === "passing" ? "passing" : "none", draft: p.isDraft })), w !== null);
     this.d.mailbox.send({ kind: "shipherd", from: null, to, featureId: t.featureId, body, ref });
     this.d.repo.setNotice(key, sig, this.d.now());
