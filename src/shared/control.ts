@@ -1,5 +1,6 @@
 import { isWorkflowCoordinatorOp, parseWorkflowCoordinatorOp, parseWorkflowTicketOp, type WorkflowCoordinatorOp, type WorkflowTicketOp } from "./workflow-control";
 import type { Lang } from "./i18n";
+import { BRAIN_REMEMBER_MAX, BRAIN_SCOPE_REF_MAX, isBrainRememberKind, type BrainKind } from "./brain";
 import { isModelName, isTier } from "./model-routing";
 import { MANUAL_TICKET_STATUSES, type ManualTicketStatus } from "./types";
 
@@ -73,6 +74,12 @@ export type InboxControlOp =
   | { op: "ask_user"; question: string; options?: string[]; context?: string; recommended?: number }
   | { op: "report"; text: string; kind: ReportKind };
 
+/**
+ * 大脑账本（BTL-280 第 2 步）：三种作用域的 session 都能用 brain_remember 记一条。scope 是范围写法（global、ticket、epic、product，
+ * 或者 product:<名字>、epic:<名字>……），写到哪一层、能不能写，主进程按范围目录和调用者判断（和 brain_search 同一个函数）。
+ */
+export type BrainControlOp = { op: "brain_remember"; text: string; scope: string; kind?: BrainKind };
+
 /** stack_define 一次最多传几个分支：只是请求大小的上限（防止一次传进来几万个分支），不是栈的层数限制：栈不限层数（工作流 R，K8）。 */
 export const MAX_STACK_LAYERS = 1000;
 
@@ -117,6 +124,7 @@ export type TicketStatusControlOp =
 /** ticket 的 session 的请求（ticket 总控 BTL-246 起没有了，只剩 ask_user、report 和下面两个）。 */
 export type TicketControlRequest =
   | ({ v: 1; ticketKey: string; from: string | null } & InboxControlOp)
+  | ({ v: 1; ticketKey: string; from: string | null } & BrainControlOp)
   /** 开发 session 交完成证据（工作流 G）：参数原样带过来，主进程按 parseSubmitEvidence 验。 */
   | { v: 1; ticketKey: string; from: string | null; op: "submit_evidence"; evidence: Record<string, unknown> }
   /** 开发 session 取自己最近一次预审的结果（工作流 G）。只读。 */
@@ -150,6 +158,7 @@ export const MAX_CREATE_REPOS = 20;
  */
 export type FeatureControlRequest =
   | ({ v: 1; featureId: number; from: string | null } & InboxControlOp)
+  | ({ v: 1; featureId: number; from: string | null } & BrainControlOp)
   | ({ v: 1; featureId: number; from: string | null } & WorkflowCoordinatorOp)
   | ({ v: 1; featureId: number; from: string | null } & StackControlOp)
   | ({ v: 1; featureId: number; from: string | null } & PreReviewControlOp)
@@ -204,6 +213,7 @@ export type ShipherdMessageTarget = { session: string; epic?: undefined } | { ep
 
 export type ShipherdControlRequest =
   | ({ v: 1; shipherd: true; from: string | null } & InboxControlOp)
+  | ({ v: 1; shipherd: true; from: string | null } & BrainControlOp)
   | ({ v: 1; shipherd: true; from: string | null } & WorkflowCoordinatorOp)
   | ({ v: 1; shipherd: true; from: string | null } & StackControlOp)
   | ({ v: 1; shipherd: true; from: string | null } & PreReviewControlOp)
@@ -277,6 +287,14 @@ function inboxOp<B extends object>(base: B, o: Record<string, unknown>): (B & In
   return null;
 }
 const isInboxOp = (op: unknown) => op === "ask_user" || op === "report";
+
+/** 三种作用域共用的 brain_remember；不合规（空的、超长的不截断、种类不对）返回 null。 */
+function brainOp<B extends object>(base: B, o: Record<string, unknown>): (B & BrainControlOp) | null {
+  if (typeof o.text !== "string" || !o.text.trim() || o.text.length > BRAIN_REMEMBER_MAX) return null;
+  if (!okName(o.scope, BRAIN_SCOPE_REF_MAX) || !o.scope.trim()) return null;
+  if (o.kind !== undefined && !isBrainRememberKind(o.kind)) return null;
+  return { ...base, op: "brain_remember", text: o.text, scope: o.scope, ...(o.kind !== undefined && { kind: o.kind }) };
+}
 
 export const isStackOp = (op: unknown): op is StackControlOp["op"] => op === "list_stacks" || op === "stack_define" || op === "stack_rebase" || op === "stack_layer_mode";
 
@@ -381,6 +399,7 @@ export function parseControlRequest(raw: unknown): ControlRequest | null {
     if ("ticketKey" in o || !Number.isSafeInteger(o.featureId) || (o.featureId as number) <= 0) return null;
     const base = { v: 1 as const, featureId: o.featureId as number, from };
     if (isInboxOp(o.op)) return inboxOp(base, o);
+    if (o.op === "brain_remember") return brainOp(base, o);
     if (isPreReviewOp(o.op)) return preReviewOp(base, o);
     if (o.op === "list_prs") return { ...base, op: "list_prs" };
     if (o.op === "pr_assessment") return okName(o.pr, 500) ? { ...base, op: "pr_assessment", pr: o.pr } : null;
@@ -451,6 +470,7 @@ export function parseControlRequest(raw: unknown): ControlRequest | null {
   if (!okName(o.ticketKey, 200)) return null;
   const base = { v: 1 as const, ticketKey: o.ticketKey, from };
   if (isInboxOp(o.op)) return inboxOp(base, o);
+  if (o.op === "brain_remember") return brainOp(base, o);
   if (o.op === "pre_review_result") return { ...base, op: "pre_review_result" };
   if (o.op === "lessons") {
     const paths = o.paths;
@@ -475,6 +495,7 @@ function parseShipherdRequest(o: Record<string, unknown>, from: string | null): 
   if (o.shipherd !== true || "ticketKey" in o || "featureId" in o || "epicId" in o) return null;
   const base = { v: 1 as const, shipherd: true as const, from };
   if (isInboxOp(o.op)) return inboxOp(base, o);
+  if (o.op === "brain_remember") return brainOp(base, o);
   if (isStackOp(o.op)) return stackOp(base, o);
   if (isPreReviewOp(o.op)) return preReviewOp(base, o);
   if (isTicketStatusOp(o.op)) return ticketStatusOp(base, o);

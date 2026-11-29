@@ -120,7 +120,7 @@ describe("CI workflows (design 1.3, 11)", () => {
     for (const s of steps) expect(s.shell, s.name).toBe("pwsh");
   });
 
-  it("runs the timing tests on a pull request only when it touches secrets.ts, dedupe.ts or their tests (BTL-281)", () => {
+  it("runs the timing tests on a pull request only when it touches what they time: secrets.ts, dedupe.ts, the brain's search, schema and index, or their tests (BTL-281, BTL-280)", () => {
     const scope = ci.jobs.unit.steps.find((s) => s.name === "Decide whether the timing tests run") as Step & { id?: string };
     expect(scope.id).toBe("scope");
     expect(scope.env?.BASE).toBe("${{ github.event.pull_request.base.sha }}");
@@ -136,12 +136,18 @@ describe("CI workflows (design 1.3, 11)", () => {
     const pattern = /grep -qE '([^']+)'/.exec(run)?.[1];
     expect(pattern).toBeDefined();
     const re = new RegExp(pattern as string);
-    for (const f of ["src/main/infoflow/secrets.ts", "src/main/infoflow/dedupe.ts", "src/main/infoflow/secrets.test.ts", "src/main/infoflow/dedupe.test.ts", "src/main/infoflow/secrets.timing.test.ts", "src/main/infoflow/dedupe.timing.test.ts"]) {
+    for (const f of [
+      "src/main/infoflow/secrets.ts", "src/main/infoflow/dedupe.ts", "src/main/infoflow/secrets.test.ts", "src/main/infoflow/dedupe.test.ts", "src/main/infoflow/secrets.timing.test.ts", "src/main/infoflow/dedupe.timing.test.ts",
+      "src/main/brain/brain-search.ts", "src/main/brain/brain-db.ts", "src/main/brain/brain-store.ts", "src/main/brain/brain-search.test.ts", "src/main/brain/brain-search.timing.test.ts",
+    ]) {
       expect(re.test(f), f).toBe(true);
     }
-    for (const f of ["src/main/infoflow/extract.ts", "src/main/infoflow/secrets-ui.ts", "src/renderer/src/secrets.ts", "docs/src/main/infoflow/secrets.ts"]) expect(re.test(f), f).toBe(false);
+    for (const f of ["src/main/infoflow/extract.ts", "src/main/infoflow/secrets-ui.ts", "src/renderer/src/secrets.ts", "docs/src/main/infoflow/secrets.ts", "src/main/brain/brain-service.ts", "src/main/brain/brain-search-ui.ts"]) expect(re.test(f), f).toBe(false);
     // 这些 timing 文件就是 timing 项目的全部（新加一个就要把它的源文件也写进上面的判断）。
     expect(readdirSync(`${root}src/main/infoflow`).filter((n) => n.endsWith(".timing.test.ts")).sort()).toEqual(["dedupe.timing.test.ts", "secrets.timing.test.ts"]);
+    expect(readdirSync(`${root}src/main/brain`).filter((n) => n.endsWith(".timing.test.ts"))).toEqual(["brain-search.timing.test.ts"]);
+    const all = (d: string): string[] => readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? all(`${d}/${e.name}`) : e.name.endsWith(".timing.test.ts") ? [e.name] : []));
+    expect(all(`${root}src`).sort()).toEqual(["brain-search.timing.test.ts", "dedupe.timing.test.ts", "secrets.timing.test.ts"]);
   });
 
   it("keeps a nightly run from replacing a pending push run on main", () => {

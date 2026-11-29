@@ -110,6 +110,20 @@ describe("session guide", () => {
     expect(/[\u4e00-\u9fff]/.test(sessionGuide("en", "lessons"))).toBe(false);
   });
 
+  it("有 shipherd-sessions 的 session 都知道做决定前先查大脑账本、约定记进对应的层，复盘 session 不提（BTL-280）", () => {
+    for (const lang of ["zh", "en"] as const) {
+      for (const kind of ["ticket", "coordinator", "shipherd"] as const) {
+        const g = sessionGuide(lang, kind);
+        expect(g, `${lang} ${kind}`).toContain("brain_search");
+        expect(g, `${lang} ${kind}`).toContain("brain_remember");
+      }
+      expect(sessionGuide(lang, "lessons")).not.toContain("brain_");
+    }
+    // ticket session 不能写全局：它的说明里不叫它写 global。
+    expect(sessionGuide("zh", "ticket")).not.toMatch(/brain_remember[^\n]*global/);
+    expect(sessionGuide("en", "coordinator")).toMatch(/brain_remember[^\n]*global/);
+  });
+
   it("写到 mcp 目录，内容没变就不重写", () => {
     const dir = tempDir("guide");
     const file = writeSessionGuide(dir, "zh", "ticket");

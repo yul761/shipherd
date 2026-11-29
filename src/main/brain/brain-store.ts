@@ -2,15 +2,16 @@ import { createHash } from "node:crypto";
 import { normalizeBody, stripVariant } from "../../shared/memory";
 import { maskSecrets } from "../infoflow/secrets";
 import type { BrainDb } from "./brain-db";
+import { BRAIN_INDEX_VERSION, BrainDirectory, brainIndexText, toScopeRow, type ScopeDbRow } from "./brain-search";
+import type { BrainKind } from "../../shared/brain";
 
-/** 账本里一条的种类：要点的五种（BTL-272），加上交接、汇报（status）和记忆里的笔记（note）。 */
-export type BrainKind = "decision" | "convention" | "constraint" | "state_change" | "fyi" | "status" | "note";
+export type { BrainKind } from "../../shared/brain";
 export type BrainSpeaker = "user" | "agent" | "shipherd";
 /**
  * 从哪来：infoflow 抽的要点；statecore 是在 StateCore 某个 scope 里看到的笔记（模型 remember 的、Shipherd 同步的、启动时回填的）；
- * archive 是 epic 记忆存档里的；handoff、report 是交接和汇报。
+ * archive 是 epic 记忆存档里的；handoff、report 是交接和汇报；brain 是 session 用 brain_remember 直接写进账本的（第 2 步，不进 StateCore）。
  */
-export type BrainOrigin = "infoflow" | "statecore" | "archive" | "handoff" | "report" | "remember";
+export type BrainOrigin = "infoflow" | "statecore" | "archive" | "handoff" | "report" | "remember" | "brain";
 export type BrainStatus = "active" | "superseded" | "retracted";
 
 export interface NewBrainEntry {
@@ -115,12 +116,41 @@ export function noteKey(text: string): string {
   return createHash("sha256").update(normalizeBody(stripVariant(text))).digest("hex").slice(0, 32);
 }
 
+/** brain_remember 认重复用的键：只做规范化，不去掉末尾的 #数字（那是原话的一部分，比如 issue #12，不是 StateCore 的变体后缀）。 */
+export function bodyKey(text: string): string {
+  return createHash("sha256").update(normalizeBody(text)).digest("hex").slice(0, 32);
+}
+
 /** 账本的读写。只有主进程用；node:sqlite 是同步的，每个方法本身就是一次完整的读改写，不跨 await。 */
 export class BrainStore {
   constructor(
     private readonly db: BrainDb,
     private readonly now: () => number,
-  ) {}
+  ) {
+    this.ensureIndex();
+  }
+
+  /**
+   * 全文索引（entries_fts）是从 entries 派生的：每次打开都对齐一遍。分词规则的版本变了就整个重建；没变就只补缺的
+   * （比如上次写入条目后、写索引前进程没了，或者第 2 步之前就记下的条目）。
+   */
+  ensureIndex(): void {
+    this.tx(() => {
+      const rebuild = this.meta("fts_version") !== BRAIN_INDEX_VERSION;
+      if (rebuild) this.db.exec(`DELETE FROM entries_fts`);
+      const rows = this.db
+        .prepare(rebuild ? `SELECT id, text FROM entries` : `SELECT id, text FROM entries WHERE id NOT IN (SELECT rowid FROM entries_fts)`)
+        .all() as { id: number; text: string }[];
+      const put = this.db.prepare(`INSERT INTO entries_fts (rowid, terms) VALUES (?, ?)`);
+      for (const r of rows) put.run(r.id, brainIndexText(r.text));
+      if (rebuild) this.setMeta("fts_version", BRAIN_INDEX_VERSION);
+    });
+  }
+
+  private index(id: number, text: string): void {
+    this.db.prepare(`DELETE FROM entries_fts WHERE rowid = ?`).run(id);
+    this.db.prepare(`INSERT INTO entries_fts (rowid, terms) VALUES (?, ?)`).run(id, brainIndexText(text));
+  }
 
   /** 所有写入都走这里：打码、按 (origin, originRef) 只记一次。返回这一条（已经有的就是原来那条）和是不是这次新记的。 */
   record(e: NewBrainEntry): { entry: BrainEntry; created: boolean } {
@@ -137,7 +167,10 @@ export class BrainStore {
       );
     const entry = this.byOrigin(e.origin, e.originRef);
     if (!entry) throw new Error(`brain: entry ${e.origin}:${e.originRef} not found after insert`);
-    return { entry, created: Number(res.changes) > 0 };
+    const created = Number(res.changes) > 0;
+    // 索引的是打过码的原文（和 entries.text 一样），查不出密钥。
+    if (created) this.index(entry.id, entry.text);
+    return { entry, created };
   }
 
   get(id: number): BrainEntry | null {
@@ -198,7 +231,9 @@ export class BrainStore {
         e.kind, maskSecrets(e.text), e.speaker, e.sourceSession ?? null, e.sourceTicket ?? null, e.sourceEpic ?? null, e.origin, e.originRef, e.saidAt,
         id, e.origin, e.originRef,
       );
-    return Number(res.changes) > 0;
+    const changed = Number(res.changes) > 0;
+    if (changed) this.index(id, maskSecrets(e.text));
+    return changed;
   }
 
   /** old 被 by 取代（还是 active 才改）。 */
@@ -255,11 +290,13 @@ export class BrainStore {
   }
 
   scopeRow(scope: string): BrainScopeRow | null {
-    const r = this.db.prepare(`SELECT * FROM scopes WHERE scope = ?`).get(scope) as
-      | { scope: string; kind: BrainScopeRow["kind"]; label: string | null; product_ids: string; epic_id: number | null; ticket_status: string | null }
-      | undefined;
-    if (!r) return null;
-    return { scope: r.scope, kind: r.kind, label: r.label, productIds: JSON.parse(r.product_ids) as string[], epicId: r.epic_id === null ? null : Number(r.epic_id), ticketStatus: r.ticket_status };
+    const r = this.db.prepare(`SELECT * FROM scopes WHERE scope = ?`).get(scope) as ScopeDbRow | undefined;
+    return r ? toScopeRow(r) : null;
+  }
+
+  /** 范围目录（brain_remember 判断写到哪一层；和 MCP 进程里查询用的是同一份读法）。 */
+  directory(): BrainDirectory {
+    return BrainDirectory.read(this.db);
   }
 
   scopeNames(): string[] {
