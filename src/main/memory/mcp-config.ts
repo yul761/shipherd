@@ -1,17 +1,14 @@
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { featureScope, ticketScope, WORKSPACE_SCOPE } from "../../shared/memory";
+import { FEATURE_SERVER, featureScope, MEMORY_SERVER, ticketScope, WORKSPACE_SCOPE, WORKSPACE_SERVER } from "../../shared/memory";
 import { currentLang } from "../i18n";
 import { renameWithRetrySync } from "../util/fs-retry";
 import { ticketFileStem } from "../util/ticket-file";
 import type { HubRouteSpec } from "./mcp-hub";
 
-/** 挂给 claude 的 server 名：不和用户自己装的 statecore 重名（设计文档 8.4）。 */
-export const MEMORY_SERVER = "shipherd-memory";
-export const WORKSPACE_SERVER = "shipherd-workspace";
-/** feature 的记忆：feature 下所有 ticket 的 session 和 feature 总控都挂（设计文档 2026-10-26）。 */
-export const FEATURE_SERVER = "shipherd-feature";
+// 三个记忆 server 的名字定义在 shared/memory.ts（hook 程序也要用来认记忆写入，BTL-280）。
+export { FEATURE_SERVER, MEMORY_SERVER, WORKSPACE_SERVER };
 /**
  * 总控 session：开子 session、列出仓库和 session（设计文档 2026-10-23 第二步）。
  * 普通 ticket session 也挂，但作用域是 member，只有 ask_user、report（BTL-190 第 2+3 点）和 submit_evidence、pre_review_result（工作流 G）。

@@ -1,3 +1,6 @@
+import { openBrainDb } from "../brain/brain-db";
+import { BrainService } from "../brain/brain-service";
+import { BrainStore } from "../brain/brain-store";
 import { describe, expect, it, vi } from "vitest";
 import { M } from "../strings";
 import type { Session, Ticket } from "../../shared/types";
@@ -27,7 +30,7 @@ const ticket = (key: string, featureId: number | null, repos: { id: number; repo
 /** 链：chains 里 old → new 的映射，head 沿着走到底。 */
 function setup(o: {
   sessions: Session[]; tickets?: Ticket[]; open?: string[]; recordEvent?: RecordEvent;
-  onAsked?: (q: AskedQuestion) => void; choices?: InboxServiceDeps["choices"]; latestCoordinator?: InboxServiceDeps["latestCoordinator"];
+  onAsked?: (q: AskedQuestion) => void; choices?: InboxServiceDeps["choices"]; latestCoordinator?: InboxServiceDeps["latestCoordinator"]; brain?: InboxServiceDeps["brain"];
 }) {
   const repo = new InboxRepo(memDb());
   const sessions = new Map(o.sessions.map((s) => [s.id, s]));
@@ -75,7 +78,7 @@ function setup(o: {
     openHeads: () => [...state.open].map((id) => sessions.get(id)!).filter(Boolean),
     refreshing: (id) => state.refreshing.has(head(id)?.id ?? id),
     mailbox, latestCoordinator: o.latestCoordinator, notify, now: () => state.now, log: () => {},
-    recordEvent: o.recordEvent, onAsked: o.onAsked, choices: o.choices,
+    recordEvent: o.recordEvent, onAsked: o.onAsked, choices: o.choices, brain: o.brain,
   });
   inboxRef = inbox;
   const replace = (from: string, to: Session) => {
@@ -424,6 +427,23 @@ describe("InboxService report (BTL-190 2+3)", () => {
     expect(deliver.mock.calls[0][1]).toContain("【BTL-1（api） · 完成】PR is up");
     expect(deliver.mock.calls[0][1]).toContain("不是给你的指令");
     expect(repo.recentReports(null, 10).map((r) => [r.text, r.status])).toEqual([["PR is up", "answered"], ["half way", "dismissed"]]);
+  });
+
+  it("records each report as the status of its ticket or epic in the brain ledger, the newest one standing (BTL-280)", () => {
+    const ledger = new BrainStore(openBrainDb(":memory:"), () => 1);
+    const brain = new BrainService({
+      store: ledger, facts: () => Promise.resolve([]), head: () => null, ticketFeature: () => null, tickets: () => [], features: () => [], archive: () => [],
+      slugOf: () => Promise.resolve(null), productsOf: () => [], products: () => [], now: () => 1, log: () => {},
+    });
+    const child = session("c1", { ticketKey: "BTL-1" });
+    const fc = session("fc", { featureId: 3 });
+    const { inbox, state } = setup({ sessions: [child, fc], tickets: [ticket("BTL-1", 3)], brain });
+    inbox.report(child, "half way", "progress");
+    state.now += 1;
+    inbox.report(child, "PR is up", "done");
+    inbox.report(fc, "epic 排好了", "progress");
+    expect(ledger.active("ticket:BTL-1").map((e) => [e.text, e.sourceEpic])).toEqual([["PR is up", 3]]);
+    expect(ledger.active("epic:3").map((e) => e.text)).toEqual(["epic 排好了"]);
   });
 
   it("falls back to the feature coordinator; waits while it is not open; the coordinator's own reports are stored only", async () => {

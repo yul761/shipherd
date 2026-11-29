@@ -1,4 +1,5 @@
-import { plainNoteBody, sameBody, truncateUnits } from "../../shared/memory";
+import type { BrainService } from "../brain/brain-service";
+import { plainNoteBody, sameBody, stripVariant, truncateUnits } from "../../shared/memory";
 import {
   FLOW_DAILY_ASKS, FLOW_DAY_MS, FLOW_MIN_CONFIDENCE, FLOW_SOURCE_NAME_LIMIT, type FlowActionState, type FlowActionView, type FlowChange, type FlowItemView, type FlowLeftovers, type FlowMemoryState,
   type FlowScope, type FlowTarget, type FlowTurnText,
@@ -101,6 +102,8 @@ export interface InfoflowDeps {
   remember(scope: string, text: string, findDup: (existing: readonly string[]) => string | null): Promise<{ result: RememberWriteResult | "dup"; dupOf: string | null }>;
   /** 忘掉这个范围里 match 认出来的笔记（撤销同步时）；返回忘了几条，记忆用不了为 null。 */
   forget(scope: string, match: (text: string) => boolean): Promise<number | null>;
+  /** 大脑账本（BTL-280）：跟进完的要点记进去，撤销的撤回。 */
+  brain?: Pick<BrainService, "flow" | "flowRetracted">;
   /** 发进信箱（fact）。epic 由信箱按收件人算，不从来源带。 */
   send(m: { from: string; to: string; body: string; ref: string; meta: { item: number; wake: boolean } }): { id: string };
   /** 撤回这个 ref 还在排队的那一条。 */
@@ -150,8 +153,6 @@ export type TurnResult = "asked" | "skipped" | "paused" | "later" | "capped";
 /** 状态变化处理到哪了：go 接着记、发；hold 等你确认；drop 不记不发；repeat 别处已经提过同一个变化。 */
 type Gate = "go" | "hold" | "drop" | "repeat";
 
-/** 记忆里同一段话写不进去时加的「 #2」…（见 MemoryService.writeNote）。 */
-const stripVariant = (s: string): string => s.replace(/ #\d+$/u, "");
 /**
  * 记忆里这一条是不是这条要点写的那一条：连来源注记一起比（别的 session 写的同一句话不算），「 #2」不算，
  * 空白、全半角按记忆写入时的规整方式宽松比较。
@@ -476,6 +477,7 @@ export class InfoflowService {
         // 等记忆的时候你可能点了撤销、情况变了：重新读这一行，还在等记才写结果；已经不要了的，刚写进去的那条忘掉，也不再发。
         if (!this.stillWanted(itemId) || !d.repo.setMemoryFrom(itemId, ["pending", "held"], result)) {
           if (result === "written") {
+            d.brain?.flowRetracted({ ...item, note });
             const n = await d.forget(scope, (t) => sameNote(t, note));
             // 一条都没忘掉（记忆用不了，或者没认出来）：照实留着 written，界面上看得到它还在记忆里。
             d.repo.setMemory(itemId, n === null || n === 0 ? "written" : "retracted");
@@ -490,6 +492,11 @@ export class InfoflowService {
       const change = a?.state === "applied" ? parseChange(a.change) : null;
       if (a && change) this.tellCoordinators(item, a, change, sourceName);
       if (!dup && item.routable && item.importance !== "low") this.route(item, sourceName);
+      if (!dup) {
+        // 记进大脑账本：写进了记忆的带上那一条原文，账本按它和 StateCore 对上（重新读：上面刚写了结果）。
+        const fresh = d.repo.item(itemId) ?? item;
+        d.brain?.flow(fresh, fresh.memory === "written" ? fresh.note : null, d.conv.turn(fresh.turnId)?.startedAt ?? fresh.createdAt);
+      }
       d.repo.setFollowed(itemId, d.now());
     } catch (e) {
       d.log(`infoflow: follow item ${itemId} failed`, e);
@@ -758,7 +765,10 @@ export class InfoflowService {
   private async unremember(itemId: number): Promise<void> {
     const d = this.d;
     const item = d.repo.item(itemId);
-    if (!item || item.memory !== "written") return;
+    if (!item) return;
+    // 账本里照样撤回：StateCore 那边忘没忘掉（被挤掉了、记忆用不了）都一样，这条要点已经不成立了。
+    d.brain?.flowRetracted(item);
+    if (item.memory !== "written") return;
     // 只忘这条要点自己写的那一条（记下的整条；这一版以前写的没记，按现在的来源注记拼回来）。
     const note = item.note ?? `${item.text}${d.strings().source(truncateUnits(d.nameOf(item.sessionId), FLOW_SOURCE_NAME_LIMIT))}`;
     const n = await d.forget(item.scope ?? item.area, (t) => sameNote(t, note));

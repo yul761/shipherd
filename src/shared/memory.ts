@@ -2,6 +2,12 @@
  * StateCore 记忆（设计文档第 8 节）的共享类型。渲染进程也会 import：这里不能 import zod 或 Node 模块。
  */
 
+/** 挂给 claude 的记忆 server 名：不和用户自己装的 statecore 重名（设计文档 8.4）。 */
+export const MEMORY_SERVER = "shipherd-memory";
+export const WORKSPACE_SERVER = "shipherd-workspace";
+/** feature 的记忆：feature 下所有 ticket 的 session 和 feature 总控都挂（设计文档 2026-10-26）。 */
+export const FEATURE_SERVER = "shipherd-feature";
+
 /** 全局 scope：跨 ticket 的经验（learnings）。 */
 export const WORKSPACE_SCOPE = "workspace";
 
@@ -19,6 +25,12 @@ export function featureScope(id: number): string {
 export function epicScope(id: number): string {
   return `epic:${id}`;
 }
+
+/** 纯文本笔记撞上别的笔记时，写入加的区分后缀（「正文 #2」，MemoryService.writeNote）：去掉它就是原来那一条。 */
+export const stripVariant = (s: string): string => s.replace(/ #\d+$/u, "");
+
+/** StateCore 默认 facet pack 里 notes 的展示分组：只有这个分组算笔记位。 */
+export const NOTES_GROUP = "Notes";
 
 /** StateCore facts() 里的一条（只取 Shipherd 用得到的字段）。 */
 export interface MemoryItem {
@@ -175,8 +187,12 @@ export function parseNote(text: string): ParsedNote | null {
   return { kind: m[1] as NoteKind, id: m[2], variant: m[3] ? Number(m[3]) : 1, body: m[4] };
 }
 
+/** 比较笔记正文用的规范化：和 StateCore 的去重一样宽松（NFKC、忽略大小写和多余空白）。 */
+export function normalizeBody(s: string): string {
+  return s.normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase();
+}
+
 /** 和 StateCore 的去重一样宽松：NFKC、忽略大小写和多余空白。 */
 export function sameBody(a: string, b: string): boolean {
-  const norm = (s: string) => s.normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase();
-  return norm(a) === norm(b);
+  return normalizeBody(a) === normalizeBody(b);
 }

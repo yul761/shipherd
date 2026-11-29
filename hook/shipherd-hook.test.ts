@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parseEnvelope } from "../src/shared/hook-envelope";
 import { tempDir } from "../src/main/test-utils";
+import { memoryWriteFromEnvelope } from "../src/shared/memory-write";
 import { buildEnvelope, inboxDir, wanted, writeEnvelope } from "./shipherd-hook";
 
 describe("shipherd-hook", () => {
@@ -36,6 +37,21 @@ describe("shipherd-hook", () => {
     const env = buildEnvelope(raw, {}, 1);
     expect(env.payload).toEqual({ hook_event_name: "PostToolUse", session_id: "s1", tool_name: "mcp__shipherd-feature__remember", tool_input: { text: "t".repeat(4000), consolidate: true } });
     expect(wanted(env)).toBe(true);
+  });
+
+  it("keeps remember / forget of all three memory servers, with the superseded note and the forgotten factKey (BTL-280)", () => {
+    const post = (tool: string, input: unknown, response: unknown) =>
+      buildEnvelope(JSON.stringify({ hook_event_name: "PostToolUse", session_id: "s1", tool_name: tool, tool_input: input, tool_response: response }), { SHIPHERD_SESSION: "b1" }, 7);
+    // MCP 的工具结果是 content 数组，里面是 StateCore 回的 JSON 文本。
+    const remembered = post("mcp__shipherd-memory__remember", { text: "用 pnpm" }, [{ type: "text", text: JSON.stringify({ ok: true, superseded: "用 npm", noise: "x".repeat(50_000) }) }]);
+    expect(JSON.stringify(remembered).length).toBeLessThan(1024);
+    expect(memoryWriteFromEnvelope(remembered)).toEqual({ server: "shipherd-memory", op: "remember", author: "b1", text: "用 pnpm", consolidate: false, superseded: "用 npm", at: 7 });
+    const plain = post("mcp__shipherd-workspace__remember", { text: "a" }, { content: [{ type: "text", text: "{\"ok\":true}" }] });
+    expect(memoryWriteFromEnvelope(plain)).toMatchObject({ server: "shipherd-workspace", superseded: null });
+    const forgot = post("mcp__shipherd-feature__forget", { factKey: "k1" }, [{ type: "text", text: "{}" }]);
+    expect(memoryWriteFromEnvelope(forgot)).toEqual({ server: "shipherd-feature", op: "forget", author: "b1", factKey: "k1", at: 7 });
+    // 别的 server 的同名工具不算。
+    expect(memoryWriteFromEnvelope(post("mcp__statecore__remember", { text: "a" }, null))).toBeNull();
   });
 
   it("keeps only git push / gh pr create Bash calls, trimmed to the command, cwd and printed PR links", () => {

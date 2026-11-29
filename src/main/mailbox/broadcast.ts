@@ -27,8 +27,8 @@ export function conventionFromEnvelope(env: HookEnvelope): { author: string; tex
   return author ? { author, text: input.text.trim() } : null;
 }
 
-/** 这个 session 属于哪个 feature：ticket session 看 ticket 的，总控和修复 session 看自己的 featureId。 */
-function featureOf(d: BroadcastDeps, s: Session): number | null {
+/** 这个 session 属于哪个 feature：ticket session 看 ticket 的，总控和修复 session 看自己的 featureId。大脑账本（BTL-280）也按它定 epic。 */
+export function featureOf(d: Pick<BroadcastDeps, "ticketFeature">, s: Pick<Session, "ticketKey" | "featureId">): number | null {
   return s.ticketKey !== null ? d.ticketFeature(s.ticketKey) : s.featureId;
 }
 

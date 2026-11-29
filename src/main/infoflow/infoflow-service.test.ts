@@ -1,3 +1,6 @@
+import { openBrainDb } from "../brain/brain-db";
+import { BrainService } from "../brain/brain-service";
+import { BrainStore } from "../brain/brain-store";
 import { describe, expect, it, vi } from "vitest";
 import type { Session } from "../../shared/types";
 import { TASK_PREFIX } from "../../shared/control";
@@ -794,6 +797,31 @@ describe("InfoflowService (BTL-272)", () => {
     expect(await t.svc.act(s.id, "undo")).toBe(true);
     expect(t.memory.get("ticket:BTL-12")).toEqual([]);
     expect(t.svc.list({ all: true })[0].memory).toBe("retracted");
+  });
+
+  it("records a followed item in the brain ledger with what it says and who said it, and undo retracts it (BTL-280)", async () => {
+    const t = setup();
+    const ledger = new BrainStore(openBrainDb(":memory:"), () => t.now());
+    const brain = new BrainService({
+      store: ledger, head: (id) => t.sessions.get(id) ?? null, ticketFeature: (k) => t.ticket.get(k)?.featureId ?? null,
+      facts: (scope) => Promise.resolve((t.memory.get(scope) ?? []).map((text, i) => ({ factKey: `${scope}#${i}`, factId: null, text, createdAt: null, group: "Notes" }))),
+      tickets: () => [], features: () => [], archive: () => [], slugOf: () => Promise.resolve(null), productsOf: () => [], products: () => [], now: () => t.now(), log: () => {},
+    });
+    t.d.brain = brain;
+    const turnId = t.turn("t12", USER, AGENT);
+    await t.run();
+    const [it] = t.svc.list({ all: true });
+    expect(ledger.active("ticket:BTL-12")).toEqual([
+      expect.objectContaining({ origin: "infoflow", originRef: String(it.id), text: it.text, speaker: "user", sourceSession: "t12", sourceTicket: "BTL-12", sourceEpic: 4, saidAt: t.conv.turn(turnId)!.startedAt }),
+    ]);
+    // 记忆里的那一条再对一遍：还是这一条，不另记。
+    brain.scopeWritten("ticket:BTL-12");
+    await brain.idle();
+    expect(ledger.count()).toBe(1);
+    const [s] = t.svc.synced();
+    expect(await t.svc.act(s.id, "undo")).toBe(true);
+    expect(ledger.count()).toBe(0);
+    expect(ledger.byOrigin("infoflow", String(it.id))).toMatchObject({ status: "retracted", supersedeReason: "undo" });
   });
 
   it("does not mark the item retracted when undo forgot nothing, and leaves the same sentence another session wrote", async () => {

@@ -93,6 +93,10 @@ import { FeatureHandoffsRepo } from "./db/feature-handoffs-repo";
 import { SessionMessagesRepo, type SessionMessage } from "./db/session-messages-repo";
 import { Mailbox, MAILBOX_BODY_LIMIT, type AwaitingUser } from "./mailbox/mailbox";
 import { broadcastConvention } from "./mailbox/broadcast";
+import { openBrainDb, type BrainDb } from "./brain/brain-db";
+import { BrainService } from "./brain/brain-service";
+import { BrainStore } from "./brain/brain-store";
+import { memoryWriteFromEnvelope } from "../shared/memory-write";
 import { sessionName } from "./mailbox/names";
 import { hasSessionMail as sessionMailWakes, headsWithWakingMail } from "./mailbox/wake";
 import { ExternalAuditRepo } from "./db/external-audit-repo";
@@ -122,6 +126,7 @@ import { createFileLogger, type Logger } from "./logger";
 import { hubRoutes, memoryServers, pruneTerminalMcpConfigs, writeForkMcpConfig, removeFeatureMcpConfig, removeTerminalMcpConfig, removeTicketMcpConfigs, SESSIONS_AUTO_ALLOW, sessionsServer, type StdioServerSpec, writeShipherdMcpConfig, writeFeatureMcpConfig, writeTerminalMcpConfig, writeTicketMcpConfig } from "./memory/mcp-config";
 import { McpHub, spawnHub } from "./memory/mcp-hub";
 import { MemoryService } from "./memory/memory-service";
+import { withScope } from "./memory/statecore";
 import { admitOrRefuse } from "./control/admission";
 import { controlHandler } from "./control/control-handler";
 import { ControlInbox } from "./control/control-inbox";
@@ -703,6 +708,28 @@ async function bootstrap(): Promise<void> {
   const featureHandoffs = new FeatureHandoffsRepo(db);
   // PR 进度的原始事件：PR 监视和 hook 的 skill 事件共用这一个。
   const prStages = new PrStageRepo(db);
+  const epicArchive = new EpicArchiveRepo(db);
+  // 大脑账本（BTL-280）：所有 session 说过的决定、约定、交接按范围记在一处。打不开（装回了旧版本、磁盘坏了）就不记，其他照常。
+  let brainDb: BrainDb | null = null;
+  try {
+    brainDb = openBrainDb(join(paths.statecore, "brain.db"));
+  } catch (e) {
+    logger("brain: could not open brain.db, the ledger is off this run", e);
+  }
+  const brain = new BrainService({
+    store: brainDb ? new BrainStore(brainDb, Date.now) : null,
+    facts: (scope) => withScope({ dataDir: paths.statecore, scope }, (s) => s.facts()),
+    head: (id) => sessions.head(id),
+    ticketFeature: (key) => tickets.get(key)?.featureId ?? null,
+    tickets: () => tickets.list({ includeArchived: true }),
+    features: () => features.list({ includeArchived: true }),
+    archive: (id) => epicArchive.list(id),
+    slugOf: (path) => repoIdentity.slugOfAsync(path),
+    productsOf: (slug) => lessonsRepo.productsOf(slug),
+    products: () => lessonsRepo.products(),
+    now: Date.now,
+    log: logger,
+  });
   const memory = new MemoryService({
     dataDir: paths.statecore,
     tickets,
@@ -710,7 +737,8 @@ async function bootstrap(): Promise<void> {
     followups,
     features,
     featureHandoffs,
-    epicArchive: new EpicArchiveRepo(db),
+    epicArchive,
+    brain,
     sync: new MemorySyncRepo(db),
     enabled: () => memoryOn(settings),
     now: Date.now,
@@ -758,7 +786,12 @@ async function bootstrap(): Promise<void> {
   });
   windowBackHook = () => invalidator.resume();
   // 有些地方把 notify 直接当回调传（.then(notify)）：参数不是范围的一律当 data。
-  const notify = (scope?: unknown) => invalidator.notify(isStateScope(scope) ? scope : "data");
+  const notify = (scope?: unknown) => {
+    const s = isStateScope(scope) ? scope : "data";
+    invalidator.notify(s);
+    // ticket、epic、产品可能变了：范围目录稍后重算一次（最多每 5 秒一次）。
+    if (s === "data") brain.scopesSoon();
+  };
   // session 只是又有了输出：隔 5 秒才告诉界面一次（只有 ticket 速览听 output）。
   const outputChanged = throttle(() => notify("output"), OUTPUT_NOTIFY_MS);
   // 健康探测可能很慢（登录 shell、claude --version）：后台进行，窗口先出来。
@@ -2293,6 +2326,7 @@ async function bootstrap(): Promise<void> {
     closed: (t) => effectiveStatus(t) === "closed",
   });
   const infoflow = new InfoflowService({
+    brain,
     repo: new InfoflowRepo(db),
     conv: convRepo,
     head: (id) => sessions.head(id),
@@ -2327,6 +2361,7 @@ async function bootstrap(): Promise<void> {
   });
   const inboxRepo = new InboxRepo(db);
   const inboxService: InboxService = new InboxService({
+    brain,
     repo: inboxRepo,
     head: (id) => sessions.head(id),
     ticket: (key) => tickets.get(key),
@@ -3364,6 +3399,9 @@ async function bootstrap(): Promise<void> {
         nameOf: mailboxName,
         send: (x) => mailbox.send(x),
       }, env);
+      // 三个记忆 server 的 remember / forget（BTL-280）：对一遍那个 scope，记进大脑账本。
+      const memWrite = memoryWriteFromEnvelope(env);
+      if (memWrite) void brain.memoryWrite(memWrite);
       const effect = applyHookEnvelope(env, {
         sessions, tickets, transcriptState: (id) => transcriptLocator.state(id),
         placement: (key, cwd) => ticketService.placement(key, cwd),
@@ -4417,7 +4455,12 @@ async function bootstrap(): Promise<void> {
   void costBreakerInst.check().then(() => costBreakerInst.views().length > 0 && costChanged()).catch((e: unknown) => logger("cost: the first check failed", e));
   void runDiscovery();
   // 启动时补齐记忆：老数据、上次退出时没写完的。
-  void memory.syncAll();
+  // 补齐以后回填大脑账本（各 scope 现在的笔记、epic 存档），再算一次范围目录。都在后台，不挡启动。
+  void memory
+    .syncAll()
+    .then(() => brain.backfill())
+    .then(() => brain.refreshScopes())
+    .catch((e: unknown) => logger("brain: backfill failed", e));
   // 信箱上次退出时留下的投影（hook 已经写出去的 .done、认领到一半的）：按库重建。送达回调都注册好了才做。
   mailbox.rebuild();
   const discoveryTimer = setInterval(() => void runDiscovery(), DISCOVERY_INTERVAL_MS);
@@ -4555,6 +4598,7 @@ async function bootstrap(): Promise<void> {
     bgQueue.dispose();
     bgScheduler.dispose();
     memory.stop();
+    brain.stop();
     inbox.stop();
     controlInbox.stop();
     // 先删 alive.json：之后的 hook 不再等一个要退出的 Shipherd。
@@ -4580,6 +4624,11 @@ async function bootstrap(): Promise<void> {
     // 开着的等待段在关数据库之前关掉（突然退出的下次启动按最后看到的时间补关）。
     waitTracker.closeAll();
     closing = true;
+    try {
+      brainDb?.close();
+    } catch (e) {
+      logger("brain: closing brain.db failed", e);
+    }
     db.close();
     flushLogSync();
   });

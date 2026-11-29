@@ -15,6 +15,9 @@ import { epicScope, featureScope, NOTE_BODY_LIMIT } from "../../shared/memory";
 import { insertTicket, memDb, tempDir } from "../test-utils";
 import { EPIC_ARCHIVE_AT, EPIC_ARCHIVE_KEEP, EPIC_ARCHIVE_MAX, handoffSummary, MemoryService } from "./memory-service";
 import { NOTES_CAP, withScope, type ScopeHandle } from "./statecore";
+import { openBrainDb } from "../brain/brain-db";
+import { BrainService } from "../brain/brain-service";
+import { BrainStore } from "../brain/brain-store";
 
 // 故障注入的接缝：withScope 默认就是真的；个别测试把真实句柄包一层（StateCore 本身始终是真的嵌入式存储）。
 vi.mock("./statecore", async (importOriginal) => {
@@ -66,7 +69,7 @@ const payload = (over: Partial<Handoff> = {}): Handoff => ({
   followups: [], decisions: [], learnings: [], open_questions: [], ...over,
 });
 
-function setup(o: { dataDir?: string; enabled?: boolean } = {}) {
+function setup(o: { dataDir?: string; enabled?: boolean; brain?: boolean } = {}) {
   const db = memDb();
   const tickets = new TicketsRepo(db);
   const handoffs = new HandoffsRepo(db);
@@ -88,8 +91,17 @@ function setup(o: { dataDir?: string; enabled?: boolean } = {}) {
   // StateCore 的时钟是单调的（同一毫秒内多次写入时 +1），本文件里成批的写入会让它跑到真实时钟前面，所以留一分钟余量。
   let now = Date.now();
   const synced: string[] = [];
+  // 大脑账本（BTL-280）：真的 StateCore 加上内存里的账本。
+  const ledger = o.brain ? new BrainStore(openBrainDb(":memory:"), () => now) : null;
+  const brain = ledger
+    ? new BrainService({
+        store: ledger, facts: (scope) => withScope({ dataDir, scope }, (s) => s.facts()), head: () => null, ticketFeature: () => null,
+        tickets: () => [], features: () => [], archive: (id) => epicArchive.list(id), slugOf: () => Promise.resolve(null), productsOf: () => [], products: () => [],
+        now: () => now, log: (m) => logs.push(m),
+      })
+    : undefined;
   const memory = new MemoryService({
-    dataDir, tickets, handoffs, followups, sync, features, featureHandoffs, epicArchive,
+    dataDir, tickets, handoffs, followups, sync, features, featureHandoffs, epicArchive, brain,
     enabled: () => enabled,
     now: () => now,
     onSynced: (key) => synced.push(key),
@@ -110,7 +122,7 @@ function setup(o: { dataDir?: string; enabled?: boolean } = {}) {
   const items = (scope = "ticket:PROJ-1") => withScope({ dataDir, scope }, (s) => s.facts());
   const slots = (scope = "ticket:PROJ-1") => withScope({ dataDir, scope }, (s) => s.noteSlots());
   return {
-    memory, dataDir, sync, logs, synced, features, epicArchive, db, addHandoff, addFollowup, setFollowup, addSummary, texts, items, slots,
+    memory, dataDir, sync, logs, synced, features, epicArchive, db, ledger, brain, addHandoff, addFollowup, setFollowup, addSummary, texts, items, slots,
     setEnabled: (v: boolean) => (enabled = v),
   };
 }
@@ -269,6 +281,33 @@ describe("MemoryService epic memory: Plan, Conventions and the overflow archive 
     expect(kept).toHaveLength(EPIC_ARCHIVE_MAX);
     expect(kept.map((e) => e.text)).not.toContain("旧约定 0");
     expect(t.logs.some((l) => l.includes("dropped") && l.includes(scope))).toBe(true);
+  });
+
+  it("keeps every note in the brain ledger after the oldest ones move into the archive, with the summary as the epic's status (BTL-280)", async () => {
+    const t = setup({ brain: true });
+    await fill(t, EPIC_ARCHIVE_AT);
+    t.addSummary(summary());
+    await t.memory.syncFeature(3);
+    await t.brain!.idle();
+    expect(t.epicArchive.list(3)).toHaveLength(EPIC_ARCHIVE_AT - EPIC_ARCHIVE_KEEP);
+    const active = t.ledger!.active("epic:3");
+    expect(active.filter((e) => e.kind === "note").map((e) => e.text).sort()).toEqual(Array.from({ length: EPIC_ARCHIVE_AT }, (_, i) => `约定 ${i}：${words(i)}`).sort());
+    expect(active.filter((e) => e.kind === "status").map((e) => e.text)).toEqual(["接口联调完了，前端在等错误码"]);
+    // 再同步一次：一条都不多。
+    await t.memory.syncFeature(3);
+    await t.brain!.idle();
+    expect(t.ledger!.count("epic:3")).toBe(EPIC_ARCHIVE_AT + 1);
+  });
+
+  it("records a ticket's handoffs as its status, newest only, and the learnings it wrote into the global scope (BTL-280)", async () => {
+    const t = setup({ brain: true });
+    t.addHandoff(payload({ done_today: ["登录页做完了"] }));
+    await t.memory.syncTicket("PROJ-1");
+    t.addHandoff(payload({ done_today: ["接上了 OAuth"], learnings: ["CI 上 e2e 要 xvfb"] }));
+    await t.memory.syncTicket("PROJ-1");
+    await t.brain!.idle();
+    expect(t.ledger!.active("ticket:PROJ-1").map((e) => [e.kind, e.text])).toEqual([["status", handoffSummary(payload({ done_today: ["接上了 OAuth"] }))]]);
+    expect(t.ledger!.active("global").map((e) => e.text)).toEqual(["[learning:PROJ-1] CI 上 e2e 要 xvfb"]);
   });
 
   it("copies the notes of an old epic into the archive of each of its features once, at the start-up sync", async () => {

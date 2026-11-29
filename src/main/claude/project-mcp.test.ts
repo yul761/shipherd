@@ -580,11 +580,11 @@ describe("projectMcpApprovalSettings: interactive sessions use the same approval
     expect(post).toEqual(["Bash", "Skill", "Agent|Task", "Bash"]);
   });
 
-  it("with a mailbox command, runs it after every tool (failed ones too) and records feature-memory remembers (BTL-245)", () => {
+  it("with a mailbox command, runs it after every tool (failed ones too) and records remember / forget of the three memory servers (BTL-245, BTL-280)", () => {
     const s = setup();
     const hooks = JSON.parse(readFileSync(projectMcpApprovalSettings([s.repo], { ...s.p, gateCommand: "/b/h", mailboxCommand: "MB" })!, "utf8")).hooks;
     const mailbox = { matcher: "", hooks: [{ type: "command", command: "MB", timeout: 10 }] };
-    expect(hooks.PostToolUse.slice(-2)).toEqual([mailbox, { matcher: "mcp__shipherd-feature__remember", hooks: [{ type: "command", command: "/b/h", timeout: 10 }] }]);
+    expect(hooks.PostToolUse.slice(-2)).toEqual([mailbox, { matcher: "mcp__(shipherd-memory|shipherd-feature|shipherd-workspace)__(remember|forget)", hooks: [{ type: "command", command: "/b/h", timeout: 10 }] }]);
     expect(hooks.PostToolUseFailure.at(-1)).toEqual(mailbox);
     // 没有 hook 程序就没有信箱 hook。
     expect(Object.keys(read(projectMcpApprovalSettings([s.repo], { ...s.p, mailboxCommand: "MB" })!))).not.toContain("hooks");

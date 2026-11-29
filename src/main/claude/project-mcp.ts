@@ -3,6 +3,7 @@ import { isSafeRule } from "../permissions/classify";
 import { createHash, randomBytes } from "node:crypto";
 import { closeSync, fstatSync, lstatSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync, unlinkSync, writeSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
+import { MEMORY_WRITE_MATCHER } from "../../shared/memory-write";
 import { renameWithRetrySync } from "../util/fs-retry";
 import { GIT_SAFE_ARGS, gitBinary } from "../util/git-path";
 
@@ -437,7 +438,8 @@ export function projectMcpApprovalSettings(
       // 约定广播：存进 feature 记忆的 remember 写一个信封，主进程推给同一个 feature 里开着的其他 session。
       if (p.mailboxCommand) {
         const mailbox = { matcher: "", hooks: [{ type: "command", command: p.mailboxCommand, timeout: 10 }] };
-        hooks.PostToolUse.push(mailbox, { matcher: REMEMBER_TOOL, hooks: [{ type: "command", command: p.gateCommand, timeout: 10 }] });
+        // 三个记忆 server 的 remember / forget 都写信封：约定广播（BTL-245）和大脑账本（BTL-280）。
+        hooks.PostToolUse.push(mailbox, { matcher: MEMORY_WRITE_MATCHER, hooks: [{ type: "command", command: p.gateCommand, timeout: 10 }] });
         hooks.PostToolUseFailure.push(mailbox);
       }
       if (p.checks) {
