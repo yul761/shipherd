@@ -6,11 +6,15 @@ import { perfOpAsync } from "../diag/perf-stats";
 
 /** 采样间隔（设计 §2）。 */
 export const SAMPLE_INTERVAL_MS = 60_000;
-/** Windows 上每次采样是一次 PowerShell（Get-CimInstance Win32_Process），又慢又占 CPU：两分钟一次（BTL-242）。 */
+/**
+ * Windows 上原生读法加载不了时，每次采样是一次 PowerShell（Get-CimInstance Win32_Process），又慢又占 CPU：两分钟一次（BTL-242）。
+ * 原生读法（BTL-284）一次只要几十毫秒，和 macOS 一样一分钟一次。
+ */
 export const WIN_SAMPLE_INTERVAL_MS = 120_000;
 
-export function sampleIntervalMs(platform: NodeJS.Platform): number {
-  return platform === "win32" ? WIN_SAMPLE_INTERVAL_MS : SAMPLE_INTERVAL_MS;
+/** nativeReady：Windows 上原生读法加载得起来没有（只在 Windows 上问）。 */
+export function sampleIntervalMs(platform: NodeJS.Platform, nativeReady: () => boolean = () => false): number {
+  return platform === "win32" && !nativeReady() ? WIN_SAMPLE_INTERVAL_MS : SAMPLE_INTERVAL_MS;
 }
 /** 每几次采样写一次历史（5 分钟一个点）。 */
 export const HISTORY_EVERY = 5;
@@ -18,7 +22,7 @@ export const HISTORY_EVERY = 5;
 export const HISTORY_KEEP_MS = 14 * 24 * 3600_000;
 /** 开了或关了一个终端以后多久补采一次（给 claude 起子进程的时间）。 */
 export const SOON_MS = 3_000;
-/** 两次补采之间至少隔这么久（BTL-242）：一下子开好几个终端时，Windows 上每次补采都要起一个 PowerShell。 */
+/** 两次补采之间至少隔这么久（BTL-242）：一下子开好几个终端时，Windows 上（原生读法用不了的话）每次补采都要起一个 PowerShell。 */
 export const SOON_GAP_MS = 20_000;
 /** 每几次采样清一次过期历史（大约一小时）。 */
 const PRUNE_EVERY = 60;

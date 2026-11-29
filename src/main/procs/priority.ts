@@ -1,6 +1,7 @@
 import os from "node:os";
 import type { MonitorSample } from "./memory-monitor";
 import { powershellExe, runCommand, type RunCommand } from "./proc-table";
+import { fallbackLog, winNative } from "./win-native";
 
 /**
  * 后台优先级（WS-M E，设计 §6）。
@@ -171,16 +172,46 @@ export function ecoScript(on: number[], off: number[]): string {
   ].join("; ");
 }
 
+/** 开 / 关一个进程的 EcoQoS，返回改成了没有；原生接口用不了时抛错（BTL-284）。 */
+export type EcoQosSetter = (pid: number, on: boolean) => boolean;
+
+const nativeEco: EcoQosSetter = (pid, on) => winNative().setEcoQos(pid, on);
+
 /**
  * Windows：1 及以上 BelowNormal（os.setPriority），2 再开 EcoQoS。EcoQoS 没开成的记成 1，这个 pid 以后不再试；关不掉的记成还在 2（下次再试）。
  * 只降本来是 Normal 的进程（Idle、High 的不碰），所以恢复到 Normal 就是恢复原样。
+ * EcoQoS 先在进程里直接调系统接口（eco）；它抛错时这一批改起 PowerShell（ecoScript），原因记一次（BTL-284）。eco 为 null 只用 PowerShell。
  */
 export function winBackend(
   run: RunCommand = runCommand,
   setPriority: (pid: number, p: number) => void = os.setPriority,
   getPriority: (pid: number) => number = os.getPriority,
+  eco: EcoQosSetter | null = nativeEco,
+  log: (msg: string) => void = () => {},
 ): PriorityBackend {
   const ecoFailed = new Set<number>();
+  const nativeLog = fallbackLog(log, "priority: the native EcoQoS call");
+  /** 这一批里改成了的 pid。 */
+  const switchEco = async (on: number[], off: number[]): Promise<Set<number>> => {
+    if (eco) {
+      try {
+        const set = new Set<number>();
+        for (const pid of on) if (eco(pid, true)) set.add(pid);
+        for (const pid of off) if (eco(pid, false)) set.add(pid);
+        nativeLog.ok();
+        return set;
+      } catch (e) {
+        nativeLog.failed(e instanceof Error ? e.message : String(e));
+      }
+    }
+    try {
+      const res = await run(powershellExe(), ["-NoProfile", "-NonInteractive", "-Command", ecoScript(on, off)]);
+      return new Set(res.split(/\r?\n/).filter((l) => /^\d+$/.test(l.trim())).map((l) => Number(l.trim())));
+    } catch {
+      // EcoQoS 不支持（老版本 Windows）：只有 BelowNormal。
+      return new Set();
+    }
+  };
   return async (changes) => {
     const out = new Map<number, PriorityLevel>();
     const pending: PriorityChange[] = [];
@@ -212,13 +243,7 @@ export function winBackend(
     const on = pending.filter((c) => c.to === 2).map((c) => c.pid);
     const off = pending.filter((c) => c.from === 2).map((c) => c.pid);
     if (on.length || off.length) {
-      let set = new Set<number>();
-      try {
-        const res = await run(powershellExe(), ["-NoProfile", "-NonInteractive", "-Command", ecoScript(on, off)]);
-        set = new Set(res.split(/\r?\n/).filter((l) => /^\d+$/.test(l.trim())).map((l) => Number(l.trim())));
-      } catch {
-        // EcoQoS 不支持（老版本 Windows）：只有 BelowNormal。
-      }
+      const set = await switchEco(on, off);
       for (const c of pending) {
         if (!set.has(c.pid)) continue;
         out.set(c.pid, c.to === 2 ? 2 : c.to);
@@ -235,8 +260,8 @@ export function winBackend(
 }
 
 /** 当前平台的后端；Linux 等没有能撤回的办法，什么都不做。 */
-export function platformBackend(platform: NodeJS.Platform = process.platform): PriorityBackend {
+export function platformBackend(platform: NodeJS.Platform = process.platform, log: (msg: string) => void = () => {}): PriorityBackend {
   if (platform === "darwin") return macBackend();
-  if (platform === "win32") return winBackend();
+  if (platform === "win32") return winBackend(runCommand, os.setPriority, os.getPriority, nativeEco, log);
   return async () => new Map();
 }

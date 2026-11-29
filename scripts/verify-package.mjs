@@ -21,6 +21,8 @@ function expectedFiles(platform, resources) {
       join(pre, "conpty", "OpenConsole.exe"),
       join(pre, "winpty.dll"),
       join(pre, "winpty-agent.exe"),
+      // 读进程表、开关 EcoQoS 的 FFI（BTL-284）：缺了不报错，会悄悄退回 PowerShell，所以在这里拦。
+      join(resources, "app.asar.unpacked", "node_modules", "@koromix", "koffi-win32-x64", "win32_x64", "koffi.node"),
     ];
   }
   const pre = join(unpacked, "prebuilds", "darwin-arm64");

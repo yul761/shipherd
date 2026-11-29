@@ -167,7 +167,7 @@ describe("platform backends", () => {
   it("Windows uses BelowNormal and EcoQoS, and stops at BelowNormal when EcoQoS fails", async () => {
     const prio: [number, number][] = [];
     const scripts: string[] = [];
-    const b = winBackend(async (_cmd, args) => (scripts.push(args.join(" ")), "2\r\n"), (pid, p) => void prio.push([pid, p]), () => os.constants.priority.PRIORITY_NORMAL);
+    const b = winBackend(async (_cmd, args) => (scripts.push(args.join(" ")), "2\r\n"), (pid, p) => void prio.push([pid, p]), () => os.constants.priority.PRIORITY_NORMAL, null);
     const out = await b([
       { pid: 1, from: 0, to: 1 },
       { pid: 2, from: 0, to: 2 },
@@ -190,9 +190,48 @@ describe("platform backends", () => {
 
   it("Windows leaves processes that are not at Normal priority alone", async () => {
     const prio: [number, number][] = [];
-    const b = winBackend(async () => "", (pid, p) => void prio.push([pid, p]), (pid) => (pid === 1 ? os.constants.priority.PRIORITY_LOW : os.constants.priority.PRIORITY_HIGH));
+    const b = winBackend(async () => "", (pid, p) => void prio.push([pid, p]), (pid) => (pid === 1 ? os.constants.priority.PRIORITY_LOW : os.constants.priority.PRIORITY_HIGH), null);
     expect([...(await b([{ pid: 1, from: 0, to: 1 }, { pid: 2, from: 0, to: 2 }]))]).toEqual([]);
     expect(prio).toEqual([]);
+  });
+
+  it("Windows switches EcoQoS through the native call when it has one, with no PowerShell (BTL-284)", async () => {
+    const calls: [number, boolean][] = [];
+    const noRun = async (): Promise<string> => {
+      throw new Error("PowerShell must not run");
+    };
+    const b = winBackend(noRun, () => undefined, () => os.constants.priority.PRIORITY_NORMAL, (pid, on) => (calls.push([pid, on]), pid !== 3));
+    const out = await b([
+      { pid: 2, from: 0, to: 2 },
+      { pid: 3, from: 0, to: 2 },
+      { pid: 5, from: 2, to: 0 },
+    ]);
+    expect(calls).toEqual([[2, true], [3, true], [5, false]]);
+    expect(Object.fromEntries(out)).toEqual({ 2: 2, 3: 1, 5: 0 });
+  });
+
+  it("Windows falls back to the PowerShell script when the native EcoQoS call throws, logs it once, and logs when it works again (BTL-284)", async () => {
+    const scripts: string[] = [];
+    const logs: string[] = [];
+    let broken = true;
+    const b = winBackend(
+      async (_cmd, args) => (scripts.push(args.join(" ")), "2\r\n"),
+      () => undefined,
+      () => os.constants.priority.PRIORITY_NORMAL,
+      () => {
+        if (broken) throw new Error("could not load koffi");
+        return true;
+      },
+      (m) => void logs.push(m),
+    );
+    expect(Object.fromEntries(await b([{ pid: 2, from: 0, to: 2 }]))).toEqual({ 2: 2 });
+    await b([{ pid: 2, from: 2, to: 0 }]);
+    expect(scripts).toHaveLength(2);
+    expect(logs).toEqual(["priority: the native EcoQoS call failed, using PowerShell: could not load koffi"]);
+    broken = false;
+    await b([{ pid: 2, from: 0, to: 2 }]);
+    expect(scripts).toHaveLength(2);
+    expect(logs).toEqual([logs[0], "priority: the native EcoQoS call works again"]);
   });
 
   it("the EcoQoS script lists both batches", () => {

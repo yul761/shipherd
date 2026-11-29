@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { classifyTree, compareStart, parsePsTable, parseWinTable, powershellExe, procTableReader, readProcTable, sharedProcTable, shortName, summarize, treeOf, type ProcTable } from "./proc-table";
+import { classifyTree, compareStart, parsePsTable, parseWinTable, powershellExe, procTableReader, readProcTable, runCommand, sharedProcTable, shortName, summarize, treeOf, type ProcTable } from "./proc-table";
+import { winNative } from "./win-native";
 
 const PS = [
   "  100     1  50000 Mon Nov 17 09:00:00 2026 /Applications/Shipherd.app/Contents/MacOS/Shipherd",
@@ -205,12 +206,12 @@ describe("readProcTable", () => {
     expect(t?.size).toBe(12);
   });
 
-  it("runs one PowerShell call on Windows", async () => {
+  it("runs one PowerShell call on Windows when there is no native reader", async () => {
     const calls: { cmd: string; args: string[] }[] = [];
     await readProcTable("win32", async (cmd, args) => {
       calls.push({ cmd, args });
       return "1\t0\t10\t0\tx\t";
-    });
+    }, undefined, { native: null });
     expect(calls[0].cmd).toBe(powershellExe());
     expect(calls[0].args.slice(0, 2)).toEqual(["-NoProfile", "-NonInteractive"]);
     expect(calls[0].args.join(" ")).toContain("Win32_Process");
@@ -231,10 +232,11 @@ describe("readProcTable", () => {
     const reasons: string[] = [];
     const fail = (r: string) => void reasons.push(r);
     const exit = Object.assign(new Error("Command failed: powershell.exe -NoProfile …\nGet-CimInstance : Access denied"), { code: 1, killed: false, signal: null });
-    expect(await readProcTable("win32", async () => Promise.reject(exit), fail)).toBeNull();
+    const ps = { native: null };
+    expect(await readProcTable("win32", async () => Promise.reject(exit), fail, ps)).toBeNull();
     const timeout = Object.assign(new Error("Command failed"), { code: null, killed: true, signal: "SIGTERM" });
-    expect(await readProcTable("win32", async () => Promise.reject(timeout), fail)).toBeNull();
-    expect(await readProcTable("win32", async () => "Get-CimInstance : not recognized\r\n", fail)).toBeNull();
+    expect(await readProcTable("win32", async () => Promise.reject(timeout), fail, ps)).toBeNull();
+    expect(await readProcTable("win32", async () => "Get-CimInstance : not recognized\r\n", fail, ps)).toBeNull();
     expect(reasons[0]).toMatch(/powershell\.exe.*exit code 1.*Access denied/s);
     expect(reasons[1]).toMatch(/killed \(SIGTERM\)/);
     expect(reasons[2]).toMatch(/no process rows in 34 characters of output: Get-CimInstance : not recognized/);
@@ -261,6 +263,95 @@ describe("readProcTable", () => {
     const t = await readProcTable(process.platform);
     expect(t?.get(process.pid)).toBeDefined();
   }, 20_000);
+});
+
+describe("readProcTable with the native Windows reader (BTL-284)", () => {
+  const WIN_ROW = new Map([[1, { pid: 1, ppid: 0, rssKb: 10, start: "130000000000000000", args: "x.exe" }]]);
+  const noRun = async (): Promise<string> => {
+    throw new Error("PowerShell must not run");
+  };
+
+  it("uses the native table on Windows and starts no PowerShell", async () => {
+    const fellBack: string[] = [];
+    const t = await readProcTable("win32", noRun, undefined, { native: () => WIN_ROW, fallback: (r) => void fellBack.push(r) });
+    expect(t).toBe(WIN_ROW);
+    expect(fellBack).toEqual([]);
+  });
+
+  it("falls back to PowerShell, and says why, when the native reader throws or returns no rows", async () => {
+    for (const native of [
+      () => {
+        throw new Error("could not load koffi");
+      },
+      () => new Map(),
+    ]) {
+      const fellBack: string[] = [];
+      const runs: string[] = [];
+      const t = await readProcTable("win32", async (cmd) => (runs.push(cmd), "4\t0\t100\t0\tSystem\t"), undefined, { native, fallback: (r) => void fellBack.push(r) });
+      expect(runs).toEqual([powershellExe()]);
+      expect(t?.get(4)?.args).toBe("System");
+      expect(fellBack).toHaveLength(1);
+    }
+  });
+
+  it("never calls the native reader off Windows", async () => {
+    const t = await readProcTable("darwin", async () => PS, undefined, {
+      native: () => {
+        throw new Error("must not run");
+      },
+    });
+    expect(t?.size).toBe(12);
+  });
+
+  it("logs a native fallback once per reason, and when the native reader works again", async () => {
+    const logs: string[] = [];
+    let native: () => ProcTable = () => {
+      throw new Error("boom");
+    };
+    const read = procTableReader("win32", (m) => void logs.push(m), async () => "4\t0\t100\t0\tSystem\t", () => native());
+    await read();
+    await read();
+    expect(logs).toEqual(["process table: the native reader failed, using PowerShell: boom"]);
+    native = () => WIN_ROW;
+    expect(await read()).toBe(WIN_ROW);
+    await read();
+    expect(logs).toEqual([logs[0], "process table: the native reader works again"]);
+  });
+});
+
+// CI 的 Windows job 上真跑（BTL-284）：原生读法读得到这个进程和它的父进程，和 PowerShell 读到的一样，而且快得多。
+describe.runIf(process.platform === "win32")("the native Windows reader on this machine (BTL-284)", () => {
+  it("reads this process and its parent the same as PowerShell does, far faster", async () => {
+    const native = winNative();
+    native.procTable(); // 第一次带着加载 koffi、绑定函数，不算在耗时里。
+    const times: number[] = [];
+    let t: ProcTable = new Map();
+    for (let i = 0; i < 5; i++) {
+      const t0 = performance.now();
+      t = native.procTable();
+      times.push(performance.now() - t0);
+    }
+    const p0 = performance.now();
+    const ps = await readProcTable("win32", runCommand, undefined, { native: null });
+    const psMs = performance.now() - p0;
+    const nativeMs = [...times].sort((a, b) => a - b)[2];
+    console.log(`[BTL-284] native process table: median ${nativeMs.toFixed(1)} ms of 5 (${times.map((x) => x.toFixed(1)).join(", ")}), ${t.size} processes; PowerShell: ${psMs.toFixed(0)} ms, ${ps?.size ?? "failed"}`);
+
+    const me = t.get(process.pid);
+    const parent = t.get(process.ppid);
+    expect(me?.ppid).toBe(process.ppid);
+    expect(parent).toBeDefined();
+    // 工作集就是 Node 在 Windows 上报的 rss。
+    expect(Math.abs((me?.rssKb ?? 0) - process.memoryUsage().rss / 1024)).toBeLessThan(process.memoryUsage().rss / 1024 / 4);
+    expect(ps).not.toBeNull();
+    for (const pid of [process.pid, process.ppid]) {
+      const a = t.get(pid);
+      const b = ps?.get(pid);
+      expect({ pid: a?.pid, ppid: a?.ppid, start: a?.start, args: a?.args }).toEqual({ pid: b?.pid, ppid: b?.ppid, start: b?.start, args: b?.args });
+    }
+    expect(nativeMs).toBeLessThan(500);
+    expect(nativeMs * 5).toBeLessThan(psMs);
+  }, 60_000);
 });
 
 // BTL-260：升级时还没退出的旧 sessions MCP server（butler-sessions-mcp.cjs）也算 Shipherd 自己的。

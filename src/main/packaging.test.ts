@@ -74,7 +74,12 @@ describe("packaging config (design 2.1, 12)", () => {
   });
 
   it("leaves other platforms' node-pty prebuilds out of the Apple silicon app (they would have to be signed and notarized)", () => {
-    expect(cfg.mac.files).toEqual(["!**/node_modules/node-pty/prebuilds/win32-*/**", "!**/node_modules/node-pty/prebuilds/darwin-x64/**"]);
+    expect(cfg.mac.files).toEqual(expect.arrayContaining(["!**/node_modules/node-pty/prebuilds/win32-*/**", "!**/node_modules/node-pty/prebuilds/darwin-x64/**"]));
+  });
+
+  it("ships koffi unpacked on Windows only (BTL-284: the native process-table reader, never loaded on macOS)", () => {
+    expect(cfg.asarUnpack).toContain("**/node_modules/@koromix/koffi-*/**");
+    expect(cfg.mac.files).toEqual(expect.arrayContaining(["!**/node_modules/koffi/**", "!**/node_modules/@koromix/**"]));
   });
 
   it("uses the Shipherd icon (direction E1) on both platforms, not the default Electron one", () => {
