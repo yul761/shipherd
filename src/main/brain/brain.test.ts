@@ -138,6 +138,23 @@ describe("BrainService", () => {
     expect(w.store.meta("digest_from")).toBe("2");
   });
 
+  it("doesn't start the digests while a scope failed to backfill, so its history isn't pushed when a later backfill reads it", async () => {
+    const w = world();
+    w.facts.set("workspace", [note("w1", "全局：提交信息用中文")]);
+    w.facts.set("feature:7", [note("f1", "22 天前的 epic 决定")]);
+    const read = w.deps.facts;
+    w.deps.facts = (scope) => (scope === "feature:7" ? Promise.reject(new Error("statecore down")) : read(scope));
+    await new BrainService(w.deps).backfill();
+    expect(w.store.digestsStarted()).toBe(false);
+    expect(w.store.maxSeq()).toBe(1);
+    // 下次启动读到了：这条是补进来的历史，起点要在它之后。
+    w.deps.facts = read;
+    await new BrainService(w.deps).backfill();
+    expect(w.store.digestsStarted()).toBe(true);
+    expect(w.store.maxSeq()).toBe(2);
+    expect(w.store.meta("digest_from")).toBe("2");
+  });
+
   it("knows a note is the coordinator's own when it remembered two at once and the first reconcile already read both", async () => {
     const w = world();
     // 同一轮里并行的两次 remember：第一个 hook 对账读 StateCore 时，两条都已经在里面了。

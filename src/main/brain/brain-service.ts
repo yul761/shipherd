@@ -379,18 +379,26 @@ export class BrainService {
       ...this.d.features().map((f) => ({ scope: brainEpicScope(f.id), done: f.archivedAt !== null, featureId: f.id })),
       ...this.d.tickets().map((t) => ({ scope: brainTicketScope(t.key), done: t.archivedAt !== null })),
     ];
+    // 有范围没读到（StateCore 读失败、任务出错）就不算回填完：它的历史要等下次读到，不能先开始摘要再当成新变化推出去。
+    let complete = true;
     for (const t of todo) {
       if (!this.available) return;
       const mark = `backfilled:${t.scope}`;
       if (t.done && this.d.store?.meta(mark)) continue;
+      let ok = false;
       await this.enqueue(`backfilling ${t.scope}`, async () => {
-        const ok = await this.reconcileNow(t.scope);
+        ok = await this.reconcileNow(t.scope);
         if (t.featureId !== undefined) this.backfillArchive(t.featureId);
         if (ok && t.done) this.write(`marking ${t.scope}`, (s) => s.setMeta(mark, String(this.d.now())));
       });
+      if (!ok) complete = false;
       await pause();
     }
-    // 第一次回填完：总控的摘要从这里开始，回填进来的历史不推（之后的启动不再挪）。
+    // 第一次完整回填完：总控的摘要从这里开始，回填进来的历史不推（之后的启动不再挪）。
+    if (!complete) {
+      if (this.d.store && !this.d.store.digestsStarted()) this.d.log("brain: backfill incomplete, digests wait for the next one");
+      return;
+    }
     if (this.available) this.write("starting digests", (s) => s.startDigests());
   }
 
