@@ -5,7 +5,7 @@ import type { EpicArchiveEntry } from "../db/epic-archive-repo";
 import type { FlowItemRow } from "../db/infoflow-repo";
 import { featureOf } from "../mailbox/broadcast";
 import { brainEpicScope, brainScopeOf, brainTicketScope, GLOBAL_SCOPE, statecoreScopeOf } from "./brain-scope";
-import { noteKey, type BrainScopeRow, type BrainStore, type NewBrainEntry } from "./brain-store";
+import { noteKey, type BrainEntry, type BrainScopeRow, type BrainStore, type NewBrainEntry } from "./brain-store";
 
 export interface BrainServiceDeps {
   /** 账本；打不开（版本更新、磁盘坏了）时为 null：所有写入都不做，其他照常。 */
@@ -211,7 +211,20 @@ export class BrainService {
       this.write(`superseding in ${scope}`, (s) =>
         s.tx(() => {
           const prev = s.activeNote(scope, { note: old });
-          const next = s.activeNote(scope, { note: w.text });
+          let next: BrainEntry | null = s.activeNote(scope, { note: w.text });
+          if (!next) {
+            // 这次改写在对账读 StateCore 之前又被改写了（A → B → C 连着排队，读到的只有 C）：B 照 hook 带来的原文记一条，
+            // A 由它取代，之后 C 的那次再取代它，不留下 A 一直有效。账本里这句已经有过、在 hook 之后才撤回或取代的，不重记。
+            const last = s.lastNote(scope, { note: w.text });
+            if (!last || w.at > last.changedAt) {
+              const managed = parseNote(w.text);
+              next = s.record({
+                scope, kind: managed?.kind === "decision" ? "decision" : "note", text: w.text, speaker: "agent",
+                sourceSession: hint.sourceSession, sourceTicket: hint.sourceTicket, sourceEpic: hint.sourceEpic,
+                origin: "remember", originRef: `${scope}:${w.author}:${w.at}:${noteKey(w.text)}`, saidAt: w.at, note: w.text,
+              }).entry;
+            }
+          }
           if (prev && next) s.supersede(prev.id, next.id, "statecore_revision");
         }),
       );
@@ -300,7 +313,8 @@ export class BrainService {
     this.write(`backfilling archive of ${scope}`, (s) =>
       s.tx(() => {
         for (const e of entries) {
-          if (s.activeNote(scope, { note: e.text })) continue;
+          // 账本里这句已经有过（不管现在是有效、被取代还是撤回了）：存档是旧的快照，不能把它翻回有效。
+          if (s.lastNote(scope, { note: e.text })) continue;
           s.record({ scope, kind: "note", text: e.text, speaker: "agent", origin: "archive", originRef: String(e.id), saidAt: e.notedAt, note: e.text });
         }
       }),

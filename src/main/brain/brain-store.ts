@@ -10,7 +10,7 @@ export type BrainSpeaker = "user" | "agent" | "shipherd";
  * 从哪来：infoflow 抽的要点；statecore 是在 StateCore 某个 scope 里看到的笔记（模型 remember 的、Shipherd 同步的、启动时回填的）；
  * archive 是 epic 记忆存档里的；handoff、report 是交接和汇报。
  */
-export type BrainOrigin = "infoflow" | "statecore" | "archive" | "handoff" | "report";
+export type BrainOrigin = "infoflow" | "statecore" | "archive" | "handoff" | "report" | "remember";
 export type BrainStatus = "active" | "superseded" | "retracted";
 
 export interface NewBrainEntry {

@@ -257,6 +257,40 @@ describe("BrainService", () => {
     expect(w.store.active("ticket:A-1")).toEqual([]);
   });
 
+  it("chains revisions queued before one reconcile, and never revives a revised note from the epic archive", async () => {
+    const w = world();
+    w.facts.set("ticket:A-1", [note("a", "用 npm", null)]);
+    await w.brain.memoryWrite({ ...remember("shipherd-memory", "s-ticket", "用 npm"), at: w.tick() });
+    // A → B → C 连着排在一次挂起的对账后面，等轮到它们时 StateCore 里只剩 C。
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const read = w.deps.facts;
+    w.deps.facts = async (sc) => {
+      await gate;
+      return read(sc);
+    };
+    w.brain.scopeWritten("ticket:A-1");
+    void w.brain.memoryWrite({ ...remember("shipherd-memory", "s-ticket", "用 pnpm", "用 npm"), at: w.tick() });
+    void w.brain.memoryWrite({ ...remember("shipherd-memory", "s-ticket", "用 bun", "用 pnpm"), at: w.tick() });
+    w.facts.set("ticket:A-1", [note("c", "用 bun", null)]);
+    release();
+    await w.brain.idle();
+    w.deps.facts = read;
+    expect(w.store.active("ticket:A-1").map((e) => e.text)).toEqual(["用 bun"]);
+    expect(w.store.activeNote("ticket:A-1", { note: "用 pnpm" })).toBeNull();
+
+    // 存档里也有的那句被改写了：之后 epic 再同步，存档里的旧说法不会翻回有效。
+    w.facts.set("feature:7", [note("e1", "登录走 OAuth", null)]);
+    w.archive.set(7, [{ id: 9, featureId: 7, text: "登录走 OAuth", source: "notes", notedAt: 40, archivedAt: 60 }]);
+    w.brain.scopeWritten("feature:7");
+    await w.brain.idle();
+    w.facts.set("feature:7", [note("e2", "登录走 SSO", null)]);
+    await w.brain.memoryWrite({ ...remember("shipherd-feature", "s-lead", "登录走 SSO", "登录走 OAuth"), at: w.tick() });
+    w.brain.scopeWritten("feature:7");
+    await w.brain.idle();
+    expect(w.store.active("epic:7").map((e) => e.text)).toEqual(["登录走 SSO"]);
+  });
+
   it("keeps only the newest handoff of a scope active, even when an older one is replayed later", () => {
     const w = world();
     const h = (id: number, saidAt: number, origin: "handoff" | "report" = "handoff") =>
