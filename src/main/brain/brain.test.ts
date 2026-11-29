@@ -24,7 +24,7 @@ function world(db: BrainDb = openBrainDb(":memory:")) {
     ["s-ticket", { id: "s-ticket", ticketKey: "A-1", featureId: null }],
     ["s-lead", { id: "s-lead", ticketKey: null, featureId: 7 }],
   ]);
-  const tickets: Ticket[] = [{ key: "A-1", title: "login", status: "active", featureId: 7, archivedAt: null, repos: [{ repoPath: "/r/app" }] as Ticket["repos"] }];
+  const tickets: Ticket[] = [{ key: "A-1", title: "login", status: "active", statusManual: null, featureId: 7, archivedAt: null, repos: [{ repoPath: "/r/app" }] as Ticket["repos"] }];
   const features: Feature[] = [{ id: 7, name: "Auth", archivedAt: null, repos: [] }];
   const archive = new Map<number, { id: number; featureId: number; text: string; source: string; notedAt: number; archivedAt: number }[]>();
   const slugs = new Map<string, string | null>([["/r/app", "o/app"]]);
@@ -125,7 +125,7 @@ describe("BrainService", () => {
 
   it("reads an archived ticket or epic only until one backfill succeeds", async () => {
     const w = world();
-    w.tickets.push({ key: "OLD-1", title: "", status: "done", featureId: null, archivedAt: 5, repos: [] });
+    w.tickets.push({ key: "OLD-1", title: "", status: "done", statusManual: null, featureId: null, archivedAt: 5, repos: [] });
     w.facts.set("ticket:OLD-1", [note("o1", "旧的")]);
     await w.brain.backfill();
     w.reads.length = 0;
@@ -152,12 +152,18 @@ describe("BrainService", () => {
     expect(w.store.active("epic:7").map((e) => e.sourceSession)).toEqual(["s-lead"]);
     await w.brain.memoryWrite({ server: "shipherd-feature", op: "forget", author: "s-lead", factKey: "f1", at: 9 });
     expect(w.store.active("epic:7")).toEqual([]);
-    // 忘掉的那句又记了一次（StateCore 没给时间）：又是有效的。
+    // forget 没成功、StateCore 里还是那条（没给时间）：对 scope 时不把撤回翻回来。
     w.facts.set("feature:7", [note("f1", "epic 约定", null)]);
-    await w.brain.memoryWrite(remember("shipherd-feature", "s-lead", "epic 约定"));
+    w.tick();
+    w.brain.scopeWritten("feature:7");
+    await w.brain.idle();
+    expect(w.store.active("epic:7")).toEqual([]);
+    // 忘掉以后模型又记了同一句（StateCore 没给时间）：又是有效的，再忘、再记也一样。
+    await w.brain.memoryWrite({ ...remember("shipherd-feature", "s-lead", "epic 约定"), at: w.tick() });
+    expect(w.store.active("epic:7").map((e) => e.text)).toEqual(["epic 约定"]);
     await w.brain.memoryWrite({ server: "shipherd-feature", op: "forget", author: "s-lead", factKey: "f1", at: 9 });
     w.tick();
-    await w.brain.memoryWrite(remember("shipherd-feature", "s-lead", "epic 约定"));
+    await w.brain.memoryWrite({ ...remember("shipherd-feature", "s-lead", "epic 约定"), at: w.tick() });
     expect(w.store.active("epic:7").map((e) => e.text)).toEqual(["epic 约定"]);
     // 长对话上下文、找不到 session 的：不记。
     await w.brain.memoryWrite({ ...remember("shipherd-workspace", "s-ticket", "很长的上下文"), consolidate: true });
@@ -191,6 +197,28 @@ describe("BrainService", () => {
     b.brain.scopeWritten("ticket:A-1");
     await b.brain.idle();
     expect(b.store.active("ticket:A-1")).toEqual([expect.objectContaining({ originRef: "3", factKey: "k3" })]);
+
+    // 对 scope 读 StateCore 还没返回时要点被撤销了：读到的是撤销前的结果，这条还是撤回的。
+    const c = world();
+    c.brain.flow(flowItem(), flowItem().note, 400);
+    let release!: () => void;
+    let reading!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const started = new Promise<void>((r) => (reading = r));
+    const read = c.deps.facts;
+    c.deps.facts = async () => {
+      reading();
+      await gate;
+      return [note("k1", flowItem().note!, null)];
+    };
+    c.brain.scopeWritten("ticket:A-1");
+    await started;
+    c.brain.flowRetracted(flowItem());
+    release();
+    await c.brain.idle();
+    c.deps.facts = read;
+    expect(c.store.active("ticket:A-1")).toEqual([]);
+    expect(c.store.byOrigin("infoflow", "1")).toMatchObject({ status: "retracted" });
 
     // 没写进记忆的要点（fyi、low）也记，范围按它比较去重的 area。
     b.brain.flow(flowItem({ id: 2, kind: "fyi", memory: "skipped", note: null, scope: null, area: "feature:7" }), null, 410);
@@ -229,10 +257,13 @@ describe("BrainService", () => {
     w.slugs.set("/r/lib", "o/lib");
     w.slugs.set("/r/new", null);
     w.products.set("o/app", [{ id: 1, name: "Web" }]);
-    w.tickets.push({ key: "B-1", title: "", status: "blocked", featureId: 7, archivedAt: null, repos: [{ repoPath: "/r/app" }, { repoPath: "/r/lib" }] as Ticket["repos"] });
+    w.tickets[0].statusManual = "closed";
+    w.tickets.push({ key: "B-1", title: "", status: "blocked", statusManual: null, featureId: 7, archivedAt: null, repos: [{ repoPath: "/r/app" }, { repoPath: "/r/lib" }] as Ticket["repos"] });
     w.features[0].repos = [{ repoPath: "/r/new" }] as Feature["repos"];
     await w.brain.refreshScopes();
     expect(w.store.scopeRow("ticket:B-1")).toMatchObject({ kind: "ticket", label: "B-1", productIds: ["product:1", "repo:o/lib"], epicId: 7, ticketStatus: "blocked" });
+    // 手动关掉的 ticket：按实际状态（手动改的优先）记。
+    expect(w.store.scopeRow("ticket:A-1")).toMatchObject({ ticketStatus: "closed" });
     expect(w.store.scopeRow("epic:7")?.productIds.sort()).toEqual(["product:1", "repo:?", "repo:o/lib"]);
     expect(w.store.scopeRow("product:1")).toMatchObject({ label: "Web" });
     expect(w.store.scopeRow("repo:o/lib")).toMatchObject({ kind: "repo" });

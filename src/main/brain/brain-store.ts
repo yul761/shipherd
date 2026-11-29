@@ -167,6 +167,18 @@ export class BrainStore {
     return r ? toEntry(r) : null;
   }
 
+  /** 这个范围里对上这条笔记（factKey 或原文）的最近一次变化的条目，不管现在是什么状态。 */
+  lastNote(scope: string, m: { note?: string; factKey?: string }): BrainEntry | null {
+    const key = m.note !== undefined ? noteKey(m.note) : null;
+    const r = this.db
+      .prepare(
+        `SELECT * FROM entries WHERE scope = ? AND ((? IS NOT NULL AND fact_key = ?) OR (? IS NOT NULL AND note_key = ?))
+         ORDER BY changed_at DESC, id DESC LIMIT 1`,
+      )
+      .get(scope, m.factKey ?? null, m.factKey ?? null, key, key) as Row | undefined;
+    return r ? toEntry(r) : null;
+  }
+
   setFactKey(id: number, factKey: string): void {
     this.db.prepare(`UPDATE entries SET fact_key = ? WHERE id = ? AND (fact_key IS NULL OR fact_key <> ?)`).run(factKey, id, factKey);
   }

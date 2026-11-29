@@ -1,6 +1,6 @@
 import { NOTES_GROUP, parseNote, type MemoryItem } from "../../shared/memory";
 import type { MemoryWrite } from "../../shared/memory-write";
-import type { Feature, Session, Ticket } from "../../shared/types";
+import { effectiveStatus, type Feature, type Session, type Ticket } from "../../shared/types";
 import type { EpicArchiveEntry } from "../db/epic-archive-repo";
 import type { FlowItemRow } from "../db/infoflow-repo";
 import { featureOf } from "../mailbox/broadcast";
@@ -16,7 +16,7 @@ export interface BrainServiceDeps {
   head(sessionId: string): Pick<Session, "id" | "ticketKey" | "featureId"> | null;
   ticketFeature(key: string): number | null;
   /** 全部 ticket、epic（含归档的）。 */
-  tickets(): Pick<Ticket, "key" | "title" | "status" | "featureId" | "archivedAt" | "repos">[];
+  tickets(): Pick<Ticket, "key" | "title" | "status" | "statusManual" | "featureId" | "archivedAt" | "repos">[];
   features(): Pick<Feature, "id" | "name" | "archivedAt" | "repos">[];
   /** epic 记忆的存档（BTL-246）。 */
   archive(featureId: number): EpicArchiveEntry[];
@@ -253,7 +253,12 @@ export class BrainService {
             id = existing.id;
           } else {
             const own = hint && hinted === noteKey(i.text) ? hint : null;
-            const at = (i.createdAt && Date.parse(i.createdAt)) || now;
+            const created = (i.createdAt && Date.parse(i.createdAt)) || null;
+            // 账本里这句最近一次是被撤回的（撤销、forget），而且没有撤回之后「又记了一次」的证据（模型在撤回之后 remember 了它，
+            // 或者 StateCore 给的时间在撤回之后）：读到的是撤回之前的旧结果、或者 forget 没成功，不把撤回翻回来。
+            const last = s.lastNote(scope, { factKey: i.factKey, note: i.text });
+            if (last?.status === "retracted" && !((own !== null && own.saidAt > last.changedAt) || (created !== null && created > last.changedAt))) continue;
+            const at = created ?? now;
             const e: NewBrainEntry = {
               scope, kind: managed?.kind === "decision" ? "decision" : "note", text: i.text, speaker: "agent",
               ...(own && { sourceSession: own.sourceSession, sourceTicket: own.sourceTicket, sourceEpic: own.sourceEpic }),
@@ -374,7 +379,7 @@ export class BrainService {
     };
     for (const t of tickets) {
       const ids = [...new Set(t.repos.flatMap((r) => productsOfPath(r.repoPath)))];
-      put({ scope: brainTicketScope(t.key), kind: "ticket", label: t.title ? `${t.key} ${t.title}` : t.key, productIds: ids, epicId: t.featureId, ticketStatus: t.status });
+      put({ scope: brainTicketScope(t.key), kind: "ticket", label: t.title ? `${t.key} ${t.title}` : t.key, productIds: ids, epicId: t.featureId, ticketStatus: effectiveStatus(t) });
       if (t.featureId !== null) addTo(t.featureId, ids);
     }
     for (const f of features) {
