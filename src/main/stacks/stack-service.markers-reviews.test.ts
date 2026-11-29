@@ -14,6 +14,9 @@ import { fake } from "./stack-service.gh-fake";
 // 真的 git 仓库、每次 rebase 还要起一次 node（sequence editor）：整套并行跑时 5 秒不够。
 // 夹具已经按文件共享（BTL-240），剩下的是被测代码自己的 git 调用（一个用例几十到上百个进程）：Windows runner 上
 // 起一个进程是 macOS 的好几倍、整套并行跑时再翻倍，这里的用例那边常要 10～20 秒，偶尔贴着 30 秒，所以只在 Windows 上给 60 秒。
+// 一个用例只跑一种场景，要几种就用 it.each（BTL-286）：BTL-281 拆文件以后，这几个 stack-service 文件和别的 git 很重的文件
+// 全程并发，Windows 上每个用例比 4.3.0 时（stack-service 最后十几分钟独占 runner）慢两倍多。P3 把 4 种场景放在一个 it 里，
+// runner 空着时约 26 秒，并发时正好撞上 60 秒；拆开后并发时每种约 9 秒（Windows 实测 8.7～9.5 秒）。
 vi.setConfig({ testTimeout: process.platform === "win32" ? 60_000 : 30_000 });
 
 // vi.mock 只对写它的文件生效：每个 stack-service*.test.ts 都要写这一行（见 stack-service.gh-fake.ts）。
@@ -255,23 +258,21 @@ describe("StackService checks every push for conflict markers (BTL-278, seventh 
       expect(w.svc.notices().filter((n) => n.reason === "markers")).toEqual([]);
     });
 
-    it("logs when the layer was pushed with the very markers Shipherd found, not when the session fixed them first", async () => {
-      for (const fixFirst of [false, true]) {
-        const { st, allow } = offAbove();
-        const w = world({ policy: { dailyRebase: false }, allow });
-        await heldByB(w);
-        const logs: string[] = [];
-        w.deps.log = (m) => void logs.push(m);
-        st.cOff = true;
-        if (fixFirst) fixB(w);
-        g(w.repo, "push", "-q", "-f", "origin", "b");
-        w.advance(60_000);
-        await w.svc.tick();
-        expect(w.svc.notices().filter((n) => n.reason === "markers" || n.reason === "held_below")).toEqual([]);
-        const hit = logs.filter((m) => m.includes("with the conflict markers Shipherd found"));
-        expect(hit, `fixFirst ${fixFirst}`).toEqual(fixFirst ? [] : [expect.stringContaining("b was pushed at")]);
-        if (!fixFirst) expect(hit[0]).toContain("b.txt");
-      }
+    it.each([false, true])("logs when the layer was pushed with the very markers Shipherd found, not when the session fixed them first (fixed first %s)", async (fixFirst) => {
+      const { st, allow } = offAbove();
+      const w = world({ policy: { dailyRebase: false }, allow });
+      await heldByB(w);
+      const logs: string[] = [];
+      w.deps.log = (m) => void logs.push(m);
+      st.cOff = true;
+      if (fixFirst) fixB(w);
+      g(w.repo, "push", "-q", "-f", "origin", "b");
+      w.advance(60_000);
+      await w.svc.tick();
+      expect(w.svc.notices().filter((n) => n.reason === "markers" || n.reason === "held_below")).toEqual([]);
+      const hit = logs.filter((m) => m.includes("with the conflict markers Shipherd found"));
+      expect(hit, `fixFirst ${fixFirst}`).toEqual(fixFirst ? [] : [expect.stringContaining("b was pushed at")]);
+      if (!fixFirst) expect(hit[0]).toContain("b.txt");
     });
 
     describe("review of d00ad481", () => {
@@ -419,96 +420,90 @@ describe("StackService checks every push for conflict markers (BTL-278, seventh 
         return id;
       }
 
-      it("a new layer that reuses the holding layer's id isn't named as holding anything (P3)", async () => {
-        // peek：移出 b 以后先看一眼「现在」页（不作数的记录当场删掉）；不看的话旧记录还在，要靠 id + 分支名、markerBlocked 认出来不作数
-        for (const [dirty, peek] of [[false, true], [true, true], [false, false], [true, false]] as const) {
-          const { st, allow } = offAbove();
-          const w = world({ policy: { dailyRebase: false }, allow });
-          const id = await heldByNewestB(w);
-          const bId = w.repoT.layers(id).find((l) => l.branch === "b")!.id;
-          st.cOff = true;
-          expect((await w.svc.define({ repoPath: w.repo, branches: ["a", "c", "d"], source: "mcp", stackId: id })).ok).toBe(true);
-          if (peek) expect(w.svc.notices().filter((n) => n.reason === "held_below")).toEqual([]);
-          // 新分支 e 从 a 开出来，加到 c 下面；dirty 时 e 自己也带着标记（开 draft 时查出来、没推）
-          g(w.repo, "branch", "e", "a");
-          if (dirty) {
-            g(w.repo, "checkout", "-q", "e");
-            writeFileSync(join(w.repo, "e.txt"), MARK);
-            g(w.repo, "add", "e.txt");
-            g(w.repo, "commit", "-q", "-m", "e with markers");
-            g(w.repo, "checkout", "-q", "main");
-          }
-          expect((await w.svc.define({ repoPath: w.repo, branches: ["a", "e", "c", "d"], source: "mcp", stackId: id })).ok).toBe(true);
-          const le = w.repoT.layers(id).find((l) => l.branch === "e")!;
-          expect(le.id, "e reuses b's id").toBe(bId);
-          if (dirty) {
-            expect(await w.svc.setLayerMode(le.id, "draft")).toMatchObject({ ok: false });
-            expect(w.svc.notices()).toContainEqual(expect.objectContaining({ reason: "markers", branch: "e" }));
-          }
-          expect(w.svc.notices().filter((n) => n.reason === "held_below"), `dirty ${dirty} peek ${peek}`).toEqual([]);
+      // peek：移出 b 以后先看一眼「现在」页（不作数的记录当场删掉）；不看的话旧记录还在，要靠 id + 分支名、markerBlocked 认出来不作数
+      it.each([[false, true], [true, true], [false, false], [true, false]] as const)("a new layer that reuses the holding layer's id isn't named as holding anything (P3; e dirty %s, peek %s)", async (dirty, peek) => {
+        const { st, allow } = offAbove();
+        const w = world({ policy: { dailyRebase: false }, allow });
+        const id = await heldByNewestB(w);
+        const bId = w.repoT.layers(id).find((l) => l.branch === "b")!.id;
+        st.cOff = true;
+        expect((await w.svc.define({ repoPath: w.repo, branches: ["a", "c", "d"], source: "mcp", stackId: id })).ok).toBe(true);
+        if (peek) expect(w.svc.notices().filter((n) => n.reason === "held_below")).toEqual([]);
+        // 新分支 e 从 a 开出来，加到 c 下面；dirty 时 e 自己也带着标记（开 draft 时查出来、没推）
+        g(w.repo, "branch", "e", "a");
+        if (dirty) {
+          g(w.repo, "checkout", "-q", "e");
+          writeFileSync(join(w.repo, "e.txt"), MARK);
+          g(w.repo, "add", "e.txt");
+          g(w.repo, "commit", "-q", "-m", "e with markers");
+          g(w.repo, "checkout", "-q", "main");
         }
+        expect((await w.svc.define({ repoPath: w.repo, branches: ["a", "e", "c", "d"], source: "mcp", stackId: id })).ok).toBe(true);
+        const le = w.repoT.layers(id).find((l) => l.branch === "e")!;
+        expect(le.id, "e reuses b's id").toBe(bId);
+        if (dirty) {
+          expect(await w.svc.setLayerMode(le.id, "draft")).toMatchObject({ ok: false });
+          expect(w.svc.notices()).toContainEqual(expect.objectContaining({ reason: "markers", branch: "e" }));
+        }
+        expect(w.svc.notices().filter((n) => n.reason === "held_below")).toEqual([]);
       });
 
-      it("a held-back record written while the holder is being taken out of the stack doesn't count once a layer reuses its id, or it comes back fixed (A12, A13)", async () => {
-        for (const back of ["e with markers", "b fixed"] as const) {
-          const w = world({ policy: { dailyRebase: false } });
-          const id = await heldByNewestB(w);
-          const bId = w.repoT.layers(id).find((l) => l.branch === "b")!.id;
-          const svc = w.svc as unknown as Spy;
-          const real = svc.markersVsRemote.bind(w.svc);
-          let raced = false;
-          // 补推 c 时查它下面的 b：查的同时 b 被移出栈（清记录在前），又有一层加回来——复用 b 的 id 的 e（带着标记，开 draft 时查出来），
-          // 或者修好了的 b 自己。查完的结果「c 被 b 拦住」在这之后才记下：只能靠 heldBy 认出它不作数
-          vi.spyOn(svc, "markersVsRemote").mockImplementation(async (s, l, ...rest) => {
-            const r = await real(s, l, ...rest);
-            if (l.branch === "b" && !raced) {
-              raced = true;
-              expect((await w.svc.define({ repoPath: w.repo, branches: ["a", "c", "d"], source: "mcp", stackId: id })).ok).toBe(true);
-              if (back === "e with markers") {
-                g(w.repo, "branch", "e", "a");
-                g(w.repo, "checkout", "-q", "e");
-                writeFileSync(join(w.repo, "e.txt"), MARK);
-                g(w.repo, "add", "e.txt");
-                g(w.repo, "commit", "-q", "-m", "e with markers");
-                g(w.repo, "checkout", "-q", "main");
-                expect((await w.svc.define({ repoPath: w.repo, branches: ["a", "e", "c", "d"], source: "mcp", stackId: id })).ok).toBe(true);
-                const le = w.repoT.layers(id).find((x) => x.branch === "e")!;
-                expect(le.id, "e reuses b's id").toBe(bId);
-                expect(await w.svc.setLayerMode(le.id, "draft")).toMatchObject({ ok: false });
-              } else {
-                amendB(w, "b clean\n");
-                expect((await w.svc.define({ repoPath: w.repo, branches: ["a", "b", "c", "d"], source: "mcp", stackId: id })).ok).toBe(true);
-                expect(w.repoT.layers(id).find((x) => x.branch === "b")!.id).toBe(bId);
-              }
+      it.each(["e with markers", "b fixed"] as const)("a held-back record written while the holder is being taken out of the stack doesn't count once a layer reuses its id, or it comes back fixed (A12, A13; %s)", async (back) => {
+        const w = world({ policy: { dailyRebase: false } });
+        const id = await heldByNewestB(w);
+        const bId = w.repoT.layers(id).find((l) => l.branch === "b")!.id;
+        const svc = w.svc as unknown as Spy;
+        const real = svc.markersVsRemote.bind(w.svc);
+        let raced = false;
+        // 补推 c 时查它下面的 b：查的同时 b 被移出栈（清记录在前），又有一层加回来——复用 b 的 id 的 e（带着标记，开 draft 时查出来），
+        // 或者修好了的 b 自己。查完的结果「c 被 b 拦住」在这之后才记下：只能靠 heldBy 认出它不作数
+        vi.spyOn(svc, "markersVsRemote").mockImplementation(async (s, l, ...rest) => {
+          const r = await real(s, l, ...rest);
+          if (l.branch === "b" && !raced) {
+            raced = true;
+            expect((await w.svc.define({ repoPath: w.repo, branches: ["a", "c", "d"], source: "mcp", stackId: id })).ok).toBe(true);
+            if (back === "e with markers") {
+              g(w.repo, "branch", "e", "a");
+              g(w.repo, "checkout", "-q", "e");
+              writeFileSync(join(w.repo, "e.txt"), MARK);
+              g(w.repo, "add", "e.txt");
+              g(w.repo, "commit", "-q", "-m", "e with markers");
+              g(w.repo, "checkout", "-q", "main");
+              expect((await w.svc.define({ repoPath: w.repo, branches: ["a", "e", "c", "d"], source: "mcp", stackId: id })).ok).toBe(true);
+              const le = w.repoT.layers(id).find((x) => x.branch === "e")!;
+              expect(le.id, "e reuses b's id").toBe(bId);
+              expect(await w.svc.setLayerMode(le.id, "draft")).toMatchObject({ ok: false });
+            } else {
+              amendB(w, "b clean\n");
+              expect((await w.svc.define({ repoPath: w.repo, branches: ["a", "b", "c", "d"], source: "mcp", stackId: id })).ok).toBe(true);
+              expect(w.repoT.layers(id).find((x) => x.branch === "b")!.id).toBe(bId);
             }
-            return r;
-          });
-          w.advance(5 * 60_000);
-          await w.svc.tick();
-          expect(raced, back).toBe(true);
-          if (back === "e with markers") expect(w.svc.notices()).toContainEqual(expect.objectContaining({ reason: "markers", branch: "e" }));
-          // 拦着的只能是现在真被标记拦着、而且就是记下的那一层
-          expect(w.svc.notices().filter((n) => n.reason === "held_below" && (n.by === "b" || n.by === "e")), back).toEqual([]);
-        }
+          }
+          return r;
+        });
+        w.advance(5 * 60_000);
+        await w.svc.tick();
+        expect(raced, back).toBe(true);
+        if (back === "e with markers") expect(w.svc.notices()).toContainEqual(expect.objectContaining({ reason: "markers", branch: "e" }));
+        // 拦着的只能是现在真被标记拦着、而且就是记下的那一层
+        expect(w.svc.notices().filter((n) => n.reason === "held_below" && (n.by === "b" || n.by === "e")), back).toEqual([]);
       });
 
-      it("the holding layer fixed while out of the stack and added back isn't named as holding anything (P3b)", async () => {
-        for (const peek of [true, false]) {
-          const { st, allow } = offAbove();
-          const w = world({ policy: { dailyRebase: false }, allow });
-          const id = await heldByNewestB(w);
-          const bId = w.repoT.layers(id).find((l) => l.branch === "b")!.id;
-          st.cOff = true;
-          expect((await w.svc.define({ repoPath: w.repo, branches: ["a", "c", "d"], source: "mcp", stackId: id })).ok).toBe(true);
-          if (peek) w.svc.notices();
-          amendB(w, "b clean\n");
-          expect((await w.svc.define({ repoPath: w.repo, branches: ["a", "b", "c", "d"], source: "mcp", stackId: id })).ok).toBe(true);
-          // 加回来的 b 复用了原来的 id、分支名也一样：只有「b 现在没被标记拦着」能认出旧记录不作数
-          expect(w.repoT.layers(id).find((l) => l.branch === "b")!.id).toBe(bId);
-          const n = w.svc.notices();
-          expect(n.filter((x) => x.reason === "held_below"), `peek ${peek}`).toEqual([]);
-          expect(n.filter((x) => x.reason === "markers"), `peek ${peek}`).toEqual([]);
-        }
+      it.each([true, false])("the holding layer fixed while out of the stack and added back isn't named as holding anything (P3b; peek %s)", async (peek) => {
+        const { st, allow } = offAbove();
+        const w = world({ policy: { dailyRebase: false }, allow });
+        const id = await heldByNewestB(w);
+        const bId = w.repoT.layers(id).find((l) => l.branch === "b")!.id;
+        st.cOff = true;
+        expect((await w.svc.define({ repoPath: w.repo, branches: ["a", "c", "d"], source: "mcp", stackId: id })).ok).toBe(true);
+        if (peek) w.svc.notices();
+        amendB(w, "b clean\n");
+        expect((await w.svc.define({ repoPath: w.repo, branches: ["a", "b", "c", "d"], source: "mcp", stackId: id })).ok).toBe(true);
+        // 加回来的 b 复用了原来的 id、分支名也一样：只有「b 现在没被标记拦着」能认出旧记录不作数
+        expect(w.repoT.layers(id).find((l) => l.branch === "b")!.id).toBe(bId);
+        const n = w.svc.notices();
+        expect(n.filter((x) => x.reason === "held_below"), `peek ${peek}`).toEqual([]);
+        expect(n.filter((x) => x.reason === "markers"), `peek ${peek}`).toEqual([]);
       });
 
       it("a held-back record made during a run survives the Now page being read before the run writes the new tips back", async () => {
@@ -780,36 +775,34 @@ describe("StackService checks every push for conflict markers (BTL-278, seventh 
         expect(bLog(w)).toBe("b one");
       });
 
-      it("a manual autosquash confirm deferred for a closed ticket reruns as an autosquash once it reopens (tick or session stop); so does clicking rebase again (N2)", async () => {
-        for (const how of ["tick", "stop", "click"] as const) {
-          const w = world({ policy: { dailyRebase: false } });
-          const id = await defineAll(w);
-          await w.svc.tick();
-          fixupB(w);
-          // c、d 先接到带 fixup 的 b 上（autosquash 不改各层的内容）
+      it.each(["tick", "stop", "click"] as const)("a manual autosquash confirm deferred for a closed ticket reruns as an autosquash once it reopens (tick or session stop); so does clicking rebase again (N2; %s)", async (how) => {
+        const w = world({ policy: { dailyRebase: false } });
+        const id = await defineAll(w);
+        await w.svc.tick();
+        fixupB(w);
+        // c、d 先接到带 fixup 的 b 上（autosquash 不改各层的内容）
+        w.advance(60_000);
+        await w.svc.tick();
+        expect(bLog(w), how).toBe("fixup! b one\nb one");
+        // 上一次 autosquash 停在等确认（正在 review 的 PR）
+        const asked = w.repoT.startRun(id, "autosquash", null);
+        w.repoT.finishRun(asked, { outcome: "needs_confirm", reason: "review", detail: { autosquash: true, confirm: { why: "ready_pr", branches: ["b"], push: false, toSession: false } } });
+        const owned = w.deps.owned;
+        let closed = true;
+        w.deps.owned = (r, b) => (closed && b === "d" ? null : owned(r, b));
+        expect((await w.svc.rebaseNow(id)).ok, how).toBe(false);
+        expect(w.repoT.lastRun(id), how).toMatchObject({ outcome: "deferred", trigger: "manual", detail: expect.objectContaining({ autosquash: true }) });
+        closed = false;
+        if (how === "tick" || how === "stop") {
           w.advance(60_000);
-          await w.svc.tick();
-          expect(bLog(w), how).toBe("fixup! b one\nb one");
-          // 上一次 autosquash 停在等确认（正在 review 的 PR）
-          const asked = w.repoT.startRun(id, "autosquash", null);
-          w.repoT.finishRun(asked, { outcome: "needs_confirm", reason: "review", detail: { autosquash: true, confirm: { why: "ready_pr", branches: ["b"], push: false, toSession: false } } });
-          const owned = w.deps.owned;
-          let closed = true;
-          w.deps.owned = (r, b) => (closed && b === "d" ? null : owned(r, b));
-          expect((await w.svc.rebaseNow(id)).ok, how).toBe(false);
-          expect(w.repoT.lastRun(id), how).toMatchObject({ outcome: "deferred", trigger: "manual", detail: expect.objectContaining({ autosquash: true }) });
-          closed = false;
-          if (how === "tick" || how === "stop") {
-            w.advance(60_000);
-            if (how === "tick") await w.svc.tick();
-            else await w.svc.sessionStopped("B");
-            expect(w.repoT.lastRun(id), how).toMatchObject({ trigger: "layer_commits", outcome: "rebased" });
-          } else {
-            expect((await w.svc.rebaseNow(id)).ok, how).toBe(true);
-            expect(w.repoT.lastRun(id), how).toMatchObject({ trigger: "manual", outcome: "rebased" });
-          }
-          expect(bLog(w), how).toBe("b one");
+          if (how === "tick") await w.svc.tick();
+          else await w.svc.sessionStopped("B");
+          expect(w.repoT.lastRun(id), how).toMatchObject({ trigger: "layer_commits", outcome: "rebased" });
+        } else {
+          expect((await w.svc.rebaseNow(id)).ok, how).toBe(true);
+          expect(w.repoT.lastRun(id), how).toMatchObject({ trigger: "manual", outcome: "rebased" });
         }
+        expect(bLog(w), how).toBe("b one");
       });
 
       it("a closed layer's held-back push isn't checked or tried every tick, and doesn't read PRs (N4)", async () => {
