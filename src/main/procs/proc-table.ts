@@ -201,21 +201,34 @@ export function timedProcTable(read: () => Promise<ProcTable | null>, now: () =>
 /**
  * 一张最多 ttlMs 旧的进程表，给只看个大概的读者共用（BTL-275）：内存采样每分钟一次，活动探测每个在跑后台命令的 session 各一次，
  * 原来各起各的 ps。正在读的那次大家等同一个结果；读失败（null）不留，下一个读者重读。
+ * fresh：要一张这一刻以后才开始读的表（开了、关了终端以后的补采：留着的表、正在读的那次都可能早于那个终端，BTL-285）。
+ * 它读到的表照样留给后面的读者；比它早开始、晚读完的那次不会把它换掉。
  * 孤儿清理、休眠要杀进程，要现读的表，不用这个。
  */
-export function sharedProcTable(read: () => Promise<ProcTable | null>, o: { ttlMs: number; now: () => number }): () => Promise<TimedProcTable | null> {
+export function sharedProcTable(
+  read: () => Promise<ProcTable | null>,
+  o: { ttlMs: number; now: () => number },
+): (opts?: { fresh?: boolean }) => Promise<TimedProcTable | null> {
   let kept: TimedProcTable | null = null;
   let inFlight: Promise<TimedProcTable | null> | null = null;
-  return () => {
+  return (opts = {}) => {
     const at = o.now();
-    if (kept && at - kept.at < o.ttlMs) return Promise.resolve(kept);
-    inFlight ??= read()
+    if (!opts.fresh) {
+      if (kept && at - kept.at < o.ttlMs) return Promise.resolve(kept);
+      if (inFlight) return inFlight;
+    }
+    const mine: Promise<TimedProcTable | null> = read()
       .then((table) => {
-        kept = table ? { at, table } : null;
-        return kept;
+        const got = table ? { at, table } : null;
+        // 比留着的那张早开始的读（fresh 抢在它前面读完了）不换掉它。
+        if (!kept || kept.at <= at) kept = got;
+        return got;
       })
-      .finally(() => (inFlight = null));
-    return inFlight;
+      .finally(() => {
+        if (inFlight === mine) inFlight = null;
+      });
+    inFlight = mine;
+    return mine;
   };
 }
 

@@ -162,7 +162,8 @@ describe("MemoryMonitor", () => {
       let release: () => void = () => {};
       let gate: Promise<void> | null = null;
       let reads = 0;
-      const { m } = setup({ soonGapMs: 0, readTable: async () => { reads++; if (gate) await gate; return parsePsTable(PS); } });
+      const fresh: boolean[] = [];
+      const { m } = setup({ soonGapMs: 0, readTable: async (f) => { reads++; fresh.push(f); if (gate) await gate; return parsePsTable(PS); } });
       m.soon(3_000);
       m.soon(3_000);
       await vi.advanceTimersByTimeAsync(2_999);
@@ -182,6 +183,8 @@ describe("MemoryMonitor", () => {
       await running;
       await vi.advanceTimersByTimeAsync(0);
       expect(reads).toBe(3);
+      // 补采现读进程表，不用共用的旧表（BTL-285）；每分钟那次照旧可以用共用的。
+      expect(fresh).toEqual([true, false, true]);
       // 停了以后不再补采。
       m.soon(10);
       m.stop();

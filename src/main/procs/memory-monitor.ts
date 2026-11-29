@@ -62,7 +62,8 @@ export interface MemoryMonitorDeps {
   terms(): MonitorTerm[];
   appMetrics(): AppMetric[];
   mainPid: number;
-  readTable(): Promise<ProcTable | null>;
+  /** fresh：要这一刻以后才读的表，不用共用的旧表（补采，BTL-285）。 */
+  readTable(fresh: boolean): Promise<ProcTable | null>;
   readSystem(): Promise<SystemMemory | null>;
   /** 有任何一项要采样（A、E、F、G 和以后的 B、C）：都关着就不读进程表。 */
   enabled(): boolean;
@@ -106,6 +107,8 @@ export class MemoryMonitor {
   private soonTimer: ReturnType<typeof setTimeout> | null = null;
   /** soon() 到点时正好有一次采样在跑：它可能是在终端开之前读的表，跑完再采一次。 */
   private again = false;
+  /** 有一次补采到点了还没读表：下一次采样现读，不用共用的旧表（它可能是那个终端开之前读的，BTL-285）。 */
+  private fresh = false;
   /** 上一次补采的时间。 */
   private lastSoonAt = Number.NEGATIVE_INFINITY;
   private readonly hooks: SampleHook[] = [];
@@ -130,6 +133,7 @@ export class MemoryMonitor {
     if (this.soonTimer) clearTimeout(this.soonTimer);
     this.soonTimer = null;
     this.again = false;
+    this.fresh = false;
   }
 
   /**
@@ -143,6 +147,7 @@ export class MemoryMonitor {
     this.soonTimer = setTimeout(() => {
       this.soonTimer = null;
       this.lastSoonAt = this.d.now();
+      this.fresh = true;
       if (this.running) this.again = true;
       else void this.tick();
     }, wait);
@@ -190,7 +195,9 @@ export class MemoryMonitor {
   }
 
   private async sample(): Promise<MonitorSample | null> {
-    const [table, system] = await Promise.all([this.d.readTable(), this.d.readSystem().catch(() => null)]);
+    const fresh = this.fresh;
+    this.fresh = false;
+    const [table, system] = await Promise.all([this.d.readTable(fresh), this.d.readSystem().catch(() => null)]);
     if (!table || this.stopped) return null;
     const at = this.d.now();
     const children = childrenIndex(table);
