@@ -33,7 +33,7 @@ const EN_STEPS: Record<WorkflowStepId, string> = {
 const BOT = { copilot: "Copilot", codex: "Codex" } as const;
 
 /** 告诉总控可以合的一个 PR（BTL-282）：ci 是 none 时是没有 CI 的仓库过了等待期。 */
-export interface MergeReadyPr { number: number; url: string; sha7: string; ci: "passing" | "none" }
+export interface MergeReadyPr { number: number; url: string; sha7: string; ci: "passing" | "none"; draft: boolean }
 
 const ZH = {
   step: (id: WorkflowStepId) => ZH_STEPS[id],
@@ -63,7 +63,7 @@ const ZH = {
     by === "coordinator" ? "前面的步骤都做完了，等总控来合。CI 绿了 Shipherd 会告诉总控，你不用另外 report，也别自己合，停下就行。" : "前面的步骤都做完了，等用户自己合；你别合，停下就行。",
   /** 给 epic 总控（BTL-282）：没设流程时 flow 是 false。 */
   coordinatorMerge: (key: string, prs: MergeReadyPr[], flow: boolean): string => {
-    const items = prs.map((p) => (p.ci === "passing" ? `PR #${p.number} CI 全绿（head ${p.sha7}）` : `PR #${p.number} 没有 CI（head ${p.sha7}）`)).join("、");
+    const items = prs.map((p) => `PR #${p.number}${p.draft ? "（draft）" : " "}${p.ci === "passing" ? "CI 全绿" : "没有 CI"}（head ${p.sha7}）`).join("、");
     return `${key} ${flow ? "的工作流程走到「合并」了：" : "的 "}${items}，可以合。\n${prs.map((p) => p.url).join("\n")}`;
   },
   // 闸门
@@ -182,7 +182,7 @@ const EN: WorkflowStrings = {
       ? "Everything before the merge is done. The coordinator merges: Shipherd tells them once CI is green, so you don't need to report it. Don't merge yourself, just stop."
       : "Everything before the merge is done. The user merges; don't merge, just stop.",
   coordinatorMerge: (key, prs, flow) => {
-    const items = prs.map((p) => (p.ci === "passing" ? `PR #${p.number} CI is green (head ${p.sha7})` : `PR #${p.number} has no CI (head ${p.sha7})`)).join(", ");
+    const items = prs.map((p) => `PR #${p.number}${p.draft ? " (draft)" : ""} ${p.ci === "passing" ? "CI is green" : "has no CI"} (head ${p.sha7})`).join(", ");
     return `${key}${flow ? ' reached "merge" in its workflow: ' : ": "}${items}. Ready to merge.\n${prs.map((p) => p.url).join("\n")}`;
   },
   prPending: (ids) => `Don't open the PR yet: the workflow still has ${EN.list(ids)} to do first.`,

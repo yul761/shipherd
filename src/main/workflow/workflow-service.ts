@@ -26,9 +26,12 @@ import { WF } from "./strings";
 
 /** 没有 CI 的仓库：PR 开了这么久还读不到 check，就当 CI 这一步不用等。 */
 export const NO_CI_GRACE_MS = 10 * 60_000;
-/** 「CI 这一步过了」：流程的 ci_green 和告诉总控可以合（BTL-282）用同一个判断。合了的算过；没有 CI 的仓库开了 NO_CI_GRACE_MS 还读不到 check 也算。 */
+/**
+ * 「CI 这一步过了」：流程的 ci_green 和告诉总控可以合（BTL-282）用同一个判断。合了的算过；
+ * 没有 CI 的仓库读不到 check 满 NO_CI_GRACE_MS 也算：从 PR 开的时候、也从这一版 head 出现（状态最后一次变）的时候算起，刚 push、check 还没建出来的不算。
+ */
 const ciOk = (p: TicketPr, now: number): boolean =>
-  p.state === "merged" || p.ci === "passing" || (p.ci === "none" && p.checkedAt > 0 && now - (p.openedAt ?? p.linkedAt) >= NO_CI_GRACE_MS);
+  p.state === "merged" || p.ci === "passing" || (p.ci === "none" && p.checkedAt > 0 && now - Math.max(p.openedAt ?? p.linkedAt, p.statusChangedAt ?? 0) >= NO_CI_GRACE_MS);
 /** bot 的 review 比请求早一点也算这一轮的（请求的时间是 gh 返回的时间）。 */
 const RESPONSE_SLACK_MS = 60_000;
 /** 请求行的 error 写这个：对外动作开关关着，交给 session 请的（提醒里说开关在哪）。 */
@@ -468,28 +471,40 @@ export class WorkflowService {
 
   // ---------------------------------------------------------------- 判断、提醒、请 bot
 
-  /** 重新判断一个 ticket（PR 读到了、预审出结果了、session 标了一步、流程改了、session 开了）。同一个 ticket 串行。 */
   /**
    * PR 读到了（每一轮都会来）。有流程的照旧每次判断（步骤还看 review 轮次、评论这些不在 PR 行里的东西）。
-   * 没有流程的只有「可以合了告诉总控」要判断，它只看这几样：PR 行的状态、CI、head、draft，CI 算不算过（没有 CI 的宽限到没到），ticket 在不在 epic 里。
+   * 没有流程的只有「可以合了告诉总控」要判断，它只看这几样：PR 行的状态、CI、head、draft、review，epic 现在的总控，CI 算不算过（没有 CI 的宽限到没到），ticket 在不在 epic 里。
    * 都和上次判断时一样就不重算，也不碰库（BTL-275 压下去的空闲开销）。记在内存里：重启后第一次读会判断一次，不会重复送（库里记着送过的 head）。
    */
   prRead(ticketKey: string): Promise<void> {
-    if (this.anyWorkflow() && this.effective(ticketKey)) {
-      this.readSig.delete(ticketKey);
-      return this.evaluate(ticketKey);
+    let sig: string;
+    try {
+      if (this.anyWorkflow() && this.effective(ticketKey)) {
+        this.readSig.delete(ticketKey);
+        return this.evaluate(ticketKey);
+      }
+      const t = this.d.tickets.get(ticketKey);
+      const now = this.d.now();
+      // 总控也算进去：总控不一定经过 opened 出现（外面开的被认领、隐藏的又显示出来），PR 行不变也要补送。
+      const coord = t?.featureId != null ? this.d.coordinator(t.featureId) : null;
+      sig = !t ? "" : `${t.featureId}|${coord}|${ticketFinished(t)}|${this.prsOf(ticketKey).map((p) => `${p.id}:${p.state}:${p.ci}:${p.headSha}:${p.isDraft}:${p.review}:${ciOk(p, now)}`).join(",")}`;
+    } catch (e) {
+      this.d.log(`workflow: reading ${ticketKey} after a PR read failed`, e);
+      return Promise.resolve();
     }
-    const t = this.d.tickets.get(ticketKey);
-    const now = this.d.now();
-    const sig = !t ? "" : `${t.featureId}|${ticketFinished(t)}|${this.prsOf(ticketKey).map((p) => `${p.id}:${p.state}:${p.ci}:${p.headSha}:${p.isDraft}:${ciOk(p, now)}`).join(",")}`;
     if (this.readSig.get(ticketKey) === sig) return Promise.resolve();
     this.readSig.set(ticketKey, sig);
     return this.evaluate(ticketKey);
   }
 
+  /** 重新判断一个 ticket（PR 读到了、预审出结果了、session 标了一步、流程改了、session 开了）。同一个 ticket 串行。 */
   evaluate(ticketKey: string): Promise<void> {
     const prev = this.chains.get(ticketKey) ?? Promise.resolve();
-    const next = prev.then(() => this.evaluateNow(ticketKey)).catch((e: unknown) => this.d.log(`workflow: evaluating ${ticketKey} failed`, e));
+    const next = prev.then(() => this.evaluateNow(ticketKey)).catch((e: unknown) => {
+      // 没判断完：下一次读 PR 要重来，不能按记下的样子跳过。
+      this.readSig.delete(ticketKey);
+      this.d.log(`workflow: evaluating ${ticketKey} failed`, e);
+    });
     this.chains.set(ticketKey, next);
     void next.finally(() => {
       if (this.chains.get(ticketKey) === next) this.chains.delete(ticketKey);
@@ -630,11 +645,17 @@ export class WorkflowService {
     }
     const sig = ready.map((p) => `${p.id}@${p.headSha}`).join(",");
     if (prev?.notice === sig) return;
+    // 说过的 PR 合掉了一个、剩下的都说过（同一个 head）：不再叫一次，记录跟上就行。
+    const told = new Set(prev?.notice.split(",") ?? []);
+    if (prev && ready.every((p) => told.has(`${p.id}@${p.headSha}`))) {
+      this.d.repo.setNotice(key, sig, this.d.now());
+      return;
+    }
     // 换了 head：排着的旧的先撤回，再看有没有总控收（没有也要先撤，记录留着旧的，总控回来时按新的送）。
     if (prev) this.d.mailbox.withdraw(ref);
     const to = this.d.coordinator(t.featureId!);
     if (to === null) return;
-    const body = WF().coordinatorMerge(t.key, ready.map((p) => ({ number: p.number, url: p.url, sha7: (p.headSha ?? "").slice(0, 7), ci: p.ci === "passing" ? "passing" : "none" })), w !== null);
+    const body = WF().coordinatorMerge(t.key, ready.map((p) => ({ number: p.number, url: p.url, sha7: (p.headSha ?? "").slice(0, 7), ci: p.ci === "passing" ? "passing" : "none", draft: p.isDraft })), w !== null);
     this.d.mailbox.send({ kind: "shipherd", from: null, to, featureId: t.featureId, body, ref });
     this.d.repo.setNotice(key, sig, this.d.now());
   }
@@ -643,8 +664,9 @@ export class WorkflowService {
   private mergeReady(t: Ticket, w: Workflow | null, current: WorkflowStepId | null): TicketPr[] | null {
     if (t.featureId === null) return null;
     if (w !== null && (current !== "merge" || mergeByOf(w) !== "coordinator")) return null;
-    // draft（栈的上层）还不是要合的；没有 head 的不知道绿的是哪一版。
-    const ready = this.prsOf(t.key).filter((p) => p.state === "open" && !p.isDraft);
+    // 没设流程时：draft（栈的上层）还不是要合的，被要求修改的也不是。流程走到「合并」了就都算（按 draft 开的流程，PR 可能还是 draft），文案里标出 draft。
+    // 没有 head 的不知道绿的是哪一版。
+    const ready = this.prsOf(t.key).filter((p) => p.state === "open" && (w !== null || (!p.isDraft && p.review !== "changes_requested")));
     const now = this.d.now();
     if (ready.length === 0 || !ready.every((p) => p.headSha !== null && ciOk(p, now))) return null;
     return ready.sort((a, b) => a.id - b.id);
