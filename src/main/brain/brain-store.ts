@@ -211,8 +211,9 @@ export class BrainStore {
   }
 
   /** 撤回（用户撤销、模型 forget）：还是 active 才改。 */
-  retract(id: number, reason: string): boolean {
-    const res = this.db.prepare(`UPDATE entries SET status = 'retracted', supersede_reason = ?, changed_at = ? WHERE id = ? AND status = 'active'`).run(reason, this.now(), id);
+  /** at：撤回实际发生的时间（模型 forget 的 hook 时间），对账时拿它和之后又记的时间比先后；不给就是现在。 */
+  retract(id: number, reason: string, at: number = this.now()): boolean {
+    const res = this.db.prepare(`UPDATE entries SET status = 'retracted', supersede_reason = ?, changed_at = ? WHERE id = ? AND status = 'active'`).run(reason, at, id);
     return Number(res.changes) > 0;
   }
 

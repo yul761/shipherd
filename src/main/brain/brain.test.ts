@@ -225,6 +225,38 @@ describe("BrainService", () => {
     expect(b.store.active("epic:7")).toEqual([expect.objectContaining({ kind: "fyi", originRef: "2" })]);
   });
 
+  it("dates a retraction when it happened, not when the queue got to it, and keeps an undo that came before any entry", async () => {
+    const w = world();
+    let release!: () => void;
+    let reading!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const started = new Promise<void>((r) => (reading = r));
+    const read = w.deps.facts;
+    w.deps.facts = async (sc) => {
+      if (sc !== "ticket:A-1") return read(sc);
+      reading();
+      await gate;
+      return [note("k1", flowItem().note!, null)];
+    };
+    w.facts.set("feature:7", [note("f1", "epic 约定", null)]);
+    await w.brain.memoryWrite({ ...remember("shipherd-feature", "s-lead", "epic 约定"), at: w.tick() });
+
+    // 队列被一次对账占住：forget、又一次 remember 排在后面，执行时 remember 的 hook 时间已经比执行时刻早了。
+    w.brain.scopeWritten("ticket:A-1");
+    await started;
+    void w.brain.memoryWrite({ server: "shipherd-feature", op: "forget", author: "s-lead", factKey: "f1", at: w.tick() });
+    void w.brain.memoryWrite({ ...remember("shipherd-feature", "s-lead", "epic 约定"), at: w.tick() });
+    // 等记忆时要点被撤销：账本里还没有这条要点、也没有对 scope 记进来的那句，StateCore 里却已经写进去了。
+    w.brain.flowRetracted(flowItem());
+    w.tick(100);
+    release();
+    await w.brain.idle();
+    expect(w.store.active("epic:7").map((e) => e.text)).toEqual(["epic 约定"]);
+    expect(w.store.active("ticket:A-1")).toEqual([]);
+    w.brain.flow(flowItem(), flowItem().note, 400);
+    expect(w.store.active("ticket:A-1")).toEqual([]);
+  });
+
   it("keeps only the newest handoff of a scope active, even when an older one is replayed later", () => {
     const w = world();
     const h = (id: number, saidAt: number, origin: "handoff" | "report" = "handoff") =>

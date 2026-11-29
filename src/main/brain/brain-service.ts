@@ -153,6 +153,15 @@ export class BrainService {
         // 对 scope 时先当成 statecore 记进来、还没被这条要点认领的那一条。
         const seen = scope && item.note ? s.activeNote(scope, { note: item.note }) : null;
         if (seen && seen.origin === "statecore") s.retract(seen.id, "undo");
+        // 账本里还什么都没有（等记忆时就撤销了）：留一条撤回的墓碑，带上笔记的 key。之后对 scope 读到 StateCore 里还没忘掉的那句，
+        // 认得出它已经撤回，不当成新笔记记成有效；这条要点之后再 flow 进来也不会再记。
+        if (!own && !seen && scope) {
+          const { entry } = s.record({
+            scope, kind: item.kind, text: item.text, speaker: item.speaker, ...this.sourcesOf(item.sessionId),
+            origin: "infoflow", originRef: String(item.id), saidAt: this.d.now(), note: item.note,
+          });
+          s.retract(entry.id, "undo");
+        }
       }),
     );
   }
@@ -184,7 +193,9 @@ export class BrainService {
         this.write(`forget in ${scope}`, (s) =>
           s.tx(() => {
             const e = s.activeNote(scope, { factKey: w.factKey });
-            if (e) s.retract(e.id, "forget");
+            // 撤回时间按 forget 实际发生的时刻（hook 时间），不按队列执行到它的时刻：队列被回填占住时，
+            // 之后那次 remember 的 hook 时间可能比执行时刻还早，对账时要能认出它是撤回之后又记的。
+            if (e) s.retract(e.id, "forget", w.at);
             else this.d.log(`brain: forget in ${scope} matched no entry`);
           }),
         );
