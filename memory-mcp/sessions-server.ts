@@ -12,6 +12,9 @@ import { EVIDENCE_CATEGORIES, EVIDENCE_LIMITS, parseSubmitEvidence } from "../sr
 import { isModelName, isTier } from "../src/shared/model-routing";
 import { WORKFLOW_STEPS } from "../src/shared/workflow";
 import { WORKFLOW_STEP_NOTE_LIMIT, isWorkflowCoordinatorOp, parseWorkflowCoordinatorOp, parseWorkflowTicketOp } from "../src/shared/workflow-control";
+import { BRAIN_KINDS, BRAIN_REMEMBER_KINDS, BRAIN_REMEMBER_MAX, BRAIN_SCOPE_REF_MAX, isBrainKind, isBrainRememberKind, type BrainKind } from "../src/shared/brain";
+import { BRAIN_QUERY_MAX, BRAIN_SCOPES_MAX, BRAIN_SEARCH_DEFAULT_CHARS, BRAIN_SEARCH_MAX_CHARS, brainMatchExpr, brainSearch, brainWhy, parseBrainSince, type BrainSearchInput } from "../src/main/brain/brain-search";
+import { readBrain } from "../src/main/brain/brain-reader";
 
 /**
  * shipherd-sessions：挂给总控 session 的 MCP server（设计文档 2026-10-23 第二步）。stdio 上按行收发 JSON-RPC 2.0；
@@ -31,6 +34,8 @@ export interface SessionsServerOptions {
   from: string | null;
   requestsDir: string;
   resultsDir: string;
+  /** 大脑账本 brain.db 的路径（SHIPHERD_BRAIN_DB，BTL-280 第 2 步）：有才列 brain_search、brain_why、brain_remember。查询在这个进程里只读打开它。 */
+  brainDb?: string;
   timeoutMs?: number;
   pollMs?: number;
   version?: string;
@@ -352,6 +357,108 @@ export const WORKFLOW_STEP_TOOL_EN = {
 
 export const MEMBER_TOOLS = [SUBMIT_EVIDENCE_TOOL, PRE_REVIEW_RESULT_TOOL, LESSONS_TOOL, WORKFLOW_STEP_TOOL] as const;
 export const MEMBER_TOOLS_EN = [SUBMIT_EVIDENCE_TOOL_EN, PRE_REVIEW_RESULT_TOOL_EN, LESSONS_TOOL_EN, WORKFLOW_STEP_TOOL_EN] as const;
+
+/**
+ * 大脑账本（BTL-280 第 2 步）：三种作用域都有。brain_search、brain_why 在这个进程里只读查 brain.db（不经 Shipherd、不在主进程），
+ * brain_remember 经控制请求交给 Shipherd 写。能看到哪些范围、能写到哪一层都按 Shipherd 写进配置的身份判断，模型改不了。
+ */
+const BRAIN_SCOPE_FORMS_ZH = "global、ticket、epic、product（你自己的），或者 product:<名字或 id>、repo:<owner/repo>、epic:<名字或 id>、ticket:<key>、all";
+const BRAIN_SCOPE_FORMS_EN = "global, ticket, epic, product (your own), or product:<name or id>, repo:<owner/repo>, epic:<name or id>, ticket:<key>, all";
+
+export const BRAIN_SEARCH_TOOL = {
+  name: "brain_search",
+  description:
+    "查 Shipherd 的大脑账本：所有 session 说过的决定、约定、限制、状态变化、交接和笔记，跨 ticket、epic、产品，带说出口的时间和谁说的。" +
+    "做决定之前先查一下有没有更新的说法（别的 ticket 改过接口、用户改过主意）。query 是关键词或一句话（中英文都行），不给就按时间倒序；" +
+    "scopes 不给就是你能看的全部；超出你权限的范围会被去掉，结果里的 scopesSearched 是实际查了哪些，notSearched 是没查的和原因。" +
+    "默认只返回还有效的；被取代、撤回的用 include 要，取代它的那条在 supersededBy 里。一条的全文和作废链用 brain_why 看。只读。",
+  inputSchema: {
+    type: "object",
+    properties: {
+      query: { type: "string", maxLength: BRAIN_QUERY_MAX, description: "可选：关键词或一句话；不给就按时间倒序" },
+      scopes: { type: "array", items: { type: "string", maxLength: BRAIN_SCOPE_REF_MAX }, maxItems: BRAIN_SCOPES_MAX, description: `可选：查哪些范围，${BRAIN_SCOPE_FORMS_ZH}；产品、epic 包括它下面的 ticket` },
+      kinds: { type: "array", items: { type: "string", enum: BRAIN_KINDS }, description: "可选：只要这几种" },
+      since: { type: "string", description: "可选：只要这之后说的，ISO 时间或 30m、24h、7d" },
+      include: { type: "array", items: { type: "string", enum: ["superseded", "retracted"] }, description: "可选：连被取代、被撤回的一起要" },
+      maxChars: { type: "integer", minimum: 500, maximum: BRAIN_SEARCH_MAX_CHARS, description: `可选：结果最多多少字符，默认 ${BRAIN_SEARCH_DEFAULT_CHARS}；装不下的条数在 omitted 里` },
+    },
+    additionalProperties: false,
+  },
+} as const;
+
+export const BRAIN_SEARCH_TOOL_EN = {
+  ...BRAIN_SEARCH_TOOL,
+  description:
+    "Search Shipherd's brain ledger: the decisions, conventions, constraints, state changes, handoffs and notes every session has recorded, across tickets, epics and products, with when they were said and by whom. " +
+    "Before you make a decision, check whether there is a newer word on it (another ticket changed the interface, the user changed their mind). query is keywords or a sentence (Chinese or English); without it, newest first. " +
+    "Without scopes, everything you can see; scopes beyond what you may see are dropped, scopesSearched says what was actually searched and notSearched what wasn't and why. " +
+    "Only entries still in effect come back by default; ask for superseded or retracted ones with include, and supersededBy names the entry that replaced one. Use brain_why for an entry's full text and its chain. Read-only.",
+  inputSchema: {
+    ...BRAIN_SEARCH_TOOL.inputSchema,
+    properties: {
+      query: { type: "string", maxLength: BRAIN_QUERY_MAX, description: "optional: keywords or a sentence; without it, newest first" },
+      scopes: { type: "array", items: { type: "string", maxLength: BRAIN_SCOPE_REF_MAX }, maxItems: BRAIN_SCOPES_MAX, description: `optional: which scopes, ${BRAIN_SCOPE_FORMS_EN}; a product or epic includes its tickets` },
+      kinds: { type: "array", items: { type: "string", enum: BRAIN_KINDS }, description: "optional: only these kinds" },
+      since: { type: "string", description: "optional: only what was said after this, an ISO time or 30m, 24h, 7d" },
+      include: { type: "array", items: { type: "string", enum: ["superseded", "retracted"] }, description: "optional: also return superseded or retracted entries" },
+      maxChars: { type: "integer", minimum: 500, maximum: BRAIN_SEARCH_MAX_CHARS, description: `optional: at most this many characters of results, ${BRAIN_SEARCH_DEFAULT_CHARS} by default; how many didn't fit is in omitted` },
+    },
+  },
+} as const;
+
+export const BRAIN_WHY_TOOL = {
+  name: "brain_why",
+  description: "看大脑账本里一条的全文、来源（哪个 session、哪个 ticket、从哪记的）和整条作废链：它取代了哪些、又被哪些取代，最后一条是现在的说法。id 来自 brain_search。只读。",
+  inputSchema: {
+    type: "object",
+    properties: { id: { type: "integer", minimum: 1, description: "brain_search 结果里的 id" } },
+    required: ["id"],
+    additionalProperties: false,
+  },
+} as const;
+
+export const BRAIN_WHY_TOOL_EN = {
+  ...BRAIN_WHY_TOOL,
+  description: "Show one brain ledger entry in full, where it came from (which session and ticket, recorded from what) and its whole chain: what it replaced and what replaced it, the last one being what holds now. id comes from brain_search. Read-only.",
+  inputSchema: { ...BRAIN_WHY_TOOL.inputSchema, properties: { id: { type: "integer", minimum: 1, description: "an id from brain_search results" } } },
+} as const;
+
+export const BRAIN_REMEMBER_TOOL = {
+  name: "brain_remember",
+  description:
+    "把一条别的 session 也该知道的决定、约定或限制记进大脑账本，记到指定的一层：ticket、epic、product（你自己的），global，或者点名的 epic:<名字或 id>、product:<名字或 id>。" +
+    "ticket 的 session 只能写自己的 ticket、epic 和产品；epic 总控能写自己的 epic、它的 ticket、产品和全局。别的 session 用 brain_search 查得到；它不进 recall 的记忆，只和自己有关的进度照旧用 remember。" +
+    `一条一件事，最多 ${BRAIN_REMEMBER_MAX} 字；不要记密钥。`,
+  inputSchema: {
+    type: "object",
+    properties: {
+      text: { type: "string", maxLength: BRAIN_REMEMBER_MAX, description: `要记的话，最多 ${BRAIN_REMEMBER_MAX} 字` },
+      scope: { type: "string", maxLength: BRAIN_SCOPE_REF_MAX, description: "记到哪一层：ticket、epic、product、global，或者 epic:<名字或 id>、product:<名字或 id>、ticket:<key>" },
+      kind: { type: "string", enum: BRAIN_REMEMBER_KINDS, description: "可选：种类，默认 note" },
+    },
+    required: ["text", "scope"],
+    additionalProperties: false,
+  },
+} as const;
+
+export const BRAIN_REMEMBER_TOOL_EN = {
+  ...BRAIN_REMEMBER_TOOL,
+  description:
+    "Record a decision, convention or constraint other sessions should know in the brain ledger, at the layer you name: ticket, epic, product (your own), global, or a named epic:<name or id> or product:<name or id>. " +
+    "A ticket session writes only to its own ticket, epic and products; an epic coordinator to its epic, its tickets, its products and global. Other sessions find it with brain_search; it is not written to the memory recall reads, so keep using remember for your own progress. " +
+    `One thing per entry, at most ${BRAIN_REMEMBER_MAX} characters; never record secrets.`,
+  inputSchema: {
+    ...BRAIN_REMEMBER_TOOL.inputSchema,
+    properties: {
+      text: { type: "string", maxLength: BRAIN_REMEMBER_MAX, description: `what to record, at most ${BRAIN_REMEMBER_MAX} characters` },
+      scope: { type: "string", maxLength: BRAIN_SCOPE_REF_MAX, description: "which layer: ticket, epic, product, global, or epic:<name or id>, product:<name or id>, ticket:<key>" },
+      kind: { type: "string", enum: BRAIN_REMEMBER_KINDS, description: "optional: the kind, note by default" },
+    },
+  },
+} as const;
+
+export const BRAIN_TOOLS = [BRAIN_SEARCH_TOOL, BRAIN_WHY_TOOL, BRAIN_REMEMBER_TOOL] as const;
+export const BRAIN_TOOLS_EN = [BRAIN_SEARCH_TOOL_EN, BRAIN_WHY_TOOL_EN, BRAIN_REMEMBER_TOOL_EN] as const;
 
 /** start_session 的 model 参数（两种总控共用）：档位或模型名，主进程按模型路由选实际的模型。 */
 const MODEL_PROP = {
@@ -1453,6 +1560,11 @@ const TEXT = {
     badQueueActArgs: "pre_review_queue_act 要给 cancel 或 front 其中一个，值是预审 id（正整数）",
     noTool: (t: string) => `没有这个工具：${t}`,
     badLessonsArgs: "lessons 的 paths 要是最多 50 个非空字符串，query 最多 200 个字符",
+    badBrainSearch: `brain_search 的参数：query 是最多 ${BRAIN_QUERY_MAX} 字的字符串，里面要有字母、数字或汉字；scopes 是最多 ${BRAIN_SCOPES_MAX} 个非空字符串（${BRAIN_SCOPE_FORMS_ZH}）；kinds 是 ${BRAIN_KINDS.join("、")} 里的几个；since 是 ISO 时间或 30m、24h、7d；include 是 superseded、retracted；maxChars 是 500 到 ${BRAIN_SEARCH_MAX_CHARS} 的整数`,
+    badBrainWhy: "brain_why 需要 id：brain_search 结果里的 id（正整数）",
+    badBrainRemember: `brain_remember 需要 text（不能为空，最多 ${BRAIN_REMEMBER_MAX} 字，超了不截断）和 scope（${BRAIN_SCOPE_FORMS_ZH.replace("、all", "")}）；kind 是 ${BRAIN_REMEMBER_KINDS.join("、")} 之一`,
+    brainUnavailable: (why: string) => `大脑暂不可用（${why === "missing" ? "账本还没建" : why === "version" ? "账本是别的 Shipherd 版本的" : "账本读不了"}），这不是空结果，过一会儿再试`,
+    brainNoEntry: "没有这一条，或者它不在你能看的范围里",
     badWorkflowArgs: (t: string) => `${t} 的参数不对：scope 写 global、product:<名字>、repo:<owner/repo>、epic:<名字> 或 ticket:<号>；steps 是步骤数组或 null；step 是 implement、self_review、address_comments、re_review 之一；说明不能太长。`,
     capacity: (c: SessionCapacity) =>
       c.canStart === null
@@ -1504,6 +1616,11 @@ const TEXT = {
     badQueueActArgs: "pre_review_queue_act needs exactly one of cancel and front, a pre-review id (a positive whole number)",
     noTool: (t: string) => `No such tool: ${t}`,
     badLessonsArgs: "lessons takes paths as up to 50 non-empty strings and query as at most 200 characters",
+    badBrainSearch: `brain_search: query is a string of at most ${BRAIN_QUERY_MAX} characters with at least one letter, digit or CJK character; scopes is up to ${BRAIN_SCOPES_MAX} non-empty strings (${BRAIN_SCOPE_FORMS_EN}); kinds is a non-empty list of ${BRAIN_KINDS.join(", ")}; since is an ISO time or like 30m, 24h, 7d; include is superseded and/or retracted; maxChars is a whole number from 500 to ${BRAIN_SEARCH_MAX_CHARS}`,
+    badBrainWhy: "brain_why needs id: an entry id from brain_search (a positive whole number)",
+    badBrainRemember: `brain_remember needs text (not empty, at most ${BRAIN_REMEMBER_MAX} characters, not cut short) and scope (${BRAIN_SCOPE_FORMS_EN.replace(", all", "")}); kind is one of ${BRAIN_REMEMBER_KINDS.join(", ")}`,
+    brainUnavailable: (why: string) => `The brain is unavailable right now (${why === "missing" ? "the ledger has not been created yet" : why === "version" ? "the ledger is from another Shipherd version" : "the ledger could not be read"}); this is not an empty result. Try again later`,
+    brainNoEntry: "No such entry, or it is outside what you can see",
     badWorkflowArgs: (t: string) => `Bad arguments for ${t}: scope is global, product:<name>, repo:<owner/repo>, epic:<name> or ticket:<key>; steps is an array of steps or null; step is one of implement, self_review, address_comments, re_review; notes can't be too long.`,
     capacity: (c: SessionCapacity) =>
       c.canStart === null
@@ -1583,12 +1700,14 @@ export class SessionsServer {
     const ticketOps = this.en ? TICKET_TOOLS_EN : TICKET_TOOLS;
     // 预审的工具（BTL-271）两级总控都有；取消、插队（pre_review_queue_act）是单独的一个。ticket 关闭的工具（BTL-270）追加在最后。
     const preReview = [...(this.en ? PRE_REVIEW_TOOLS_EN : PRE_REVIEW_TOOLS), this.en ? PRE_REVIEW_ACT_TOOL_EN : PRE_REVIEW_ACT_TOOL];
-    if ("shipherd" in scope) return [...(this.en ? SHIPHERD_TOOLS_EN : SHIPHERD_TOOLS), ...stacks, ...inbox, ...preReview, ...ticketOps];
+    // 大脑（BTL-280 第 2 步）：配置里给了账本路径才有，三种作用域都追加在最后。
+    const brain = this.o.brainDb ? (this.en ? BRAIN_TOOLS_EN : BRAIN_TOOLS) : [];
+    if ("shipherd" in scope) return [...(this.en ? SHIPHERD_TOOLS_EN : SHIPHERD_TOOLS), ...stacks, ...inbox, ...preReview, ...ticketOps, ...brain];
     if ("featureId" in scope) {
-      return [...(this.en ? FEATURE_TOOLS_EN : FEATURE_TOOLS), this.en ? FEATURE_SEND_TOOL_EN : FEATURE_SEND_TOOL, ...stacks, ...inbox, ...(this.en ? FEATURE_PR_TOOLS_EN : FEATURE_PR_TOOLS), ...preReview, ...ticketOps];
+      return [...(this.en ? FEATURE_TOOLS_EN : FEATURE_TOOLS), this.en ? FEATURE_SEND_TOOL_EN : FEATURE_SEND_TOOL, ...stacks, ...inbox, ...(this.en ? FEATURE_PR_TOOLS_EN : FEATURE_PR_TOOLS), ...preReview, ...ticketOps, ...brain];
     }
     // ticket 的 session：交证据、取预审结果，加上 ask_user 和 report（ticket 总控 BTL-246 起没有了）。
-    return [...(this.en ? MEMBER_TOOLS_EN : MEMBER_TOOLS), ...inbox];
+    return [...(this.en ? MEMBER_TOOLS_EN : MEMBER_TOOLS), ...inbox, ...brain];
   }
 
   private async call(params: Record<string, unknown>): Promise<object> {
@@ -1598,8 +1717,10 @@ export class SessionsServer {
       "shipherd" in scope ? { v: CONTROL_VERSION, shipherd: true, from: this.o.from } as const
       : "featureId" in scope ? { v: CONTROL_VERSION, featureId: scope.featureId, from: this.o.from } as const
       : { v: CONTROL_VERSION, ticketKey: scope.ticketKey, from: this.o.from } as const;
+    if (this.o.brainDb && (params.name === "brain_search" || params.name === "brain_why")) return this.brainRead(this.o.brainDb, params.name, args);
     const req =
-      this.inboxRequest(base, params.name, args)
+      this.brainRemember(base, params.name, args)
+      ?? this.inboxRequest(base, params.name, args)
       ?? this.workflowRequest(base, params.name, args)
       ?? ("shipherd" in scope ? this.shipherdRequest(params.name, args)
         : "featureId" in scope ? this.featureRequest(scope.featureId, params.name, args)
@@ -1615,6 +1736,73 @@ export class SessionsServer {
     // 还能再开几个（工作流 W）：start_session、list_sessions 的结果带着它。
     if (result.capacity) text.push({ type: "text", text: this.text.capacity(result.capacity) });
     return { content: text };
+  }
+
+  /** brain_search、brain_why：在这个进程里只读查账本（调用者是配置里的作用域）。参数不对、账本读不了都明说，不当成空结果。 */
+  private brainRead(file: string, tool: "brain_search" | "brain_why", args: Record<string, unknown>): object {
+    let run: (db: Parameters<typeof brainSearch>[0]) => object | null;
+    const o = { now: Date.now(), en: this.en };
+    if (tool === "brain_why") {
+      const id = args.id;
+      if (typeof id !== "number" || !Number.isSafeInteger(id) || id <= 0) return toolError(this.text.badBrainWhy);
+      run = (db) => brainWhy(db, this.o.scope, id);
+    } else {
+      const input = this.brainSearchInput(args, o.now);
+      if (typeof input === "string") return toolError(input);
+      run = (db) => brainSearch(db, this.o.scope, input, o);
+    }
+    const r = readBrain(file, run);
+    if (!r.ok) return toolError(this.text.brainUnavailable(r.why));
+    if (r.value === null) return toolError(this.text.brainNoEntry);
+    return { content: [{ type: "text" as const, text: JSON.stringify(r.value) }] };
+  }
+
+  /** brain_search 的参数：不合规返回错误文字（不悄悄丢掉、不截断）。 */
+  private brainSearchInput(args: Record<string, unknown>, now: number): BrainSearchInput | string {
+    const bad = this.text.badBrainSearch;
+    const out: BrainSearchInput = {};
+    if (args.query !== undefined) {
+      if (typeof args.query !== "string" || args.query.length > BRAIN_QUERY_MAX) return bad;
+      // 有字但一个可查的词都没有（只有标点、表情）：说清楚，不悄悄改成按时间倒序、把不相干的条目当结果给出去。
+      if (args.query.trim() && brainMatchExpr(args.query) === null) return bad;
+      if (args.query.trim()) out.query = args.query;
+    }
+    if (args.scopes !== undefined) {
+      const v = args.scopes;
+      if (!Array.isArray(v) || v.length > BRAIN_SCOPES_MAX || !v.every((x) => typeof x === "string" && x.trim().length > 0 && x.length <= BRAIN_SCOPE_REF_MAX)) return bad;
+      out.scopes = v as string[];
+    }
+    if (args.kinds !== undefined) {
+      const v = args.kinds;
+      if (!Array.isArray(v) || v.length === 0 || !v.every(isBrainKind)) return bad;
+      out.kinds = [...new Set(v as BrainKind[])];
+    }
+    if (args.since !== undefined) {
+      const t = typeof args.since === "string" ? parseBrainSince(args.since, now) : null;
+      if (t === null) return bad;
+      out.since = t;
+    }
+    if (args.include !== undefined) {
+      const v = args.include;
+      if (!Array.isArray(v) || !v.every((x) => x === "superseded" || x === "retracted")) return bad;
+      out.include = v as ("superseded" | "retracted")[];
+    }
+    if (args.maxChars !== undefined) {
+      const v = args.maxChars;
+      if (typeof v !== "number" || !Number.isSafeInteger(v) || v < 500 || v > BRAIN_SEARCH_MAX_CHARS) return bad;
+      out.maxChars = v;
+    }
+    return out;
+  }
+
+  /** brain_remember：经控制请求交给 Shipherd 写（这个进程不写库）。规则和 Shipherd 那边同一份，这里先验一遍。 */
+  private brainRemember(base: { v: 1; from: string | null } & ({ shipherd: true } | { featureId: number } | { ticketKey: string }), tool: unknown, args: Record<string, unknown>): ControlRequest | ToolError | null {
+    if (tool !== "brain_remember" || !this.o.brainDb) return null;
+    const { text, scope, kind } = args;
+    if (typeof text !== "string" || !text.trim() || text.length > BRAIN_REMEMBER_MAX) return toolError(this.text.badBrainRemember);
+    if (typeof scope !== "string" || !scope.trim() || scope.length > BRAIN_SCOPE_REF_MAX) return toolError(this.text.badBrainRemember);
+    if (kind !== undefined && !isBrainRememberKind(kind)) return toolError(this.text.badBrainRemember);
+    return { ...base, op: "brain_remember", text, scope, ...(kind !== undefined && { kind }) } as ControlRequest;
   }
 
   /** 两级总控的 get_workflow、set_workflow、list_workflow_presets（BTL-273）；ticket session 没有。参数规则和 Shipherd 那边同一份。 */

@@ -31,6 +31,7 @@ import { featureOwns } from "../mailbox/controller";
 import type { ResumeStart, WakeState } from "../sessions/resumer";
 import { isWorkflowCoordinatorOp, type WorkflowCoordinatorOp } from "../../shared/workflow-control";
 import { WF } from "../workflow/strings";
+import type { BrainService } from "../brain/brain-service";
 import type { WorkflowControl } from "../workflow/workflow-control";
 
 export interface ControlHandlerDeps {
@@ -107,10 +108,12 @@ export interface ControlHandlerDeps {
   log?: (msg: string, err?: unknown) => void;
   /** 工作流程（BTL-273）：workflow_step_done 和总控的 get/set/list_workflow_presets。不给就报「没开」。 */
   workflow?: WorkflowControl;
+  /** 大脑账本（BTL-280 第 2 步）：brain_remember。不给就报「大脑暂不可用」。 */
+  brain?: Pick<BrainService, "remember">;
 }
 
 /** 除了 ask_user、report 和工作流程以外的请求（那几个先单独处理）。 */
-type NonInbox<T> = Exclude<T, { op: InboxControlOp["op"] | WorkflowCoordinatorOp["op"] }>;
+type NonInbox<T> = Exclude<T, { op: InboxControlOp["op"] | WorkflowCoordinatorOp["op"] | "brain_remember" }>;
 
 const ok = (value: unknown): ControlResult => ({ v: 1, ok: true, value });
 const fail = (error: string): ControlResult => ({ v: 1, ok: false, error });
@@ -570,8 +573,11 @@ export function controlHandler(d: ControlHandlerDeps): (req: ControlRequest, met
    * ask_user、report（BTL-190 第 2+3 点）：调用的 session 必须认得出来（from），而且属于请求的作用域（ticket、feature、Shipherd 总控），
    * 免得别的进程冒充一个 session 提问。
    */
-  const inboxRequest = (req: ControlRequest & InboxControlOp): ControlResult => {
-    if (!d.inbox) return fail(M().ctlInboxOff);
+  /**
+   * 调用的 session 认得出来（from），而且属于请求的作用域；作用域的 ticket、feature 没归档。ask_user、report 和 brain_remember 共用。
+   * 不合规时返回给调用方的结果。
+   */
+  const ownCaller = (req: ControlRequest): Session | ControlResult => {
     const h = req.from ? d.sessions.head(req.from) : null;
     if (!h) return fail(M().ctlInboxNoSession);
     const mine = "shipherd" in req ? h.shipherd && h.ticketKey === null
@@ -586,6 +592,14 @@ export function controlHandler(d: ControlHandlerDeps): (req: ControlRequest, met
       const t = d.tickets.get(req.ticketKey);
       if (!t || t.archivedAt !== null) return fail(M().ctlTicketGone(req.ticketKey));
     }
+    return h;
+  };
+  const isResult = (x: Session | ControlResult): x is ControlResult => "v" in x && "ok" in x;
+
+  const inboxRequest = (req: ControlRequest & InboxControlOp): ControlResult => {
+    if (!d.inbox) return fail(M().ctlInboxOff);
+    const h = ownCaller(req);
+    if (isResult(h)) return h;
     if (req.op === "ask_user") {
       const id = d.inbox.ask(h, { question: req.question, options: req.options, context: req.context, recommended: req.recommended });
       return ok({ id, note: M().ctlAskNote });
@@ -622,6 +636,17 @@ export function controlHandler(d: ControlHandlerDeps): (req: ControlRequest, met
     }
   };
 
+  /** brain_remember（BTL-280 第 2 步）：调用者和 ask_user 一样核对；写到哪一层、能不能写由 BrainService 按范围目录判断。 */
+  const brainRequest = (req: Extract<ControlRequest, { op: "brain_remember" }>): ControlResult => {
+    if (!d.brain) return fail(M().ctlBrainUnavailable);
+    const h = ownCaller(req);
+    if (isResult(h)) return h;
+    const caller = "shipherd" in req ? { shipherd: true as const } : "featureId" in req ? { featureId: req.featureId } : { ticketKey: req.ticketKey };
+    const r = d.brain.remember(caller, { text: req.text, scope: req.scope, kind: req.kind }, h.id);
+    if (r.ok) return ok({ id: r.id, scope: r.scope, label: r.label, ...(r.duplicate && { duplicate: true }), note: r.duplicate ? M().ctlBrainDuplicate : M().ctlBrainStored });
+    return fail(M().ctlBrainRefused(r.why, req.scope, r.choices ?? []));
+  };
+
   // Shipherd 总控（BTL-190 第 5 点）。
   const shipherdRequest = shipherdControl(d, { sessionActivity, refreshSession, listedActivity, lastReply, pendingMail, waitingOnUser, badAnswers });
 
@@ -646,6 +671,7 @@ export function controlHandler(d: ControlHandlerDeps): (req: ControlRequest, met
 
   return async (req, meta = {}) => {
     if (req.op === "ask_user" || req.op === "report") return inboxRequest(req);
+    if (req.op === "brain_remember") return brainRequest(req);
     if (isWorkflowCoordinatorOp(req.op) && !("ticketKey" in req)) return workflowRequest(req as Extract<ControlRequest, { op: WorkflowCoordinatorOp["op"] }>);
     if ("shipherd" in req) return shipherdRequest(req as NonInbox<typeof req>, meta);
     if ("featureId" in req) return featureRequest(req as NonInbox<typeof req>, meta);

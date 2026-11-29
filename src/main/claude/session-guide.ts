@@ -143,6 +143,20 @@ export const GUIDE_SECTIONS: Array<(lang: Lang, kind: GuideKind) => string | nul
           "Workflows layer global → product/repo → epic → ticket, each overriding the one before; Shipherd nudges sessions to the next step and stops a PR or merge that comes out of order. " +
           "When a workflow has no merge step, the user merges; don't merge it yourself." +
           (kind === "coordinator" ? " You can change only this epic and its tickets; the global, product and repo layers are changed from the Shipherd coordinator." : ""),
+  // 大脑账本（BTL-280 第 2 步）：有 shipherd-sessions 的三种 session 都有 brain_search、brain_why、brain_remember。
+  (lang, kind) => {
+    if (kind === "lessons") return null;
+    const zh = lang === "zh";
+    const where =
+      kind === "ticket" ? (zh ? "ticket、epic 或 product（你自己的）" : "ticket, epic or product (your own)")
+      : kind === "coordinator" ? (zh ? "epic、它的 ticket、product 或 global" : "epic, one of its tickets, product or global")
+      : zh ? "global、某个 product 或 epic" : "global, a product or an epic";
+    return zh
+      ? "做决定之前（定接口、定做法、回答「之前是怎么定的」），先用 shipherd-sessions 的 brain_search 查有没有更新的说法：大脑账本里是各个 ticket、epic 和产品记下的决定、约定和限制，带说出口的时间，以新的为准。" +
+          `别的 session 也该遵守的决定、约定用 brain_remember 记到对应的一层（${where}）；只和自己有关的进度照旧用 remember。`
+      : "Before you make a decision (an interface, an approach, or answering \"what did we decide?\"), check with brain_search on shipherd-sessions whether there is a newer word on it: the brain ledger holds the decisions, conventions and constraints recorded across tickets, epics and products, with when they were said, and the newest one holds. " +
+          `Record decisions and conventions other sessions should follow with brain_remember at the right layer (${where}); keep using remember for your own progress.`;
+  },
 ];
 
 export interface GuideOptions {

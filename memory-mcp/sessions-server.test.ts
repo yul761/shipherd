@@ -1,11 +1,14 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { tempDir } from "../src/main/test-utils";
+import { openBrainDb } from "../src/main/brain/brain-db";
+import { closeBrainReaders } from "../src/main/brain/brain-reader";
+import { BrainStore } from "../src/main/brain/brain-store";
 import { MESSAGE_LIMIT, REASON_LIMIT } from "../src/shared/control";
 import {
-  SHIPHERD_TOOLS, SHIPHERD_TOOLS_EN, FEATURE_SEND_TOOL, FEATURE_SEND_TOOL_EN, FEATURE_TOOLS, FEATURE_TOOLS_EN, FEATURE_PR_TOOLS, FEATURE_PR_TOOLS_EN, PRE_REVIEW_TOOLS, PRE_REVIEW_TOOLS_EN, PRE_REVIEW_ACT_TOOL, PRE_REVIEW_ACT_TOOL_EN, INBOX_TOOLS, INBOX_TOOLS_EN, MEMBER_TOOLS, MEMBER_TOOLS_EN, STACK_TOOLS, STACK_TOOLS_EN, TICKET_TOOLS, TICKET_TOOLS_EN, SessionsServer, LESSONS_TOOL, LESSONS_TOOL_EN,
+  BRAIN_TOOLS, BRAIN_TOOLS_EN, SHIPHERD_TOOLS, SHIPHERD_TOOLS_EN, FEATURE_SEND_TOOL, FEATURE_SEND_TOOL_EN, FEATURE_TOOLS, FEATURE_TOOLS_EN, FEATURE_PR_TOOLS, FEATURE_PR_TOOLS_EN, PRE_REVIEW_TOOLS, PRE_REVIEW_TOOLS_EN, PRE_REVIEW_ACT_TOOL, PRE_REVIEW_ACT_TOOL_EN, INBOX_TOOLS, INBOX_TOOLS_EN, MEMBER_TOOLS, MEMBER_TOOLS_EN, STACK_TOOLS, STACK_TOOLS_EN, TICKET_TOOLS, TICKET_TOOLS_EN, SessionsServer, LESSONS_TOOL, LESSONS_TOOL_EN,
   type SessionsServerOptions,
 } from "./sessions-server";
 import { serveStdio } from "./stdio";
@@ -785,5 +788,94 @@ describe("workflow tools (BTL-273)", () => {
       expect(await callTool(bad.server, name, args), name).toMatchObject({ result: { isError: true } });
     }
     expect(existsSync(bad.requestsDir) ? readdirSync(bad.requestsDir) : []).toEqual([]);
+  });
+});
+
+describe("brain tools (BTL-280 step 2)", () => {
+  const ledger = () => {
+    const file = join(tempDir("brain-mcp-"), "brain.db");
+    const db = openBrainDb(file);
+    const store = new BrainStore(db, () => Date.now());
+    for (const r of [
+      { scope: "global", kind: "global" as const, label: null, productIds: [], epicId: null },
+      { scope: "epic:7", kind: "epic" as const, label: "Auth", productIds: [], epicId: 7 },
+      { scope: "ticket:A-1", kind: "ticket" as const, label: "A-1 login", productIds: [], epicId: 7 },
+      { scope: "ticket:B-1", kind: "ticket" as const, label: "B-1 pay", productIds: [], epicId: 8 },
+    ]) store.upsertScope({ ...r, ticketStatus: null });
+    const a = store.record({ scope: "ticket:A-1", kind: "decision", text: "登录接口返回 token", speaker: "user", origin: "brain", originRef: "a", saidAt: Date.now() }).entry.id;
+    const b = store.record({ scope: "ticket:B-1", kind: "decision", text: "支付接口走 Stripe", speaker: "user", origin: "brain", originRef: "b", saidAt: Date.now() }).entry.id;
+    return { file, db, a, b };
+  };
+  const server = (o: { file?: string; scope?: SessionsServerOptions["scope"]; lang?: "zh" | "en"; timeoutMs?: number } = {}) => {
+    const dir = tempDir("shipherd-control-");
+    const requestsDir = join(dir, "requests");
+    const resultsDir = join(dir, "results");
+    mkdirSync(resultsDir, { recursive: true });
+    const s = new SessionsServer({ scope: o.scope ?? { ticketKey: "A-1" }, lang: o.lang ?? "zh", from: "s1", requestsDir, resultsDir, timeoutMs: o.timeoutMs ?? 2000, pollMs: 10, ...(o.file && { brainDb: o.file }) });
+    return { s, requestsDir, resultsDir };
+  };
+  const json = (r: unknown) => JSON.parse((r as { result: { content: { text: string }[] } }).result.content[0].text) as Record<string, unknown>;
+  afterEach(() => closeBrainReaders());
+
+  it("are listed for every scope only when Shipherd gave the ledger's path, with the same shape in English and no Chinese", async () => {
+    const { file } = ledger();
+    for (const scope of [{ ticketKey: "A-1" }, { featureId: 7 }, { shipherd: true as const }]) {
+      expect((await tools(server({ scope }).s)).map((t) => t.name)).not.toContain("brain_search");
+      expect((await tools(server({ scope, file }).s)).slice(-3).map((t) => t.name)).toEqual(["brain_search", "brain_why", "brain_remember"]);
+    }
+    expect(/[一-鿿]/.test(JSON.stringify(BRAIN_TOOLS_EN))).toBe(false);
+    for (const [i, t] of BRAIN_TOOLS.entries()) {
+      expect(Object.keys(BRAIN_TOOLS_EN[i].inputSchema.properties), t.name).toEqual(Object.keys(t.inputSchema.properties));
+      expect("required" in BRAIN_TOOLS_EN[i].inputSchema ? BRAIN_TOOLS_EN[i].inputSchema.required : [], t.name).toEqual("required" in t.inputSchema ? t.inputSchema.required : []);
+    }
+    expect(sessionsOptionsFromEnv({ SHIPHERD_CONTROL_REQUESTS: "/req", SHIPHERD_CONTROL_RESULTS: "/res", SHIPHERD_TICKET: "A-1", SHIPHERD_BRAIN_DB: "/sc/brain.db" }, "s1")?.brainDb).toBe("/sc/brain.db");
+    expect(sessionsOptionsFromEnv({ SHIPHERD_CONTROL_REQUESTS: "/req", SHIPHERD_CONTROL_RESULTS: "/res", SHIPHERD_TICKET: "A-1" }, "s1")?.brainDb).toBeUndefined();
+  });
+
+  it("answers brain_search and brain_why from the ledger in this process, as the configured caller, without asking Shipherd", async () => {
+    const { file, a, b } = ledger();
+    const { s, requestsDir } = server({ file });
+    const found = json(await callTool(s, "brain_search", { query: "接口" }));
+    expect((found.results as { id: number }[]).map((r) => r.id)).toEqual([a]);
+    expect(json(await callTool(s, "brain_search", { scopes: ["ticket:B-1"] })).notSearched).toEqual([{ scope: "ticket:B-1", why: "not_visible" }]);
+    expect(json(await callTool(s, "brain_why", { id: a }))).toMatchObject({ entry: { id: a, text: "登录接口返回 token" } });
+    expect(await callTool(s, "brain_why", { id: b })).toMatchObject({ result: { isError: true, content: [{ text: "没有这一条，或者它不在你能看的范围里" }] } });
+    // 全局总控看得到另一个 epic 的。
+    expect((json(await callTool(server({ file, scope: { shipherd: true } }).s, "brain_search", { query: "接口" })).results as unknown[]).length).toBe(2);
+    expect(existsSync(requestsDir) ? readdirSync(requestsDir) : []).toEqual([]);
+  });
+
+  it("refuses bad arguments instead of dropping or cutting them, and says the brain is unavailable rather than returning nothing", async () => {
+    const { file } = ledger();
+    const { s } = server({ file, lang: "en" });
+    for (const args of [{ maxChars: 100 }, { maxChars: 40000 }, { kinds: ["bogus"] }, { kinds: [] }, { since: "yesterday" }, { scopes: [""] }, { scopes: Array(21).fill("global") }, { query: "x".repeat(501) }, { query: "!!!" }, { query: "🙂" }, { include: ["active"] }]) {
+      const r = await callTool(s, "brain_search", args);
+      expect(r, JSON.stringify(args)).toMatchObject({ result: { isError: true } });
+      expect(JSON.stringify(r)).toContain("brain_search");
+    }
+    expect(await callTool(s, "brain_why", { id: 0 })).toMatchObject({ result: { isError: true } });
+    const gone = await callTool(server({ file: join(tempDir(), "none.db") }).s, "brain_search", {});
+    expect(gone).toMatchObject({ result: { isError: true, content: [{ text: expect.stringContaining("这不是空结果") }] } });
+    expect(existsSync(join(tempDir(), "none.db"))).toBe(false);
+  });
+
+  it("sends brain_remember to Shipherd as a control request, and checks it first", async () => {
+    const { file } = ledger();
+    const { s, requestsDir, resultsDir } = server({ file });
+    const call = callTool(s, "brain_remember", { text: "接口用 snake_case", scope: "epic", kind: "convention" });
+    let req: Record<string, unknown> | null = null;
+    while (!req) {
+      const names = existsSync(requestsDir) ? readdirSync(requestsDir).filter((n) => n.endsWith(".json")) : [];
+      if (names.length > 0) {
+        req = JSON.parse(readFileSync(join(requestsDir, names[0]), "utf8")) as Record<string, unknown>;
+        unlinkSync(join(requestsDir, names[0]));
+        writeFileSync(join(resultsDir, names[0]), JSON.stringify({ v: 1, ok: true, value: { id: 9, scope: "epic:7" } }));
+      } else await new Promise((r) => setTimeout(r, 5));
+    }
+    expect(req).toMatchObject({ v: 1, ticketKey: "A-1", from: "s1", op: "brain_remember", text: "接口用 snake_case", scope: "epic", kind: "convention" });
+    expect(json(await call)).toMatchObject({ id: 9 });
+    for (const args of [{ text: "x".repeat(501), scope: "ticket" }, { text: " ", scope: "ticket" }, { text: "x" }, { text: "x", scope: "ticket", kind: "status" }]) {
+      expect(await callTool(s, "brain_remember", args), JSON.stringify(args)).toMatchObject({ result: { isError: true } });
+    }
   });
 });

@@ -710,14 +710,24 @@ async function bootstrap(): Promise<void> {
   const prStages = new PrStageRepo(db);
   const epicArchive = new EpicArchiveRepo(db);
   // 大脑账本（BTL-280）：所有 session 说过的决定、约定、交接按范围记在一处。打不开（装回了旧版本、磁盘坏了）就不记，其他照常。
+  // 打开后对齐全文索引（BrainStore 构造时）也在这个 try 里：索引建不起来（库被锁、磁盘满）同样只是不记，不能让启动失败。
+  let brainStore: BrainStore | null = null;
+  const brainFile = join(paths.statecore, "brain.db");
   let brainDb: BrainDb | null = null;
   try {
-    brainDb = openBrainDb(join(paths.statecore, "brain.db"));
+    brainDb = openBrainDb(brainFile);
+    brainStore = new BrainStore(brainDb, Date.now);
   } catch (e) {
     logger("brain: could not open brain.db, the ledger is off this run", e);
+    try {
+      brainDb?.close();
+    } catch {
+      // 已经打不开了，关不上也无所谓。
+    }
+    brainDb = null;
   }
   const brain = new BrainService({
-    store: brainDb ? new BrainStore(brainDb, Date.now) : null,
+    store: brainStore,
     facts: (scope) => withScope({ dataDir: paths.statecore, scope }, (s) => s.facts()),
     head: (id) => sessions.head(id),
     ticketFeature: (key) => tickets.get(key)?.featureId ?? null,
@@ -948,7 +958,10 @@ async function bootstrap(): Promise<void> {
     }
     const script = bundledSessionsMcpPath();
     if (existsSync(script)) {
-      servers = { ...servers, ...sessionsServer({ launcher: launcher(script), scope, requestsDir: paths.controlRequests, resultsDir: paths.controlResults }) };
+      servers = {
+        ...servers,
+        ...sessionsServer({ launcher: launcher(script), scope, requestsDir: paths.controlRequests, resultsDir: paths.controlResults, brainDb: brainFile }),
+      };
     } else if (!sessionsMcpMissingLogged) {
       logger(`sessions MCP bundle missing at ${script}; sessions have no shipherd-sessions tools (run pnpm build:memory-mcp)`);
       sessionsMcpMissingLogged = true;
@@ -4322,6 +4335,8 @@ async function bootstrap(): Promise<void> {
         },
       },
       workflow: workflowCtl,
+      // BTL-280 第 2 步：brain_remember 写进大脑账本。
+      brain,
       preReview: {
         submit: (id, raw) => preReview.submitEvidence(id, raw),
         latest: (id) => preReview.latestForSession(id),

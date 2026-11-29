@@ -120,6 +120,13 @@ describe("feature memory and coordinator config (design 2026-10-26)", () => {
     expect(t.env.SHIPHERD_MEMBER).toBeUndefined();
   });
 
+  it("tells the sessions server where the brain ledger is, and the shared MCP route carries it (BTL-280)", () => {
+    const servers = sessionsServer({ launcher, scope: { ticketKey: "A-1" }, requestsDir: "/req", resultsDir: "/res", brainDb: "/sc/brain.db" });
+    expect(servers["shipherd-sessions"].env.SHIPHERD_BRAIN_DB).toBe("/sc/brain.db");
+    expect(hubRoutes(servers, "term-1")?.["shipherd-sessions"]).toMatchObject({ env: { SHIPHERD_BRAIN_DB: "/sc/brain.db" } });
+    expect(sessionsServer({ launcher, scope: { ticketKey: "A-1" }, requestsDir: "/req", resultsDir: "/res" })["shipherd-sessions"].env.SHIPHERD_BRAIN_DB).toBeUndefined();
+  });
+
   it("gives a ticket session a sessions server scoped to its ticket (BTL-190 2+3)", () => {
     const m = sessionsServer({ launcher, scope: { ticketKey: "A-1" }, requestsDir: "/req", resultsDir: "/res" })["shipherd-sessions"];
     expect(m.env).toMatchObject({ SHIPHERD_TICKET: "A-1", SHIPHERD_CONTROL_REQUESTS: "/req", SHIPHERD_CONTROL_RESULTS: "/res" });
@@ -148,6 +155,7 @@ describe("sessions tools allowed without a prompt (BTL-190 2+3)", () => {
       "mcp__shipherd-sessions__submit_evidence", "mcp__shipherd-sessions__pre_review_result", "mcp__shipherd-sessions__pr_assessment", "mcp__shipherd-sessions__lessons",
       "mcp__shipherd-sessions__pre_review_status", "mcp__shipherd-sessions__pre_review_queue",
       "mcp__shipherd-sessions__workflow_step_done", "mcp__shipherd-sessions__get_workflow", "mcp__shipherd-sessions__list_workflow_presets",
+      "mcp__shipherd-sessions__brain_search", "mcp__shipherd-sessions__brain_why", "mcp__shipherd-sessions__brain_remember",
     ]);
     // 会动别的终端或建东西的不在里面。
     for (const t of ["start_session", "end_session", "send_message", "refresh_session", "refresh_epic_summary", "create_ticket", "create_feature", "start_feature", "stack_define", "stack_rebase", "stack_layer_mode", "pre_review_run", "pre_review_queue_act", "set_workflow"]) {

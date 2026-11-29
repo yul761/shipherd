@@ -3,9 +3,12 @@ import type { MemoryWrite } from "../../shared/memory-write";
 import { effectiveStatus, type Feature, type Session, type Ticket } from "../../shared/types";
 import type { EpicArchiveEntry } from "../db/epic-archive-repo";
 import type { FlowItemRow } from "../db/infoflow-repo";
+import { maskSecrets } from "../infoflow/secrets";
 import { featureOf } from "../mailbox/broadcast";
 import { brainEpicScope, brainScopeOf, brainTicketScope, GLOBAL_SCOPE, statecoreScopeOf } from "./brain-scope";
-import { noteKey, type BrainEntry, type BrainScopeRow, type BrainStore, type NewBrainEntry } from "./brain-store";
+import { BRAIN_REMEMBER_MAX, isBrainRememberKind, type BrainKind } from "../../shared/brain";
+import { brainTarget, brainWritable, type BrainCaller } from "./brain-search";
+import { bodyKey, noteKey, type BrainEntry, type BrainScopeRow, type BrainStore, type NewBrainEntry } from "./brain-store";
 
 export interface BrainServiceDeps {
   /** 账本；打不开（版本更新、磁盘坏了）时为 null：所有写入都不做，其他照常。 */
@@ -42,6 +45,11 @@ export interface BrainStatus {
   sourceTicket?: string | null;
   sourceEpic?: number | null;
 }
+
+/** brain_remember 的结果：写到哪一层、哪一条；写不了时说为什么（范围写法认不出、不能写到那一层、账本不可用）。 */
+export type BrainRememberResult =
+  | { ok: true; id: number; scope: string; label: string | null; duplicate: boolean }
+  | { ok: false; why: "unavailable" | "bad_text" | "bad_kind" | "unknown" | "ambiguous" | "needs_name" | "none" | "several" | "not_writable"; choices?: string[] };
 
 /** 这条笔记是谁写的（模型 remember 的 hook 带来的）：对上 StateCore 里同一条时记上来源和时间。 */
 interface NoteHint {
@@ -176,6 +184,43 @@ export class BrainService {
         for (const e of older) s.supersede(e.id, newest.id, "newer_status");
       }),
     );
+  }
+
+  /**
+   * session 用 brain_remember 直接记一条到账本（第 2 步，设计 §2.3）：只进账本，不进 StateCore。写到哪一层和 brain_search 解析范围写法是同一个函数，
+   * 能不能写看 brainWritable（ticket session 不能写全局）。在一个事务里现读范围目录再写；同一层已经有一模一样（规范化后）还 active 的，不重复记。
+   */
+  remember(caller: BrainCaller, r: { text: string; scope: string; kind?: BrainKind }, sessionId: string): BrainRememberResult {
+    const s = this.d.store;
+    if (!s || this.stopped) return { ok: false, why: "unavailable" };
+    const text = r.text.trim();
+    if (!text || text.length > BRAIN_REMEMBER_MAX) return { ok: false, why: "bad_text" };
+    if (r.kind !== undefined && !isBrainRememberKind(r.kind)) return { ok: false, why: "bad_kind" };
+    try {
+      return s.tx((): BrainRememberResult => {
+        const dir = s.directory();
+        const t = brainTarget(dir, caller, r.scope);
+        if (!t.ok) return { ok: false, why: t.why, ...(t.choices && { choices: t.choices }) };
+        if (!brainWritable(dir, caller, t.scope)) return { ok: false, why: "not_writable" };
+        const label = dir.get(t.scope)?.label ?? null;
+        // 账本里存的是打过码的原文：拿打过码的比，带密钥的同一句也认得出是重复。
+        const key = bodyKey(maskSecrets(text));
+        const same = s.active(t.scope).find((e) => bodyKey(e.text) === key);
+        if (same) return { ok: true, id: same.id, scope: t.scope, label, duplicate: true };
+        const now = this.d.now();
+        const e: NewBrainEntry = {
+          scope: t.scope, kind: r.kind ?? "note", text, speaker: "agent", ...this.sourcesOf(sessionId),
+          origin: "brain", originRef: `${t.scope}:${sessionId}:${key}`, saidAt: now,
+        };
+        let rec = s.record(e);
+        // 同一个 session 以前记过、后来被撤回或取代的同一句：另记一条新的。
+        if (!rec.created && rec.entry.status !== "active") rec = s.record({ ...e, originRef: `${e.originRef}@${now}` });
+        return { ok: true, id: rec.entry.id, scope: t.scope, label, duplicate: false };
+      });
+    } catch (e) {
+      this.d.log("brain: brain_remember failed", e);
+      return { ok: false, why: "unavailable" };
+    }
   }
 
   /** 模型往记忆 server 里写了一次（hook 信封）。写到哪个 scope 按 server 和这个 session 定，和 mcp-config 挂 server 的规则一样。 */

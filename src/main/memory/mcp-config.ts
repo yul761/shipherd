@@ -34,6 +34,8 @@ export const SESSIONS_AUTO_ALLOW: readonly string[] = [
   "pre_review_status", "pre_review_queue",
   // 工作流程（BTL-273）：session 标自己做完一步、总控看流程和预设，都只动 Shipherd 里的记录。改流程的 set_workflow 照样要确认。
   "workflow_step_done", "get_workflow", "list_workflow_presets",
+  // BTL-280：查大脑账本（只读）、记一条进账本（只写 Shipherd 自己的账本，能写到哪一层 Shipherd 按身份判断）。
+  "brain_search", "brain_why", "brain_remember",
 ].map((tool) => `mcp__${SESSIONS_SERVER}__${tool}`);
 
 /** 怎么启动打包好的 StateCore MCP：command 是 Shipherd 自己的 Electron（process.execPath），script 是 bundle。 */
@@ -91,6 +93,8 @@ export function sessionsServer(o: {
   scope: { ticketKey: string } | { featureId: number } | { shipherd: true };
   requestsDir: string;
   resultsDir: string;
+  /** 大脑账本 brain.db 的路径（BTL-280 第 2 步）：MCP 进程只读打开它查 brain_search；hub 路由跟着 SHIPHERD_* 一起带过去。 */
+  brainDb?: string;
 }): Record<string, StdioServerSpec> {
   const scope = o.scope;
   const target: Record<string, string> =
@@ -104,7 +108,10 @@ export function sessionsServer(o: {
       type: "stdio",
       command: o.launcher.command,
       args: [o.launcher.script],
-      env: { ELECTRON_RUN_AS_NODE: "1", ...target, SHIPHERD_CONTROL_REQUESTS: o.requestsDir, SHIPHERD_CONTROL_RESULTS: o.resultsDir },
+      env: {
+        ELECTRON_RUN_AS_NODE: "1", ...target, SHIPHERD_CONTROL_REQUESTS: o.requestsDir, SHIPHERD_CONTROL_RESULTS: o.resultsDir,
+        ...(o.brainDb !== undefined && { SHIPHERD_BRAIN_DB: o.brainDb }),
+      },
     },
   };
 }

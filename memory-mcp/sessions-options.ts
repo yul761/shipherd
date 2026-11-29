@@ -21,5 +21,7 @@ export function sessionsOptionsFromEnv(env: Record<string, string | undefined>, 
   if ((!shipherd && !ticketKey && featureId === null) || !requestsDir || !resultsDir) return null;
   const lang = envValue(env, "LANG") === "en" ? "en" : "zh";
   const scope = shipherd ? { shipherd: true as const } : featureId !== null ? { featureId } : { ticketKey };
-  return { scope, lang, from: from && !from.startsWith(HEADLESS_SESSION_PREFIX) ? from : null, requestsDir, resultsDir };
+  // 大脑账本（BTL-280 第 2 步）：改名之后才有，没有旧名字。
+  const brainDb = env.SHIPHERD_BRAIN_DB?.trim() || undefined;
+  return { scope, lang, from: from && !from.startsWith(HEADLESS_SESSION_PREFIX) ? from : null, requestsDir, resultsDir, ...(brainDb && { brainDb }) };
 }

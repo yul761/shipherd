@@ -128,7 +128,7 @@ export function ownersOf(d: ControlHandlerDeps): (t: Ticket) => { epic: Named; f
  * 只有 send_message 会开 session：目标 feature 总控的终端关着（比如闲置时自动关掉了）时，接着它最近的那个再把消息交进去。
  * 请求文件谁都能写：往终端里写东西的 send_message 和换新别人的 refresh_session 要求 from 是开着终端的 Shipherd 总控自己。
  */
-export function shipherdControl(d: ControlHandlerDeps, h: ShipherdControlHelpers): (req: Exclude<ShipherdControlRequest, { op: InboxControlOp["op"] | WorkflowCoordinatorOp["op"] }>, meta?: ControlMeta) => Promise<ControlResult> {
+export function shipherdControl(d: ControlHandlerDeps, h: ShipherdControlHelpers): (req: Exclude<ShipherdControlRequest, { op: InboxControlOp["op"] | WorkflowCoordinatorOp["op"] | "brain_remember" }>, meta?: ControlMeta) => Promise<ControlResult> {
   const name = (r: { repoPath: string }) => basename(r.repoPath);
 
   /** 名字或 id（数字先按 id 找，再按名字，不分大小写）。 */

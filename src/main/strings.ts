@@ -464,6 +464,23 @@ const ZH = {
   ctlMetricsUnavailable: "Shipherd 这里没有效果数据",
   ctlPreReviewUnavailable: "Shipherd 这里没有预审",
   ctlLessonsUnavailable: "现在查不到规矩，过一会儿再试；session 说明旁边的全文文件里也有",
+  ctlBrainUnavailable: "大脑暂不可用（账本没打开），这次没记下",
+  ctlBrainStored: "记进了大脑账本：别的 session 用 brain_search 查得到（不会写进 recall 的记忆）",
+  ctlBrainDuplicate: "这一层已经有一模一样的一条，没有重复记",
+  ctlBrainRefused: (why: string, scope: string, choices: string[]): string => {
+    const list = choices.join("、");
+    switch (why) {
+      case "unavailable": return "大脑暂不可用（账本没打开），这次没记下";
+      case "bad_text": return "text 不能为空，最多 500 字（超了不截断，请拆开记）";
+      case "bad_kind": return "kind 只能是 decision、convention、constraint、state_change、fyi、note";
+      case "ambiguous": return `「${scope}」对上了好几个：${list}，用 id 指定一个`;
+      case "needs_name": return `「${scope}」要写明是哪一个，比如 epic:<名字或 id>、ticket:<key>、product:<名字或 id>`;
+      case "none": return `你没有「${scope}」这一层（ticket 不在 epic 里，或者还认不出仓库属于哪个产品）`;
+      case "several": return `你在好几个产品里：${list}，用 product:<id> 指定一个`;
+      case "not_writable": return `不能写到「${scope}」：ticket 的 session 只能写自己的 ticket、epic 和产品，epic 总控只能写自己的 epic、它的 ticket、产品和全局`;
+      default: return `认不出「${scope}」：用 global、ticket、epic、product，或者 product:<名字或 id>、repo:<owner/repo>、epic:<名字或 id>、ticket:<key>`;
+    }
+  },
   ctlNoPreReview: "这个 session 还没有预审结果（交完证据、或 PR 开出来以后才有）",
   ctlNoSuchPr: (pr: string) => `找不到 PR「${pr}」（给 list_prs 里的 prId 或 PR 链接）`,
   // BTL-271：总控的预审工具。
@@ -1252,6 +1269,23 @@ const EN: MainStrings = {
   ctlMetricsUnavailable: "Shipherd has no effect data here",
   ctlPreReviewUnavailable: "Shipherd has no pre-review here",
   ctlLessonsUnavailable: "Can't look up the rules right now; try again in a moment. The full-text file next to the session guide has them too",
+  ctlBrainUnavailable: "The brain is unavailable right now (the ledger is not open); nothing was stored",
+  ctlBrainStored: "Stored in the brain ledger: other sessions can find it with brain_search (it is not written to the memory recall reads)",
+  ctlBrainDuplicate: "That layer already has the same entry; it was not stored twice",
+  ctlBrainRefused: (why: string, scope: string, choices: string[]): string => {
+    const list = choices.join(", ");
+    switch (why) {
+      case "unavailable": return "The brain is unavailable right now (the ledger is not open); nothing was stored";
+      case "bad_text": return "text must not be empty and can be at most 500 characters (it is not cut short; split it up)";
+      case "bad_kind": return "kind must be one of decision, convention, constraint, state_change, fyi, note";
+      case "ambiguous": return `"${scope}" matches several: ${list}; pick one by id`;
+      case "needs_name": return `"${scope}" needs a name, like epic:<name or id>, ticket:<key> or product:<name or id>`;
+      case "none": return `You have no "${scope}" layer (the ticket is in no epic, or its repo's product isn't known yet)`;
+      case "several": return `You are in several products: ${list}; pick one with product:<id>`;
+      case "not_writable": return `You can't write to "${scope}": a ticket session writes only to its own ticket, epic and products; an epic coordinator only to its epic, its tickets, its products and global`;
+      default: return `Unknown scope "${scope}": use global, ticket, epic, product, or product:<name or id>, repo:<owner/repo>, epic:<name or id>, ticket:<key>`;
+    }
+  },
   ctlNoPreReview: "This session has no pre-review result yet (one appears after you submit evidence or open a PR)",
   ctlNoSuchPr: (pr: string) => `No PR "${pr}" (pass a prId from list_prs or a PR URL)`,
   // BTL-271: the coordinators' pre-review tools.
