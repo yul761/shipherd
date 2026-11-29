@@ -123,6 +123,36 @@ describe("BrainService", () => {
     expect(w.store.active("ticket:A-1").map((e) => e.text)).toEqual(["ticket：先改表单"]);
   });
 
+  it("starts the coordinator digests at the end of the ledger once the first backfill is done", async () => {
+    const w = world();
+    w.facts.set("workspace", [note("w1", "全局：提交信息用中文")]);
+    w.facts.set("feature:7", [note("f1", "epic：登录走 OAuth")]);
+    expect(w.store.digestsStarted()).toBe(false);
+    await w.brain.backfill();
+    expect(w.store.digestsStarted()).toBe(true);
+    expect(w.store.meta("digest_from")).toBe(String(w.store.maxSeq()));
+    expect(w.store.maxSeq()).toBe(2);
+    // 下次启动的回填补进来的（关着 Shipherd 时记的）是新的变化：起点不再挪。
+    w.facts.set("feature:7", [note("f1", "epic：登录走 OAuth"), note("f2", "关着时记的")]);
+    await new BrainService(w.deps).backfill();
+    expect(w.store.meta("digest_from")).toBe("2");
+  });
+
+  it("knows a note is the coordinator's own when it remembered two at once and the first reconcile already read both", async () => {
+    const w = world();
+    // 同一轮里并行的两次 remember：第一个 hook 对账读 StateCore 时，两条都已经在里面了。
+    w.facts.set("feature:7", [note("f1", "epic：第一条"), note("f2", "epic：第二条")]);
+    await Promise.all([
+      w.brain.memoryWrite(remember("shipherd-feature", "s-lead", "epic：第一条")),
+      w.brain.memoryWrite({ ...remember("shipherd-feature", "s-lead", "epic：第二条"), at: 501 }),
+    ]);
+    expect(w.store.active("epic:7").map((e) => [e.text, e.sourceSession, e.sourceEpic]).sort()).toEqual([
+      ["epic：第一条", "s-lead", 7],
+      ["epic：第二条", "s-lead", 7],
+    ]);
+    expect(w.store.activeNote("epic:7", { note: "epic：第二条" })?.saidAt).toBe(501);
+  });
+
   it("reads an archived ticket or epic only until one backfill succeeds", async () => {
     const w = world();
     w.tickets.push({ key: "OLD-1", title: "", status: "done", statusManual: null, featureId: null, archivedAt: 5, repos: [] });

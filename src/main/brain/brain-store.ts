@@ -315,6 +315,46 @@ export class BrainStore {
     return Math.max(before, Number(this.meta("digest_from") ?? 0));
   }
 
+  /** 总控的摘要开始了没有：账本第一次回填完以前不送（那时写进来的都是历史）。 */
+  digestsStarted(): boolean {
+    return this.meta("digest_started") !== null;
+  }
+
+  /**
+   * 账本第一次回填完：总控的摘要从现在账本的末尾开始（digest_from 改成当前最大的序号），回填进来的历史都不推。
+   * 升级到第 3 步时账本若是新建的（4.3.0 没有账本），迁移算出的 digest_from 是 0，历史是之后才回填进来的：4.4.0 给总控建的游标都在 0。
+   * 这时还停在旧起点、从没往前走过的游标（seq 不超过旧的 digest_from）一起挪到末尾；往前走过的（送出过摘要的）不动，它后面的照常送。
+   * 只做一次，返回这次做了没有。
+   */
+  startDigests(): boolean {
+    const started = this.tx(() => {
+      if (this.digestsStarted()) return false;
+      const end = this.maxSeq();
+      const from = Number(this.meta("digest_from") ?? 0);
+      const now = this.now();
+      this.db.prepare(`UPDATE cursors SET seq = ?, seen_at = MAX(seen_at, ?), updated_at = ? WHERE seq <= ? AND seq < ?`).run(end, now, now, from, end);
+      this.setMeta("digest_from", String(end));
+      this.setMeta("digest_started", String(now));
+      return true;
+    });
+    if (started) this.changed();
+    return started;
+  }
+
+  /**
+   * 对账先把一条 StateCore 笔记记进来、还不知道是谁写的，之后才对上写它的那次 remember（同一轮并行 remember 了几条，
+   * 第一次对账就读到了后面几条）：补上来源和说的时间。不算一次新变化（序号不变，见过它的总控不会再看一遍），
+   * 但排着的摘要要重算（说不定是收件的总控自己写的）。已经有来源的不改。
+   */
+  claimSource(id: number, src: { sourceSession: string; sourceTicket: string | null; sourceEpic: number | null; saidAt: number }): boolean {
+    const res = this.db
+      .prepare(`UPDATE entries SET source_session = ?, source_ticket = ?, source_epic = ?, said_at = ? WHERE id = ? AND source_session IS NULL AND origin = 'statecore'`)
+      .run(src.sourceSession, src.sourceTicket, src.sourceEpic, src.saidAt, id);
+    const changed = Number(res.changes) > 0;
+    if (changed) this.changed();
+    return changed;
+  }
+
   cursor(role: string): BrainCursor | null {
     const r = this.db.prepare(`SELECT seq, seen_at FROM cursors WHERE role = ?`).get(role) as { seq: number; seen_at: number } | undefined;
     return r ? { seq: Number(r.seq), seenAt: Number(r.seen_at) } : null;

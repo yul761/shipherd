@@ -5,7 +5,8 @@ import type { BrainStore } from "./brain-store";
 /**
  * 给总控的合并摘要（BTL-280 第 3 步，设计 §2.4）。每个总控角色一条信箱消息（kind brain，ref brain:<角色>），排队期间有新变化就原地改写。
  * 内容是这个角色的游标之后、它能看的变化（可见范围和 brain_search 同一套），送到了（信箱的送达回调）才把游标推到这份摘要算到的位置。
- * 游标在 brain.db 里，重启后接着送；没有游标的角色从它第一个总控建起来的那一刻开始收（不早于升级到第 3 步的那一刻）。
+ * 游标在 brain.db 里，重启后接着送；没有游标的角色从它第一个总控建起来的那一刻开始收（不早于账本第一次回填完的那一刻，
+ * 见 BrainStore.startDigests；在那之前一份都不送）。
  * - epic 总控（epic:<id>）：这个 epic 和它的 ticket 的全部，加上它涉及的产品和全局的。
  * - 全局总控（shipherd）：所有范围的决定、约定、限制、状态变化（fyi、status、note 只进账本）。
  * 不推的：来源是这个角色自己的总控的；epic 存档回填的旧笔记；汇报（信箱已经直接送给总控了，progress 本来就不送）；
@@ -150,6 +151,8 @@ export class BrainDigest {
   /** 启动时算一遍（上次退出前还没送的接着送），之后定时对一遍角色。 */
   start(): void {
     if (this.stopped || !this.d.store || this.ticker) return;
+    // 账本还没回填完：上次排下的摘要当场撤掉（refresh 这时只做这个），不等定时器、不给 hook 送出去的机会。
+    if (!this.d.store.digestsStarted()) this.refresh();
     this.soon();
     this.ticker = setInterval(() => this.soon(), DIGEST_ROLES_MS);
     this.ticker.unref?.();
@@ -168,6 +171,11 @@ export class BrainDigest {
     const s = this.d.store;
     if (!s || this.stopped) return;
     try {
+      // 账本第一次回填完以前不送：那时记进来的都是历史。上次（4.4.0）排下的、从历史算出来的摘要也撤掉，开始以后重算。
+      if (!s.digestsStarted()) {
+        for (const q of this.d.queued()) this.d.withdraw(q.ref);
+        return;
+      }
       const roles = this.d.roles();
       const live = new Set(roles.map((r) => brainDigestRef(r.role)));
       for (const q of this.d.queued()) if (!live.has(q.ref)) this.d.withdraw(q.ref);

@@ -17,10 +17,12 @@ const SHIPHERD: BrainCaller = { shipherd: true };
 const row = (scope: string, kind: BrainScopeRow["kind"], label: string | null, productIds: string[] = [], epicId: number | null = null): BrainScopeRow => ({ scope, kind, label, productIds, epicId, ticketStatus: kind === "ticket" ? "active" : null });
 
 /** Web（product:1）里的 epic:7 Auth → A-1；Mobile（product:2）里的 epic:8 Pay → B-1。总控：lead7 是 epic:7 的，ship 是全局的。 */
-function world() {
+function world(o: { started?: boolean } = {}) {
   let t = NOW;
   const db = openBrainDb(":memory:");
   const store = new BrainStore(db, () => t);
+  // 默认账本已经回填完（摘要已经开始）；started: false 是升级后第一次启动、回填还没跑完。
+  if (o.started !== false) store.startDigests();
   for (const r of [
     row("global", "global", null),
     row("product:1", "product", "Web"),
@@ -96,6 +98,73 @@ describe("brain.db version 3", () => {
     store.retract(1, "undo");
     expect(store.get(1)?.seq).toBe(4);
     db.close();
+  });
+});
+
+describe("digests after an upgrade", () => {
+  /** 升级前就有的笔记：回填进新建的账本（来源是 StateCore，没有 session），seq_at 是回填那一刻。 */
+  const history = (w: ReturnType<typeof world>, n: number) => {
+    for (let i = 0; i < n; i++) w.add("epic:7", "decision", `22 天前的决定 ${i}`, { origin: "statecore", sourceSession: null });
+  };
+
+  it("sends nothing while the first backfill runs, then only what changed after it, to coordinators that existed long before", () => {
+    const w = world({ started: false });
+    // 账本是这次新建的（迁移时还是空的，digest_from 是 0），回填在后台把历史写进来；总控早就建好了（since 是一小时前）。
+    expect(w.store.meta("digest_from")).toBe("0");
+    history(w, 5);
+    w.digest.refresh();
+    expect(w.box.size).toBe(0);
+    expect(w.store.cursor("epic:7")).toBeNull();
+    history(w, 3);
+    // 回填完了：从现在账本的末尾开始。
+    expect(w.store.startDigests()).toBe(true);
+    expect(w.store.meta("digest_from")).toBe(String(w.store.maxSeq()));
+    w.digest.refresh();
+    expect(w.box.size).toBe(0);
+    w.add("ticket:A-1", "decision", "回填以后定的");
+    w.digest.refresh();
+    expect(w.body("epic:7")).toContain("【大脑 · 1 条变化】");
+    expect(w.body("epic:7")).toContain("回填以后定的");
+    expect(w.body("epic:7")).not.toContain("22 天前");
+    // 只开始一次：之后的启动回填完不再挪起点。
+    expect(w.store.startDigests()).toBe(false);
+  });
+
+  it("moves a 4.4.0 cursor still at the empty-ledger floor to the end and withdraws its queued history page, but keeps a cursor that has moved", () => {
+    const w = world({ started: false });
+    history(w, 6);
+    // 4.4.0 的样子：两个总控的游标都建在 0；epic:7 的送出过几页、推到了 4，shipherd 的从没送出过，排着一页历史。
+    w.store.ensureCursor("epic:7", { seq: 0, seenAt: w.now() });
+    w.store.ensureCursor("shipherd", { seq: 0, seenAt: w.now() });
+    w.store.advanceCursor("epic:7", { seq: 4, seenAt: w.now() });
+    w.box.set(brainDigestRef("shipherd"), { to: "ship", body: "【大脑 · 6 条变化】历史", meta: { role: "shipherd", upTo: 6, seenAt: w.now(), wake: false } });
+    // 修复版启动，回填还没跑完：排着的历史页当场撤掉（不等定时器，hook 来不及把它送出去）。
+    vi.useFakeTimers();
+    w.digest.start();
+    expect(w.box.size).toBe(0);
+    w.store.startDigests();
+    expect(w.store.cursor("shipherd")?.seq).toBe(6);
+    expect(w.store.cursor("epic:7")?.seq).toBe(4);
+    w.digest.refresh();
+    // epic:7 已经送到 4：5、6 是它还没看过的，照常推；shipherd 什么都不推。
+    expect(w.body("epic:7")).toContain("【大脑 · 2 条变化】");
+    expect(w.body("shipherd")).toBeNull();
+  });
+
+  it("drops an entry from the queued digest once it turns out the coordinator wrote it itself", () => {
+    const w = world();
+    // 对账先读到了 StateCore 里的这条（还不知道是谁写的），总控的 remember hook 后到。
+    const id = w.add("epic:7", "note", "总控自己刚记的", { origin: "statecore", sourceSession: null });
+    w.digest.refresh();
+    expect(w.body("epic:7")).toContain("总控自己刚记的");
+    const seq = w.store.get(id)?.seq;
+    expect(w.store.claimSource(id, { sourceSession: "lead7", sourceTicket: null, sourceEpic: 7, saidAt: w.now() })).toBe(true);
+    w.digest.refresh();
+    expect(w.body("epic:7")).toBeNull();
+    // 不算一次新的变化：别的总控（全局）不会再看到它一遍。
+    expect(w.store.get(id)).toMatchObject({ sourceSession: "lead7", seq });
+    // 已经有来源的不改。
+    expect(w.store.claimSource(id, { sourceSession: "other", sourceTicket: null, sourceEpic: 7, saidAt: w.now() })).toBe(false);
   });
 });
 

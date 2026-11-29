@@ -316,12 +316,14 @@ export class BrainService {
         for (const i of notes) {
           const managed = parseNote(i.text);
           const existing = s.activeNote(scope, { factKey: i.factKey, note: i.text });
+          const own = hint && hinted === noteKey(i.text) ? hint : null;
           let id: number;
           if (existing) {
             s.setFactKey(existing.id, i.factKey);
+            // 之前的对账（同一轮并行的另一次 remember、Shipherd 的同步）先把它记进来了，那时还不知道是谁写的：现在对上了，补上来源。
+            if (own && existing.sourceSession === null) s.claimSource(existing.id, own);
             id = existing.id;
           } else {
-            const own = hint && hinted === noteKey(i.text) ? hint : null;
             const created = (i.createdAt && Date.parse(i.createdAt)) || null;
             // 账本里这句最近一次是被撤回的（撤销、forget），而且没有撤回之后「又记了一次」的证据（模型在撤回之后 remember 了它，
             // 或者 StateCore 给的时间在撤回之后）：读到的是撤回之前的旧结果、或者 forget 没成功，不把撤回翻回来。
@@ -388,6 +390,8 @@ export class BrainService {
       });
       await pause();
     }
+    // 第一次回填完：总控的摘要从这里开始，回填进来的历史不推（之后的启动不再挪）。
+    if (this.available) this.write("starting digests", (s) => s.startDigests());
   }
 
   /** ticket、epic、产品有变化时调：最多每 SCOPES_REFRESH_MS 重算一次范围目录。 */
