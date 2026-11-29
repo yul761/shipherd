@@ -139,7 +139,7 @@ export class BrainService {
     const src = this.sourcesOf(item.sessionId);
     const e: NewBrainEntry = {
       scope, kind: item.kind, text: item.text, speaker: item.speaker, ...src, sourceEpic: item.featureId ?? src.sourceEpic,
-      origin: "infoflow", originRef: String(item.id), saidAt, note,
+      origin: "infoflow", originRef: String(item.id), saidAt, note, important: item.importance === "high",
     };
     this.write(`recording flow item ${item.id}`, (s) =>
       s.tx(() => {

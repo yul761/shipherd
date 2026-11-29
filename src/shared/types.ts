@@ -756,10 +756,11 @@ export interface NowView {
 /** 信箱（BTL-245）：消息的种类。 */
 /**
  * ci：CI 结论；merge：合并占位放开了；stack：栈 rebase 冲突；patrol：每日巡检；cost：花费上限后的「接着做」；
- * refresh：换新后的「接着做」；user：用户在对话 tab 里发给开发 session 的话、分叉的结论（BTL-248）；fact：从对话里抽出来、别处要知道的要点（BTL-272）。
+ * refresh：换新后的「接着做」；user：用户在对话 tab 里发给开发 session 的话、分叉的结论（BTL-248）；fact：从对话里抽出来、别处要知道的要点（BTL-272）；
+ * brain：大脑账本给总控的变化摘要（BTL-280）。
  */
 export type MessageKind = "instruction" | "report" | "answer" | "shipherd" | "reply" | "review" | "comments" | "convention"
-  | "ci" | "merge" | "stack" | "patrol" | "cost" | "refresh" | "user" | "fact";
+  | "ci" | "merge" | "stack" | "patrol" | "cost" | "refresh" | "user" | "fact" | "brain";
 /** 信箱消息的状态：已排队、已送达、已回复。 */
 export type MessageStatus = "queued" | "delivered" | "replied";
 

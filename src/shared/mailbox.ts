@@ -19,7 +19,12 @@ export interface MailboxFile {
   intro: string;
   /** 写这份文件时正文的版本（主进程用；hook 不看）。按 ref 换了正文以后，hook 送的还是旧的那份，就不算送到新的。 */
   rev?: string;
+  /** 消息的种类。用户发话（UserPromptSubmit）、开始 / 清空 / 压缩（SessionStart）时 hook 只送大脑摘要（brain）。 */
+  kind?: string;
 }
+
+/** 在这两个时刻 hook 只送大脑的变化摘要：别的消息照旧等工具调用的间隙或直接输入（它们可能要求马上动手，不该夹在用户的话里）。 */
+export const BRAIN_ONLY_EVENTS: readonly string[] = ["UserPromptSubmit", "SessionStart"];
 
 /** hook 送完以后写进 hook 收件箱的信封里的 hook_event_name：主进程收到就去清扫这个终端的 .done。 */
 export const MAILBOX_EVENT = "ShipherdMailbox";
@@ -46,10 +51,10 @@ export function mailboxHookCommand(hook: string, dir: string, platform: NodeJS.P
 
 /**
  * 排着这条消息时要不要叫醒目标（休眠着的叫醒；总控开的、真关了的在后台恢复）。约定广播不叫；信息流转的要点（fact，BTL-272）
- * 只有重要的（meta.wake 为 true）才叫，其余排着等下次打开。
+ * 和大脑的变化摘要（brain，BTL-280：有更正或重要的）只有 meta.wake 为 true 才叫，其余排着等下次打开。
  */
 export function wakesTarget(m: { kind: string; meta?: unknown }): boolean {
   if (m.kind === "convention") return false;
-  if (m.kind === "fact") return !!m.meta && typeof m.meta === "object" && (m.meta as { wake?: unknown }).wake === true;
+  if (m.kind === "fact" || m.kind === "brain") return !!m.meta && typeof m.meta === "object" && (m.meta as { wake?: unknown }).wake === true;
   return true;
 }

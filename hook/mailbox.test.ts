@@ -5,11 +5,11 @@ import { describe, expect, it } from "vitest";
 import { MAILBOX_CONTEXT_LIMIT, messageFileName } from "../src/shared/mailbox";
 import { mailboxEnvelope, realMailboxDeps, runMailbox } from "./mailbox";
 
-function box(files: { at: number; id: string; text: string }[]): { root: string; dir: string } {
+function box(files: { at: number; id: string; text: string; kind?: string }[]): { root: string; dir: string } {
   const root = mkdtempSync(join(tmpdir(), "mbx-"));
   const dir = join(root, "term-1");
   mkdirSync(dir);
-  for (const f of files) writeFileSync(join(dir, messageFileName(f.at, f.id)), JSON.stringify({ id: f.id, text: f.text, intro: "Shipherd 信箱：{n} 条" }));
+  for (const f of files) writeFileSync(join(dir, messageFileName(f.at, f.id)), JSON.stringify({ id: f.id, text: f.text, intro: "Shipherd 信箱：{n} 条", kind: f.kind }));
   return { root, dir };
 }
 
@@ -52,6 +52,20 @@ describe("runMailbox", () => {
     const { root, dir } = box([{ at: 1, id: "a", text: "first" }]);
     runMailbox(stdin, env, root).rollback();
     expect(readdirSync(dir)).toEqual([messageFileName(1, "a")]);
+  });
+
+  it("when the user speaks or the session starts, sends only the brain digest and leaves every other message unclaimed", () => {
+    for (const event of ["UserPromptSubmit", "SessionStart"]) {
+      const { root, dir } = box([{ at: 1, id: "a", text: "去改登录", kind: "instruction" }, { at: 2, id: "b", text: "大脑：3 条变化", kind: "brain" }]);
+      const run = runMailbox(JSON.stringify({ hook_event_name: event, source: "clear" }), env, root);
+      const out = JSON.parse(run.out).hookSpecificOutput;
+      expect(out).toEqual({ hookEventName: event, additionalContext: "Shipherd 信箱：1 条\n\n---\n\n大脑：3 条变化" });
+      run.commit();
+      expect(readdirSync(dir).sort()).toEqual([messageFileName(1, "a"), `${messageFileName(2, "b")}.done`]);
+      // 只有别的消息：什么都不送、不认领。
+      expect(runMailbox(JSON.stringify({ hook_event_name: event }), env, root).out).toBe("");
+      expect(readdirSync(dir)).toContain(messageFileName(1, "a"));
+    }
   });
 
   it("answers PostToolUseFailure with the matching event name", () => {

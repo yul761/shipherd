@@ -1919,7 +1919,7 @@ export const EN: UiStrings = {
   messagesNone: "No messages yet.",
   messageStatus: { queued: "Queued", delivered: "Delivered", replied: "Replied" } as Record<MessageStatus, string>,
   messageKind: {
-    instruction: "Instruction", report: "Report", answer: "Answer", shipherd: "Global control", reply: "Reply", review: "Pre-review", comments: "Comments", convention: "Convention", ci: "CI result", merge: "Merge notice", stack: "Stack conflict", patrol: "Daily patrol", cost: "Spend cap", refresh: "Refresh", user: "From you", fact: "Info",
+    instruction: "Instruction", report: "Report", answer: "Answer", shipherd: "Global control", reply: "Reply", review: "Pre-review", comments: "Comments", convention: "Convention", ci: "CI result", merge: "Merge notice", stack: "Stack conflict", patrol: "Daily patrol", cost: "Spend cap", refresh: "Refresh", user: "From you", fact: "Info", brain: "Brain",
   } as Record<MessageKind, string>,
   messageVia: { hook: "between tool calls", input: "typed in" } as Record<"hook" | "input", string>,
   messageInterrupt: "Interrupt",

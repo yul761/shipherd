@@ -1,9 +1,10 @@
 // shipherd-hook mailbox <dir>：工具调用的间隙把信箱里排队的消息作为 additionalContext 送进 session（BTL-245）。
-// 只在 PostToolUse / PostToolUseFailure 上跑，而且 settings 里的命令先看过目录在不在：到这里时多半真有消息。
+// 在 PostToolUse / PostToolUseFailure 上跑，而且 settings 里的命令先看过目录在不在：到这里时多半真有消息。
+// 总控还在 UserPromptSubmit / SessionStart 上跑（BTL-280），这两个时刻只送大脑的变化摘要。
 import { readdirSync, readFileSync, renameSync, utimesSync } from "node:fs";
 import { join } from "node:path";
 import {
-  DONE_SUFFIX, MAILBOX_CONTEXT_LIMIT, MAILBOX_EVENT, MSG_SUFFIX, TAKEN_SUFFIX, type MailboxFile,
+  BRAIN_ONLY_EVENTS, DONE_SUFFIX, MAILBOX_CONTEXT_LIMIT, MAILBOX_EVENT, MSG_SUFFIX, TAKEN_SUFFIX, type MailboxFile,
 } from "../src/shared/mailbox";
 import type { HookEnvelope } from "../src/shared/hook-envelope";
 import { envValue } from "../src/shared/legacy-env";
@@ -45,7 +46,9 @@ const NOTHING: MailboxRun = { out: "", commit: () => {}, rollback: () => {} };
 function parse(text: string): MailboxFile | null {
   try {
     const v = JSON.parse(text) as Partial<MailboxFile>;
-    return typeof v.id === "string" && typeof v.text === "string" ? { id: v.id, text: v.text, intro: typeof v.intro === "string" ? v.intro : "" } : null;
+    return typeof v.id === "string" && typeof v.text === "string"
+      ? { id: v.id, text: v.text, intro: typeof v.intro === "string" ? v.intro : "", ...(typeof v.kind === "string" && { kind: v.kind }) }
+      : null;
   } catch {
     return null;
   }
@@ -61,7 +64,7 @@ export function runMailbox(stdin: string, env: NodeJS.ProcessEnv, root: string, 
     if (typeof p.tool_name === "string" && SKIP_TOOLS.has(p.tool_name)) return NOTHING;
     // 子 agent 的工具调用：additionalContext 进的是子 agent，主 session 看不到。留给主线程的下一次工具调用或停下来以后的直接输入。
     if (typeof p.agent_id === "string" && p.agent_id) return NOTHING;
-    if (p.hook_event_name === "PostToolUseFailure") event = "PostToolUseFailure";
+    if (p.hook_event_name === "PostToolUseFailure" || (typeof p.hook_event_name === "string" && BRAIN_ONLY_EVENTS.includes(p.hook_event_name))) event = p.hook_event_name;
   } catch {
     // 读不出 stdin 也照样送：消息和这次工具调用是什么无关。
   }
@@ -90,7 +93,19 @@ export function runMailbox(stdin: string, env: NodeJS.ProcessEnv, root: string, 
       // 主进程过 60 秒会把留下的 .taken 放回去。
     }
   };
+  const brainOnly = BRAIN_ONLY_EVENTS.includes(event);
+  const isBrain = (f: MailboxFile | null) => f?.kind === "brain";
   for (const name of names) {
+    // 只送摘要的时刻：先看一眼（不认领），别的消息碰都不碰，留给工具调用的间隙或直接输入。
+    if (brainOnly) {
+      let peek: MailboxFile | null;
+      try {
+        peek = parse(d.read(join(dir, name)));
+      } catch {
+        peek = null;
+      }
+      if (!isBrain(peek)) continue;
+    }
     const claimed = `${name}${TAKEN_SUFFIX}${d.pid}`;
     try {
       d.rename(join(dir, name), join(dir, claimed));
@@ -104,11 +119,14 @@ export function runMailbox(stdin: string, env: NodeJS.ProcessEnv, root: string, 
     } catch {
       file = null;
     }
-    // 第一条总要送（主进程排队时已经把单条截到上限以内）；后面的放不下就留到下一次。
-    if (!file || (parts.length > 0 && size + file.text.length + 8 > MAILBOX_CONTEXT_LIMIT)) {
+    // 第一条总要送（主进程排队时已经把单条截到上限以内）；后面的放不下就留到下一次。看了一眼以后被换成别的了，也放回去。
+    if (!file || (brainOnly && !isBrain(file))) {
       putBack(claimed, name);
-      if (file) break;
       continue;
+    }
+    if (parts.length > 0 && size + file.text.length + 8 > MAILBOX_CONTEXT_LIMIT) {
+      putBack(claimed, name);
+      break;
     }
     if (!intro) intro = file.intro;
     parts.push(file.text.slice(0, MAILBOX_CONTEXT_LIMIT));

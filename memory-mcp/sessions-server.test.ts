@@ -821,7 +821,7 @@ describe("brain tools (BTL-280 step 2)", () => {
     const { file } = ledger();
     for (const scope of [{ ticketKey: "A-1" }, { featureId: 7 }, { shipherd: true as const }]) {
       expect((await tools(server({ scope }).s)).map((t) => t.name)).not.toContain("brain_search");
-      expect((await tools(server({ scope, file }).s)).slice(-3).map((t) => t.name)).toEqual(["brain_search", "brain_why", "brain_remember"]);
+      expect((await tools(server({ scope, file }).s)).slice(-4).map((t) => t.name)).toEqual(["brain_search", "brain_why", "brain_remember", "brain_changes"]);
     }
     expect(/[一-鿿]/.test(JSON.stringify(BRAIN_TOOLS_EN))).toBe(false);
     for (const [i, t] of BRAIN_TOOLS.entries()) {
@@ -857,6 +857,26 @@ describe("brain tools (BTL-280 step 2)", () => {
     const gone = await callTool(server({ file: join(tempDir(), "none.db") }).s, "brain_search", {});
     expect(gone).toMatchObject({ result: { isError: true, content: [{ text: expect.stringContaining("这不是空结果") }] } });
     expect(existsSync(join(tempDir(), "none.db"))).toBe(false);
+  });
+
+  it("answers brain_changes in this process: what the caller can see, oldest first, with a cursor that picks up a later retraction", async () => {
+    const { file, db, a, b } = ledger();
+    const { s, requestsDir } = server({ file });
+    const first = json(await callTool(s, "brain_changes", {}));
+    // B-1 是另一个 epic 的：A-1 的 session 看不到它的变化。
+    expect((first.changes as { id: number }[]).map((c) => c.id)).toEqual([a]);
+    expect(first.omitted).toBeNull();
+    new BrainStore(db, () => Date.now()).retract(a, "说错了", Date.now() - 3_600_000);
+    const next = json(await callTool(s, "brain_changes", { since: first.nextCursor }));
+    expect(next.changes).toMatchObject([{ id: a, status: "retracted" }]);
+    expect(json(await callTool(s, "brain_changes", { since: next.nextCursor })).changes).toEqual([]);
+    expect(json(await callTool(server({ file, scope: { shipherd: true } }).s, "brain_changes", { since: "c0" })).changes).toMatchObject([{ id: b }, { id: a, status: "retracted" }]);
+    expect(existsSync(requestsDir) ? readdirSync(requestsDir) : []).toEqual([]);
+    for (const args of [{ since: "c" }, { since: "yesterday" }, { since: 5 }, { query: "x" }, { include: ["retracted"] }, { maxChars: 10 }, { kinds: [] }]) {
+      const r = await callTool(s, "brain_changes", args);
+      expect(r, JSON.stringify(args)).toMatchObject({ result: { isError: true } });
+      expect(JSON.stringify(r)).toContain("brain_changes");
+    }
   });
 
   it("sends brain_remember to Shipherd as a control request, and checks it first", async () => {

@@ -590,6 +590,22 @@ describe("projectMcpApprovalSettings: interactive sessions use the same approval
     expect(Object.keys(read(projectMcpApprovalSettings([s.repo], { ...s.p, mailboxCommand: "MB" })!))).not.toContain("hooks");
   });
 
+  it("for a coordinator's brain digest, also runs the mailbox hook on every prompt and after startup, resume, clear and compact, next to the lessons reset (BTL-280)", () => {
+    const s = setup();
+    const lessons = { command: "LD", resetCommand: "LR" };
+    const hooks = JSON.parse(readFileSync(projectMcpApprovalSettings([s.repo], { ...s.p, gateCommand: "/b/h", mailboxCommand: "MB", lessons, brainDigest: true })!, "utf8")).hooks;
+    const mailbox = { type: "command", command: "MB", timeout: 10 };
+    expect(hooks.UserPromptSubmit).toEqual([{ hooks: [mailbox] }]);
+    expect(hooks.SessionStart).toEqual([
+      { matcher: "startup|clear|compact", hooks: [{ type: "command", command: "LR", timeout: 10 }] },
+      { matcher: "startup|resume|clear|compact", hooks: [mailbox] },
+    ]);
+    // ticket 的 session（没有 brainDigest）没有这两个。
+    const member = JSON.parse(readFileSync(projectMcpApprovalSettings([s.repo], { ...s.p, gateCommand: "/b/h", mailboxCommand: "MB", lessons })!, "utf8")).hooks;
+    expect(member.UserPromptSubmit).toBeUndefined();
+    expect(member.SessionStart).toHaveLength(1);
+  });
+
   it("with the lessons drip, sends matching lessons after edits and resets on startup, clear and compact (BTL-274)", () => {
     const s = setup();
     const hooks = JSON.parse(readFileSync(projectMcpApprovalSettings([s.repo], { ...s.p, gateCommand: "/b/h", lessons: { command: "LD", resetCommand: "LR" } })!, "utf8")).hooks;

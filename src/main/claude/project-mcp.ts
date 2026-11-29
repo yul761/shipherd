@@ -405,6 +405,8 @@ export function projectMcpApprovalSettings(
     gateCommand?: string; allowTools?: readonly string[]; checks?: { editTimeoutSec: number; pushTimeoutSec: number };
     /** 信箱（BTL-245）的 hook 命令（mailboxHookCommand）：每次工具调用之后跑，信箱为空时只是一次 test。要有 gateCommand 才挂。 */
     mailboxCommand?: string;
+    /** 总控（epic 总控、全局总控，BTL-280）：用户发话、开始 / 清空 / 压缩时也跑信箱 hook，只送大脑的变化摘要。要有 mailboxCommand 才挂。 */
+    brainDigest?: boolean;
     /** 编辑时补送规矩（BTL-274）：lessonsHookCommand 和 lessonsResetCommand。要有 gateCommand 才挂。 */
     lessons?: { command: string; resetCommand: string };
     /** 权限档案（ws-j）确认过的只读规则：再过一遍 isSafeRule，排在 allowTools 后面。 */
@@ -450,7 +452,13 @@ export function projectMcpApprovalSettings(
       // 上下文清掉（clear、compact）或者全新开始时已送记录作废，之后的编辑重新补送。
       if (p.lessons) {
         hooks.PostToolUse.push({ matcher: "Edit|Write|MultiEdit|NotebookEdit", hooks: [{ type: "command", command: p.lessons.command, timeout: 10 }] });
-        hooks.SessionStart = [{ matcher: "startup|clear|compact", hooks: [{ type: "command", command: p.lessons.resetCommand, timeout: 10 }] }];
+        (hooks.SessionStart ??= []).push({ matcher: "startup|clear|compact", hooks: [{ type: "command", command: p.lessons.resetCommand, timeout: 10 }] });
+      }
+      // 总控的大脑摘要（BTL-280）：用户发话时跟着这句话送进去；开始、恢复、清空、压缩之后马上送（交接里没有的变化）。
+      if (p.mailboxCommand && p.brainDigest) {
+        const mailbox = { type: "command", command: p.mailboxCommand, timeout: 10 };
+        hooks.UserPromptSubmit = [{ hooks: [mailbox] }];
+        (hooks.SessionStart ??= []).push({ matcher: "startup|resume|clear|compact", hooks: [mailbox] });
       }
       content.hooks = hooks;
     }
