@@ -529,7 +529,7 @@ export interface BrainChangeRow {
  */
 export function brainChangeRows(
   db: DatabaseSync, caller: BrainCaller,
-  input: Omit<BrainChangesInput, "maxChars"> & { excludeOrigins?: readonly BrainEntry["origin"][]; urgent?: boolean },
+  input: Omit<BrainChangesInput, "maxChars"> & { excludeOrigins?: readonly BrainEntry["origin"][]; urgent?: boolean; excludeHistory?: boolean },
   o: { now: number; en: boolean },
 ): { rows: BrainChangeRow[]; more: boolean; top: number; head: ReturnType<typeof brainFilter>["head"] } {
   const top = Number((db.prepare(`SELECT COALESCE(MAX(seq), 0) AS n FROM entries`).get() as { n: number }).n);
@@ -550,6 +550,8 @@ export function brainChangeRows(
     args.push(...input.excludeOrigins);
   }
   if (input.urgent) where.push(`(e.status <> 'active' OR e.important = 1)`);
+  // 读进来的历史（摘要起点以前就在 StateCore 里、之后没再变过的）：总控的摘要不推。
+  if (input.excludeHistory) where.push(`(e.history_seq IS NULL OR e.history_seq <> e.seq)`);
   const rows = db.prepare(`SELECT e.* FROM entries e WHERE ${where.join(" AND ")} ORDER BY e.seq LIMIT ${FETCH_LIMIT + 1}`).all(...args) as unknown as EntryRow[];
   return {
     more: rows.length > FETCH_LIMIT,

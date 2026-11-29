@@ -6,6 +6,8 @@ import type { MemoryWrite } from "../../shared/memory-write";
 import type { FlowItemRow } from "../db/infoflow-repo";
 import { tempDir } from "../test-utils";
 import { BRAIN_MIGRATIONS, BrainVersionError, openBrainDb, type BrainDb } from "./brain-db";
+import { MAIN_STRINGS } from "../strings";
+import { BrainDigest, brainDigestRef, type BrainDigestMeta } from "./brain-digest";
 import { BrainService, type BrainServiceDeps } from "./brain-service";
 import { BrainStore } from "./brain-store";
 
@@ -59,6 +61,29 @@ const flowItem = (over: Partial<FlowItemRow> = {}): FlowItemRow =>
     speaker: "user", quote: "", targets: [], importance: "normal", confidence: 0.9, scope: "ticket:A-1", memory: "written", note: "用 pnpm，不用 npm（用户说的）",
     dupOf: null, area: "ticket:A-1", routable: true, changeRaw: null, ...over,
   }) as FlowItemRow;
+
+const MIN = 60_000;
+/** 修复版第一次启动的时刻：StateCore 里 note() 默认的时间（11-01）在它之前。 */
+const START = Date.parse("2026-11-29T00:00:00.000Z");
+
+/** epic:7 的总控（s-lead，很早以前建的）收到的摘要。 */
+function digestOf(w: ReturnType<typeof world>) {
+  const box = new Map<string, { body: string; meta: BrainDigestMeta }>();
+  const digest = new BrainDigest({
+    store: w.store,
+    roles: () => [{ role: "epic:7", caller: { featureId: 7 }, to: "s-lead", featureId: 7, since: 0 }],
+    roleOf: (id) => (id === "s-lead" ? "epic:7" : null),
+    sentTo: () => [],
+    send: (m) => box.set(m.ref, { body: m.body, meta: m.meta }),
+    withdraw: (ref) => box.delete(ref),
+    queued: () => [...box].map(([ref, m]) => ({ ref, to: "s-lead", body: m.body, meta: m.meta })),
+    strings: () => MAIN_STRINGS.zh.brainDigest,
+    en: () => false,
+    now: () => w.tick(0),
+    log: () => {},
+  });
+  return { digest, body: () => box.get(brainDigestRef("epic:7"))?.body ?? null };
+}
 
 const remember = (server: MemoryWrite["server"], author: string, text: string, superseded: string | null = null): Extract<MemoryWrite, { op: "remember" }> => ({ server, op: "remember", author, text, consolidate: false, superseded, at: 500 });
 
@@ -123,36 +148,72 @@ describe("BrainService", () => {
     expect(w.store.active("ticket:A-1").map((e) => e.text)).toEqual(["ticket：先改表单"]);
   });
 
-  it("starts the coordinator digests at the end of the ledger once the first backfill is done", async () => {
+  it("pushes what a session writes while the first backfill runs, but none of the history the backfill reads", async () => {
     const w = world();
-    w.facts.set("workspace", [note("w1", "全局：提交信息用中文")]);
-    w.facts.set("feature:7", [note("f1", "epic：登录走 OAuth")]);
-    expect(w.store.digestsStarted()).toBe(false);
-    await w.brain.backfill();
-    expect(w.store.digestsStarted()).toBe(true);
-    expect(w.store.meta("digest_from")).toBe(String(w.store.maxSeq()));
-    expect(w.store.maxSeq()).toBe(2);
-    // 下次启动的回填补进来的（关着 Shipherd 时记的）是新的变化：起点不再挪。
-    w.facts.set("feature:7", [note("f1", "epic：登录走 OAuth"), note("f2", "关着时记的")]);
-    await new BrainService(w.deps).backfill();
-    expect(w.store.meta("digest_from")).toBe("2");
-  });
-
-  it("doesn't start the digests while a scope failed to backfill, so its history isn't pushed when a later backfill reads it", async () => {
-    const w = world();
+    const lead = digestOf(w);
+    w.tick(START - 1_000);
+    // 修复版启动：起点定在回填开始以前。账本是空的（4.3.0 没有账本），StateCore 里早就有 22 天前的笔记。
+    w.store.startDigests();
     w.facts.set("workspace", [note("w1", "全局：提交信息用中文")]);
     w.facts.set("feature:7", [note("f1", "22 天前的 epic 决定")]);
+    w.facts.set("ticket:A-1", [note("a1", "以前定的：用 npm")]);
+    // 回填排到一半（全局读完、歇一下的时候），ticket 的 session remember 了一条新的；它的对账也读到了这个 ticket 以前的笔记。
+    let paused = 0;
+    w.deps.pause = async () => {
+      if (++paused !== 1) return;
+      w.tick(MIN);
+      w.facts.set("ticket:A-1", [note("a1", "以前定的：用 npm"), note("a2", "回填时新定的：用 pnpm", new Date(w.tick(0)).toISOString())]);
+      void w.brain.memoryWrite({ ...remember("shipherd-memory", "s-ticket", "回填时新定的：用 pnpm"), at: w.tick(0) });
+    };
+    await new BrainService(w.deps).backfill();
+    await w.brain.refreshScopes();
+    expect(w.store.maxSeq()).toBe(4);
+    lead.digest.refresh();
+    expect(lead.body()).toContain("【大脑 · 1 条变化】");
+    expect(lead.body()).toContain("回填时新定的：用 pnpm");
+    // 下次启动读到的、关着 Shipherd 时新记的：照常推。
+    w.tick(MIN);
+    w.facts.set("feature:7", [note("f1", "22 天前的 epic 决定"), note("f2", "关着时记的", new Date(w.tick(0)).toISOString())]);
+    await new BrainService(w.deps).backfill();
+    lead.digest.refresh();
+    expect(lead.body()).toContain("【大脑 · 2 条变化】");
+    expect(lead.body()).toContain("关着时记的");
+    expect(lead.body()).not.toMatch(/22 天前|以前定的|提交信息/);
+  });
+
+  it("marks a scope's history when a later backfill reads it, after the first one failed to read it or to write it", async () => {
+    const w = world();
+    const lead = digestOf(w);
+    w.tick(START - 1_000);
+    w.store.startDigests();
+    w.tickets.push({ key: "OLD-1", title: "", status: "done", statusManual: null, featureId: 7, archivedAt: 5, repos: [] });
+    w.facts.set("feature:7", [note("f1", "22 天前的 epic 决定")]);
+    w.facts.set("ticket:OLD-1", [note("o1", "归档 ticket 的旧笔记")]);
+    // 第一次：epic 读不到，归档 ticket 读到了、写账本时出错。
     const read = w.deps.facts;
     w.deps.facts = (scope) => (scope === "feature:7" ? Promise.reject(new Error("statecore down")) : read(scope));
+    const tx = w.store.tx.bind(w.store);
+    let failOnce = true;
+    w.store.tx = <T>(fn: () => T): T => {
+      if (failOnce && w.reads.at(-1) === "ticket:OLD-1") {
+        failOnce = false;
+        throw new Error("disk full");
+      }
+      return tx(fn);
+    };
     await new BrainService(w.deps).backfill();
-    expect(w.store.digestsStarted()).toBe(false);
-    expect(w.store.maxSeq()).toBe(1);
-    // 下次启动读到了：这条是补进来的历史，起点要在它之后。
+    expect(w.store.active("epic:7")).toHaveLength(0);
+    expect(w.store.active("ticket:OLD-1")).toHaveLength(0);
+    // 没写进去的归档 ticket 不记成回填过，下次还读。
+    expect(w.store.meta("backfilled:ticket:OLD-1")).toBeNull();
     w.deps.facts = read;
+    w.reads.length = 0;
     await new BrainService(w.deps).backfill();
-    expect(w.store.digestsStarted()).toBe(true);
-    expect(w.store.maxSeq()).toBe(2);
-    expect(w.store.meta("digest_from")).toBe("2");
+    expect(w.reads).toContain("ticket:OLD-1");
+    expect([...w.store.active("epic:7"), ...w.store.active("ticket:OLD-1")].map((e) => e.history)).toEqual([true, true]);
+    await w.brain.refreshScopes();
+    lead.digest.refresh();
+    expect(lead.body()).toBeNull();
   });
 
   it("knows a note is the coordinator's own when it remembered two at once and the first reconcile already read both", async () => {

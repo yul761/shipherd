@@ -59,6 +59,9 @@ export const BRAIN_MIGRATIONS: readonly string[] = [
   CREATE TABLE cursors (role TEXT PRIMARY KEY, seq INTEGER NOT NULL, seen_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
   INSERT INTO meta (key, value) VALUES ('digest_from', (SELECT CAST(COALESCE(MAX(seq), 0) AS TEXT) FROM entries))
     ON CONFLICT(key) DO UPDATE SET value = excluded.value;`,
+  // 第 3 步的修复（BTL-283）：history_seq 是读进来的历史（摘要起点以前就在 StateCore 里的笔记）在写入时取的序号。
+  // 条目之后再变（认领、作废、撤回）seq 会变大，history_seq = seq 不再成立，那次变化照常推；摘要只跳过 history_seq = seq 的。
+  `ALTER TABLE entries ADD COLUMN history_seq INTEGER;`,
 ];
 
 export type BrainDb = DatabaseSync;

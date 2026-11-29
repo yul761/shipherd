@@ -727,6 +727,13 @@ async function bootstrap(): Promise<void> {
     }
     brainDb = null;
   }
+  // 总控摘要的起点定在启动这一刻、回填开始以前（只定一次）：之后读进来的、这一刻以前就在 StateCore 里的历史按条标记，不靠起点挡。
+  // 定不下来（库被锁）只记日志，摘要第一次算的时候再定。
+  try {
+    brainStore?.startDigests();
+  } catch (e) {
+    logger("brain: starting the digests failed", e);
+  }
   const brain = new BrainService({
     store: brainStore,
     facts: (scope) => withScope({ dataDir: paths.statecore, scope }, (s) => s.facts()),

@@ -5,11 +5,10 @@ import type { BrainStore } from "./brain-store";
 /**
  * 给总控的合并摘要（BTL-280 第 3 步，设计 §2.4）。每个总控角色一条信箱消息（kind brain，ref brain:<角色>），排队期间有新变化就原地改写。
  * 内容是这个角色的游标之后、它能看的变化（可见范围和 brain_search 同一套），送到了（信箱的送达回调）才把游标推到这份摘要算到的位置。
- * 游标在 brain.db 里，重启后接着送；没有游标的角色从它第一个总控建起来的那一刻开始收（不早于账本第一次回填完的那一刻，
- * 见 BrainStore.startDigests；在那之前一份都不送）。
+ * 游标在 brain.db 里，重启后接着送；没有游标的角色从它第一个总控建起来的那一刻开始收（不早于摘要起点，见 BrainStore.startDigests）。
  * - epic 总控（epic:<id>）：这个 epic 和它的 ticket 的全部，加上它涉及的产品和全局的。
  * - 全局总控（shipherd）：所有范围的决定、约定、限制、状态变化（fyi、status、note 只进账本）。
- * 不推的：来源是这个角色自己的总控的；epic 存档回填的旧笔记；汇报（信箱已经直接送给总控了，progress 本来就不送）；
+ * 不推的：来源是这个角色自己的总控的；epic 存档回填的旧笔记；回填、对账读进来的、摘要起点以前就在 StateCore 里的历史（history）；汇报（信箱已经直接送给总控了，progress 本来就不送）；
  * infoflow 已经直接发给过这个角色的总控的要点（之后它被更正、撤回照样推）；状态被更新的状态取代（交接一份顶一份，不算更正）；
  * 还没送到就已经撤回、被取代的（总控没见过）。
  */
@@ -151,8 +150,8 @@ export class BrainDigest {
   /** 启动时算一遍（上次退出前还没送的接着送），之后定时对一遍角色。 */
   start(): void {
     if (this.stopped || !this.d.store || this.ticker) return;
-    // 账本还没回填完：上次排下的摘要当场撤掉（refresh 这时只做这个），不等定时器、不给 hook 送出去的机会。
-    if (!this.d.store.digestsStarted()) this.refresh();
+    // 当场算一遍，不等定时器：升级上来时 4.4.0 排下的、从历史算出来的摘要，起点挪过以后马上撤掉或改写，不给 hook 送出去的机会。
+    this.refresh();
     this.soon();
     this.ticker = setInterval(() => this.soon(), DIGEST_ROLES_MS);
     this.ticker.unref?.();
@@ -171,11 +170,8 @@ export class BrainDigest {
     const s = this.d.store;
     if (!s || this.stopped) return;
     try {
-      // 账本第一次回填完以前不送：那时记进来的都是历史。上次（4.4.0）排下的、从历史算出来的摘要也撤掉，开始以后重算。
-      if (!s.digestsStarted()) {
-        for (const q of this.d.queued()) this.d.withdraw(q.ref);
-        return;
-      }
+      // 起点在启动时就定下了（index.ts 打开账本以后）；没定的（测试、打开时出错）在这里定。
+      if (!s.digestsStarted()) s.startDigests();
       const roles = this.d.roles();
       const live = new Set(roles.map((r) => brainDigestRef(r.role)));
       for (const q of this.d.queued()) if (!live.has(q.ref)) this.d.withdraw(q.ref);
@@ -209,7 +205,7 @@ export class BrainDigest {
     const ref = brainDigestRef(r.role);
     const cursor = s.cursor(r.role) ?? s.ensureCursor(r.role, { seq: s.baselineSeq(r.since), seenAt: now });
     const kinds = r.role === "shipherd" ? GLOBAL_DIGEST_KINDS : undefined;
-    const filter = { kinds, excludeOrigins: ["archive", "report"] as const };
+    const filter = { kinds, excludeOrigins: ["archive", "report"] as const, excludeHistory: true };
     const { rows, more, top, ahead } = s.read((db) => {
       const page = brainChangeRows(db, r.caller, { afterSeq: cursor.seq, ...filter }, { now, en });
       // 一页装不下：后面的更正、撤回、重要的也先拿来（不然攒了 200 条普通变化，之后的更正永远叫不醒总控）。
