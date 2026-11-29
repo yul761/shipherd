@@ -16,7 +16,7 @@ import { fake } from "./stack-service.gh-fake";
 // 起一个进程是 macOS 的好几倍、整套并行跑时再翻倍，这里的用例那边常要 10～20 秒，偶尔贴着 30 秒，所以只在 Windows 上给 60 秒。
 // 一个用例只跑一种场景，要几种就用 it.each（BTL-286）：BTL-281 拆文件以后，这几个 stack-service 文件和别的 git 很重的文件
 // 全程并发，Windows 上每个用例比 4.3.0 时（stack-service 最后十几分钟独占 runner）慢两倍多。P3 把 4 种场景放在一个 it 里，
-// runner 空着时约 26 秒，并发时正好撞上 60 秒；拆开后并发时每种约 15 秒。
+// runner 空着时约 26 秒，并发时正好撞上 60 秒；拆开后并发时每种约 9 秒（Windows 实测 8.7～9.5 秒）。
 vi.setConfig({ testTimeout: process.platform === "win32" ? 60_000 : 30_000 });
 
 // vi.mock 只对写它的文件生效：每个 stack-service*.test.ts 都要写这一行（见 stack-service.gh-fake.ts）。
