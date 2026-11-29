@@ -83,6 +83,38 @@ describe("sharedProcTable (BTL-275): one ps for the activity probe and the memor
     expect(await shared()).toBeNull();
     expect(reads).toBe(4);
   });
+  it("fresh skips the kept table and a read already in flight; an older read finishing later does not replace it (BTL-285)", async () => {
+    let t = 0;
+    let reads = 0;
+    const gates: (() => void)[] = [];
+    const read = async (): Promise<ProcTable | null> => {
+      const n = ++reads;
+      await new Promise<void>((r) => gates.push(r));
+      return new Map([[n, { pid: n, ppid: 0, rssKb: 1, start: "s", args: "a" }]]);
+    };
+    const shared = sharedProcTable(read, { ttlMs: 5000, now: () => t });
+    const first = shared();
+    gates[0]!();
+    await first;
+    t = 1000;
+    // 共用的那张才 1 秒旧，fresh 也要重读；正在读的那次也不等。
+    const old = shared({ fresh: true });
+    t = 2000;
+    const fresh = shared({ fresh: true });
+    expect(reads).toBe(3);
+    // 留着的那张过期了：普通读者等最近开始的那次。
+    t = 5500;
+    const joined = shared();
+    gates[2]!();
+    const got = await fresh;
+    expect([...got!.table.keys()]).toEqual([3]);
+    expect(await joined).toBe(got);
+    gates[1]!();
+    expect([...(await old)!.table.keys()]).toEqual([2]);
+    t = 6000;
+    expect(await shared()).toBe(got);
+    expect(reads).toBe(3);
+  });
 });
 
 describe("childrenIndex on Windows", () => {

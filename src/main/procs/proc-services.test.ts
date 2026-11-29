@@ -1,12 +1,13 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { MemorySamplesRepo } from "../db/memory-samples-repo";
 import { SessionsRepo } from "../db/sessions-repo";
 import { SettingsRepo } from "../db/settings-repo";
 import { memDb, tempDir } from "../test-utils";
 import { procTreeFrom } from "../sessions/proc-tree";
 import { createProcServices, SHARED_TABLE_MS } from "./proc-services";
+import { SOON_MS } from "./memory-monitor";
 
 const PS = ["  100     1   100  5000   0:01.00 Mon Nov 17 09:00:00 2026 /usr/local/bin/claude", "  101   100   100  3000   0:02.50 Mon Nov 17 09:00:01 2026 /bin/zsh -c git push"].join("\n");
 
@@ -51,6 +52,53 @@ describe("the shared process table (BTL-275)", () => {
     advance(SHARED_TABLE_MS);
     await probe(100, []);
     expect(runs).toEqual(["ps", "ps"]);
+  });
+
+  it("the extra sample after a terminal opens reads a fresh table, not a shared one read before that terminal started (BTL-285)", async () => {
+    vi.useFakeTimers();
+    try {
+      const db = memDb();
+      const settings = new SettingsRepo(db);
+      settings.set("memoryMonitor", "1");
+      const open = ["t1"];
+      const rows = ["  100     1   100  5000   0:01.00 Mon Nov 17 09:00:00 2026 /usr/local/bin/claude"];
+      const runs: string[] = [];
+      let recorded = (): void => {};
+      const svc = createProcServices({
+        settings,
+        sessions: { head: (id: string) => ({ id: `h-${id}` }), setMemoryMany: () => {} } as never,
+        samples: new MemorySamplesRepo(db),
+        pty: { openIds: () => open, pid: (id) => (id === "t1" ? 100 : 200) },
+        activity: () => null,
+        refresher: { precheck: () => null, refresh: async () => null, isRefreshing: () => false },
+        appMetrics: () => [],
+        windowShown: () => true,
+        ownedFile: join(tempDir("procs-"), "owned.json"),
+        platform: "darwin",
+        run: async (cmd) => (runs.push(cmd), rows.join("\n")),
+        now: Date.now,
+        log: () => {},
+        changed: () => recorded(),
+      });
+      // 启动后那一次采样（或者一次活动探测）刚读过表，第二个终端是之后才起来的。
+      await svc.monitor.tick();
+      expect(svc.monitor.snapshot()?.sessions).toBe(1);
+      open.push("t2");
+      rows.push("  200     1   200  4000   0:00.50 Mon Nov 17 09:00:05 2026 /usr/local/bin/claude");
+      svc.terminalOpened("t2");
+      // 补采时离上一次读表不到 SHARED_TABLE_MS：共用的那张表里还没有第二个终端。
+      expect(SOON_MS).toBeLessThan(SHARED_TABLE_MS);
+      const sampled = new Promise<void>((r) => (recorded = r));
+      await vi.advanceTimersByTimeAsync(SOON_MS);
+      await sampled;
+      expect(runs).toEqual(["ps", "ps"]);
+      expect(svc.monitor.snapshot()?.sessions).toBe(2);
+      // 活动探测照旧共用补采刚读的那张表。
+      await svc.table();
+      expect(runs).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("orphan cleanup still reads a fresh table right after a sample (it kills by what it reads)", async () => {
