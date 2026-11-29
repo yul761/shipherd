@@ -44,6 +44,7 @@ function setup(o: { tickets?: Ticket[]; level?: AutomationLevel } = {}) {
   const bot: { calls: number; result: BotReviewResult; gate?: Promise<void> } = { calls: 0, result: { ok: true, via: "api" } };
   const counts: { calls: string[][]; result: number | null } = { calls: [], result: 0 };
   let recipient: string | null = "sess-1";
+  let coord: string | null = "coord-4";
   let level: AutomationLevel = o.level ?? "semi";
   const mk = () =>
     new WorkflowService({
@@ -66,10 +67,10 @@ function setup(o: { tickets?: Ticket[]; level?: AutomationLevel } = {}) {
           sent.push({ to: m.to, body: m.body, ref: m.ref });
           queued.set(m.ref, { to: m.to, body: m.body });
         },
-        withdraw: (ref) => void queued.delete(ref),
+        withdraw: (ref) => queued.delete(ref),
       },
       recipient: () => recipient,
-      coordinator: (f) => (f === 4 ? "coord-4" : null),
+      coordinator: (f) => (f === 4 ? coord : null),
       session: (id) => sessions.get(id) ?? null,
       requestBotReview: async () => {
         bot.calls++;
@@ -91,6 +92,7 @@ function setup(o: { tickets?: Ticket[]; level?: AutomationLevel } = {}) {
     tick: (ms: number) => (now += ms),
     now: () => now,
     setRecipient: (r: string | null) => (recipient = r),
+    setCoordinator: (c: string | null) => (coord = c),
     setLevel: (l: AutomationLevel) => (level = l),
   };
 }
@@ -261,6 +263,226 @@ describe("WorkflowService: progress and notices", () => {
     t.events.push(ev({ kind: "skill", at: 5, prId: null, data: { name: "code-review", category: "review" } }));
     await t.svc.evaluate("X-1");
     expect(t.svc.view("X-1").current).toBe("pre_review");
+  });
+});
+
+describe("WorkflowService: telling the coordinator a PR can merge (BTL-282)", () => {
+  const MERGE = "workflow-merge:X-1";
+  const toCoord = (t: ReturnType<typeof setup>) => t.sent.filter((s) => s.to === "coord-4");
+
+  it("no workflow: CI turning green on a head wakes the epic coordinator once, also across a restart", async () => {
+    const t = setup();
+    t.prs.push(pr({ id: 7, ticketKey: "X-1", repoId: 1, headSha: "abcdef1234567", ci: "pending" }));
+    await t.svc.evaluate("X-1");
+    expect(toCoord(t)).toEqual([]);
+    t.prs[0].ci = "passing";
+    await t.svc.evaluate("X-1");
+    await t.svc.evaluate("X-1");
+    await t.mk().evaluate("X-1");
+    expect(toCoord(t)).toHaveLength(1);
+    expect(toCoord(t)[0]).toMatchObject({ ref: MERGE, body: expect.stringContaining("PR #7 CI 全绿（head abcdef1）") });
+    // 没设流程时不给 ticket session 送流程提醒
+    expect(t.sent.filter((s) => s.to !== "coord-4")).toEqual([]);
+  });
+
+  it("a new head withdraws the undelivered one; the same head going green again after a delivered notice isn't resent", async () => {
+    const t = setup();
+    t.prs.push(pr({ id: 7, ticketKey: "X-1", repoId: 1, headSha: "aaaaaaa1", ci: "passing" }));
+    await t.svc.evaluate("X-1");
+    expect(t.queued.has(MERGE)).toBe(true);
+    // 还没送到就 push 了新的 head，CI 在跑：撤回
+    Object.assign(t.prs[0], { headSha: "bbbbbbb2", ci: "pending" });
+    await t.svc.evaluate("X-1");
+    expect(t.queued.has(MERGE)).toBe(false);
+    t.prs[0].ci = "passing";
+    await t.svc.evaluate("X-1");
+    expect(toCoord(t).map((s) => s.body)).toEqual([expect.stringContaining("aaaaaaa"), expect.stringContaining("bbbbbbb")]);
+    // 这条送到了（离开了队列），然后同一个 head 重跑 CI：红了又绿，不再送
+    t.queued.delete(MERGE);
+    t.prs[0].ci = "failing";
+    await t.svc.evaluate("X-1");
+    t.prs[0].ci = "passing";
+    await t.svc.evaluate("X-1");
+    expect(toCoord(t)).toHaveLength(2);
+  });
+
+  it("a new head withdraws the undelivered one even while the coordinator is gone; it's told on head B when it's back", async () => {
+    const t = setup();
+    t.prs.push(pr({ id: 7, ticketKey: "X-1", repoId: 1, headSha: "aaaaaaa1", ci: "passing" }));
+    await t.svc.evaluate("X-1");
+    expect(t.queued.has(MERGE)).toBe(true);
+    t.setCoordinator(null);
+    Object.assign(t.prs[0], { headSha: "bbbbbbb2", ci: "passing" });
+    await t.svc.evaluate("X-1");
+    expect(t.queued.has(MERGE)).toBe(false);
+    expect(toCoord(t)).toHaveLength(1);
+    t.setCoordinator("coord-4");
+    await t.svc.evaluate("X-1");
+    expect(toCoord(t).map((s) => s.body)).toEqual([expect.stringContaining("aaaaaaa"), expect.stringContaining("bbbbbbb")]);
+    expect(t.queued.get(MERGE)?.body).toContain("bbbbbbb");
+  });
+
+  it("a notice withdrawn while the coordinator is gone doesn't count as told: the PR left after a merge is still told", async () => {
+    const t = setup();
+    t.prs.push(pr({ id: 6, ticketKey: "X-1", repoId: 1, headSha: "aaaaaaa1", ci: "passing" }), pr({ id: 7, ticketKey: "X-1", repoId: 1, headSha: "bbbbbbb2", ci: "passing" }));
+    await t.svc.evaluate("X-1");
+    expect(t.queued.has(MERGE)).toBe(true);
+    t.setCoordinator(null);
+    t.prs[1].headSha = "ccccccc3";
+    await t.svc.evaluate("X-1");
+    expect(t.queued.has(MERGE)).toBe(false);
+    t.prs[1].state = "merged";
+    await t.svc.evaluate("X-1");
+    t.setCoordinator("coord-4");
+    await t.svc.evaluate("X-1");
+    expect(toCoord(t)).toHaveLength(2);
+    expect(t.queued.get(MERGE)?.body).toContain("#6");
+  });
+
+  it("only the PRs that are ready: drafts (upper stack layers) don't count; all drafts means no notice", async () => {
+    const t = setup();
+    t.prs.push(pr({ id: 7, ticketKey: "X-1", repoId: 1, ci: "passing", isDraft: true }));
+    await t.svc.evaluate("X-1");
+    expect(toCoord(t)).toEqual([]);
+    t.prs.push(pr({ id: 6, ticketKey: "X-1", repoId: 1, ci: "passing", isDraft: false }));
+    await t.svc.evaluate("X-1");
+    expect(toCoord(t)).toHaveLength(1);
+    expect(toCoord(t)[0].body).toContain("#6");
+    expect(toCoord(t)[0].body).not.toContain("#7");
+  });
+
+  it("a head just pushed with no checks yet isn't 'no CI': the green that follows is still told", async () => {
+    const t = setup();
+    t.tick(10 * NO_CI_GRACE_MS);
+    // PR 开了很久；刚 push 了新 head，check 还没建出来（rollup 空，读成 none）
+    t.prs.push(pr({ id: 7, ticketKey: "X-1", repoId: 1, headSha: "bbbbbbb2", ci: "none", checkedAt: t.now(), statusChangedAt: t.now() }));
+    await t.svc.evaluate("X-1");
+    expect(toCoord(t)).toEqual([]);
+    Object.assign(t.prs[0], { ci: "pending" });
+    await t.svc.evaluate("X-1");
+    Object.assign(t.prs[0], { ci: "passing" });
+    await t.svc.evaluate("X-1");
+    expect(toCoord(t).map((s) => s.body)).toEqual([expect.stringContaining("PR #7 CI 全绿（head bbbbbbb）")]);
+  });
+
+  it("a workflow that opens a draft and has the coordinator merge still tells the coordinator, marking the draft", async () => {
+    const t = setup();
+    t.svc.setLayer({ kind: "global" }, { steps: [{ id: "open_pr", draft: true }, { id: "merge", mergeBy: "coordinator" }] });
+    t.prs.push(pr({ id: 7, ticketKey: "X-1", repoId: 1, headSha: "abcdef1234567", ci: "passing", isDraft: true }));
+    await t.svc.evaluate("X-1");
+    expect(toCoord(t)).toHaveLength(1);
+    expect(toCoord(t)[0].body).toContain("PR #7（draft）CI 全绿（head abcdef1）");
+  });
+
+  it("merging one PR of a ticket that was already told doesn't wake the coordinator again", async () => {
+    const t = setup();
+    t.prs.push(pr({ id: 6, ticketKey: "X-1", repoId: 1, headSha: "aaaaaaa1", ci: "passing" }), pr({ id: 7, ticketKey: "X-1", repoId: 1, headSha: "bbbbbbb2", ci: "passing" }));
+    await t.svc.evaluate("X-1");
+    expect(toCoord(t)).toHaveLength(1);
+    t.queued.delete(MERGE);
+    t.prs[0].state = "merged";
+    await t.svc.evaluate("X-1");
+    expect(toCoord(t)).toHaveLength(1);
+    // 剩下那个又 push 了：是新的，照送
+    Object.assign(t.prs[1], { headSha: "ccccccc3" });
+    await t.svc.evaluate("X-1");
+    expect(toCoord(t)).toHaveLength(2);
+  });
+
+  it("no workflow: a PR with changes requested isn't ready to merge", async () => {
+    const t = setup();
+    t.prs.push(pr({ id: 7, ticketKey: "X-1", repoId: 1, ci: "passing", review: "changes_requested" }));
+    await t.svc.evaluate("X-1");
+    expect(toCoord(t)).toEqual([]);
+    t.prs[0].review = "approved";
+    await t.svc.prRead("X-1");
+    expect(toCoord(t)).toHaveLength(1);
+  });
+
+  it("no notice when the user merges, the workflow has no merge step, or the ticket isn't in an epic", async () => {
+    const byUser = setup();
+    byUser.svc.setLayer({ kind: "global" }, { steps: ["open_pr", "ci_green", { id: "merge", mergeBy: "user" }] });
+    const noMerge = setup();
+    noMerge.svc.setLayer({ kind: "global" }, { steps: ["open_pr", "ci_green"] });
+    const noEpic = setup({ tickets: [ticket("X-1", [repoRow(1, "X-1", "/r/a", "feature/X-1")], null)] });
+    for (const t of [byUser, noMerge, noEpic]) {
+      t.prs.push(pr({ id: 7, ticketKey: "X-1", repoId: 1, ci: "passing" }));
+      await t.svc.evaluate("X-1");
+      expect(toCoord(t)).toEqual([]);
+    }
+  });
+
+  it("a coordinator-merged workflow sends one message, and only once CI is green even without a ci_green step", async () => {
+    const t = setup();
+    t.svc.setLayer({ kind: "global" }, { steps: ["open_pr", { id: "merge", mergeBy: "coordinator" }] });
+    t.prs.push(pr({ id: 7, ticketKey: "X-1", repoId: 1, headSha: "abcdef1234567", ci: "pending" }));
+    await t.svc.evaluate("X-1");
+    expect(t.svc.view("X-1").current).toBe("merge");
+    expect(toCoord(t)).toEqual([]);
+    t.prs[0].ci = "passing";
+    await t.svc.evaluate("X-1");
+    await t.svc.evaluate("X-1");
+    expect(toCoord(t)).toHaveLength(1);
+    expect(toCoord(t)[0].body).toMatch(/走到「合并」.*PR #7 CI 全绿（head abcdef1）/);
+    // 流程后来去掉了：同一个 head 不会再按「没设流程」送第二条
+    t.svc.setLayer({ kind: "global" }, null);
+    await t.svc.evaluate("X-1");
+    expect(toCoord(t)).toHaveLength(1);
+  });
+
+  it("evaluateAll covers tickets when no workflow is set (startup catches a green PR read while closed)", async () => {
+    const t = setup();
+    t.prs.push(pr({ id: 7, ticketKey: "X-1", repoId: 1, ci: "passing" }));
+    await t.svc.evaluateAll();
+    expect(toCoord(t)).toHaveLength(1);
+  });
+
+  it("a PR read with no workflow re-checks only when the PR row changed (BTL-275 idle cost), and when a no-CI grace runs out", async () => {
+    const t = setup();
+    t.tick(10 * NO_CI_GRACE_MS);
+    t.prs.push(pr({ id: 7, ticketKey: "X-1", repoId: 1, headSha: "abcdef1234567", ci: "pending" }));
+    await t.svc.prRead("X-1");
+    const reads = vi.spyOn(t.repo, "notice");
+    const writes = vi.spyOn(t.repo, "setNotice");
+    // 同样的 PR 行再读几轮：不重算，也不写库
+    await t.svc.prRead("X-1");
+    await t.svc.prRead("X-1");
+    expect(reads).not.toHaveBeenCalled();
+    expect(writes).not.toHaveBeenCalled();
+    t.prs[0].ci = "passing";
+    await t.svc.prRead("X-1");
+    expect(toCoord(t)).toHaveLength(1);
+    // 没有 CI 的仓库：PR 行一直没变，开满宽限的那一读也要判断
+    Object.assign(t.prs[0], { headSha: "1234567aaa", ci: "none", openedAt: t.now(), checkedAt: t.now() });
+    await t.svc.prRead("X-1");
+    expect(toCoord(t)).toHaveLength(1);
+    t.tick(NO_CI_GRACE_MS);
+    await t.svc.prRead("X-1");
+    expect(toCoord(t).map((s) => s.body)).toEqual([expect.stringContaining("abcdef1"), expect.stringContaining("PR #7 没有 CI（head 1234567）")]);
+  });
+
+  it("a PR read still re-checks when the coordinator shows up later (claimed, unhidden) though the PR row didn't change", async () => {
+    const t = setup();
+    t.setCoordinator(null);
+    t.prs.push(pr({ id: 7, ticketKey: "X-1", repoId: 1, ci: "passing" }));
+    await t.svc.prRead("X-1");
+    expect(t.sent).toEqual([]);
+    t.setCoordinator("coord-4");
+    await t.svc.prRead("X-1");
+    expect(toCoord(t)).toHaveLength(1);
+  });
+
+  it("a failed check is retried on the next PR read", async () => {
+    const t = setup();
+    t.prs.push(pr({ id: 7, ticketKey: "X-1", repoId: 1, ci: "passing" }));
+    const send = vi.spyOn(t.repo, "setNotice").mockImplementationOnce(() => {
+      throw new Error("db");
+    });
+    await t.svc.prRead("X-1");
+    send.mockRestore();
+    t.queued.clear();
+    await t.svc.prRead("X-1");
+    expect(t.repo.notice("X-1#merge")).not.toBeNull();
   });
 });
 

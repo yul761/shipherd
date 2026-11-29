@@ -24,7 +24,7 @@ export function fakeMailbox(o: { canDeliver: () => boolean; deliver: (to: string
     deliverQueued,
     on: (prefix, fn) => void handlers.set(prefix, fn),
     queuedByRef: (ref) => queued.get(ref) ?? null,
-    withdraw: (ref) => void queued.delete(ref),
+    withdraw: (ref) => queued.delete(ref),
     queuedRefs: (prefix) => [...queued.keys()].filter((k) => k.startsWith(`${prefix}:`)),
     send: (x: SendInput) => {
       const key = x.ref ?? `m${++n}`;

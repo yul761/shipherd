@@ -32,6 +32,9 @@ const EN_STEPS: Record<WorkflowStepId, string> = {
 
 const BOT = { copilot: "Copilot", codex: "Codex" } as const;
 
+/** 告诉总控可以合的一个 PR（BTL-282）：ci 是 none 时是没有 CI 的仓库过了等待期。 */
+export interface MergeReadyPr { number: number; url: string; sha7: string; ci: "passing" | "none"; draft: boolean }
+
 const ZH = {
   step: (id: WorkflowStepId) => ZH_STEPS[id],
   list: (ids: WorkflowStepId[]) => ids.map((i) => `「${ZH_STEPS[i]}」`).join("、"),
@@ -43,7 +46,8 @@ const ZH = {
     self_review: "自己 review 一遍改动（比如用 code-review skill），该改的改完，调 workflow_step_done（step: self_review）。",
     pre_review: "提交以后调 submit_evidence 交证据，等预审结果。预审没过之前，gh pr create 会被拦下。",
     open_pr: (draft: boolean): string => (draft ? "可以开 PR 了，先开 draft：gh pr create --draft。" : "可以开 PR 了：gh pr create。"),
-    ci_green: "等 CI 跑完；挂了 Shipherd 会把结果发给你，修好再 push。",
+    ci_green: (by: MergeBy): string =>
+      by === "coordinator" ? "等 CI 跑完；挂了 Shipherd 会把结果发给你，修好再 push。绿了不用你去叫总控：轮到合并时 Shipherd 会告诉总控。" : "等 CI 跑完；挂了 Shipherd 会把结果发给你，修好再 push。",
     address_comments: "处理 bot 的意见：该改的改、push、回复。都处理完调 workflow_step_done（step: address_comments）。",
     human_review: "等人来 review、批准。有评论 Shipherd 会转给你。",
   },
@@ -55,8 +59,13 @@ const ZH = {
   botWaiting: (bot: ReviewBot) => `等 ${BOT[bot]} 的 review 回来。`,
   reReview: (round: number, max: number) => `改完 push 以后，Shipherd 会再请一次 review（再请的第 ${round} 轮，最多 ${max} 轮）。觉得不用再请了，就调 workflow_step_done（step: re_review）。`,
   reReviewAsked: (bot: ReviewBot, round: number, max: number) => `Shipherd 又请了一次 ${BOT[bot]} review（再请的第 ${round}/${max} 轮），等结果。`,
-  mergeWait: (by: MergeBy): string => (by === "coordinator" ? "前面的步骤都做完了，等总控来合；你别自己合，停下就行。" : "前面的步骤都做完了，等用户自己合；你别合，停下就行。"),
-  coordinatorMerge: (key: string, prs: string[]) => `${key} 的工作流程走到「合并」了：前面的步骤都做完了，可以合：${prs.join("、")}。合之前再看一眼 CI 是绿的。`,
+  mergeWait: (by: MergeBy): string =>
+    by === "coordinator" ? "前面的步骤都做完了，等总控来合。CI 绿了 Shipherd 会告诉总控，你不用另外 report，也别自己合，停下就行。" : "前面的步骤都做完了，等用户自己合；你别合，停下就行。",
+  /** 给 epic 总控（BTL-282）：没设流程时 flow 是 false。 */
+  coordinatorMerge: (key: string, prs: MergeReadyPr[], flow: boolean): string => {
+    const items = prs.map((p) => `PR #${p.number}${p.draft ? "（draft）" : " "}${p.ci === "passing" ? "CI 全绿" : "没有 CI"}（head ${p.sha7}）`).join("、");
+    return `${key} ${flow ? "的工作流程走到「合并」了：" : "的 "}${items}，可以合。\n${prs.map((p) => p.url).join("\n")}`;
+  },
   // 闸门
   prPending: (ids: WorkflowStepId[]) => `先别开 PR：工作流程里开 PR 之前还有${ZH.list(ids)}没做完。做完再开。`,
   prPreReview: "先别开 PR：这个提交还没通过预审。先调 submit_evidence 交证据，等预审结果出来（没过就按意见改了再交）。",
@@ -153,7 +162,10 @@ const EN: WorkflowStrings = {
     self_review: "Review your own changes (for example with the code-review skill), fix what needs fixing, then call workflow_step_done (step: self_review).",
     pre_review: "After committing, call submit_evidence and wait for the pre-review. Until it passes, gh pr create is blocked.",
     open_pr: (draft) => (draft ? "You can open the PR now, as a draft: gh pr create --draft." : "You can open the PR now: gh pr create."),
-    ci_green: "Wait for CI. If it fails, Shipherd sends you the result; fix it and push.",
+    ci_green: (by) =>
+      by === "coordinator"
+        ? "Wait for CI. If it fails, Shipherd sends you the result; fix it and push. When it's green you don't need to tell the coordinator: Shipherd does when it's time to merge."
+        : "Wait for CI. If it fails, Shipherd sends you the result; fix it and push.",
     address_comments: "Work through the bot's comments: change what needs changing, push, reply. When all are handled, call workflow_step_done (step: address_comments).",
     human_review: "Wait for a person to review and approve. Shipherd forwards any comments.",
   },
@@ -165,8 +177,14 @@ const EN: WorkflowStrings = {
   botWaiting: (bot) => `Waiting for the ${BOT[bot]} review.`,
   reReview: (round, max) => `After you push your fixes, Shipherd asks for another review (extra round ${round}, at most ${max}). If no more review is needed, call workflow_step_done (step: re_review).`,
   reReviewAsked: (bot, round, max) => `Shipherd asked ${BOT[bot]} for another review (extra round ${round}/${max}). Wait for it.`,
-  mergeWait: (by) => (by === "coordinator" ? "Everything before the merge is done. The coordinator merges; don't merge yourself, just stop." : "Everything before the merge is done. The user merges; don't merge, just stop."),
-  coordinatorMerge: (key, prs) => `${key} reached "merge" in its workflow: every earlier step is done, so you can merge ${prs.join(", ")}. Check once more that CI is green first.`,
+  mergeWait: (by) =>
+    by === "coordinator"
+      ? "Everything before the merge is done. The coordinator merges: Shipherd tells them once CI is green, so you don't need to report it. Don't merge yourself, just stop."
+      : "Everything before the merge is done. The user merges; don't merge, just stop.",
+  coordinatorMerge: (key, prs, flow) => {
+    const items = prs.map((p) => `PR #${p.number}${p.draft ? " (draft)" : ""} ${p.ci === "passing" ? "CI is green" : "has no CI"} (head ${p.sha7})`).join(", ");
+    return `${key}${flow ? ' reached "merge" in its workflow: ' : ": "}${items}. Ready to merge.\n${prs.map((p) => p.url).join("\n")}`;
+  },
   prPending: (ids) => `Don't open the PR yet: the workflow still has ${EN.list(ids)} to do first.`,
   prPreReview: "Don't open the PR yet: this commit hasn't passed pre-review. Call submit_evidence and wait for the result (if it fails, fix it and submit again).",
   openPrNeedsPreReview: "Before you open it, the current commit has to pass pre-review (Shipherd checks; after a new push, submit evidence again).",

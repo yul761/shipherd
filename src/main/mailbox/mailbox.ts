@@ -439,10 +439,10 @@ export class Mailbox {
     return this.d.repo.queued().flatMap((m) => (m.ref?.startsWith(`${prefix}:`) ? [m.ref] : []));
   }
 
-  /** 撤回这个 ref 还在排队的那一条（hook 已经拿走的照样会送到）。 */
-  withdraw(ref: string): void {
+  /** 撤回这个 ref 还在排队的那一条（hook 已经拿走的照样会送到）。撤回了一条为 true。 */
+  withdraw(ref: string): boolean {
     const m = this.d.repo.queuedByRef(ref);
-    if (!m || this.d.repo.withdraw(ref) === null) return;
+    if (!m || this.d.repo.withdraw(ref) === null) return false;
     const term = this.d.termOf(m.toSession);
     if (term !== null) {
       this.dropFile(term, m.id);
@@ -450,6 +450,7 @@ export class Mailbox {
     }
     this.settleStuckReceipts(m.id);
     this.d.notify();
+    return true;
   }
 
   /** 这个 ref 还在排队的那一条；没有为 null。 */

@@ -42,7 +42,7 @@ import { CostPolicyError, type CostBreakerView } from "../shared/cost";
 import type { NowNotice, NowTarget } from "../shared/types";
 import { AvailabilityRepo } from "./db/availability-repo";
 import type { Session, TicketCloseSource, TicketRepo, WatchedPr } from "../shared/types";
-import { effectiveStatus } from "../shared/types";
+import { effectiveStatus, ticketFinished } from "../shared/types";
 import { StackPolicyError } from "../shared/stacks";
 import { APP_ID, shouldSetAppId } from "./app-id";
 import { runHeadless } from "./claude/headless";
@@ -1685,6 +1685,10 @@ async function bootstrap(): Promise<void> {
       resumer?.opened(termId);
       // 工作流程（BTL-273）：之前没有 session 收提醒的，现在有了。
       if (h?.ticketKey && workflowHooks.service?.anyWorkflow()) void workflowHooks.service.evaluate(h.ticketKey);
+      // epic 总控打开了：没有总控时绿了的 PR 现在告诉它（BTL-282；送过的按库里的记录不重送）。
+      else if (h && h.ticketKey === null && h.featureId !== null && h.fixesSession === null && workflowHooks.service) {
+        for (const t of tickets.list()) if (t.featureId === h.featureId && !ticketFinished(t)) void workflowHooks.service.evaluate(t.key);
+      }
     },
     hidden: (id) => {
       hibernator?.forget(id);
@@ -3081,9 +3085,12 @@ async function bootstrap(): Promise<void> {
   workflow.recoverInterrupted();
   // 启动时把有流程的进行中 ticket 过一遍：上次关着时 PR、CI 变了的补上进度；提醒按库里记的那条，不重复送。
   void workflow.evaluateAll();
-  /** PR 读到了、预审出结果了、合并了：有流程的 ticket 重新判断一次（只读库；串行，提醒按库里记的那条去重）。 */
+  /**
+   * PR 读到了、预审出结果了、合并了：ticket 重新判断一次（只读库；串行，提醒按库里记的那条去重）。
+   * 没设流程的也要判断：CI 绿了要告诉 epic 总控可以合（BTL-282）。
+   */
   const workflowSoon = (key: string | null | undefined): void => {
-    if (key && workflow.anyWorkflow()) void workflow.evaluate(key);
+    if (key) void workflow.evaluate(key);
   };
   const workflowCtl = workflowControl({
     service: workflow,
@@ -3143,7 +3150,8 @@ async function bootstrap(): Promise<void> {
         }
       }
       void assessment.observe(rows, pr).catch((e: unknown) => logger("assess: observing a PR failed", e));
-      for (const key of new Set(rows.map((r) => r.ticketKey))) workflowSoon(key);
+      // 没设流程的 ticket 只在 PR 行变了时才判断（prRead），每一轮的空闲读不重算、不写库。
+      for (const key of new Set(rows.map((r) => r.ticketKey))) if (key) void workflow.prRead(key);
       return commentLoop.observe(rows, pr, where);
     },
     onHumanComment: (ticketKey, prNumber, count) => {
