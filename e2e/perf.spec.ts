@@ -53,7 +53,11 @@ async function startWork(page: Page, key: string): Promise<void> {
   await page.getByRole("button", { name: `+ ${S.newSession}`, exact: true }).click();
   await expect.poll(() => terminalText(page)).toContain("fake claude ready");
   await typeLine(page, "/fake-work 150 300 40");
-  await expect.poll(() => terminalText(page)).toContain("work 1.");
+  // 等任意一步的输出（BTL-288），不等第 1 步的：每一步打 20 行、折成约 40 行，比终端可见的行多，第 1 步只在屏幕上停 300ms。
+  // poll 在回车后约 0、0.1、0.36、0.87、1.9 秒读屏幕：本机 0.36 秒时第 1 步已经出来了；macOS runner 慢，trace 里 0.36 秒时
+  // 还只有 fake claude ready，0.87 秒时已经是 work 2.x，每次都错过（BTL-281 起 nightly 才跑这个 spec）。
+  // 之后 150 秒里屏幕上一直是某一步的 work 行。不读主进程的 pty 快照：pty:snapshot 会给这个终端再挂一次订阅，改变后面量的 pty:data。
+  await expect.poll(() => terminalText(page)).toMatch(/work \d+\.\d+ =/);
 }
 
 interface Measured {
