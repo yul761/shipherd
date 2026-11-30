@@ -2,7 +2,7 @@ name: CI
 
 # Three tiers (BTL-281):
 # - pull_request: typecheck + lint; unit tests on both platforms (Windows without the git-heavy stack-service*.test.ts,
-#   the timing project only when the PR touches secrets/dedupe); E2E on macOS in 3 shards, on Windows the @smoke set.
+#   the timing project only when the PR touches secrets/dedupe/brain search or their timing helper); E2E on macOS in 3 shards, on Windows the @smoke set.
 # - push to main (what release.yml's ci-gate waits on): every unit test and every E2E test on both platforms, except
 #   Windows' stack-service*.test.ts; then the installers.
 # - schedule (nightly) and workflow_dispatch: everything, the Windows stack-service tests included, then the perf specs
@@ -67,8 +67,8 @@ jobs:
       # the memory MCP test (R1, launched under Electron) never downloads it mid-run.
       - name: Download the Electron binary
         run: pnpm exec install-electron
-      # The timing project (*.timing.test.ts, a time bound on secrets/dedupe) runs on a pull request only when it touches
-      # those files or their tests. The checkout is the PR's merge commit; diff it against the base it was merged onto.
+      # The timing project (*.timing.test.ts: how secrets/dedupe time grows with the input, brain-search's p95) runs on a pull
+      # request only when it touches those files, their tests or the shared growth helper (src/main/testing/timing-growth.ts). The checkout is the PR's merge commit; diff it against the base it was merged onto.
       - name: Decide whether the timing tests run
         id: scope
         shell: bash
@@ -82,7 +82,7 @@ jobs:
             # Into a file first: grep -q stops reading at the first match, and under pipefail the SIGPIPE that git diff
             # then gets would turn a match into "no match".
             git diff --name-only "$BASE" HEAD > "$RUNNER_TEMP/changed.txt"
-            if ! grep -qE '^src/main/(infoflow/(secrets|dedupe)|brain/brain-(search|db|store))(\.timing)?(\.test)?\.ts$' "$RUNNER_TEMP/changed.txt"; then timing=false; fi
+            if ! grep -qE '^src/main/(infoflow/(secrets|dedupe)|brain/brain-(search|db|store)|testing/timing-growth)(\.timing)?(\.test)?\.ts$' "$RUNNER_TEMP/changed.txt"; then timing=false; fi
           fi
           echo "timing=$timing" >> "$GITHUB_OUTPUT"
           echo "timing tests: $timing"
