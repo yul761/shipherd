@@ -352,7 +352,7 @@ describe("Shipherd 总控 read-only tools (BTL-190 5)", () => {
 });
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
-const PREFIX = "Shipherd 总控发来的消息（你这一轮做完时的最后一段回复会转给它）：";
+const PREFIX = "全局总控发来的消息（你这一轮做完时的最后一段回复会转给它）：";
 
 describe("Shipherd 总控 send_message and refresh_session (BTL-190 5)", () => {
   it("send_message releases the control inbox before waiting for the attempt, and still reports it (BTL-269)", async () => {

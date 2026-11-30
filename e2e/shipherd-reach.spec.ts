@@ -89,7 +89,7 @@ test("Shipherd control messages a feature coordinator by name, reopening it when
   expect(sent.error).toBe(false);
   expect(JSON.parse(sent.text)).toMatchObject({ queued: true, sessionId: coordinator, opened: "resumed" });
   await expect.poll(() => fakeLog(s)).toContain(`interactive resume ${coordinator} `);
-  await expect.poll(() => flat(messagesIn(s, workspace)[coordinator]?.at(-1))).toContain("Shipherd 总控发来的消息（你这一轮做完时的最后一段回复会转给它）： 去看一下 PR");
+  await expect.poll(() => flat(messagesIn(s, workspace)[coordinator]?.at(-1))).toContain("全局总控发来的消息（你这一轮做完时的最后一段回复会转给它）： 去看一下 PR");
   expect(sessionsIn(s, workspace)).toEqual([coordinator]);
 
   // 现在开着：list_epics 给出它的 id，按 id 发直接发进去，不再开新的。
@@ -99,7 +99,7 @@ test("Shipherd control messages a feature coordinator by name, reopening it when
   // 停着的：直接送进去了，返回值如实说（BTL-269）。
   expect(JSON.parse(again.text)).toMatchObject({ delivery: "delivered", sessionId: coordinator });
   expect(JSON.parse(again.text).opened).toBeUndefined();
-  await expect.poll(() => flat(messagesIn(s, workspace)[coordinator]?.at(-1))).toContain("Shipherd 总控发来的消息（你这一轮做完时的最后一段回复会转给它）： 再看一下");
+  await expect.poll(() => flat(messagesIn(s, workspace)[coordinator]?.at(-1))).toContain("全局总控发来的消息（你这一轮做完时的最后一段回复会转给它）： 再看一下");
   expect(fakeLog(s).match(new RegExp(`interactive resume ${coordinator} `, "g"))).toHaveLength(1);
 });
 
@@ -133,7 +133,7 @@ test("Shipherd control messages an open feature coordinator nobody has typed int
   expect(sent.error).toBe(false);
   expect(JSON.parse(sent.text)).toMatchObject({ delivery: "delivered", sessionId: coordinator });
   expect(JSON.parse(sent.text).opened).toBeUndefined();
-  await expect.poll(() => flat(messagesIn(s, workspace)[coordinator]?.at(-1))).toContain("Shipherd 总控发来的消息（你这一轮做完时的最后一段回复会转给它）： 先看一下规划");
+  await expect.poll(() => flat(messagesIn(s, workspace)[coordinator]?.at(-1))).toContain("全局总控发来的消息（你这一轮做完时的最后一段回复会转给它）： 先看一下规划");
   expect(sessionsIn(s, workspace)).toEqual([coordinator]);
 
   // 回复回流（ws-b）：epic 总控这一轮做完，它最后一段回复带着 requestId 经信箱送回 Shipherd 总控；「消息」里记着已回复（BTL-245）。

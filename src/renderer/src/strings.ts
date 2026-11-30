@@ -50,10 +50,10 @@ const ZH = {
     stepFeature: { title: "一组相关的活", desc: "新建 epic：epic 总控帮你拆成几个 ticket、分进 feature，并行推进。", button: "新建 epic" },
     flow: ["ticket 开工", "agent 写代码、开 PR", "CI / review", "可以合并 → 轮到你"] as [string, string, string, string],
     flowNote: "失败自动送回 agent",
-    defaultsOff: "Shipherd 默认什么都不替你对外做（不发评论、不合并）。",
-    openFeatureSettings: "想让它多做点，去 设置 › 自动化 里选「半自动」，或者在「高级」里一个个打开",
+    defaultsOff: "Shipherd 默认什么都不替你对外做（比如不发评论、不推送）。Shipherd 自己从不合并：合并由你在 GitHub 上点，或者按工作流程由 session 用你的权限合。",
+    openFeatureSettings: "想让它多做点，去 设置 → 自动化 里选「半自动」，或者在「高级」里一个个打开",
   },
-  /** 设置页（UI 重做第 6 层）：四个 tab、高级里的分组、健康检查。 */
+  /** 设置页（UI 重做第 6 层）：六个 tab（基本、自动化、工作流程、高级、健康检查、关于）、高级里的分组。 */
   set: {
     tabs: { basic: "基本", features: "自动化", workflow: "工作流程", advanced: "高级", health: "健康检查", about: "关于" } as Record<SettingsTabId, string>,
     groups: {
@@ -70,9 +70,9 @@ const ZH = {
       external: "对外动作",
     } as Record<AdvancedGroupId, string>,
     feat: {
-      ci_triage: { title: "CI 失败分诊", desc: "CI 挂了先判断是环境抖动还是代码问题，代码问题把日志送回 session。重跑 CI 要另开「对外动作 › 重跑 CI」。" },
+      ci_triage: { title: "CI 失败分诊", desc: "CI 挂了先判断是环境抖动还是代码问题，代码问题把日志送回 session。重跑 CI 要另开「对外动作 → 重跑 CI」。" },
       review_comments: { title: "PR 评论转给 session", desc: "有人在 PR 上提意见，分类后转给 session 去改。不对外发任何东西：回复、标 resolved 要另开对外动作。" },
-      stacks: { title: "栈自动 rebase", desc: "底下的 PR 合了，自动把上面的分支 rebase 好。推到 GitHub 要另开「对外动作 › 强推」。" },
+      stacks: { title: "栈自动 rebase", desc: "底下的 PR 合了，自动把上面的分支 rebase 好。推到 GitHub 要另开「对外动作 → 强推」。" },
       prereview: { title: "开 PR 前预审", desc: "开 PR 前让另一个 agent 先审一遍，算出风险和还差什么。" },
       intake: { title: "自动接活", desc: "从 tracker 或文件里领活、建 ticket。还要在高级里选来源。" },
       lessons_auto: { title: "规矩自动整理", desc: "复盘出来的规矩自动判断收不收、每天归成原则、session 说明里只留核心规矩。" },
@@ -86,7 +86,7 @@ const ZH = {
     /** 自动化档位（BTL-247）。 */
     auto: {
       title: "自动化档位",
-      intro: "选 Shipherd 替你做多少。合并永远要你自己点；对外做的事都记进审计。",
+      intro: "选 Shipherd 替你做多少。Shipherd 自己从不合并，哪一档都一样：合并由你或某个 session 来做，「工作流程」tab 可以规定谁能合。对外动作都记进审计。",
       levels: {
         manual: { label: "手动", desc: "什么都不自动做：评论、CI、栈、接活都等你处理。" },
         semi: { label: "半自动", desc: "PR 评论转给 session（不回复、不标 resolved）；不稳定的 CI 失败重跑一次；栈自动 rebase，并推送、强推、开 PR；开 PR 前预审；设了来源的自动接活直接开工。" },
@@ -95,7 +95,7 @@ const ZH = {
       custom: "自定义",
       customHint: (n: number) => `${n} 个开关和存的档位不一样。点一个档位，把开关恢复成它的预设。`,
       customLayers: (names: string) => `产品或仓库自己的设置也和档位不一样（${names}）。点档位只改全局，这些要到「高级」tab 对应的分组里改。`,
-      semiNoSource: "自动接活还没选来源，这一项先不会动：到「高级 › 自动接活」里选。",
+      semiNoSource: "自动接活还没选来源，这一项先不会动：到「高级 → 自动接活」里选。",
       advanced: "高级：一个个开关",
       advancedHint: "按产品、仓库分别设：去「高级」tab 里对应的分组，那里的三层设置照旧。",
       failed: "读不到自动化档位。",
@@ -112,7 +112,7 @@ const ZH = {
     offButElsewhere: (n: number) => `已关，但 ${n} 个仓库或产品自己开着`,
     onButElsewhere: (n: number) => `已开，但 ${n} 个仓库或产品自己关着`,
     openAdvanced: "在高级里看",
-    needsIntakeSource: "还没选来源，开着也不会领活：到高级 › 自动接活里选。",
+    needsIntakeSource: "还没选来源，开着也不会领活：到高级 → 自动接活里选。",
     featuresFailed: "读不到当前设置，先不显示开关。",
     retry: "重试",
     advancedIntro: "原来各组的细项，按功能分组，点开再看。「自动化」页「高级」里的开关在这里也有，是同一个设置。",
@@ -175,7 +175,7 @@ const ZH = {
     markAllReviewed: "全部标成看过",
     noAuto: "还没有。",
     notifyHeading: "外部通知",
-    notifyIntro: "把五种事推到手机或聊天工具：要你做决定、高风险 PR 等 review、PR 可以提交了、花费熔断、同事评论。默认只说是哪类事、有几件。",
+    notifyIntro: "把六种事推到手机或聊天工具：要你做决定、高风险 PR 等 review、PR 可以提交了、花费熔断、同事评论、自动接活要你决定。默认只说是哪类事、有几件。",
     notifySwitchOff: "推送通知的开关关着：在 设置 → 高级 → 对外动作 里打开「推送通知」后才会发。",
     notifySwitchOn: "推送通知的开关开着。",
     webhook: "webhook 地址",
@@ -267,7 +267,7 @@ const ZH = {
     followGlobal: "跟全局",
     kind: {
       lesson_analyze: "复盘分析", lesson_backfill: "复盘补跑", lesson_admission: "复盘准入", backtest: "回测",
-      pre_review: "提前 review", repo_scan: "仓库扫描", intake: "新需求分拣",
+      pre_review: "预审", repo_scan: "仓库扫描", intake: "自动接活分拣",
     } as Record<string, string>,
     gateRun: "可以跑",
     gate: { manual: "手动停了", cost: "花费熔断", quota: "额度紧张", user_active: "你在用，让路", outside_hours: "不在时段内", memory: "内存不够" } as Record<string, string>,
@@ -438,7 +438,7 @@ const ZH = {
   language: "语言 / Language",
   languageOptions: { auto: "跟随系统", zh: "中文", en: "English" } as Record<string, string>,
   languageHintWizard: "界面、Shipherd 的提示和发给 claude 的默认提示词都会切换。",
-  languageHint: "界面、Shipherd 的提示和发给 claude 的默认提示词都会切换；你自己改过的提示词不变，以前生成的内容不会翻译。切换之后，设置 → 健康检查里的 /handoff 命令会显示需要更新：点“安装 / 修复”，session 里的 /handoff 也会换成新语言。",
+  languageHint: "界面、Shipherd 的提示和发给 claude 的默认提示词都会切换；你自己改过的提示词不变，以前生成的内容不会翻译。已经开着的 session，开头那份 Shipherd 说明要等它下次打开才换成新语言。切换之后，设置 → 健康检查里的 /handoff 命令会显示需要更新：点“安装 / 修复”，session 里的 /handoff 也会换成新语言。",
   /** 标签加值：中文用全角冒号，英文用半角。 */
   labelled: (label: string, value: string) => `${label}：${value}`,
   newTicket: "新建 ticket",
@@ -446,7 +446,7 @@ const ZH = {
   // Shipherd 总控（BTL-190 第 5 点）
   shipherdNav: "全局总控",
   shipherdTitle: "全局总控",
-  shipherdIntro: "管所有工作的那个 session：每天早上巡检、跨 epic 协调。子 session 的汇报都送到这里。",
+  shipherdIntro: "管所有工作的那个 session：跨 epic 协调；设了巡检时间，就每天巡检一次。子 session 的汇报都送到这里。",
   shipherdWorkspace: "工作目录",
   shipherdSession: "全局总控",
   newShipherdSession: "全局总控",
@@ -534,7 +534,7 @@ const ZH = {
     review: (author: string, title: string) => `${author} 请你 review：${title}`,
     stuck: {
       needs_you: (d: string | null) => (d === null ? "卡住了，说做不下去" : `卡住了：${d}`),
-      blocked_report: (d: string | null) => (d === null ? "报告做不下去" : `报告做不下去：${d}`),
+      blocked_report: (d: string | null) => (d === null ? "汇报做不下去" : `汇报做不下去：${d}`),
       silent: (d: string | null) => (d === null ? "在跑，但很久没动静" : `在跑，但很久没动静：${d}`),
       ticket_blocked: () => "ticket 标成了阻塞",
       ticket_needs_decision: () => "PR 都关了，等你决定还做不做",
@@ -597,12 +597,12 @@ const ZH = {
   ciReason: {
     not_open: "PR 已经合并或关闭了",
     not_settled: "CI 又开始跑了",
-    unowned: "认不出是哪个会话的",
+    unowned: "认不出是哪个 session 的",
     failed: "排进信箱时出错了",
     no_repo: "PR 不在这个任务的仓库里",
     no_sha: "读不到 commit",
-    no_session: "没有开着的会话",
-    owner_closed: "推这个分支的会话已关闭",
+    no_session: "没有开着的 session",
+    owner_closed: "推这个分支的 session 已关闭",
   } satisfies Record<string, string>,
   ciReasonOther: (r: string) => `原因：${r}`,
   noticeResend: "重发",
@@ -614,7 +614,7 @@ const ZH = {
   availabilityCurrent: "当前",
   availabilityRetryAt: "重试时间",
   availabilityLastHit: "上次受限",
-  availabilitySource: (src: "headless" | "session", job: string | null) => `${src === "session" ? "会话" : "后台"}${job ? ` · ${job}` : ""}`,
+  availabilitySource: (src: "headless" | "session", job: string | null) => `${src === "session" ? "session" : "后台"}${job ? ` · ${job}` : ""}`,
   availabilityLessons: "复盘队列",
   availabilityLessonsRunning: "运行中",
   availabilityLessonsPausedUntil: (at: string) => `暂停到 ${at}`,
@@ -626,7 +626,7 @@ const ZH = {
   noticeRetry: "重试",
   noticeHealth: "查看状态",
   noticeLessons: "打开复盘",
-  noticeOpen: "打开会话",
+  noticeOpen: "打开 session",
   activityBackground: (main: string) => `后台 · ${main}`,
   durationNow: "刚刚",
   durationMinutes: (m: number) => `${m} 分钟`,
@@ -640,11 +640,11 @@ const ZH = {
   ticketKey: "Ticket 号",
   /** custom：设置里改过的 ticket 号格式（正则）；用默认格式时为 null。 */
   ticketKeyHint: (example: string | null, suggested: "feature" | "all" | null, custom: string | null) =>
-    `格式：${custom ? `符合设置里的 ticket 号格式 ${custom}` : "前缀-数字，前缀是大写字母开头的两个以上字母或数字"}${example ? `，比如 ${example}` : ""}。` +
+    `格式：${custom ? `符合设置里的「ticket 号正则」${custom}` : "前缀-数字，前缀是大写字母开头的两个以上字母或数字"}${example ? `，比如 ${example}` : ""}。` +
     (suggested === "feature" ? "已按这个 epic 里已有的 ticket 填好下一个号，可以改。" : suggested === "all" ? "已按已有的 ticket 填好下一个号，可以改。" : ""),
   ticketKeyFormatError: (input: string, example: string | null, custom: string | null) =>
     custom
-      ? `「${input}」不是有效的 ticket 号：要符合设置里的 ticket 号格式 ${custom}${example ? `，比如 ${example}` : ""}。`
+      ? `「${input}」不是有效的 ticket 号：要符合设置里的「ticket 号正则」${custom}${example ? `，比如 ${example}` : ""}。`
       : `「${input}」不是有效的 ticket 号。应该是「前缀-数字」：前缀以大写字母开头，至少两个字符（大写字母或数字），再接一个连字符和数字${example ? `，比如 ${example}` : ""}。`,
   title: "标题（可选）",
   repo: "仓库目录",
@@ -752,13 +752,13 @@ const ZH = {
     restLede: "ticket 已经关了，下面这些 PR 还开着。勾上的才关，评论里写关闭时的原因。",
     restNone: "没有剩下能关的 PR 了",
     restConfirm: "关掉勾上的",
-    reopened: (n: number) => (n > 0 ? `重新打开了，还原了 ${n} 条后续事项` : "重新打开了"),
+    reopened: (n: number) => (n > 0 ? `重新打开了，还原了 ${n} 条 follow-up` : "重新打开了"),
     leftTitle: (key: string) => `${key} 关了，还有没处理完的`,
     leftLede: "ticket 已经关了。下面这些没关掉、没结束，原因写在每一条下面。可以重试，也可以就这样。",
     leftPrs: (n: number) => `${n} 个 PR 没关掉`,
     leftSessions: (n: number) => `${n} 个 session 没结束`,
     prKind: {
-      failed: "gh 出错", skipped: "对外动作开关关着", unverified: "没核对上", never_read: "还没读到", given_up: "读不到了",
+      failed: "gh 出错", skipped: "对外动作开关关着", unverified: "核对失败", never_read: "还没读到", given_up: "读不到了",
       foreign: "不在这个 ticket 的仓库里", not_own_branch: "不是这个 ticket 的分支", shared: "别的 ticket 也在用",
       shared_branch: "别的 ticket 也用过这个分支名",
     } as Record<ClosePrErrorKind, string>,
@@ -810,7 +810,7 @@ const ZH = {
   } as Record<string, string>,
   unclaimedHint: "这些是最近 7 天在 Shipherd 之外启动的 Claude Code session。认领后就能在对应 ticket 下恢复。",
   noUnclaimed: "没有未认领的 session。",
-  unclaimedOff: "没有显示 Shipherd 之外开的 session。要看的话，在 设置 › 基本 里打开「显示 Shipherd 之外开的 session」。",
+  unclaimedOff: "没有显示 Shipherd 之外开的 session。要看的话，在 设置 → 基本 里打开「显示 Shipherd 之外开的 session」。",
   claim: "认领",
   dismiss: "忽略",
   chooseTicket: "选择 ticket",
@@ -818,7 +818,7 @@ const ZH = {
   colWhere: "目录 / 分支",
   colPrompt: "第一句话",
   colActivity: "最后活动",
-  health: "环境检查",
+  health: "健康检查",
   recheck: "重新检测",
   claudePath: "claude 路径",
   claudeVersion: "版本",
@@ -889,7 +889,7 @@ const ZH = {
   snoozedUntil: (d: string) => `推迟到 ${d}`,
   followupDone: "已完成",
   followupIgnored: "已忽略",
-  handoffTrigger: { nightly: "晚间", manual: "手动", command: "/handoff", refresh: "早间刷新" } as Record<HandoffTrigger, string>,
+  handoffTrigger: { nightly: "晚间", manual: "手动", command: "/handoff", refresh: "刷新" } as Record<HandoffTrigger, string>,
   handoffStored: "状态已更新。",
   handoffDegraded: "状态不完整：claude 的输出没有通过校验，原文已保存。",
   handoffSkipped: {
@@ -907,7 +907,7 @@ const ZH = {
   nightlyTime: "晚间状态更新的时间",
   shipherdPatrolTime: "每天几点让全局总控巡检一次",
   shipherdPatrolOff: "关闭",
-  shipherdPatrolHelp: "到点时 Shipherd 打开（或者接着用）全局总控，让它看一遍 PR、CI 和待你决定的事，用「待你决定」列出要你亲自做的事。它正忙就等它停下来；电脑睡过了点，醒来以后当天补一次。留空 = 关（默认）。",
+  shipherdPatrolHelp: "到点时 Shipherd 打开（或者接着用）全局总控，让它看一遍 PR、CI 和待你决定的事，用提问把要你亲自做的事列到「轮到你」里。它正忙就等它停下来；电脑睡过了点，醒来以后当天补一次。留空 = 关（默认）。",
   workingDays: "工作日（只在这些天跑晚间状态更新）",
   weekdayNames: ["周日", "周一", "周二", "周三", "周四", "周五", "周六"],
   trackerTools: "tracker MCP 工具（更新状态时只能调用这些，一行一个）",
@@ -935,7 +935,7 @@ const ZH = {
   } as Record<string, string>,
   lessons: "复盘与规矩",
   lessonsPendingTitle: "待确认",
-  /** 复盘规矩页默认收起的一块（BTL-244）。 */
+  /** 复盘与规矩页默认收起的一块（BTL-244）。 */
   lessonsAdvanced: "高级",
   lessonsAdvancedHint: "按仓库和产品看全部规矩、筛选和批量、批次和撤销、准入策略、产品、导入导出、向导、校准、检查和回测。",
   lessonsConfirmedTitle: "已确认",
@@ -1016,7 +1016,7 @@ const ZH = {
   } as Record<string, string>,
   lessonsErrorGeneric: "操作失败。",
   lessonsNavCount: (n: number) => `${n} 条待确认`,
-  lessonSessionsHeading: "复盘分析会话",
+  lessonSessionsHeading: "复盘分析 session",
   lessonSession: "复盘分析",
   lessonSessionGone: "这次复盘运行或它的仓库已经不在了。",
   lessonsTabLessons: "规矩",
@@ -1178,7 +1178,7 @@ const ZH = {
   checksFormForbid: "不许 import 的（一行一个：仓库路径 glob，或 electron、node:* 这样的包名）",
   checksFormAllow: "例外（一行一个）",
   checksFormKeywords: "关键词（一行一个；空着用默认的中英文关键词）",
-  checksFormTicket: "ticket 号的正则（空着用设置里的 ticket 格式）",
+  checksFormTicket: "ticket 号的正则（空着用设置里的「ticket 号正则」）",
   checksFormCommand: "命令（{file} 换成改动的文件，也在 $SHIPHERD_CHECK_FILE 里；没写时一条简单命令会把文件接在最后）",
   checksFormStage: "什么时候跑",
   checksStageLabel: { edit: "每次编辑后（只查改动的文件）", push: "push 前（跑一次）" } satisfies Record<CheckStage, string>,
@@ -1218,7 +1218,7 @@ const ZH = {
   lessonDraftNoClaude: "找不到 claude，没法起草检查。",
   sessionNoChecks: "无检查",
   sessionNoChecksTitle: {
-    hook_outdated: "这个 session 启动时 shipherd-hook 不是当前版本，检查没有挂上。到环境检查里更新 hook。",
+    hook_outdated: "这个 session 启动时 shipherd-hook 不是当前版本，检查没有挂上。到 设置 → 健康检查 里更新 hook。",
     no_snapshot: "这个 session 启动时还没有检查快照，检查都放行了。",
     snapshot_version: "检查快照是别的 Shipherd 版本写的，检查都放行了。",
     disabled: "设置里关掉了检查。",
@@ -1468,7 +1468,7 @@ const ZH = {
   ioUndoImport: "撤销这次导入",
   ioBackupsTitle: "备份",
   ioBackupDir: (dir: string) => `备份放在 ${dir}`,
-  ioBackupAuto: (days: number, keep: number) => (days > 0 ? `每 ${days} 天自动备份一次，保留最近 ${keep} 份。` : "自动备份已关闭（在设置的「复盘规矩」里打开）。"),
+  ioBackupAuto: (days: number, keep: number) => (days > 0 ? `每 ${days} 天自动备份一次，保留最近 ${keep} 份。` : "自动备份已关闭（在 设置 → 高级 → 规矩与备份 里打开）。"),
   ioBackupNow: "现在备份",
   ioBackupDone: (name: string) => `已备份：${name}`,
   ioBackupFailed: "备份失败。",
@@ -1476,8 +1476,8 @@ const ZH = {
   ioBackupKind: { auto: "自动", "before-replace": "替换前", manual: "手动" } as Record<string, string>,
   ioNoBackups: "还没有备份。",
   ioSize: (kb: string) => `${kb} KB`,
-  // ---- 设置：复盘规矩（准入策略编辑器、备份）
-  lessonsSettings: "复盘规矩",
+  // ---- 设置 → 高级 → 规矩与备份（准入策略编辑器、备份）：标题和分组名一致（BTL-289）
+  lessonsSettings: "规矩与备份",
   lessonsSettingsNote: "自动备份、导出提醒，以及复盘出来的规矩怎么评分、搁置和准入。",
   configBackupIntervalDays: "每隔几天自动备份一次全部配置（0 = 关）",
   configBackupKeep: "自动备份保留几个",
@@ -1502,7 +1502,9 @@ const ZH = {
   policySave: "保存这一层",
   policyClear: "清空这一层",
   policyDiscard: "放弃修改",
-  policySaved: "已保存，可以在「复盘规矩 → 批次」里撤销。",
+  policySaved: "已保存，可以在「复盘与规矩 → 高级 → 批次」里撤销。",
+  /** 花费、接活策略保存后：它们不记批次，没法撤销。 */
+  savedPlain: "已保存。",
   policyNoChange: "没有改动。",
   policyBadValue: (key: string) => `「${key}」的值不对。`,
   policyConflicts: "这个仓库属于几个产品，它们把下面这些键设得不一样（名字靠后的产品生效）：",
@@ -1628,7 +1630,7 @@ const ZH = {
   lessonRunFact: { status: "状态", started: "开始", duration: "用时", model: "模型", cost: "费用", tokens: "token", attempt: "第几次" },
   audit: "审计",
   memoryHint: "同一个 ticket 的新 session 里，Claude 会用 recall 读到这些：最新的状态、决策、未完成的 follow-up，以及它自己记下的内容。",
-  memoryOff: "记忆已关闭（设置 → 记忆）。",
+  memoryOff: "记忆已关闭（设置 → 基本 → 记忆（StateCore））。",
   memoryEmpty: "这个 ticket 还没有记忆。更新过状态以后，这里会出现进度、决策和未完成的 follow-up。",
   memoryLoadFailed: (m: string) => `读取记忆失败：${m}`,
   memoryHandoff: "最新状态",
@@ -1646,7 +1648,7 @@ const ZH = {
   generalPlaceholders: { claudePath: "留空：从登录 shell 的 PATH 里自动查找", branchTemplate: "feature/{key}", ticketPattern: "[A-Z][A-Z0-9]+-\\d+" } as Record<string, string>,
   generalHelp: {
     claudePath: "claude 不在 PATH 上时填它的绝对路径。改完会重新检测。",
-    branchTemplate: "新建分支时用。可用 {key}（ticket 号）、{key_lower}（小写 ticket 号）、{title}（标题，转成小写英文和 -；没有英文时省略），例如 {key_lower}-{title}。",
+    branchTemplate: "新建分支时用。可用 {key}（ticket 号）、{key_lower}（小写 ticket 号）、{title}（标题，转成小写英文、数字和 -；一个可用字符都没有时省略），例如 {key_lower}-{title}。",
     ticketPattern: "用来识别 ticket 号（新建 ticket、认领 session）。不要写会让匹配卡死的写法，例如 (a+)+。",
   } as Record<string, string>,
   autostart: "开机时自动启动 Shipherd",
@@ -1654,7 +1656,7 @@ const ZH = {
   showOutsideSessions: "显示 Shipherd 之外开的 session",
   autoResumeAfterRestart: "重启后自动恢复之前在工作的 session",
   autoResumeAfterRestartHelp: "打开后，Shipherd 启动时把上次退出时还开着终端（在工作或在等回复）、由总控管的 session 在后台接着原来的对话恢复回来：有未读消息的最先，然后是有 PR 在等的。每开一个都先看内存够不够，不够就停下，剩下的等有消息来再恢复。你自己点 × 结束的不会恢复。不管开没开，总控给关着的 session 发消息时 Shipherd 都会在后台恢复它。",
-  showOutsideSessionsHelp: "打开后，Shipherd 每 5 分钟看一遍 ~/.claude/projects，把最近 7 天你在 Shipherd 之外开的 Claude Code session 列在 全部工作 › 未认领 session 下，可以认领到 ticket。关着时不去那里找它们。",
+  showOutsideSessionsHelp: "打开后，Shipherd 每 5 分钟看一遍 ~/.claude/projects，把最近 7 天你在 Shipherd 之外开的 Claude Code session 列在 全部工作 → 未认领 session 下，可以认领到 ticket。关着时不去那里找它们。",
   sessionSettings: "同时开几个 session",
   sessionMemoryReserveMb: "开新 session 后至少留给系统的内存（MB）",
   sessionMemoryReserveMbHelp: "开新 session 前，Shipherd 用现在可用的内存减去一个新 session 的预估占用，剩下的还要不少于这个数才开。留空是自动：物理内存的 10%，最少 512 MB、最多 2048 MB（8 GB 的电脑留 819 MB）。不够时 start_session 和 send_message 会告诉总控还剩多少、要多少。macOS 上按 vm_stat 算可用内存（文件缓存和可清除的内存都算可用），系统内存压力已经是「严重」时也不开。",
@@ -1694,9 +1696,9 @@ const ZH = {
   wizardHooksTitle: "安装 hook 和 /handoff 命令",
   wizardHooksHelp: (home: string) => `Shipherd 会在你的用户级 Claude Code 设置里合并写入几个 hook（不覆盖你已有的），并加一个 /handoff 命令。session 什么时候停下来等你、什么时候在干活，Shipherd 都靠它们知道；没装的话「轮到你」不会提醒你。它们只把事件写进 Shipherd 的数据目录（${home}），不联网、不阻塞 Claude Code，随时可以在设置页一键卸载。`,
   wizardHooksInstallNext: "安装并继续",
-  wizardHooksNotInstalled: "hook 没装上，原因见上面的状态。可以修好后再点“安装并继续”，或者先点“下一步”，之后在 设置 › 健康检查 里装。",
+  wizardHooksNotInstalled: "hook 没装上，原因见上面的状态。可以修好后再点“安装并继续”，或者先点“下一步”，之后在 设置 → 健康检查 里装。",
   wizardDoneTitle: "准备好了",
-  wizardDoneHelp: "点“开始使用”进入首页，从那里选一种方式开始第一件事；Shipherd 替你做多少在 设置 › 自动化 里选，默认是「手动」。每晚 Shipherd 会为有活动的 ticket 更新状态。这些设置之后都能在设置页修改，也可以从设置页重新运行这个向导。用 Jira、Linear 这类 tracker 的，可以在 设置 › 高级 › 定时与状态 里勾选它的 MCP 查询工具；想让 session 跑常用的只读命令时不再问你，去 设置 › 高级 › 打断与通知 确认权限档案。",
+  wizardDoneHelp: "点“开始使用”进入首页，从那里选一种方式开始第一件事；Shipherd 替你做多少在 设置 → 自动化 里选，默认是「手动」。每晚 Shipherd 会为有活动的 ticket 更新状态。这些设置之后都能在设置页修改，也可以从设置页重新运行这个向导。用 Jira、Linear 这类 tracker 的，可以在 设置 → 高级 → 定时与状态 里勾选它的 MCP 查询工具；想让 session 跑常用的只读命令时不再问你，去 设置 → 高级 → 打断与通知 确认权限档案。",
   prStage: { design: "设计", dev: "开发", self_review: "自我 review", ci: "CI", peer_review: "peer review", merge: "合并" } as Record<PrStageId, string>,
   prClosed: "已关闭",
   prStageSkipped: "跳过",
@@ -1926,7 +1928,7 @@ const ZH = {
     otherEvents: "其他事件",
     /** 评论与 CI（工作流 I）：评论闭环和 CI 分类做了什么。 */
     loop: "评论与 CI",
-    loopIntro: "评论闭环和 CI 自动重跑替你省下的来回。两者在「设置 → 评论与 CI」里开。",
+    loopIntro: "评论闭环和 CI 自动重跑替你省下的来回。两者在「设置 → 高级 → 评论与 CI」里开。",
     loopHandled: "自动处理的评论",
     loopHandledSub: (copilot: number, human: number) => `Copilot ${copilot} · 人 ${human}`,
     loopReplied: (replied: number, resolved: number) => `回复 ${replied} 条，resolve ${resolved} 条`,
@@ -1944,7 +1946,7 @@ const ZH = {
   messagesNone: "还没有消息。",
   messageStatus: { queued: "已排队", delivered: "已送达", replied: "已回复" } as Record<MessageStatus, string>,
   messageKind: {
-    instruction: "指令", report: "汇报", answer: "回答", shipherd: "全局总控", reply: "回复", review: "预审结果", comments: "评论", convention: "约定", ci: "CI 结果", merge: "合并通知", stack: "栈冲突", patrol: "每日巡检", cost: "花费", refresh: "换新", user: "你发的", fact: "信息", brain: "大脑",
+    instruction: "指令", report: "汇报", answer: "回答", shipherd: "全局总控", reply: "回复", review: "预审结果", comments: "评论", convention: "约定", ci: "CI 结果", merge: "合并通知", stack: "栈冲突", patrol: "每日巡检", cost: "花费上限", refresh: "换新", user: "你发的", fact: "信息", brain: "大脑",
   } as Record<MessageKind, string>,
   messageVia: { hook: "工具调用间隙送到", input: "直接输入" } as Record<"hook" | "input", string>,
   messageInterrupt: "叫停",
@@ -1956,7 +1958,7 @@ const ZH = {
   externalHeading: "对外动作",
   externalAuditRetention: "审计保留天数",
   externalAuditRetentionHelp: "审计页上的对外动作记录和外部通知记录保留多少天，1 到 3650，默认 90。更早的记录在启动时和有新记录写入时清掉。",
-  externalIntro: "Shipherd 代你在 GitHub 或别的外部服务上留下东西的动作，每种一个开关，默认全关。关着时 Shipherd 不会做，只在审计页记一笔“跳过”。现在用到的是导出成仓库规则的「推送分支」和「开 PR」，以及评论与 CI 的「回复 review 评论」「标记评论已解决」和「重跑 CI」；其余的等之后的版本接入时才会生效。",
+  externalIntro: "Shipherd 代你在 GitHub 或别的外部服务上留下东西的动作，每种一个开关，默认全关。关着时 Shipherd 不会做，只在审计页记一笔“跳过”。每个开关管哪件事，写在用到它的那一组设置里（评论与 CI、栈、预审和就绪、自动接活等）。",
   /** 栈式 PR（工作流 K）：全部工作页的「栈」区块、设置页「栈」标签、「现在」页的栈提醒。 */
   sk: {
     title: "栈",
@@ -2135,7 +2137,7 @@ const ZH = {
     effectReruns: (reruns: number, passed: number, wasted: string) => `自动重跑 ${reruns} 次，重跑后通过 ${passed} 次；flaky 浪费了 ${wasted}。`,
     effectDelivered: (code: number, maybe: number) => `送进 session 的代码问题 ${code} 次，其中「可能是 flaky」${maybe} 次。`,
     duration: (ms: number) => (ms < 60_000 ? "不到 1 分钟" : ms < 3_600_000 ? `${Math.round(ms / 60_000)} 分钟` : `${(ms / 3_600_000).toFixed(1)} 小时`),
-    commentsOff: "这个 PR 的仓库没开评论闭环（设置 → 评论与 CI）。",
+    commentsOff: "这个 PR 的仓库没开评论闭环（设置 → 高级 → 评论与 CI）。",
     commentsNone: "还没有读到评论。",
     pr: (n: number) => `PR #${n}`,
     who: { copilot: "Copilot", human: "人", bot: "机器人", author: "你" } as Record<CommentWho, string>,
@@ -2170,7 +2172,7 @@ const ZH = {
     intro: "交 PR 之前，开发 session 交上证据（测试、lint、验收），Shipherd 复跑命令、用另一个模型对着规矩看一遍 diff，再算就绪和风险，写一份 review 简报。预审默认关；就绪和风险一直会算。",
     enabled: "开启预审",
     enabledHint: "打开后，开发 session 的引导里会要求交证据；PR 开出来时也会自动预审一次。",
-    off: "预审没开（设置 → 预审和就绪）。就绪和风险照常算。",
+    off: "预审没开（设置 → 高级 → 预审和就绪）。就绪和风险照常算。",
     group: { readiness: "就绪条件", evidence: "证据", risk: "风险" } as Record<PrPolicyGroup, string>,
     key: {
       "readiness.checks.enabled": "看检查和 CI",
@@ -2307,7 +2309,7 @@ const ZH = {
   externalAuditNone: "还没有对外动作的记录。",
   externalOutcome: { done: "做了", failed: "失败", skipped: "跳过（开关关着）" } as Record<ExternalOutcome, string>,
   externalCols: { time: "时间", kind: "动作", where: "位置", target: "目标", summary: "内容", outcome: "结果", payload: "详细内容" },
-  /** 更新提示（BTL-253）：顶部提示条、设置 › 基本的开关、设置 › 关于。 */
+  /** 更新提示（BTL-253）：顶部提示条、设置 → 基本的开关、设置 → 关于。 */
   update: {
     auditKind: "检查更新",
     checkEnabled: "检查更新",
@@ -2336,7 +2338,7 @@ const ZH = {
       bad_response: "GitHub 的回复看不懂。",
       failed: "gh 出错了。",
     } as Record<UpdateFailReason, string>,
-    autoOff: "自动检查关着（设置 › 基本）。这里手动检查照常可用。",
+    autoOff: "自动检查关着（设置 → 基本）。这里手动检查照常可用。",
   },
   /** 自动接活（工作流 N）。 */
   ik: {
@@ -2383,7 +2385,7 @@ const ZH = {
       started: "已开工", split: "拆成栈了", skipped: "不做", exists: "已经有了", failed: "开不成",
     } as Record<string, string>,
     reason: {
-      parallel: "名额满了", conflict: "和别的 ticket 改同样的路径", memory: "内存不够", cost: "花费熔断", stack: "等栈的上一层", retry: "等着重试",
+      parallel: "名额满了", conflict: "和别的 ticket 改同样的路径", memory: "内存不够", cost: "花费熔断", stack: "等栈的下一层", retry: "等着重试",
       auto_off: "这个仓库没开自动开工", too_large: "超过自动开工的规模", too_risky: "超过自动开工的风险", prereview_off: "预审关着", manual: "你点了开工",
     } as Record<string, string>,
     size: { small: "小", medium: "中", large: "大" } as Record<string, string>,
@@ -2701,7 +2703,7 @@ const ZH = {
     extractHelp: "每个 session 每说完一轮，Shipherd 用便宜的模型挑出决定、约定、限制和状态变化，记进对应的记忆，再发给需要知道的 session。太短的、没有决定的轮不会去问模型。",
     autoApply: "对话里说的状态变化直接同步",
     dailyAsks: "每天最多问模型几次",
-    dailyAsksHelp: "抽要点每轮要问一次模型。最近 24 小时问到这个数就先停，「现在」页上会说什么时候接着。默认 300。",
+    dailyAsksHelp: "抽要点每轮要问一次模型。最近 24 小时问到这个数就先停，「轮到你」里会说什么时候接着。默认 300。",
     autoApplyHelp: "你在对话里明确说了、能撤销的（关掉 ticket、ticket 换 feature、哪个 feature 先做），直接同步，然后在「轮到你」里告诉你，可以撤销。要关 PR 的一律先问你。关掉这项就全都等你确认。",
     tab: "信息流转",
     title: "信息流转",
@@ -2769,7 +2771,7 @@ const ZH = {
   workflow: {
     intro: "给 ticket 定一套做法。每做完一步，Shipherd 会提醒 session 下一步；开 PR、合并的顺序不对会被拦住。下面的层覆盖上面的层，都没设就照原来的方式做。",
     askClaude: "用 Claude 设置",
-    askClaudeHint: "打开 Shipherd 总控，用一句话说你想怎么做，它会帮你设好",
+    askClaudeHint: "打开全局总控，用一句话说你想怎么做，它会帮你设好",
     prefill: "帮我设一下 ticket 的工作流程：",
     none: "还没设任何一层，ticket 照原来的方式做。",
     scope: { global: "全局", product: "产品", repo: "仓库", feature: "epic", ticket: "ticket" } as Record<WorkflowScopeKind, string>,
@@ -2782,7 +2784,7 @@ const ZH = {
     pickTarget: "选一个",
     noTargets: "没有可选的",
     startFrom: "从预设开始：",
-    preset: { fast: "快速：写完开 PR，CI 过了就合", strict: "严格：自审、预审、Copilot review、改完再合" } as Record<WorkflowPresetId, string>,
+    preset: { fast: "快速：写完开 PR，CI 过了就合", strict: "严格：自我 review、预审、Copilot review、改完再合" } as Record<WorkflowPresetId, string>,
     presetName: { fast: "快速", strict: "严格" } as Record<WorkflowPresetId, string>,
     custom: "自定义",
     steps: {
@@ -2808,7 +2810,7 @@ const ZH = {
     from: (where: string) => `按${where}`,
     current: "现在：",
     allDone: "都做完了",
-    loopOn: "这个流程打开了评论闭环：PR 上的 review 评论会转给 session。回不回 GitHub，还看你「对外动作 › 回复 review 评论」的开关。",
+    loopOn: "这个流程打开了评论闭环：PR 上的 review 评论会转给 session。回不回 GitHub，还看你「对外动作 → 回复 review 评论」的开关。",
     doneAt: (when: string) => `${when} 做完`,
     rounds_: (n: number) => `已请 ${n} 轮`,
     epicOwn: "这个 epic 的流程",
@@ -2828,10 +2830,13 @@ const STATUS: Record<Lang, Record<TicketStatus, string>> = { zh: ZH_STATUS, en: 
 /** 当前语言的文案。渲染前由 main.tsx 用 setUiLang 设好；改语言后整个窗口重新加载。 */
 export let S: UiStrings = ZH;
 export let STATUS_LABEL: Record<TicketStatus, string> = ZH_STATUS;
+/** 日期、时间、数字按界面语言排，不按系统语言（BTL-289：中文界面在英文系统上不该冒出“PM”）。 */
+export let UI_LOCALE = "zh-CN";
 
 export function setUiLang(l: Lang): void {
   S = STRINGS[l];
   STATUS_LABEL = STATUS[l];
+  UI_LOCALE = l === "en" ? "en" : "zh-CN";
   // 屏幕阅读器按页面的 lang 选语音（测试里没有 document）。
-  if (typeof document !== "undefined") document.documentElement.lang = l === "en" ? "en" : "zh-CN";
+  if (typeof document !== "undefined") document.documentElement.lang = UI_LOCALE;
 }

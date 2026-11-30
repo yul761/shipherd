@@ -1,5 +1,6 @@
 import type { KeyCount } from "../../shared/metrics";
 import { S } from "./strings";
+import { monthDay } from "./time-text";
 
 /** 「效果」页可选的时间范围（天）。 */
 export const DAY_CHOICES = [7, 30, 90, 365] as const;
@@ -45,7 +46,7 @@ export function fmtUsd(v: number): string {
 /** 本地日期 "YYYY-MM-DD" 的短写法（月/日）。 */
 export function fmtDay(day: string): string {
   const [y, m, d] = day.split("-").map(Number);
-  return new Date(y, m - 1, d).toLocaleDateString([], { month: "numeric", day: "numeric" });
+  return monthDay(new Date(y, m - 1, d));
 }
 
 export type Comparison = { kind: "none" } | { kind: "same" } | { kind: "delta"; pct: string; better: boolean };

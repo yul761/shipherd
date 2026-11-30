@@ -3,8 +3,9 @@ import { api } from "../api";
 import { auditIsEmpty } from "../shipherd-self-view";
 import { S } from "../strings";
 import { useStateRefetch } from "./useStateRefetch";
+import { fullTimeSec } from "../time-text";
 
-const formatTime = (ms: number) => new Date(ms).toLocaleString([], { year: "numeric", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+const formatTime = (ms: number) => fullTimeSec(ms);
 
 /** 审计页：只有 Shipherd 替你做过的对外动作（BTL-243 起 Shipherd 不再调用任何模型，没有模型调用的记录了）。 */
 export function AuditPage() {

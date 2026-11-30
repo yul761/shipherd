@@ -11,7 +11,14 @@ const PLAIN_TOOLS = new Set(["Read", "Grep", "Glob", "TodoWrite", "ToolSearch"])
 const BAD_SHELL = /[;&|<>`\n\r]|\$\(|--output/;
 const READ_GIT = /^git (status|diff|log|show)(\s|$)/;
 
-const DENY: ReadonlyDecision = Object.freeze({ allow: false, reason: "This is a read-only forked discussion: only Read, Grep, Glob and git status/diff/log/show are allowed; nothing may be changed." });
+const DENY_EN = "This is a read-only forked discussion: only Read, Grep, Glob and git status/diff/log/show are allowed; nothing may be changed.";
+const DENY_ZH = "这是只读的分叉讨论：只能用 Read、Grep、Glob 和 git status/diff/log/show，什么都不能改。";
+const DENY: ReadonlyDecision = Object.freeze({ allow: false, reason: DENY_EN });
+
+/** 拒绝语跟随界面语言：forkSettings 在命令后面加上 zh / en（BTL-289）；没给（旧的分叉配置）照旧用英文。 */
+export function readonlyReason(lang: string | undefined): string {
+  return lang === "zh" ? DENY_ZH : DENY_EN;
+}
 
 /** 分叉讨论的只读白名单；不认识的一律拒绝。 */
 export function readonlyDecision(input: unknown): ReadonlyDecision {
@@ -32,8 +39,8 @@ export function readonlyDecision(input: unknown): ReadonlyDecision {
   return DENY;
 }
 
-/** 读 hook 的 stdin JSON，返回要写到 stdout 的文字；空串 = 放行。任何异常都拒绝（格式同 gate）。 */
-export function runReadonly(raw: string): string {
+/** 读 hook 的 stdin JSON，返回要写到 stdout 的文字；空串 = 放行。任何异常都拒绝（格式同 gate）。lang 是命令行上的 zh / en。 */
+export function runReadonly(raw: string, lang?: string): string {
   let d: ReadonlyDecision;
   try {
     d = readonlyDecision(JSON.parse(raw));
@@ -41,5 +48,5 @@ export function runReadonly(raw: string): string {
     d = DENY;
   }
   if (d.allow) return "";
-  return JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: d.reason } });
+  return JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: readonlyReason(lang) } });
 }

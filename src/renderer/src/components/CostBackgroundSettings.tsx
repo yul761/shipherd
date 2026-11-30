@@ -35,7 +35,7 @@ function CostCaps() {
       const r = await api.costSet(scope, overrides);
       if (r.ok) {
         setDraft({});
-        setMessage({ text: S.policySaved, error: false });
+        setMessage({ text: S.savedPlain, error: false });
       } else setMessage({ text: r.message, error: true });
     } catch (e) {
       if (e instanceof ShipherdError) setMessage({ text: e.message, error: true });

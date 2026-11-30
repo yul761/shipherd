@@ -3,9 +3,10 @@
 import type { HandoffRecord } from "../../../shared/types";
 import { triggerLabel } from "../followup-view";
 import { S } from "../strings";
+import { shortTime } from "../time-text";
 
 export function formatStatusTime(ms: number): string {
-  return new Date(ms).toLocaleString([], { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  return shortTime(ms);
 }
 
 function Section({ title, items }: { title: string; items: string[] }) {

@@ -6,10 +6,10 @@ import { PATROL_ETA_REASONS, type DeliverNowResult, type MessageView, type Messa
 import { api } from "../api";
 import { S } from "../strings";
 import { useStateRefetch } from "./useStateRefetch";
+import { shortTime } from "../time-text";
 
 const MESSAGE_SCOPES = ["data", "messages"] as const;
 
-const shortTime = (iso: string) => new Date(iso).toLocaleString([], { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
 
 export function MessageListItems({ messages }: { messages: MessageView[] }) {
   if (messages.length === 0) return <p className="muted">{S.messagesNone}</p>;

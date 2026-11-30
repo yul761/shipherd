@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { readonlyDecision } from "./readonly";
+import { readonlyDecision, runReadonly } from "./readonly";
 
 const bash = (command: string) => ({ tool_name: "Bash", tool_input: { command } });
 const allowed = (input: unknown) => expect(readonlyDecision(input)).toEqual({ allow: true });
@@ -46,4 +46,19 @@ describe("readonlyDecision", () => {
   it.each(["mcp__shipherd-sessions__list_tickets", "mcp__shipherd-sessions__list_repos", "mcp__shipherd-sessions__session_activity"])("allows sessions read %s", (t) => allowed({ tool_name: t }));
 
   it.each([null, "x", {}, { tool_name: 3 }])("denies malformed input %j", (i) => denied(i));
+});
+
+describe("runReadonly language (BTL-289)", () => {
+  const deny = (lang?: string) => JSON.parse(runReadonly(JSON.stringify({ tool_name: "Write" }), lang)).hookSpecificOutput.permissionDecisionReason as string;
+  it("denies in Chinese when the fork was started in Chinese", () => {
+    expect(deny("zh")).toMatch(/只读/);
+    expect(deny("zh")).not.toMatch(/read-only/);
+  });
+  it("denies in English for en, and for old fork settings that pass no language", () => {
+    expect(deny("en")).toMatch(/read-only/);
+    expect(deny(undefined)).toMatch(/read-only/);
+  });
+  it("still denies a broken input in the requested language", () => {
+    expect(JSON.parse(runReadonly("", "zh")).hookSpecificOutput.permissionDecisionReason).toMatch(/只读/);
+  });
 });

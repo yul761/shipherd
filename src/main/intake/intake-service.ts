@@ -526,7 +526,7 @@ export class IntakeService {
     const stop = { ok: false as const, message: "cancelled", retry: false, exists: false, cancelled: true };
     let repo = r.ticketKey ? this.d.ticketRepo(r.ticketKey) : null;
     if (!repo) {
-      if (this.d.ticketExists(r.key)) return { ok: false, message: "exists", retry: false, exists: true };
+      if (this.d.ticketExists(r.key)) return { ok: false, message: MAIN_STRINGS[this.d.lang()].intakeExists, retry: false, exists: true };
       const c = await this.d.createTicket({ key: r.key, title: r.title, repoPath: r.repoPath, startPoint: o.startPoint ?? null, epic: r.payload.epic ?? null });
       // retry：同一个号正被别处建着（busy），过一会儿再看（那边建好了下次就是 exists，建失败了就由这边建）。
       if (!c.ok) return { ok: false, message: c.message, retry: c.retry ?? false, exists: c.exists };

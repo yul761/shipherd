@@ -12,7 +12,7 @@ import { resetLessonDrip, runLessonDrip } from "./lessons";
 const bail = () => {
   if (process.argv[2] === "readonly") {
     try {
-      writeSync(1, runReadonly(""));
+      writeSync(1, runReadonly("", process.argv[3]));
     } catch {
       // stdout 已不可写：无能为力。
     }
@@ -47,9 +47,9 @@ async function answer(run: (stdin: string) => Promise<string>): Promise<void> {
 async function readonlyAnswer(): Promise<void> {
   let out: string;
   try {
-    out = runReadonly(await readStdin());
+    out = runReadonly(await readStdin(), process.argv[3]);
   } catch {
-    out = runReadonly("");
+    out = runReadonly("", process.argv[3]);
   }
   if (out) await new Promise<void>((resolve) => process.stdout.write(out, () => resolve()));
 }

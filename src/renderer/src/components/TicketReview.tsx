@@ -2,11 +2,11 @@ import { useState } from "react";
 import type { PrAssessmentView, ReviewActResult } from "../../../shared/prereview";
 import { api } from "../api";
 import { reportError } from "../errors";
-import { shortTime } from "../progress-ui";
 import { assessmentTitle, riskPill } from "../review-view";
 import { S } from "../strings";
 import { useStateRefetch } from "./useStateRefetch";
 import { PrPreReviewChip } from "./PreReviewChip";
+import { shortTime } from "../time-text";
 
 const R = () => S.rv;
 

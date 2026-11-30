@@ -24,8 +24,9 @@ import { GroupToggle } from "./HomeMore";
 import { PendingLessons } from "./PendingLessons";
 import { LessonDelivery } from "./LessonDelivery";
 import { useCollapsed } from "./useCollapsed";
+import { fullTime } from "../time-text";
 
-const formatTime = (ms: number) => new Date(ms).toLocaleString([], { year: "numeric", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+const formatTime = (ms: number) => fullTime(ms);
 
 const PAGE_TABS = ["lessons", "wizard", "calibration", "checks", "baselines", "batches", "io"] as const;
 type PageTabId = (typeof PAGE_TABS)[number];

@@ -59,7 +59,7 @@ describe("composite and lines", () => {
     expect(checkable.outcome).toBe("admit");
     expect(checkable.score).toBeCloseTo(0.871, 3);
     expect(checkable.parts.cap).toEqual({ value: 0.69, reason: `${T.untested}; ${T.cap("0.69")}` });
-    expect(checkable.parts.composite!.reason).toBe("overall 0.87 (evidence 0.70, clarity 1.00, consistency 1.00); the admission line for checkable rules is 0.70");
+    expect(checkable.parts.composite!.reason).toBe("overall 0.87 (evidence 0.70, clarity 1.00, consistency 1.00); the admission line for checkable lessons is 0.70");
     const prose = scoreLesson({ ...parts, evidence: part(0.4) }, false, P, T); // 0.743
     expect(prose.outcome).toBe("low_score");
     expect(prose.weakest).toBe("evidence");

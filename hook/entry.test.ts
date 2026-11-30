@@ -94,6 +94,12 @@ describe("shipherd-hook entry readonly mode", () => {
     expect(JSON.parse(r.stdout).hookSpecificOutput).toMatchObject({ hookEventName: "PreToolUse", permissionDecision: "deny" });
   });
 
+  it("denies in the language given after readonly (BTL-289)", () => {
+    const r = spawnSync(process.execPath, [bundle, "readonly", "zh"], { input: '{"hook_event_name":"PreToolUse","tool_name":"Edit"}', env: { ...process.env, SHIPHERD_HOME: tempDir() }, timeout: 10_000, encoding: "utf8" });
+    expect(r.status).toBe(0);
+    expect(JSON.parse(r.stdout).hookSpecificOutput.permissionDecisionReason).toMatch(/只读/);
+  });
+
   it("writes nothing for a read tool", () => {
     const { r } = run('{"hook_event_name":"PreToolUse","tool_name":"Read"}');
     expect(r.status).toBe(0);

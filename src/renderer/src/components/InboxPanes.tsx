@@ -3,8 +3,9 @@ import { api } from "../api";
 import { inboxWho } from "../now-view";
 import { S } from "../strings";
 import { useStateRefetch } from "./useStateRefetch";
+import { shortTime } from "../time-text";
 
-const timeOf = (ms: number): string => new Date(ms).toLocaleString([], { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+const timeOf = (ms: number): string => shortTime(ms);
 
 /** 一块范围里未决的提问和最近的汇报：打开时取一次，之后每次 stateChanged 重取。还没取到时为 null。 */
 export function useInbox(scope: InboxScope): InboxView | null {

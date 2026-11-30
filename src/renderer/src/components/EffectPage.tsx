@@ -9,12 +9,12 @@ import {
   groupName, interventionName, interventionRows, lineGeometry, spendName,
 } from "../effect-view";
 import { EFFECT_TABS, type EffectTabId } from "../shipherd-self-view";
-import { shortTime } from "../progress-ui";
 import { dayString, enoughSample } from "../review-view";
 import { S } from "../strings";
 import { useStateRefetch } from "./useStateRefetch";
 import { IntakeEffectSection } from "./IntakeQueue";
 import { PageTabs, type PageTab } from "./PageTabs";
+import { dateText, shortTime } from "../time-text";
 
 const E = () => S.effect;
 
@@ -423,7 +423,7 @@ export function ReviewEffectSection({ v }: { v: ReviewEffectView }) {
             {v.lessons.map((l) => (
               <tr key={l.lessonId}>
                 <td>{l.text}</td>
-                <td>{new Date(l.confirmedAt).toLocaleDateString()}</td>
+                <td>{dateText(l.confirmedAt)}</td>
                 <td>{fmtNumber(l.before.perPr)} <span className="muted">({l.before.prs})</span></td>
                 <td>{fmtNumber(l.after.perPr)} <span className="muted">({l.after.prs})</span></td>
               </tr>
@@ -441,7 +441,7 @@ export function EffectOverview({ o }: { o: MetricsOverview }) {
   return (
     <>
       <p className="muted effect-baseline-note">
-        {o.baseline ? E().baselineNote(o.baseline.prs, new Date(o.baseline.cutoff).toLocaleDateString()) : E().baselineMissing}
+        {o.baseline ? E().baselineNote(o.baseline.prs, dateText(o.baseline.cutoff)) : E().baselineMissing}
       </p>
       {o.shipherd.prs === 0 && <p className="muted">{E().empty}</p>}
     </>

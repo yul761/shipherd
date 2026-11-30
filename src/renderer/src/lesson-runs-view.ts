@@ -4,6 +4,7 @@ import type {
 import { resetClock } from "./availability-view";
 import { formatDuration } from "./components/TicketActivity";
 import type { UiStrings } from "./strings";
+import { shortTime } from "./time-text";
 
 export type Tone = "ok" | "warn" | "danger" | "muted";
 
@@ -92,7 +93,7 @@ export function runSelectable(r: LessonQueueRowView): boolean {
   return r.lastRun !== null;
 }
 
-export const timeText = (ms: number) => new Date(ms).toLocaleString([], { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+export const timeText = (ms: number) => shortTime(ms);
 
 /** 详情里的“状态 / 开始 / 用时 / 模型 / 费用 / token / 第几次”；没有值的省略。 */
 export function runDetailFacts(d: LessonRunDetail, S: UiStrings): [label: string, value: string][] {

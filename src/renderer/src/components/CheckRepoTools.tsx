@@ -4,8 +4,9 @@ import { api } from "../api";
 import { reportError } from "../errors";
 import { S } from "../strings";
 import { useStateRefetch } from "./useStateRefetch";
+import { fullTime } from "../time-text";
 
-const formatTime = (ms: number) => new Date(ms).toLocaleString([], { year: "numeric", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+const formatTime = (ms: number) => fullTime(ms);
 const PAGE = 200;
 
 /** 一次存量扫描的明细，一页 200 处。 */

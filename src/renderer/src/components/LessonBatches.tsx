@@ -5,11 +5,12 @@ import { reportError } from "../errors";
 import { batchTitle } from "../lessons-bulk-view";
 import { S } from "../strings";
 import { useStateRefetch } from "./useStateRefetch";
+import { fullTime } from "../time-text";
 
 const PAGE = 50;
 /** 主进程一页最多给 500 个。 */
 const MAX = 500;
-const formatTime = (ms: number) => new Date(ms).toLocaleString([], { year: "numeric", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+const formatTime = (ms: number) => fullTime(ms);
 
 /** 一个批次的明细：每一行「文字 · 之前 → 之后」，能撤销时给撤销按钮。 */
 function BatchDetailView({ id, onBack }: { id: number; onBack(): void }) {

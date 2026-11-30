@@ -7,8 +7,9 @@ import { reportError } from "../errors";
 import { parseScopeKey, scopeKey } from "../checks-view";
 import { S } from "../strings";
 import { useStateRefetch } from "./useStateRefetch";
+import { fullTime } from "../time-text";
 
-const formatTime = (ms: number) => new Date(ms).toLocaleString([], { year: "numeric", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+const formatTime = (ms: number) => fullTime(ms);
 
 type Msg = { text: string; error: boolean } | null;
 

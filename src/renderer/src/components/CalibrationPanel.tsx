@@ -10,6 +10,7 @@ import { btError } from "../backtest-view";
 import { PolicyEditor } from "./LessonsSettings";
 import { ScoreParts } from "./ScoreParts";
 import { useStateRefetch } from "./useStateRefetch";
+import { fullTimeSec } from "../time-text";
 
 const MARKS: readonly CalibrationMark[] = ["good", "bad", "skip"];
 
@@ -148,7 +149,7 @@ export function CalibrationPanel({ lessons }: { lessons: LessonsState }) {
           )}
           <p className="muted" data-testid="calibration-all">{S.calibrationAllTime(pct(stats.all.agreement), stats.all.marked, stats.all.review, stats.all.override)}</p>
           <div className="lessons-row">
-            <span className="muted" data-testid="calibration-at">{stats.calibratedAt ? S.calibrationCalibratedAt(new Date(stats.calibratedAt).toLocaleString()) : S.calibrationNever}</span>
+            <span className="muted" data-testid="calibration-at">{stats.calibratedAt ? S.calibrationCalibratedAt(fullTimeSec(stats.calibratedAt)) : S.calibrationNever}</span>
             <button data-testid="calibration-mark-calibrated" onClick={() => void send({ op: "markCalibrated" })}>{S.calibrationMarkCalibrated}</button>
           </div>
         </div>

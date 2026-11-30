@@ -22,7 +22,7 @@ test("cost breaker: a session over its cap is paused, and continue-and-raise cle
   await page.getByTestId("cost-input-sessionCap").fill("100");
   await page.getByTestId("cost-input-unit").selectOption("tokens");
   await page.getByTestId("cost-save").click();
-  await expect(page.getByTestId("cost-message")).toHaveText(S.policySaved);
+  await expect(page.getByTestId("cost-message")).toHaveText(S.savedPlain);
   await expect(page.getByTestId("cost-effective-sessionCap")).toHaveText("100");
   // 后台任务那一节也在，默认随时跑。
   await expect(page.getByTestId("setting-bgWindow")).toHaveValue("anytime");

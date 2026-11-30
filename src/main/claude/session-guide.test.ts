@@ -98,7 +98,8 @@ describe("session guide", () => {
     expect(en).toContain("list_epics");
     expect(en).not.toContain("refresh_feature_summary");
     expect(/[\u4e00-\u9fff]/.test(en)).toBe(false);
-    for (const kind of ["ticket", "coordinator"] as const) expect(sessionGuide("zh", kind)).not.toContain("全局总控");
+    // 全局总控那一节只给它自己（epic 总控的说明里可以提到「全局总控」这个名字，指它去那里改）。
+    for (const kind of ["ticket", "coordinator"] as const) expect(sessionGuide("zh", kind)).not.toContain("你是全局总控");
   });
 
   it("复盘分析 session 没有 Shipherd 的工具：不提 ask_user、report、记忆和 CI，只留子代理的模型准则（lessons visibility task 7）", () => {

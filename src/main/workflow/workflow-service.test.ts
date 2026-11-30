@@ -253,7 +253,7 @@ describe("WorkflowService: progress and notices", () => {
     t.svc.setLayer({ kind: "global" }, presetWorkflow("strict"));
     expect(t.svc.markStep("X-1", "pre_review", null)).toMatchObject({ ok: false });
     expect(t.svc.markStep("X-1", "human_review", null)).toMatchObject({ ok: false, message: expect.stringContaining("没有") });
-    expect(t.svc.markStep("X-1", "implement", "done")).toMatchObject({ ok: true, message: "记下了：「写代码」做完了。下一步是「自审」。" });
+    expect(t.svc.markStep("X-1", "implement", "done")).toMatchObject({ ok: true, message: "记下了：「写代码」做完了。下一步是「自我 review」。" });
   });
 
   it("a review skill completes the self-review", async () => {
@@ -493,7 +493,7 @@ describe("WorkflowService: gate", () => {
     const t = setup();
     t.svc.setLayer({ kind: "global" }, strictUpToPr);
     const req = { ticketKey: "X-1", repoPath: "/r/a", dir: "/r/a-wt", branch: "feature/X-1", draft: true };
-    expect(await t.svc.prCreate(req)).toContain("「自审」");
+    expect(await t.svc.prCreate(req)).toContain("「自我 review」");
     t.svc.markStep("X-1", "self_review", null);
     t.heads.set("/r/a-wt|feature/X-1", "s2");
     expect(await t.svc.prCreate(req)).toContain("还没通过预审");
@@ -746,11 +746,11 @@ describe("WorkflowService: bot review", () => {
     const t = setup();
     t.svc.setLayer({ kind: "global" }, botFlow);
     t.prs.push(pr({ id: 1, ticketKey: "X-1", repoId: 1 }));
-    t.bot.result = { ok: false, off: true, error: "external action pr_review_request is off" };
+    t.bot.result = { ok: false, off: true, error: "outward action pr_review_request is off" };
     await t.svc.evaluate("X-1");
     expect(t.repo.botRequests("X-1")).toMatchObject([{ status: "asked_session" }]);
     const body = t.queued.get("workflow:X-1")!.body;
-    expect(body).toContain("对外动作 › 请 bot review");
+    expect(body).toContain("对外动作 → 请 bot review");
     expect(body).toContain("gh api -X POST repos/o/a/pulls/1/copilot-code-review");
     // 不算失败：不会再去请第二次
     await t.svc.evaluate("X-1");

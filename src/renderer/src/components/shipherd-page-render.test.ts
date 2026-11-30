@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { MessageView } from "../../../shared/types";
 import { S } from "../strings";
+import { shortTime } from "../time-text";
 import { ShipherdLayout } from "./ShipherdPage";
 import { MessageListSummary } from "./MessageList";
 
@@ -15,7 +16,9 @@ describe("ShipherdLayout", () => {
     expect(html).toContain('class="ticket-page shipherd-page"');
     expect(html).toContain(`<h2>${S.shipherdTitle}</h2>`);
     expect(S.shipherdTitle).toContain("总控");
-    expect(html).toContain("管所有工作的那个 session：每天早上巡检、跨 epic 协调。子 session 的汇报都送到这里。");
+    expect(html).toContain(S.shipherdIntro);
+    // 巡检默认关，设了时间才巡检（BTL-289）：不能再说「每天早上巡检」。
+    expect(S.shipherdIntro).not.toContain("每天早上");
     expect(html).toContain("control-split");
     expect(html).toContain("/ws");
     expect(html).not.toContain("page-tabs");
@@ -71,7 +74,7 @@ describe("MessageListSummary (BTL-245)", () => {
       ],
     }));
     expect(html.match(/data-testid="message-attempts"/g)).toHaveLength(2);
-    expect(html).toContain(S.mailboxBlocked.attempts(7, new Date("2026-11-03T09:05:00Z").toLocaleString([], { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }), S.mailboxBlocked.reason.unsure));
+    expect(html).toContain(S.mailboxBlocked.attempts(7, shortTime(new Date("2026-11-03T09:05:00Z")), S.mailboxBlocked.reason.unsure));
     expect(html).toContain(S.mailboxBlocked.attempt.recheck);
   });
   it("a queued patrol waiting on a busy turn says it goes in once the turn ends; other kinds and other reasons do not (BTL-279 sixth review)", () => {

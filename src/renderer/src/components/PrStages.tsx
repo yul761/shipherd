@@ -4,6 +4,7 @@ import { reportError } from "../errors";
 import { cellLabel, cellText, timelineText, usePrStages } from "../pr-stages-view";
 import { S } from "../strings";
 import { useCollapsed } from "./useCollapsed";
+import { shortTime } from "../time-text";
 
 function Cell({ cell }: { cell: PrStageCell }) {
   const symbol = cell.state === "done" || cell.state === "failed" || cell.state === "todo";
@@ -19,7 +20,7 @@ function Cell({ cell }: { cell: PrStageCell }) {
 /** 一行的 key：PR 行按 PR，没有 PR 的行按仓库（和以前每个仓库一行时的 key 一样，记住的收起状态还在）。 */
 const rowKey = (r: PrStagesView): string => (r.prId === null ? String(r.repoId) : `pr:${r.prId}`);
 
-const timeOf = (ms: number): string => new Date(ms).toLocaleString([], { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+const timeOf = (ms: number): string => shortTime(ms);
 
 /** 主进程只开 ticket 链接过、主机允许的 PR；不让开（bad_url）就什么都不做。 */
 const openPr = (url: string): void => void api.prOpen(url).catch(reportError);

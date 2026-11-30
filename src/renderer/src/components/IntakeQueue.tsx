@@ -3,9 +3,9 @@ import { INTAKE_RISKS, INTAKE_SIZES, type IntakeAction, type IntakeEffect, type 
 import { api } from "../api";
 import { reportError } from "../errors";
 import { intakeActError, intakeItemActions, intakeStateText } from "../intake-view";
-import { shortTime } from "../progress-ui";
 import { S } from "../strings";
 import { useStateRefetch } from "./useStateRefetch";
+import { shortTime } from "../time-text";
 
 /** 全部工作页「更多」里的「自动接活」队列（工作流 N）：拉来的 ticket、分类、状态和操作。总开关关着、也没拉来过东西时不显示。 */
 export function IntakeQueue({ onOpenTicket }: { onOpenTicket: (key: string) => void }) {

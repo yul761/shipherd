@@ -11,8 +11,9 @@ import { useStateRefetch } from "./useStateRefetch";
 import { CheckRepoTools } from "./CheckRepoTools";
 import type { BacktestAction, CheckF } from "../../../shared/backtest";
 import { backtestLines, btError, canClearReview, lifecycleLine, progressLines } from "../backtest-view";
+import { fullTime } from "../time-text";
 
-const formatTime = (ms: number) => new Date(ms).toLocaleString([], { year: "numeric", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+const formatTime = (ms: number) => fullTime(ms);
 
 /** 从规矩起草出来、等用户看过再保存的一条检查。 */
 export interface CheckDraftState {

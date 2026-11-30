@@ -305,9 +305,10 @@ export class BaselineService {
     const end = await handle.done;
     entry.handle = null;
     if (entry.cancelled || end.kind === "cancelled") return skip("cancelled", null);
-    if (end.kind === "stalled") throw new Error(`scan stalled at ${end.lastFile}`);
+    // 现状扫描和旧代码扫描是同一个 runner、同一个看门狗：同一句话（BTL-289）。
+    if (end.kind === "stalled") throw new Error(M().legacy.stalled(end.lastFile));
     if (end.kind === "crashed") throw new Error(end.message);
-    if (error || !result) throw new Error(error ?? "no result");
+    if (error || !result) throw new Error(error ?? M().legacy.noResult);
     let out: ScanOutput = result;
 
     const prev = this.repo.latestUsable(slug);

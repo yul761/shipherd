@@ -440,8 +440,8 @@ export class MemoryService {
         const handoff = await s.activeHandoff();
         const items = await s.facts();
         const parts: string[] = [];
-        if (items.length > 0) parts.push(`${currentLang() === "en" ? "Notes" : "记忆"}：\n${items.map((i) => i.text).join("\n")}`);
-        if (handoff?.content) parts.push(`${currentLang() === "en" ? "Handoff" : "交接"}：\n${handoff.content}`);
+        if (items.length > 0) parts.push(`${currentLang() === "en" ? "Notes:" : "记忆："}\n${items.map((i) => i.text).join("\n")}`);
+        if (handoff?.content) parts.push(`${currentLang() === "en" ? "Handoff:" : "handoff："}\n${handoff.content}`);
         return parts.join("\n\n");
       });
       return truncateUnits(text, maxChars);

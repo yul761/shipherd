@@ -37,7 +37,7 @@ Some tools start from the work rather than the sessions, as Shipherd does:
 
 ## How much it does on its own
 
-**Settings › Automation** has a level. **Manual**, the default, does nothing outside on your behalf. **Semi-automatic** passes PR comments to the session, reruns a flaky CI failure once, rebases and pushes stacks, pre-reviews PRs and starts intake work on its own. An epic can pick its own level in its page header. The individual switches are under **Settings › Advanced › Outward actions**. Shipherd never merges on its own, and every outward action is recorded on the **Audit** page. See [Automation level](configuration.md#automation-level).
+**Settings → Automation** has a level. **Manual**, the default, does nothing outside on your behalf. **Semi-automatic** passes PR comments to the session, reruns a flaky CI failure once, rebases and pushes stacks, pre-reviews PRs and starts intake work on its own. An epic can pick its own level in its page header. The individual switches are under **Settings → Advanced → Outward actions**. Shipherd never merges on its own, and every outward action is recorded on the **Audit** page. See [Automation level](configuration.md#automation-level).
 
 ## What Shipherd doesn't do
 
