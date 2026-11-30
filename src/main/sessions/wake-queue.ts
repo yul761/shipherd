@@ -143,6 +143,7 @@ export class WakeQueue {
       const slot = {};
       this.active.add(slot);
       this.activeHeads.set(slot, w.head);
+      this.d.notify?.();
       void this.d.admit(w.what).then(
         (a) => this.admitted(w, slot, a),
         (e: unknown) => {

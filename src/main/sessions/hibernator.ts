@@ -86,6 +86,8 @@ export interface HibernatorDeps {
   open(head: Session, o: { admitted: boolean }): Promise<{ ok: true; termId: string; alreadyOpen?: boolean } | { ok: false; reason: string }>;
   /** 为消息叫醒的排队和内存准入（和后台恢复共用）；没有时照旧马上开。 */
   queue?: WakeQueue;
+  /** 排完队再看一次：现在还能为消息开它吗（熔断没压着、没在退出）。不给为能。 */
+  mayDeliver?(headId: string): boolean;
   notify(): void;
   now(): number;
   sleep(ms: number): Promise<void>;
@@ -118,6 +120,8 @@ export class Hibernator {
   private stopped = false;
   /** head → 上次为什么没叫醒、到什么时候（日志只在原因变了时写；界面上的说明）。叫醒或打开时清掉。 */
   private readonly holds = new Map<string, { reason: Exclude<WakeHold, "queued">; until: number }>();
+  /** 正在为消息叫醒、用户又点开了的 head：这次叫醒不再排队、内存说不行也开。 */
+  private readonly userWants = new Set<string>();
 
   constructor(private readonly d: HibernatorDeps) {}
 
@@ -128,7 +132,16 @@ export class Hibernator {
 
   /** 系统内存在压力线以下（最近一次采样）：这时不为消息叫醒、也不在后台恢复（BTL-290）。 */
   underPressure(): boolean {
-    return this.pressured;
+    // 关掉了内存紧张时休眠就不再采样：上次采样的结果不算数（不然一直不为消息叫醒）。
+    return this.pressured && this.d.pressureOn();
+  }
+
+  /** 压力线以下结束了：之前因为它没叫醒的，下次再碰上压力线照样写日志。 */
+  private pressureOver(why: string): void {
+    this.pressured = false;
+    for (const [id, h] of this.holds) if (h.reason === "pressure") this.holds.delete(id);
+    this.d.log(`memory pressure over: ${why}; hibernated sessions can be woken for messages again`);
+    this.d.notify();
   }
 
   /** 正在休眠（还没结束完）的 head。 */
@@ -152,13 +165,14 @@ export class Hibernator {
 
   /** 每次内存采样（C）：内存紧张时休眠一个闲得最久的；上一个还没结束完就等下一次采样。 */
   onSample(s: MonitorSample): void {
-    if (this.stopped || !this.d.pressureOn() || !s.system) return;
-    const was = this.pressured;
-    this.pressured = underPressure(this.pressured, s.system.freePercent, this.d.pressureLine());
-    if (was && !this.pressured) {
-      this.d.log(`memory pressure over: ${s.system.freePercent}% free; hibernated sessions can be woken for messages again`);
-      this.d.notify();
+    if (this.stopped) return;
+    if (!this.d.pressureOn() || !s.system) {
+      if (this.pressured) this.pressureOver(this.d.pressureOn() ? "no system memory reading" : "memory pressure hibernation is off");
+      return;
     }
+    const was = this.pressured;
+    if (was && !underPressure(was, s.system.freePercent, this.d.pressureLine())) this.pressureOver(`${s.system.freePercent}% free`);
+    else this.pressured = underPressure(was, s.system.freePercent, this.d.pressureLine());
     if (!this.pressured || this.hibernating.size > 0) return;
     const now = this.d.now();
     const victim = pressureVictim(this.d.terminals().map((t) => this.candidate(t)), now, this.d.quiet);
@@ -247,21 +261,30 @@ export class Hibernator {
     const head = this.d.sessions.head(headId);
     if (!head) return Promise.resolve("not_hibernated");
     const running = this.waking.get(head.id);
-    // 用户点开一个还在排队等名额的：从队里拿掉，马上开（排队的那次拿到 cancelled）。
-    if (running && !(why === "user" && this.d.queue?.cancel(head.id))) return running;
+    if (running) {
+      if (why !== "user") return running;
+      // 用户点开一个还在排队等名额的：从队里拿掉，马上开（排队的那次拿到 cancelled）。
+      // 已经在问内存、还在等休眠结束的：就用那一次，但它不再排队、内存说不行也开（用户点开不问内存）。
+      if (!this.d.queue?.cancel(head.id)) {
+        this.userWants.add(head.id);
+        return running;
+      }
+    }
     if (this.stopped || (!head.hibernatedAt && !this.hibernating.has(head.id))) return Promise.resolve("not_hibernated");
     if (why !== "user" && head.wakeErrorAt != null && this.d.now() - head.wakeErrorAt < WAKE_RETRY_MS) return Promise.resolve("cooldown");
     if (why === "delivery") {
       const now = this.d.now();
       // 系统内存在压力线以下：为消息叫醒一个就又得休眠一个，谁都不叫（用户点开照样开）。
-      if (this.pressured) return Promise.resolve(this.held(head.id, "pressure", Number.POSITIVE_INFINITY));
+      if (this.underPressure()) return Promise.resolve(this.held(head.id, "pressure", Number.POSITIVE_INFINITY));
       const since = head.hibernateReason === "pressure" ? head.hibernatedAt : null;
       if (!o.urgent && since != null && now - since < PRESSURE_WAKE_HOLD_MS) {
         return Promise.resolve(this.held(head.id, "pressure_recent", since + PRESSURE_WAKE_HOLD_MS));
       }
     }
     const p: Promise<WakeResult> = this.doWake(head.id, why).finally(() => {
-      if (this.waking.get(head.id) === p) this.waking.delete(head.id);
+      if (this.waking.get(head.id) !== p) return;
+      this.waking.delete(head.id);
+      this.userWants.delete(head.id);
     });
     this.waking.set(head.id, p);
     return p;
@@ -285,7 +308,7 @@ export class Hibernator {
     if (this.d.queue?.isQueued(head.id)) return "queued";
     const h = this.holds.get(head.id);
     if (!h) return null;
-    if (h.reason === "pressure") return this.pressured ? "pressure" : null;
+    if (h.reason === "pressure") return this.underPressure() ? "pressure" : null;
     return this.d.now() < h.until ? h.reason : null;
   }
 
@@ -301,13 +324,15 @@ export class Hibernator {
     if (!this.d.sessions.head(headId)?.hibernatedAt) return "not_hibernated";
     // 为消息叫醒的排队、问内存（用户点开、restart 不排）。
     let grant: WakeGrant | null = null;
-    if (why === "delivery" && this.d.queue) {
+    if (why === "delivery" && this.d.queue && !this.userWants.has(headId)) {
       const t = await this.d.queue.acquire(headId, `wake ${headId}`);
-      if (!t.ok) {
-        if (t.reason === "cancelled" || t.reason === "stopped") return this.d.sessions.head(headId)?.hibernatedAt ? "held" : "not_hibernated";
-        return this.held(headId, t.reason, this.d.queue.hold()?.until ?? this.d.now(), t.error);
+      if (t.ok) grant = t;
+      else if (t.reason === "cancelled" || t.reason === "stopped") return this.d.sessions.head(headId)?.hibernatedAt ? "held" : "not_hibernated";
+      // 问内存的时候用户点开了它：照样开。系统内存压力「严重」（准入拒的 pressure）给人看就是内存不够；休眠的压力线才是 pressure。
+      else if (!this.userWants.has(headId)) {
+        const reason = t.reason === "pressure" && !this.underPressure() ? "memory" : t.reason;
+        return this.held(headId, reason, this.d.queue.hold()?.until ?? this.d.now(), t.error);
       }
-      grant = t;
     }
     try {
       // 排队、问内存的时候用户可能已经点开了它、或者不要它了：按现在的情况再看一次。
@@ -315,6 +340,11 @@ export class Hibernator {
       if (!head?.hibernatedAt || this.stopped) {
         grant?.release();
         return head?.hibernatedAt ? "failed" : "not_hibernated";
+      }
+      // 等的时候熔断压住了它、或者 Shipherd 在退出：这次不开，消息留着。
+      if (why === "delivery" && !this.userWants.has(headId) && this.d.mayDeliver?.(headId) === false) {
+        grant?.release();
+        return "held";
       }
       this.holds.delete(headId);
       this.d.log(`wake ${headId} (${why})`);

@@ -606,6 +606,59 @@ describe("delivery wakes wait their turn and ask memory (BTL-290)", () => {
     expect(t.h.holdOf("a")).toBeNull();
   });
 
+  it("turning pressure hibernation off (or losing the system reading) under the line does not hold mail forever", async () => {
+    const t = setup({ queue: memoryFor(10), settings: { pressureOn: true, line: 10 } });
+    t.open.clear();
+    t.h.onSample({ system: { freePercent: 7 } } as MonitorSample);
+    expect(t.h.underPressure()).toBe(true);
+    hibernate(t, ["a", "b"]);
+    expect(await t.h.wake("a", "delivery")).toBe("held");
+    // 用户关掉了内存紧张时休眠：不再采样，旧的「压力线以下」不算数。
+    t.settings.pressureOn = false;
+    expect(t.h.underPressure()).toBe(false);
+    expect(t.h.holdOf("a")).toBeNull();
+    expect(await t.h.wake("a", "delivery")).toBe("woken");
+    // 开着，但这次采样没有系统内存：同样不算压力线以下。
+    t.settings.pressureOn = true;
+    t.h.onSample({ system: { freePercent: 7 } } as MonitorSample);
+    t.h.onSample({} as MonitorSample);
+    expect(t.h.underPressure()).toBe(false);
+    expect(await t.h.wake("b", "delivery")).toBe("woken");
+  });
+
+  it("a second pressure episode logs again why mail does not wake a session", async () => {
+    const t = setup({ queue: memoryFor(10), settings: { pressureOn: true, line: 10 } });
+    t.open.clear();
+    hibernate(t, ["a"]);
+    t.h.onSample({ system: { freePercent: 7 } } as MonitorSample);
+    expect(await t.h.wake("a", "delivery")).toBe("held");
+    t.h.onSample({ system: { freePercent: 30 } } as MonitorSample);
+    t.h.onSample({ system: { freePercent: 7 } } as MonitorSample);
+    expect(await t.h.wake("a", "delivery")).toBe("held");
+    expect(t.logs.filter((l) => /wake a not woken: memory is under the pressure line/.test(l))).toHaveLength(2);
+  });
+
+  it("the user opening one whose mail wake is already asking memory opens it even if memory says no", async () => {
+    let answer!: (ok: boolean) => void;
+    const t: ReturnType<typeof setup> = setup({
+      queue: (now, log) =>
+        new WakeQueue({
+          admit: () => new Promise((resolve) => (answer = (ok) => resolve(ok ? { ok: true, release: () => {}, capacity: CAP } : { ok: false, reason: "memory", capacity: CAP }))),
+          describe: () => "no room",
+          now,
+          log,
+        }),
+    });
+    hibernate(t, ["s0"]);
+    const mail = t.h.wake("s0", "delivery");
+    await flush();
+    const user = t.h.wake("s0", "user");
+    answer(false);
+    expect(await user).toBe("woken");
+    expect(await mail).toBe("woken");
+    expect(t.opens).toEqual(["s0"]);
+  });
+
   it("without a queue (older wiring) delivery wakes open as before", async () => {
     const t = setup();
     hibernate(t, ["a"]);

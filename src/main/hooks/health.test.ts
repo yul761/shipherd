@@ -163,11 +163,13 @@ describe("HealthService", () => {
       // 下次同步换得了：回到原来的路径，多出来的副本、挪开的旧文件清掉。
       rmSync(`${paths.hookBin}.tmp`, { recursive: true });
       writeFileSync(`${paths.hookBin}.old-1`, "older");
+      writeFileSync(`${copy}.tmp`, "half");
       expect(await health.syncHookBinary()).toBe(true);
       expect(health.hookBin()).toBe(paths.hookBin);
       expect(readFileSync(paths.hookBin, "utf8")).toBe("#!/bin/sh\necho new\n");
       expect(existsSync(copy)).toBe(false);
       expect(existsSync(`${paths.hookBin}.old-1`)).toBe(false);
+      expect(existsSync(`${copy}.tmp`)).toBe(false);
     });
 
     it("keeps the gate off and does not throw when neither the replacement nor the copy works", async () => {

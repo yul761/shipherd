@@ -104,7 +104,7 @@ export interface ResumerDeps {
    * 排队拿名额、问内存（和休眠唤醒共用的 WakeQueue，BTL-290；准入和 start_session 一样）。
    * release 把内存的预留还回去；done 让出同时打开的名额（起来了、失败了）。
    */
-  admit(what: string, headId: string): Promise<{ ok: true; release: () => void; done?: () => void } | { ok: false; error: string }>;
+  admit(what: string, headId: string): Promise<{ ok: true; release: () => void; done?: () => void } | { ok: false; error: string; reason?: string }>;
   /** 按种类 --resume（ticket、epic 总控、修复 session）。 */
   open(h: Session): Promise<{ ok: true; termId: string; alreadyOpen: boolean } | { ok: false; reason: string }>;
   started(termId: string): boolean;
@@ -277,15 +277,23 @@ export class Resumer {
     return since !== null && (h.userEndedAt == null || since > h.userEndedAt);
   }
 
-  private async doRequest(h: Session, why: "mail" | "restart"): Promise<ResumeStart> {
+  /** 现在恢复不了的原因（排队前、排完队都按这一套看，BTL-290）；能恢复为 null。 */
+  private refusal(h: Session): ResumeStart | null {
+    if (this.stopped) return { state: "not_managed" };
     if (this.d.running(h.id)) return { state: "running" };
     if (h.hibernatedAt) return { state: "hibernated" };
     const insisted = this.insisted(h);
     if (!this.d.resumable(h, insisted)) return { state: "not_managed" };
     if (h.userEndedAt != null && !insisted) return { state: "ended_by_user" };
-    if (insisted && (h.userEndedAt != null || !this.d.resumable(h))) this.d.log(`resume ${h.id}: its coordinator sent an instruction; opening it though ${h.userEndedAt != null ? "the user ended it" : "the user opened it"}`);
     const blocked = this.blockedByFailure(h);
     if (blocked !== null) return { state: "resume_failed", error: blocked };
+    return null;
+  }
+
+  private async doRequest(h: Session, why: "mail" | "restart"): Promise<ResumeStart> {
+    const no = this.refusal(h);
+    if (no) return no;
+    if (this.insisted(h) && (h.userEndedAt != null || !this.d.resumable(h))) this.d.log(`resume ${h.id}: its coordinator sent an instruction; opening it though ${h.userEndedAt != null ? "the user ended it" : "the user opened it"}`);
     const m = this.memory.get(h.id);
     if (m && this.d.now() - m.at < MEMORY_RETRY_MS) return { state: "waiting_memory", error: m.error };
     // 对话文件没了：说过话的接不上原来的对话，算永久失败；一句话都没说过的（开了就重启了）照常打开，消息就是它的第一句。
@@ -293,6 +301,8 @@ export class Resumer {
     const room = await this.d.admit(`resume ${h.id}`, h.id);
     if (!room.ok) {
       if (this.stopped) return { state: "not_managed" };
+      // 从队里拿掉的（用户自己点开了）：不是内存不够。
+      if (room.reason === "cancelled") return this.refusal(this.d.head(h.id) ?? h) ?? { state: "running" };
       this.memory.set(h.id, { at: this.d.now(), error: room.error });
       this.d.log(`resume ${h.id} (${why}): not started: ${room.error}; its messages stay in the mailbox`);
       this.d.notify();
@@ -301,12 +311,19 @@ export class Resumer {
     // 名额交给 waitStarted 以后由它让出；在那之前的每条路都在 finally 里让出。
     let handedOff = false;
     try {
-      // 排队、问内存的时候它可能已经被别的路径打开了（用户点开、总控）、被休眠或者 Shipherd 在退出：按现在的情况再看一次。
-      const now = this.d.head(h.id) ?? h;
-      if (this.stopped || this.d.running(now.id) || now.hibernatedAt) {
+      // 排队、问内存可能等了几分钟：期间它可能被打开、休眠、隐藏、用户点了 ×、ticket 归档、链接上了新的一段，
+      // 或者 Shipherd 在退出。按现在的情况、和排队前同一套条件再看一次。
+      const now = this.d.head(h.id);
+      if (!now || now.id !== h.id) {
         room.release();
-        return { state: this.stopped ? "not_managed" : this.d.running(now.id) ? "running" : "hibernated" };
+        return now && this.d.running(now.id) ? { state: "running" } : { state: "not_managed" };
       }
+      const later = this.refusal(now);
+      if (later) {
+        room.release();
+        return later;
+      }
+      h = now;
       this.memory.delete(h.id);
       this.d.log(`resume ${h.id} (${why})`);
       let opened: Awaited<ReturnType<ResumerDeps["open"]>>;

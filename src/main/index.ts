@@ -3666,6 +3666,7 @@ async function bootstrap(): Promise<void> {
     release: (owner) => void procServices.orphans.release(owner).catch((e: unknown) => logger("hibernate: releasing kept watchers failed", e)),
     open: (head, o) => openHibernated(head, o),
     queue: theWakeQueue,
+    mayDeliver: (id) => !costBreaker?.sessionPaused(id) && !quitState.quitting,
     notify,
     now: Date.now,
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
@@ -3703,14 +3704,15 @@ async function bootstrap(): Promise<void> {
   const theResumer = resumer = new Resumer({
     head: (id) => sessions.head(id),
     running: (id) => gateTerm(id) !== null,
-    resumable: (h, insisted) => resumable(h, resumableCtx, insisted),
+    // 熔断压着的不恢复：排完队（可能等了几分钟）Resumer 会按这个再看一次（BTL-290）。
+    resumable: (h, insisted) => !costBreaker?.sessionPaused(h.id) && resumable(h, resumableCtx, insisted),
     // 「关了的就打开」（BTL-279）：它自己的总控（全局总控 → epic 总控，epic 总控 → 它的 ticket / 修复 session）发来的指示。
     controllerMailSince: (headId) => controllerMailSince(messagesRepo.queued(), headId, (id) => sessions.head(id)?.id ?? id, mailboxControls),
     transcript: (id) => transcriptLocator.state(id),
     // 和休眠唤醒同一个排队（BTL-290）：名额一直占到它起来，内存和 start_session 同一个判断。
     admit: async (what, headId) => {
       const t = await theWakeQueue.acquire(headId, what);
-      return t.ok ? { ok: true, release: t.release, done: t.done } : { ok: false, error: t.error };
+      return t.ok ? { ok: true, release: t.release, done: t.done } : { ok: false, error: t.error, reason: t.reason };
     },
     open: openByKind,
     started: (termId) => pty.started(termId),

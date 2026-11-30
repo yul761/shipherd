@@ -3,7 +3,7 @@ import { access, chmod, copyFile, mkdir, readFile, realpath, rename, rm, stat, w
 import { dirname } from "node:path";
 import { pipeline } from "node:stream/promises";
 import type { HookStatus } from "../../shared/types";
-import { renameWithRetry } from "../util/fs-retry";
+import { busyOnWindows, renameWithRetry } from "../util/fs-retry";
 import { M } from "../strings";
 
 export const HOOK_EVENTS = ["SessionStart", "Stop", "UserPromptSubmit", "SessionEnd"] as const;
@@ -210,8 +210,7 @@ export async function installHookBinary(
   } catch (e) {
     // Windows 上正在跑的 hook（一次检查可能跑好几分钟）占着 exe：不能覆盖，但能改名（BTL-290，16:01 那次 EPERM）。
     // 把旧的挪到 .old-<时间>，再把新的换上；挪开的那个还在用、删不掉就留着，下次同步时清掉（HealthService）。
-    const code = (e as NodeJS.ErrnoException)?.code ?? "";
-    if (!BUSY_CODES.has(code)) {
+    if (!busyOnWindows(e, o.platform ?? process.platform)) {
       await rm(tmp, { force: true });
       throw e;
     }
@@ -227,8 +226,9 @@ export async function installHookBinary(
       await doRename(tmp, dest);
     } catch (e2) {
       // 新的也放不进去：把旧的放回原处（不能让 hook 路径上什么都没有），这次算失败。
-      await doRename(aside, dest).catch(() => undefined);
+      const back = await doRename(aside, dest).then(() => null, (e3: unknown) => e3);
       await rm(tmp, { force: true });
+      if (back !== null) throw new Error(`could not put ${dest} in place (${String(e2)}), nor move the old one back from ${aside} (${String(back)})`, { cause: e2 });
       throw e2;
     }
     await rm(aside, { force: true }).catch(() => undefined);
@@ -237,4 +237,3 @@ export async function installHookBinary(
 
 /** 换下来的旧 hook 的后缀（shipherd-hook.exe.old-<毫秒>）。 */
 export const OLD_HOOK_INFIX = ".old-";
-const BUSY_CODES = new Set(["EPERM", "EBUSY", "EACCES"]);

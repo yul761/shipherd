@@ -436,6 +436,53 @@ describe("Resumer with the shared wake queue (BTL-290)", () => {
     expect(done).toHaveBeenCalledTimes(1);
   });
 
+  it("one taken out of the line (the user opened it) is not a memory refusal, and the restart resume goes on with the rest", async () => {
+    const { r, d, heads, running } = setup();
+    heads.set("s2", session({ id: "s2" }));
+    d.admit = vi.fn(async (_w: string, headId: string) => {
+      if (headId === "s1") {
+        running.add("s1");
+        return { ok: false as const, reason: "cancelled", error: "cancelled" };
+      }
+      return { ok: true as const, release: vi.fn() };
+    });
+    await expect(r.resumeAll([heads.get("s1")!, heads.get("s2")!])).resolves.toEqual({ resumed: ["s2"], waitingMemory: [] });
+    expect(r.status("s1")).not.toBe("waiting_memory");
+    await r.idle();
+  });
+
+  it("looks again at everything after waiting its turn: hidden, ended by the user, or a newer segment is not resumed", async () => {
+    for (const change of [
+      (h: Session) => ({ ...h, dismissed: true }),
+      (h: Session) => ({ ...h, userEndedAt: 5 }),
+    ]) {
+      const release = vi.fn();
+      let go!: () => void;
+      const { r, d, heads } = setup();
+      d.admit = () => new Promise((x) => (go = () => x({ ok: true, release })));
+      const p = r.request("s1", "mail");
+      await new Promise((x) => setImmediate(x));
+      heads.set("s1", change(heads.get("s1")!));
+      go();
+      expect((await p).state).not.toBe("resuming");
+      expect(d.open).not.toHaveBeenCalled();
+      expect(release).toHaveBeenCalledTimes(1);
+    }
+    // 等的时候链往后接了一段：不 --resume 旧的那段。
+    const release = vi.fn();
+    let go!: () => void;
+    const { r, d, heads } = setup();
+    d.head = (id) => heads.get(id === "s1" && heads.has("s1b") ? "s1b" : id) ?? null;
+    d.admit = () => new Promise((x) => (go = () => x({ ok: true, release })));
+    const p = r.request("s1", "mail");
+    await new Promise((x) => setImmediate(x));
+    heads.set("s1b", session({ id: "s1b" }));
+    go();
+    expect((await p).state).not.toBe("resuming");
+    expect(d.open).not.toHaveBeenCalled();
+    expect(release).toHaveBeenCalledTimes(1);
+  });
+
   it("frees the slot when the open fails or claude exits before starting", async () => {
     const done = vi.fn();
     const { r, d } = setup();

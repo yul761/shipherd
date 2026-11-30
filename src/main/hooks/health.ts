@@ -153,7 +153,7 @@ export class HealthService {
   /** paths.hookBin 是新的了：清掉以前换不掉时留下的副本和挪开的旧文件（还在用、删不掉的下次再清）。 */
   private async cleanHookLeftovers(): Promise<void> {
     const { dir, base, ext } = this.hookName();
-    const copy = new RegExp(`^${base}-[0-9a-f]{12}${ext.replace(".", "\\.")}$`);
+    const copy = new RegExp(`^${base}-[0-9a-f]{12}${ext.replace(".", "\\.")}(\\.tmp)?$`);
     const old = `${path.basename(this.d.paths.hookBin)}${OLD_HOOK_INFIX}`;
     let names: string[];
     try {
