@@ -20,7 +20,7 @@ const extraExclude = (process.env.SHIPHERD_UNIT_EXCLUDE ?? "").split(",").map((g
 
 export default defineConfig({
   test: {
-    // *.timing.test.ts measure a time bound (secrets: 200 KB in under 50 ms). Run alongside the other files the machine
+    // *.timing.test.ts measure a time bound (secrets, dedupe: how time grows with the input; brain-search: a p95). Run alongside the other files the machine
     // is busy and times double, so they get their own project: groupOrder 1 starts it only after "unit" has finished,
     // with a single worker. (No `extends: true`: it would concatenate the include lists.)
     projects: [
