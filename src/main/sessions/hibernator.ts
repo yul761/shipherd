@@ -41,9 +41,22 @@ export type WakeWhy = "delivery" | "user" | "memory" | "test";
 export type WakeResult = "woken" | "not_hibernated" | "cooldown" | "failed" | "held";
 export type { WakeHold };
 export interface WakeOptions {
-  /** 直接给它的指令、用户的话、问题的答案：刚因内存紧张休眠的也叫醒（系统还在压力线以下时仍然不叫）。 */
+  /**
+   * 它自己的总控直接给它的指令、用户的话、问题的答案（wakesUrgently）：刚因内存紧张休眠的也叫醒；
+   * 压力线、内存不够也不挡（总控复核 1：这些在 BTL-290 之前从不因为内存不送）。照样占排队的名额，打开时记一笔内存。
+   */
   urgent?: boolean;
 }
+/**
+ * 为消息叫醒这一次的去向（send_message 照实回话用，总控复核 3）：waking 已经在打开（或已经醒了）；queued 在排队等名额；
+ * held 这次没叫醒（hold 是原因：内存、上限、压力线、刚因内存紧张休眠，或者 null：熔断、退出、用户点开了）；
+ * failed 打不开或还在失败后的冷却里（error 是上次的原因）；not_hibernated 它没在休眠。
+ */
+export type WakeStart =
+  | { state: "waking" | "queued" | "not_hibernated" }
+  | { state: "held"; hold: Exclude<WakeHold, "queued"> | null; error?: string }
+  | { state: "failed"; error: string };
+
 export type HibernateResult = "hibernated" | "closed" | "busy" | ReturnType<typeof hibernateBlock>;
 
 export interface HibernatorDeps {
@@ -119,9 +132,14 @@ export class Hibernator {
   private pressured = false;
   private stopped = false;
   /** head → 上次为什么没叫醒、到什么时候（日志只在原因变了时写；界面上的说明）。叫醒或打开时清掉。 */
-  private readonly holds = new Map<string, { reason: Exclude<WakeHold, "queued">; until: number }>();
+  private readonly holds = new Map<string, { reason: Exclude<WakeHold, "queued">; until: number; detail?: string }>();
   /** 正在为消息叫醒、用户又点开了的 head：这次叫醒不再排队、内存说不行也开。 */
   private readonly userWants = new Set<string>();
+  /** 正在为消息叫醒、排着的里有急的 head：照样排队占名额，但不因为内存被拒。 */
+  private readonly urgentWants = new Set<string>();
+  /** 正在叫醒的 head 到了哪一步（排队等名额、已经在打开），以及等着听的 wakeStart。叫醒结束时清掉。 */
+  private readonly phase = new Map<string, "queued" | "opening">();
+  private readonly phaseWaiters = new Map<string, ((p: "queued" | "opening") => void)[]>();
 
   constructor(private readonly d: HibernatorDeps) {}
 
@@ -262,7 +280,14 @@ export class Hibernator {
     if (!head) return Promise.resolve("not_hibernated");
     const running = this.waking.get(head.id);
     if (running) {
-      if (why !== "user") return running;
+      if (why !== "user") {
+        // 来了急的：还排着的挪到前面、不问内存；正在问内存的，内存说不行也开（doWake 再要一次急的名额）。
+        if (o.urgent && !this.urgentWants.has(head.id)) {
+          this.urgentWants.add(head.id);
+          this.d.queue?.urge(head.id);
+        }
+        return running;
+      }
       // 用户点开一个还在排队等名额的：从队里拿掉，马上开（排队的那次拿到 cancelled）。
       // 已经在问内存、还在等休眠结束的：就用那一次，但它不再排队、内存说不行也开（用户点开不问内存）。
       if (!this.d.queue?.cancel(head.id)) {
@@ -274,26 +299,63 @@ export class Hibernator {
     if (why !== "user" && head.wakeErrorAt != null && this.d.now() - head.wakeErrorAt < WAKE_RETRY_MS) return Promise.resolve("cooldown");
     if (why === "delivery") {
       const now = this.d.now();
-      // 系统内存在压力线以下：为消息叫醒一个就又得休眠一个，谁都不叫（用户点开照样开）。
-      if (this.underPressure()) return Promise.resolve(this.held(head.id, "pressure", Number.POSITIVE_INFINITY));
+      // 系统内存在压力线以下：为普通消息叫醒一个就又得休眠一个，不叫（用户点开、急的照样开）。
+      if (!o.urgent && this.underPressure()) return Promise.resolve(this.held(head.id, "pressure", Number.POSITIVE_INFINITY));
       const since = head.hibernateReason === "pressure" ? head.hibernatedAt : null;
       if (!o.urgent && since != null && now - since < PRESSURE_WAKE_HOLD_MS) {
         return Promise.resolve(this.held(head.id, "pressure_recent", since + PRESSURE_WAKE_HOLD_MS));
       }
     }
+    if (o.urgent && why === "delivery") this.urgentWants.add(head.id);
     const p: Promise<WakeResult> = this.doWake(head.id, why).finally(() => {
       if (this.waking.get(head.id) !== p) return;
       this.waking.delete(head.id);
       this.userWants.delete(head.id);
+      this.urgentWants.delete(head.id);
+      this.phase.delete(head.id);
+      this.phaseWaiters.delete(head.id);
     });
     this.waking.set(head.id, p);
     return p;
   }
 
+  /**
+   * 为消息叫醒（同 wake(…, "delivery", o)），等到这一次有了去向再回答：在打开、在排队，或者没叫醒和原因（总控复核 3）。
+   * 不等它起来（那要等 SessionStart，最多一分钟）。
+   */
+  async wakeStart(headId: string, o: WakeOptions = {}): Promise<WakeStart> {
+    const id = this.d.sessions.head(headId)?.id ?? headId;
+    const p = this.wake(id, "delivery", o);
+    const step = new Promise<"queued" | "opening">((resolve) => {
+      if (!this.waking.has(id)) return;
+      const now = this.phase.get(id);
+      if (now) resolve(now);
+      else this.phaseWaiters.set(id, [...(this.phaseWaiters.get(id) ?? []), resolve]);
+    });
+    const r = await Promise.race([p, step]);
+    if (r === "opening" || r === "woken") return { state: "waking" };
+    if (r === "queued") return { state: "queued" };
+    if (r === "not_hibernated") return { state: "not_hibernated" };
+    const head = this.d.sessions.head(id);
+    if (r === "held") {
+      const hold = this.holdOf(id);
+      const h = this.holds.get(id);
+      return { state: "held", hold: hold === "queued" ? null : hold, ...(h?.detail && { error: h.detail }) };
+    }
+    return { state: "failed", error: head?.wakeError ?? r };
+  }
+
+  private setPhase(headId: string, p: "queued" | "opening"): void {
+    this.phase.set(headId, p);
+    const waiters = this.phaseWaiters.get(headId) ?? [];
+    this.phaseWaiters.delete(headId);
+    for (const w of waiters) w(p);
+  }
+
   /** 这次不叫醒：记下原因（原因变了才写日志），休眠留着，消息留在信箱里。 */
   private held(headId: string, reason: Exclude<WakeHold, "queued">, until: number, detail?: string): WakeResult {
     const last = this.holds.get(headId);
-    this.holds.set(headId, { reason, until });
+    this.holds.set(headId, { reason, until, ...(detail !== undefined && { detail }) });
     if (last?.reason !== reason) {
       this.d.log(`wake ${headId} not woken: ${HOLD_TEXT[reason]}${detail ? ` (${detail})` : ""}; its messages stay in the mailbox`);
       this.d.notify();
@@ -325,7 +387,13 @@ export class Hibernator {
     // 为消息叫醒的排队、问内存（用户点开、restart 不排）。
     let grant: WakeGrant | null = null;
     if (why === "delivery" && this.d.queue && !this.userWants.has(headId)) {
-      const t = await this.d.queue.acquire(headId, `wake ${headId}`);
+      const asked = this.d.queue.acquire(headId, `wake ${headId}`, { urgent: this.urgentWants.has(headId) });
+      if (this.d.queue.isQueued(headId)) this.setPhase(headId, "queued");
+      let t = await asked;
+      // 问内存的时候来了急的：内存说不行，就再要一次急的名额（不问内存）。
+      if (!t.ok && t.reason !== "cancelled" && t.reason !== "stopped" && this.urgentWants.has(headId) && !this.userWants.has(headId)) {
+        t = await this.d.queue.acquire(headId, `wake ${headId}`, { urgent: true });
+      }
       if (t.ok) grant = t;
       else if (t.reason === "cancelled" || t.reason === "stopped") return this.d.sessions.head(headId)?.hibernatedAt ? "held" : "not_hibernated";
       // 问内存的时候用户点开了它：照样开。系统内存压力「严重」（准入拒的 pressure）给人看就是内存不够；休眠的压力线才是 pressure。
@@ -347,10 +415,11 @@ export class Hibernator {
         return "held";
       }
       this.holds.delete(headId);
+      this.setPhase(headId, "opening");
       this.d.log(`wake ${headId} (${why})`);
       let opened: Awaited<ReturnType<HibernatorDeps["open"]>>;
       try {
-        opened = await this.d.open(head, { admitted: grant !== null });
+        opened = await this.d.open(head, { admitted: grant?.admitted === true });
       } catch (e) {
         this.d.log(`wake ${headId}: open threw`, e);
         opened = { ok: false, reason: "error" };

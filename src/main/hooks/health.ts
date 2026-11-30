@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { createReadStream, existsSync } from "node:fs";
-import { readdir, rm, stat } from "node:fs/promises";
+import { readdir, readFile, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import type { GhAuthState, HandoffCommandStatus, HealthReport, HookStatus } from "../../shared/types";
 import { handoffCommandPath, handoffCommandStatus, installHandoffCommand, uninstallHandoffCommand } from "../handoff/command";
@@ -30,6 +30,11 @@ export interface HealthDeps {
   log?: (msg: string, err?: unknown) => void;
   /** gh 装没装、登没登录（拿登录 shell 的 PATH 重新找 gh 再看）。不给时报 missing。 */
   gh?: (pathValue: string) => Promise<GhAuthState>;
+  /**
+   * 正在跑的进程的完整命令行（进程表）；读不到为 null。清以前换不掉时装的 hook 副本前用：还有 claude 的 --settings 文件指着它、
+   * 或者它自己在跑，就留着（总控复核 5）。不给时当作读不到，副本都留着。
+   */
+  liveCommandLines?: () => Promise<string[] | null>;
   /** installHooks 装好当前版本的 hook 程序之后调用（健康页安装路径）；启动时的同类播种在 index.ts。抛错会被记日志并忽略。 */
   onHookBinCurrent?: () => void;
 }
@@ -161,10 +166,42 @@ export class HealthService {
     } catch {
       return;
     }
+    const copies = names.filter((n) => copy.test(n) && !n.endsWith(".tmp"));
+    const inUse = copies.length > 0 ? await this.copiesInUse(copies) : new Set<string>();
     for (const n of names) {
       if (!copy.test(n) && !n.startsWith(old)) continue;
+      if (inUse === null ? copies.includes(n) : inUse.has(n)) {
+        this.d.log?.(`hook binary: keeping the leftover ${n}; ${inUse === null ? "cannot tell whether a running claude still uses it" : "a running claude still uses it"}`);
+        continue;
+      }
       await rm(path.join(dir, n), { force: true }).catch((e: unknown) => this.d.log?.(`hook binary: could not remove the leftover ${n} (still running?); trying again next start`, e));
     }
+  }
+
+  /**
+   * 哪些副本还有人在用：它自己在跑，或者正在跑的进程命令行里带着的 Shipherd 生成的设置文件（paths.mcp 下，--settings 指的那个）
+   * 里写着它。读不到进程表为 null（拿不准，调用方都留着）。只在启动、换好 hook 以后跑一次：一次进程表加几个小文件。
+   */
+  private async copiesInUse(copies: string[]): Promise<Set<string> | null> {
+    const lines = await (this.d.liveCommandLines?.() ?? Promise.resolve(null)).catch(() => null);
+    if (lines === null) return null;
+    const used = new Set(copies.filter((n) => lines.some((l) => l.includes(n))));
+    let files: string[];
+    try {
+      files = (await readdir(this.d.paths.mcp)).filter((f) => lines.some((l) => l.includes(f)));
+    } catch {
+      files = [];
+    }
+    for (const f of files) {
+      let text: string;
+      try {
+        text = await readFile(path.join(this.d.paths.mcp, f), "utf8");
+      } catch {
+        continue;
+      }
+      for (const n of copies) if (text.includes(n)) used.add(n);
+    }
+    return used;
   }
 
   private hookName(): { dir: string; base: string; ext: string } {

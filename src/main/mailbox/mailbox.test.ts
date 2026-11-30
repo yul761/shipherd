@@ -29,6 +29,7 @@ function world() {
   const typed: string[] = [];
   const woken: string[] = [];
   const urgentWakes: boolean[] = [];
+  const byUserWakes: boolean[] = [];
   const deliveredMsgs: { id: string; via: string | null }[] = [];
   const held = new Set<string>();
   /** head -> 它的总控（fromController 认的发件人）。 */
@@ -115,7 +116,7 @@ function world() {
     typing: (h, phase) => typed.push(`${h}:${phase}`),
     coordinatorAnswered: (h, o) => coordinatorAnswered.push({ head: h, ...o }),
     awaitingUser: (h) => (!needsYou.has(h) ? null : awaiting.has(h) ? awaiting.get(h)! : { asks: [], text: { reason: "asked in text", at: 0 } }),
-    wake: (h, o) => (woken.push(h), urgentWakes.push(o.urgent)),
+    wake: (h, o) => (woken.push(h), urgentWakes.push(o.urgent), byUserWakes.push(o.byUser === true)),
     successor: (h) => successors.get(h) ?? null,
     hibernated: (h) => hibernated.has(h),
     delivered: (m) => deliveredMsgs.push({ id: m.id, via: m.via }),
@@ -132,7 +133,7 @@ function world() {
   };
   const dirFiles = (term: string) => (existsSync(join(root, term)) ? readdirSync(join(root, term)).sort() : null);
   return {
-    root, repo, mb, sessions, terms, replies, blocked, needsYou, delivered, deliver, interrupts, typed, woken, urgentWakes, deliveredMsgs, held, add, dirFiles,
+    root, repo, mb, sessions, terms, replies, blocked, needsYou, delivered, deliver, interrupts, typed, woken, urgentWakes, byUserWakes, deliveredMsgs, held, add, dirFiles,
     controllerOf, subordinates, busyReason, typing, lenientRechecks, successors, hibernated, healOnCheck, turnClosed, replyReads, checked, drafts, logs, coordinatorAnswered, awaiting, whileWaiting,
     setWaiting: (id: string, w: boolean) => (sessions.get(id)!.waitingForInput = w),
     tick: (ms: number) => (now += ms),
@@ -849,6 +850,20 @@ describe("Mailbox", () => {
     w.mb.send(msg("z", "真的先停一下"));
     await flushPromises();
     expect(w.urgentWakes.at(-1)).toBe(true);
+    expect(w.byUserWakes).toEqual([false, false, false]);
+  });
+
+  // 总控复核 2：用户在界面上点「现在送」是用户自己要的：按用户点开叫醒（不排队、不看刚因内存紧张休眠），连不叫醒的约定广播也叫。
+  it("the user pressing deliver now on a hibernated target wakes it as the user", async () => {
+    const w = world();
+    w.add("z", true, false);
+    w.hibernated.add("z");
+    const c = w.mb.send({ kind: "convention", from: "a", to: "z", featureId: 1, body: "以后都用 pnpm" });
+    await flushPromises();
+    expect(w.woken).toEqual([]);
+    expect(await w.mb.deliverNow(c.id)).toEqual({ delivered: false, reason: "hibernated" });
+    expect(w.woken).toEqual(["z"]);
+    expect(w.byUserWakes).toEqual([true]);
   });
 
   it("tells the delivered callback about each message it delivers (BTL-256)", async () => {

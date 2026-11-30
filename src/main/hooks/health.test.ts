@@ -109,11 +109,13 @@ describe("HealthService", () => {
       const bundled = join(home, "bundled-hook");
       writeFileSync(bundled, "#!/bin/sh\necho new\n");
       const logs: string[] = [];
+      /** 正在跑的进程的命令行；null 是读不到进程表。 */
+      const live = { lines: [] as string[] | null };
       const health = new HealthService({
         paths, platform: "darwin", env: {}, settings: new SettingsRepo(memDb()), bundledHookBin: bundled,
-        readPath: async () => "/usr/bin", run: async () => "", log: (m) => logs.push(m),
+        readPath: async () => "/usr/bin", run: async () => "", log: (m) => logs.push(m), liveCommandLines: async () => live.lines,
       });
-      return { paths, bundled, health, logs };
+      return { paths, bundled, health, logs, live };
     };
 
     it("replaces a stale installed binary with the bundled one and turns the gate on", async () => {
@@ -170,6 +172,37 @@ describe("HealthService", () => {
       expect(existsSync(copy)).toBe(false);
       expect(existsSync(`${paths.hookBin}.old-1`)).toBe(false);
       expect(existsSync(`${copy}.tmp`)).toBe(false);
+    });
+
+    // 总控复核 5：上次留下来的 claude 的设置文件还指着副本时，删了它那边的合并检查就悄悄没了。
+    it("keeps a leftover copy that a running claude's settings file still points to, or when it cannot tell", async () => {
+      const { paths, health, live } = setup();
+      mkdirSync(join(paths.home, "bin"), { recursive: true });
+      writeFileSync(paths.hookBin, "#!/bin/sh\necho old\n");
+      mkdirSync(`${paths.hookBin}.tmp`);
+      expect(await health.syncHookBinary()).toBe(true);
+      const copy = health.hookBin();
+      rmSync(`${paths.hookBin}.tmp`, { recursive: true });
+      // 一个还在跑的 claude，--settings 指着的文件里写着副本的路径。
+      mkdirSync(paths.mcp, { recursive: true });
+      const settingsFile = join(paths.mcp, "approve-0123456789ab.json");
+      writeFileSync(settingsFile, JSON.stringify({ hooks: { PreToolUse: [{ hooks: [{ type: "command", command: `"${copy}" gate` }] }] } }));
+      live.lines = ["/bin/zsh -l", `claude --resume s1 --settings ${settingsFile}`];
+      expect(await health.syncHookBinary()).toBe(true);
+      expect(health.hookBin()).toBe(paths.hookBin);
+      expect(existsSync(copy)).toBe(true);
+      // 读不到进程表：拿不准，也留着。
+      live.lines = null;
+      await health.syncHookBinary();
+      expect(existsSync(copy)).toBe(true);
+      // 副本本身在跑（hook 正在处理一个事件）：留着。
+      live.lines = [`${copy} gate`];
+      await health.syncHookBinary();
+      expect(existsSync(copy)).toBe(true);
+      // 那个 claude 退了：清掉。
+      live.lines = ["/bin/zsh -l"];
+      await health.syncHookBinary();
+      expect(existsSync(copy)).toBe(false);
     });
 
     it("keeps the gate off and does not throw when neither the replacement nor the copy works", async () => {

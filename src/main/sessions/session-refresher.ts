@@ -2,7 +2,7 @@ import type { SessionActivity } from "../../shared/activity";
 import { sanitizeTask } from "../../shared/control";
 import type { RefreshRefusal, RefreshStep, Session } from "../../shared/types";
 import { M } from "../strings";
-import type { DeliveryCheck, DeliveryGuard } from "./delivery-guard";
+import type { DeliveryCheck, DeliveryGuard, WakeAsk } from "./delivery-guard";
 import type { DeliverResult } from "./pty-manager";
 
 /** 等 handoff 收进来最多 10 分钟，等 /clear 之后的新 id 最多 60 秒，失败之后 30 分钟内不再自动试（计划 16）。 */
@@ -17,6 +17,15 @@ const CLEAR_COMMAND = "/clear";
 
 export type RefreshKind = "ticket" | "feature";
 export type RefreshTrigger = "auto" | "coordinator" | "manual";
+
+/**
+ * guard 碰上休眠着的会叫醒它：怎么叫跟着触发方（总控复核 4）。用户点的换新按用户点开叫；总控的 refresh_session 是总控直接要的，
+ * 按急的叫（刚因内存紧张休眠的、内存不够时也叫）；自动换新和闲置关闭按普通的（不为它们在内存紧张时拉起一个 session）。
+ */
+export function refreshWake(trigger: RefreshTrigger, mode: RefreshMode): WakeAsk {
+  if (mode === "close" || trigger === "auto") return {};
+  return trigger === "manual" ? { byUser: true } : { urgent: true };
+}
 /**
  * refresh：换新（handoff → /clear → 接着做）。close：闲置关闭（BTL-190 第 8 点）：同样先写 handoff、等记忆写完，然后结束终端
  * （和 end_session 一样，之后能恢复），不隐藏，不 /clear。close 只有 auto（按 idleCloseMinutes 自动）和 manual（「清理闲置」按钮）两种触发。
@@ -278,7 +287,7 @@ export class SessionRefresher {
    * 开始时和第一步输入之前（中间等过异步）都看这一道：guard 通过；自动触发和闲置关闭还要求没有后台任务在跑、终端不是刚打开的（R36）。
    */
   private canStart(sessionId: string, trigger: RefreshTrigger, mode: RefreshMode): DeliveryCheck {
-    const gate = this.guardFor(trigger, mode).check(sessionId);
+    const gate = this.guardFor(trigger, mode).check(sessionId, { wake: refreshWake(trigger, mode) });
     if (!gate.ok || (trigger !== "auto" && mode !== "close")) return gate;
     if (this.d.activity(gate.headId)?.background === true) return { ok: false, block: "busy" };
     const opened = this.d.openedAt?.(gate.termId) ?? 0;
@@ -470,7 +479,7 @@ export class SessionRefresher {
       await this.rereadActivity(run);
       this.alive();
       const guard = this.guardFor(run.trigger, run.mode);
-      const gate = guard.check(run.headId);
+      const gate = guard.check(run.headId, { wake: refreshWake(run.trigger, run.mode) });
       // 闲置关闭：结束终端会连后台命令一起杀掉（guard 把只剩后台任务的 session 当作停着），「需要你」没判断完的回复里
       // 可能还有要用户决定的事。都算忙，等。
       const closeWaits = run.mode === "close" && (this.d.activity(run.headId)?.background === true || this.d.needsYouUndecided?.(run.headId) === true);

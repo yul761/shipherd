@@ -3,6 +3,7 @@ import type { SessionMessage } from "../db/session-messages-repo";
 import { M } from "../strings";
 import { controllerInstruction } from "../mailbox/wake";
 import type { TranscriptState } from "./discovery";
+import type { WakeStart } from "./hibernator";
 
 /**
  * 在后台恢复关着的 session（BTL-256，设计 docs/superpowers/specs/2026-11-21-btl-256-resume-closed-sessions-design.md）。
@@ -28,9 +29,28 @@ const PERMANENT_OPEN = new Set(["no_ticket", "no_session", "no_repo", "pick_repo
 /** 总控看得到的、一个关着的 session 收到消息时会怎样（list_sessions 的 wake）。 */
 export type WakeState = "running" | "hibernated" | "resumes" | "resuming" | "waiting_memory" | "resume_failed" | "ended_by_user" | "not_managed";
 
+/** wake_queued、wake_held：休眠着的，为这条消息叫醒在排队、这次没叫醒（Hibernator.wakeStart，总控复核 3）。 */
 export type ResumeStart =
-  | { state: "resuming" | "running" | "hibernated" | "ended_by_user" | "not_managed" }
-  | { state: "waiting_memory" | "resume_failed"; error: string };
+  | { state: "resuming" | "running" | "hibernated" | "wake_queued" | "ended_by_user" | "not_managed" }
+  | { state: "waiting_memory" | "resume_failed" | "wake_held"; error: string };
+
+/** 休眠着的这次叫醒的去向，换成 send_message 回给总控的 ResumeStart：在叫醒、在排队、没叫醒和原因、失败。 */
+export function resumeStartOfWake(w: WakeStart): ResumeStart {
+  switch (w.state) {
+    case "waking":
+      return { state: "hibernated" };
+    case "queued":
+      return { state: "wake_queued" };
+    case "not_hibernated":
+      return { state: "running" };
+    case "held": {
+      const why = w.hold ? M().wakeHoldReason[w.hold] : M().wakeHoldOther;
+      return { state: "wake_held", error: w.error && w.error !== why ? `${why}: ${w.error}` : why };
+    }
+    case "failed":
+      return { state: "resume_failed", error: w.error };
+  }
+}
 
 export interface ResumableContext {
   ticketArchived(key: string): boolean;

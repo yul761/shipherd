@@ -213,7 +213,8 @@ export interface Session {
 export type HibernateReason = "you" | "ci" | "review" | "idle" | "pressure" | "memory";
 /**
  * 休眠着、有消息在等却还没为它叫醒的原因（BTL-290）：queued 在排队（同时最多叫醒 2 个）；memory / max_running 内存不够、到了上限；
- * pressure 系统内存在压力线以下；pressure_recent 刚因为内存紧张休眠（只有直接发的指示、用户点开才叫醒）。
+ * pressure 系统内存在压力线以下；pressure_recent 刚因为内存紧张休眠。
+ * 这几种都只挡普通消息：用户的话、ask_user 的回答、它的总控直接的指示（急的）和用户点开照样叫醒（总控复核 1）。
  */
 export type WakeHold = "queued" | "memory" | "max_running" | "pressure" | "pressure_recent";
 

@@ -34,7 +34,7 @@ export interface DeliveryGuardDeps {
    * 这个 session（链上任何一个 id）休眠着：叫它醒（Hibernator.wake，幂等），返回 true。没接时没有休眠这回事。
    * 醒来以后 SessionStart(resume) 调 sessionStopped，压着的东西在那里再递。
    */
-  wakeIfHibernated?: (sessionId: string) => boolean;
+  wakeIfHibernated?: (sessionId: string, o: WakeAsk) => boolean;
   /** 成本熔断暂停了这个 session（链上任何一个 id）；没接时恒为 false。 */
   costPaused?: (sessionId: string) => boolean;
   /**
@@ -51,6 +51,15 @@ export interface DeliveryGuardDeps {
   /** 打过字之后多久之内不自动输入，默认 USER_TYPING_QUIET_MS（e2e 用环境变量调短）。 */
   typingQuietMs?: number;
   now(): number;
+}
+
+/**
+ * 碰上休眠着的时怎么叫醒它（总控复核 4）：byUser 是用户自己点的（按用户点开叫醒），urgent 是急的（Hibernator 的 urgent：
+ * 刚因内存紧张休眠的、内存不够时也叫醒）。都不给就是普通的送消息叫醒。
+ */
+export interface WakeAsk {
+  urgent?: boolean;
+  byUser?: boolean;
 }
 
 export type DeliveryCheck = { ok: true; termId: string; headId: string } | { ok: false; block: DeliveryBlock; busy?: BusyReason };
@@ -77,11 +86,11 @@ export class DeliveryGuard {
    * lenient（BTL-279）：信箱里的消息已经「在确认」（unsure）挡了很久：屏幕画着空输入框、没有转圈和确认框，只是输出一直没安静够久，
    * 判断不准时倾向送达（消息里写着是谁发的）。只跳过 unsure，别的和平常一样挡。
    */
-  check(sessionId: string, o: { force?: boolean; lenient?: boolean } = {}): DeliveryCheck {
+  check(sessionId: string, o: { force?: boolean; lenient?: boolean; wake?: WakeAsk } = {}): DeliveryCheck {
     // 先看熔断：暂停着的不往里递，也不为了递东西叫醒它。
     if (this.d.costPaused?.(sessionId)) return { ok: false, block: "cost_paused" };
     const termId = this.d.termOf(sessionId);
-    if (termId === null) return { ok: false, block: this.d.wakeIfHibernated?.(sessionId) ? "hibernated" : "closed" };
+    if (termId === null) return { ok: false, block: this.d.wakeIfHibernated?.(sessionId, o.wake ?? {}) ? "hibernated" : "closed" };
     const head = this.d.head(termId);
     if (!head) return { ok: false, block: "busy", busy: "turn" };
     const turn = this.turn(head, termId);

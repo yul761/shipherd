@@ -64,6 +64,17 @@ describe("DeliveryGuard", () => {
     expect(woken).toHaveLength(1);
   });
 
+  it("passes how to wake it (the user's, urgent, ordinary) on to wakeIfHibernated (coordinator review 4)", () => {
+    const t = setup();
+    t.state.term = null;
+    const asks: unknown[] = [];
+    const g = new DeliveryGuard({ ...t.deps(), wakeIfHibernated: (_id, o) => (asks.push(o), true) });
+    g.check("s-old");
+    g.check("s-old", { wake: { urgent: true } });
+    g.check("s-old", { wake: { byUser: true } });
+    expect(asks).toEqual([{}, { urgent: true }, { byUser: true }]);
+  });
+
   it("blocks a cost-paused session before anything else and does not wake it (workstream L)", () => {
     const t = setup();
     t.state.term = null;

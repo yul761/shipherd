@@ -99,7 +99,7 @@ import { BrainStore } from "./brain/brain-store";
 import { BRAIN_DIGEST_PREFIX, BrainDigest, digestRoles, roleOfSession } from "./brain/brain-digest";
 import { memoryWriteFromEnvelope } from "../shared/memory-write";
 import { sessionName } from "./mailbox/names";
-import { hasSessionMail as sessionMailWakes, headsWithWakingMail } from "./mailbox/wake";
+import { hasSessionMail as sessionMailWakes, headsWithWakingMail, wakesUrgently } from "./mailbox/wake";
 import { ExternalAuditRepo } from "./db/external-audit-repo";
 import { ExternalActions } from "./external/actions";
 import { buildProgress } from "./progress/progress-view";
@@ -199,7 +199,7 @@ import { autoRefreshNeedsYou, refreshKindOf, SessionRefresher, startRefresh } fr
 import { SessionCleanup, working } from "./sessions/session-cleanup";
 import { Hibernator } from "./sessions/hibernator";
 import { WakeQueue } from "./sessions/wake-queue";
-import { Resumer, controllerMailSince, restartOrder, resumable, wakeStateFor } from "./sessions/resumer";
+import { Resumer, controllerMailSince, restartOrder, resumable, resumeStartOfWake, wakeStateFor } from "./sessions/resumer";
 import { childrenWorking } from "./sessions/managed-by";
 import { needsDiscovery, scanClaudeProjects, syncDiscovered, TranscriptLocator, UNCLAIMED_WINDOW_MS, type HeadCache } from "./sessions/discovery";
 import { fillBranchFromCwd, outsideSessionsOn } from "./sessions/outside-sessions";
@@ -778,6 +778,11 @@ async function bootstrap(): Promise<void> {
   };
   const health = new HealthService({
     paths, platform: process.platform, env: process.env, settings, bundledHookBin: bundledHookPath(), memoryMcpScript: bundledMemoryMcpPath(), log: logger, onHookBinCurrent: seedSkillTracking,
+    // 清以前装的 hook 副本前看进程表：上次留下来的 claude 还指着它就留着（总控复核 5）。
+    liveCommandLines: async () => {
+      const t = await procTableReader(process.platform, (m) => logger(m))();
+      return t ? [...t.values()].map((p) => p.args) : null;
+    },
     // 先用登录 shell 的 PATH 重新找 gh，再看它登没登录（向导第 1 步、环境检查，BTL-249）。
     gh: (pathValue) => {
       applyGhResolution(resolveGh(pathValue, process.platform), process.platform, (m) => logger(m));
@@ -2019,10 +2024,10 @@ async function bootstrap(): Promise<void> {
     pty,
     // SHIPHERD_GATE_TYPING_QUIET_MS 只给 e2e 用（它刚在终端里打过字，不想多等 30 秒）。
     typingQuietMs: Number(process.env.SHIPHERD_GATE_TYPING_QUIET_MS) || undefined,
-    // 休眠着的：叫它醒，醒来以后 sessionStopped 再递（WS-M B）。
-    wakeIfHibernated: (id) => {
+    // 休眠着的：叫它醒，醒来以后 sessionStopped 再递（WS-M B）。用户点的按用户点开叫，急的（总控的 refresh_session）按急的叫（总控复核 4）。
+    wakeIfHibernated: (id, o) => {
       if (!hibernator || !isHibernated(id)) return false;
-      void hibernator.wake(id, "delivery");
+      void hibernator.wake(id, o.byUser ? "user" : "delivery", { urgent: o.urgent === true });
       return true;
     },
     idle: (headId, termId) => idleEvidence.check(headId, termId),
@@ -2278,6 +2283,11 @@ async function bootstrap(): Promise<void> {
   const mailboxFromController = (m: SessionMessage, headId: string): boolean => mailboxControls(m.fromSession, headId);
   /** 这个 head 有别的 session 发来、还排着的消息（约定广播不算）。 */
   const headOf = (id: string): string => sessions.head(id)?.id ?? id;
+  /** 排着等这个 head 的里有急的（wakesUrgently，和信箱叫醒时同一个判断，同一个总控判断）。 */
+  const urgentMailFor = (id: string): boolean => {
+    const head = headOf(id);
+    return messagesRepo.queued().some((m) => headOf(m.toSession) === head && wakesUrgently(m, (x) => mailboxFromController(x, head)));
+  };
   const hasSessionMail = (headId: string): boolean => sessionMailWakes(messagesRepo.queued(), headOf, headId);
   /** 全局总控在做巡检那一轮（BTL-279 复核建议 3）：这一轮 send_message 发的不把用户点 × 关掉的 epic 总控拉起来。 */
   const patrolTurns = new PatrolTurns(Date.now);
@@ -2322,11 +2332,12 @@ async function bootstrap(): Promise<void> {
     // 休眠着的（WS-M B）叫它醒，醒来停下时 sessionStopped 再送；真关了的、总控管的在后台恢复（BTL-256）。熔断压着的不叫。
     // 真关了的只为别的 session 发来的消息恢复（总控的指示、汇报……）：CI、合并这类 Shipherd 自己的通知排着等下次打开，
     // 免得总控刚 end_session 的 session 被下一条通知又拉起来。
-    // 叫醒走排队和内存准入（BTL-290）：同时最多 2 个，内存不够、刚因内存紧张休眠的先不叫（急的指示除外），消息留在信箱里。
+    // 叫醒走排队和内存准入（BTL-290）：同时最多 2 个，内存不够、刚因内存紧张休眠的先不叫，消息留在信箱里；
+    // 急的（用户的话、答案、它自己的总控直接的指示）照样排队，但不因为内存不叫。用户点「现在送」按用户点开叫（总控复核 2）。
     wake: (id, o) => {
       if (costBreaker?.sessionPaused(id) || quitState.quitting) return;
-      if (hibernator && isHibernated(id)) void hibernator.wake(id, "delivery", { urgent: o.urgent });
-      else if (resumer && hasSessionMail(id)) void resumer.request(id, "mail");
+      if (hibernator && isHibernated(id)) void hibernator.wake(id, o.byUser ? "user" : "delivery", { urgent: o.urgent });
+      else if (resumer && (o.byUser || hasSessionMail(id))) void resumer.request(id, "mail");
     },
     // 关着的总控的角色由谁担着（BTL-279）：新开的全局总控、同一个 epic 开着的另一个总控。回复和汇报改投给它。
     successor: (id) => {
@@ -4444,7 +4455,12 @@ async function bootstrap(): Promise<void> {
       // 和界面上点 × 一样（IPC pty:kill）：只关终端，session 留在列表里。不记成用户结束（BTL-256）。
       kill: (termId) => pty.kill(termId),
       // 后台恢复（BTL-256）：信箱已经调过同一个请求，这里拿到同一个结果；熔断压着的不恢复。
-      resume: async (id) => (costBreaker?.sessionPaused(id) ? null : isHibernated(id) ? { state: "hibernated" } : (resumer?.request(id, "mail") ?? null)),
+      // 休眠着的（总控复核 3）：等这次叫醒有了去向（在叫醒、在排队、没叫醒和原因），照实回给总控；急不急和信箱同一个判断。
+      resume: async (id) => {
+        if (costBreaker?.sessionPaused(id)) return null;
+        if (isHibernated(id)) return hibernator ? resumeStartOfWake(await hibernator.wakeStart(id, { urgent: urgentMailFor(id) })) : { state: "hibernated" };
+        return resumer?.request(id, "mail") ?? null;
+      },
       // 答的是「调用的这个总控现在发一条会怎样」（BTL-279）：和送信时同一个判断（mailboxControls）。epic 下列出的别的协调者、
       // 调用方不是它的总控时照常算（用户点 × 关的就是 ended_by_user）（BTL-279 second review）。
       // 调用方在做巡检那一轮：它发的不拉起用户关掉的（BTL-279 复核建议 3），答「用户结束了」。

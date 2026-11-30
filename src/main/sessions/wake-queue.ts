@@ -8,6 +8,8 @@ import type { Admission } from "./memory-admission";
  * - 同时在起来（打开到 SessionStart）的最多 MAX_AUTO_WAKES 个，多出来的排队，一个起来（或失败）再放下一个。
  * - 轮到时再问内存（MemoryAdmission.admit，和 start_session 同一个判断）：不够、系统内存压力严重、到了硬上限都不开，
  *   消息留在信箱里；排在它后面的也一起不开（一样不够），WAKE_MEMORY_HOLD_MS 之内不再问。信箱每个 tick 会再来要。
+ * - 急的（用户的话、ask_user 的回答、它自己的总控直接发的指示，urgent）照样占名额、排在普通的前面，但不因为内存被拒：
+ *   不看冷却和压力线、不问内存，打开时由调用方记一笔（admitted 为 false → MemoryAdmission.note）。这些以前从不因为内存不送。
  * - 用户点开的不经过这里（马上开）。
  */
 
@@ -18,9 +20,13 @@ export const WAKE_MEMORY_HOLD_MS = 60_000;
 
 export type WakeRefusalReason = "memory" | "pressure" | "max_running" | "cancelled" | "stopped";
 
-/** 拿到名额：release 把内存的预留还回去（没开成、开的是已经开着的）；done 让出名额（起来了、失败了），都只算一次。 */
+/**
+ * 拿到名额：release 把内存的预留还回去（没开成、开的是已经开着的）；done 让出名额（起来了、失败了），都只算一次。
+ * admitted：问过内存、记下了；急的没问（false），打开以后要调用方自己记一笔。
+ */
 export interface WakeGrant {
   ok: true;
+  admitted: boolean;
   release(): void;
   done(): void;
 }
@@ -49,6 +55,7 @@ export interface WakeQueueDeps {
 interface Waiter {
   head: string;
   what: string;
+  urgent: boolean;
   promise: Promise<WakeTicket>;
   resolve(t: WakeTicket): void;
 }
@@ -88,20 +95,52 @@ export class WakeQueue {
   }
 
   /**
-   * 排队要一个名额；轮到时问内存。永不 reject。同一个 head 还排着时再要，拿到的是同一个。
+   * 排队要一个名额；轮到时问内存（urgent 的不问）。永不 reject。同一个 head 还排着时再要，拿到的是同一个（urgent 时把它改成急的）。
    * what 只用于日志（"wake <id>"、"resume <id>"）。
    */
-  acquire(head: string, what: string): Promise<WakeTicket> {
+  acquire(head: string, what: string, o: { urgent?: boolean } = {}): Promise<WakeTicket> {
     if (this.stopped) return Promise.resolve({ ok: false, reason: "stopped", error: "Shipherd is quitting" });
     const same = this.waiting.find((w) => w.head === head);
-    if (same) return same.promise;
+    if (same) {
+      if (o.urgent) this.urge(head);
+      return same.promise;
+    }
+    if (o.urgent) return this.enqueue({ head, what, urgent: true });
     const h = this.hold();
     if (h) return Promise.resolve({ ok: false, reason: h.reason, error: h.error });
     const pressure = this.d.pressured?.() ?? null;
     if (pressure !== null) return Promise.resolve({ ok: false, reason: "pressure", error: pressure });
+    return this.enqueue({ head, what, urgent: false });
+  }
+
+  /** 还排着的这个改成急的（来了急的消息）：挪到普通的前面，轮到时不问内存。还排着为 true。 */
+  urge(head: string): boolean {
+    const i = this.waiting.findIndex((w) => w.head === head);
+    if (i < 0) return false;
+    const [w] = this.waiting.splice(i, 1);
+    w.urgent = true;
+    this.insert(w);
+    this.d.log(`wake queue: ${w.what} has urgent mail; it goes ahead of the ordinary ones and is not refused for memory`);
+    this.d.notify?.();
+    return true;
+  }
+
+  /** 急的排在已经排着的急的后面、普通的前面。 */
+  private insert(w: Waiter): void {
+    if (!w.urgent) {
+      this.waiting.push(w);
+      return;
+    }
+    const i = this.waiting.findIndex((x) => !x.urgent);
+    if (i < 0) this.waiting.push(w);
+    else this.waiting.splice(i, 0, w);
+  }
+
+  private enqueue(o: { head: string; what: string; urgent: boolean }): Promise<WakeTicket> {
+    const { what } = o;
     let resolve!: (t: WakeTicket) => void;
     const promise = new Promise<WakeTicket>((r) => (resolve = r));
-    this.waiting.push({ head, what, promise, resolve });
+    this.insert({ ...o, promise, resolve });
     if (this.active.size >= this.max()) {
       this.d.log(`wake queue: ${what} waits for a free slot (${this.active.size} starting: ${this.startingHeads().join(", ")}; ${this.waiting.length} waiting)`);
       this.d.notify?.();
@@ -131,6 +170,10 @@ export class WakeQueue {
   private pump(): void {
     while (!this.stopped && this.active.size < this.max() && this.waiting.length > 0) {
       const w = this.waiting.shift()!;
+      if (w.urgent) {
+        this.grantUnasked(w);
+        continue;
+      }
       const h = this.hold();
       const pressure = h ? null : (this.d.pressured?.() ?? null);
       if (h || pressure !== null) {
@@ -156,6 +199,26 @@ export class WakeQueue {
     }
   }
 
+  /** 急的：占着名额，不问内存；内存由打开它的人记（admitted: false）。 */
+  private grantUnasked(w: Waiter): void {
+    const slot = {};
+    this.active.add(slot);
+    this.activeHeads.set(slot, w.head);
+    this.d.log(`wake queue: ${w.what} is urgent; starting it without asking memory`);
+    this.d.notify?.();
+    let freed = false;
+    w.resolve({
+      ok: true,
+      admitted: false,
+      release: () => {},
+      done: () => {
+        if (freed) return;
+        freed = true;
+        this.free(slot);
+      },
+    });
+  }
+
   private admitted(w: Waiter, slot: object, a: Admission): void {
     if (!a.ok) {
       this.free(slot, false);
@@ -178,6 +241,7 @@ export class WakeQueue {
     let freed = false;
     w.resolve({
       ok: true,
+      admitted: true,
       release: () => {
         if (released) return;
         released = true;

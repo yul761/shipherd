@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { Session } from "../../shared/types";
 import type { SessionMessage } from "../db/session-messages-repo";
 import { WakeQueue } from "./wake-queue";
-import { MAX_RESUME_ATTEMPTS, MEMORY_RETRY_MS, RESUME_RETRY_MS, Resumer, controllerMailSince, restartOrder, resumable, wakeStateFor, type ResumerDeps, type WakeState } from "./resumer";
+import { MAX_RESUME_ATTEMPTS, MEMORY_RETRY_MS, RESUME_RETRY_MS, Resumer, controllerMailSince, restartOrder, resumable, resumeStartOfWake, wakeStateFor, type ResumerDeps, type WakeState } from "./resumer";
 
 const session = (over: Partial<Session> = {}): Session => ({
   id: "s1", ticketKey: "ABC-1", cwd: "/w", origin: "shipherd", gitBranch: null, firstPrompt: null, lastActivityAt: null, waitingForInput: false,
@@ -571,5 +571,18 @@ describe("wakeStateFor (list_sessions wake, BTL-279 fourth review)", () => {
     expect(x.asked).toEqual([]);
     expect(wakeStateFor("epic", "bt", deps({ resumer: false }).d)).toBe("not_managed");
     expect(wakeStateFor("epic", "bt", deps({ resumer: false, hibernated: true }).d)).toBe("hibernated");
+  });
+});
+
+// 总控复核 3：休眠着的这次叫醒的去向，换成 send_message 回的 ResumeStart。
+describe("resumeStartOfWake", () => {
+  it("maps waking, queued, held (with the reason) and failed", () => {
+    expect(resumeStartOfWake({ state: "waking" })).toEqual({ state: "hibernated" });
+    expect(resumeStartOfWake({ state: "queued" })).toEqual({ state: "wake_queued" });
+    expect(resumeStartOfWake({ state: "not_hibernated" })).toEqual({ state: "running" });
+    expect(resumeStartOfWake({ state: "held", hold: "pressure_recent" })).toEqual({ state: "wake_held", error: "它刚因为内存紧张休眠，普通消息先不叫醒它" });
+    expect(resumeStartOfWake({ state: "held", hold: "memory", error: "only 1 GB free" })).toEqual({ state: "wake_held", error: "内存不够再开一个 session: only 1 GB free" });
+    expect(resumeStartOfWake({ state: "held", hold: null })).toMatchObject({ state: "wake_held" });
+    expect(resumeStartOfWake({ state: "failed", error: "boom" })).toEqual({ state: "resume_failed", error: "boom" });
   });
 });

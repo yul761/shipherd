@@ -457,6 +457,32 @@ describe("controlHandler for a feature coordinator (design 2026-10-26)", () => {
     expect(byId.get("a")).toBe("resumes");
   });
 
+  // 总控复核 3：休眠着的在排队、这次没叫醒时，照实说，不说「正在叫醒」。
+  it("send_message to a hibernated session says whether it is waking, waiting in line, or was not woken and why", async () => {
+    const answers: Record<string, Awaited<ReturnType<NonNullable<ControlHandlerDeps["resume"]>>>> = {};
+    const { handle, base, sessionService, feature, sessions } = await setup({ mailState: "closed", resume: async (id) => answers[id] ?? null });
+    const c = await sessionService.openFeature({ featureId: feature.id });
+    if (!c.ok) throw new Error("no coordinator");
+    const from = { ...base, from: c.termId };
+    for (const id of ["h1", "h2", "h3"]) {
+      sessions.insertIfAbsent({ id, ticketKey: null, cwd: feature.workspaceDir, origin: "shipherd", createdAt: 1, featureId: feature.id, fixesSession: "x" });
+    }
+    answers.h1 = { state: "hibernated" };
+    answers.h2 = { state: "wake_queued" };
+    answers.h3 = { state: "wake_held", error: "内存不够再开一个 session" };
+    const note = (r: unknown) => (r as { value: { note: string } }).value.note;
+    const h1 = await handle({ ...from, op: "send_message", session: "h1", text: "x" });
+    expect(h1).toMatchObject({ ok: true, value: { wake: "hibernated" } });
+    expect(note(h1)).toContain("正在叫醒");
+    const h2 = await handle({ ...from, op: "send_message", session: "h2", text: "x" });
+    expect(h2).toMatchObject({ ok: true, value: { wake: "wake_queued" } });
+    expect(note(h2)).toContain("排队");
+    expect(note(h2)).not.toContain("正在叫醒");
+    const h3 = await handle({ ...from, op: "send_message", session: "h3", text: "x" });
+    expect(h3).toMatchObject({ ok: true, value: { wake: "wake_held", wakeError: "内存不够再开一个 session" } });
+    expect(note(h3)).toContain("这次没叫醒（内存不够再开一个 session）");
+  });
+
   it("send_message refuses sessions outside this feature, the coordinator itself, and callers that are not its coordinator (BTL-245)", async () => {
     const { handle, base, sessionService, feature, other, mailed } = await setup();
     const c = await sessionService.openFeature({ featureId: feature.id });
