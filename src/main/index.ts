@@ -2333,11 +2333,12 @@ async function bootstrap(): Promise<void> {
     // 真关了的只为别的 session 发来的消息恢复（总控的指示、汇报……）：CI、合并这类 Shipherd 自己的通知排着等下次打开，
     // 免得总控刚 end_session 的 session 被下一条通知又拉起来。
     // 叫醒走排队和内存准入（BTL-290）：同时最多 2 个，内存不够、刚因内存紧张休眠的先不叫，消息留在信箱里；
-    // 急的（用户的话、答案、它自己的总控直接的指示）照样排队，但不因为内存不叫。用户点「现在送」按用户点开叫（总控复核 2）。
+    // 急的（用户的话、答案、它自己的总控直接的指示）照样排队，但不因为内存不叫。用户点「现在送」按用户点开叫（总控复核 2）：
+    // 不排队、不看 hold，打不开记在 wakeError（界面上显示）。关着（不是休眠）的照旧：deliverNow 回 closed，提示用户打开它。
     wake: (id, o) => {
       if (costBreaker?.sessionPaused(id) || quitState.quitting) return;
       if (hibernator && isHibernated(id)) void hibernator.wake(id, o.byUser ? "user" : "delivery", { urgent: o.urgent });
-      else if (resumer && (o.byUser || hasSessionMail(id))) void resumer.request(id, "mail");
+      else if (resumer && hasSessionMail(id)) void resumer.request(id, "mail");
     },
     // 关着的总控的角色由谁担着（BTL-279）：新开的全局总控、同一个 epic 开着的另一个总控。回复和汇报改投给它。
     successor: (id) => {

@@ -9,12 +9,14 @@ import { SessionMessagesRepo } from "../db/session-messages-repo";
 import type { DeliveryCheck } from "../sessions/delivery-guard";
 import type { DeliverResult } from "../sessions/pty-manager";
 import { memDb } from "../test-utils";
-import { AGE_NOTE_MS, type AwaitingUser, JUDGING_HOLD_MS, UNSURE_DELIVER_MS, Mailbox, MESSAGE_KEEP_MS, PROBE_DENSE_MS, PROBE_FIRST_GAP_MS, PROBE_MAX_GAP_MS, PRUNE_EVERY_MS, REPLY_WAIT_MS, STUCK_RECEIPT_MS, STUCK_TURN_RECEIPT_MS, TAKEN_STALE_MS } from "./mailbox";
+import { Hibernator, type HibernatorDeps } from "../sessions/hibernator";
+import { WakeQueue } from "../sessions/wake-queue";
+import { AGE_NOTE_MS, type AwaitingUser, JUDGING_HOLD_MS, UNSURE_DELIVER_MS, Mailbox, type MailboxDeps, MESSAGE_KEEP_MS, PROBE_DENSE_MS, PROBE_FIRST_GAP_MS, PROBE_MAX_GAP_MS, PRUNE_EVERY_MS, REPLY_WAIT_MS, STUCK_RECEIPT_MS, STUCK_TURN_RECEIPT_MS, TAKEN_STALE_MS } from "./mailbox";
 
 const flushPromises = () => new Promise((r) => setTimeout(r, 0));
 
 /** 一个假的世界：sessions 的 head 链、开着的终端（终端 id = 打开时的 session id）、guard、deliver。 */
-function world() {
+function world(opt: { wake?: MailboxDeps["wake"] } = {}) {
   const root = mkdtempSync(join(tmpdir(), "mbox-"));
   const repo = new SessionMessagesRepo(memDb());
   const sessions = new Map<string, Partial<Session> & { id: string; replacedBy?: string }>();
@@ -116,7 +118,7 @@ function world() {
     typing: (h, phase) => typed.push(`${h}:${phase}`),
     coordinatorAnswered: (h, o) => coordinatorAnswered.push({ head: h, ...o }),
     awaitingUser: (h) => (!needsYou.has(h) ? null : awaiting.has(h) ? awaiting.get(h)! : { asks: [], text: { reason: "asked in text", at: 0 } }),
-    wake: (h, o) => (woken.push(h), urgentWakes.push(o.urgent), byUserWakes.push(o.byUser === true)),
+    wake: opt.wake ?? ((h, o) => (woken.push(h), urgentWakes.push(o.urgent), byUserWakes.push(o.byUser === true))),
     successor: (h) => successors.get(h) ?? null,
     hibernated: (h) => hibernated.has(h),
     delivered: (m) => deliveredMsgs.push({ id: m.id, via: m.via }),
@@ -864,6 +866,56 @@ describe("Mailbox", () => {
     expect(await w.mb.deliverNow(c.id)).toEqual({ delivered: false, reason: "hibernated" });
     expect(w.woken).toEqual(["z"]);
     expect(w.byUserWakes).toEqual([true]);
+  });
+
+  // 预审（e6b1092）：用真实的 Hibernator 和排队走一遍「现在送」，和 index.ts 一样接线。内存一律不够、它刚因为内存紧张休眠：
+  // 普通消息不叫醒它；用户点「现在送」真的打开它。
+  it("deliver now on a session just hibernated for memory, with no memory to spare, really opens it (real Hibernator and wake queue)", async () => {
+    const MIN = 60_000;
+    let now = 100 * MIN;
+    const rows = new Map<string, Session>();
+    const opened: { id: string; admitted: boolean }[] = [];
+    const queue = new WakeQueue({
+      admit: async () => ({ ok: false, reason: "memory", freeMb: 100, needMb: 900 }) as never,
+      describe: () => "not enough memory",
+      now: () => now,
+      log: () => {},
+    });
+    const deps: HibernatorDeps = {
+      enabled: () => true, minutes: () => 60, endWatchers: () => true, pressureOn: () => false, pressureLine: () => 10,
+      terminals: () => [], candidate: () => { throw new Error("no ticks here"); }, waitInput: () => ({ needsYou: false, ciPending: false, reviewPending: false }),
+      sessions: {
+        head: (id) => rows.get(id) ?? null,
+        setHibernated: () => {},
+        clearHibernated: (id) => rows.set(id, { ...rows.get(id)!, hibernatedAt: null, hibernateReason: null }),
+        setWakeError: (id, error, at) => rows.set(id, { ...rows.get(id)!, wakeError: error, wakeErrorAt: at }),
+      },
+      readTable: async () => null, pid: () => null, isOpen: () => false, started: (t) => opened.some((o) => o.id === t),
+      reserve: () => () => {}, endTerminal: () => {}, kill: () => {}, spare: () => {}, release: () => {},
+      open: async (head, o) => {
+        opened.push({ id: head.id, admitted: o.admitted });
+        hib.opened(head.id);
+        return { ok: true, termId: head.id };
+      },
+      notify: () => {}, now: () => now, sleep: async (ms) => void (now += ms), log: () => {},
+      queue,
+    };
+    const hib = new Hibernator(deps);
+    const isHibernated = (id: string) => rows.get(id)?.hibernatedAt != null;
+    // 和 index.ts 的 wake 依赖一样。
+    const w = world({ wake: (id, o) => { if (isHibernated(id)) void hib.wake(id, o.byUser ? "user" : "delivery", { urgent: o.urgent }); } });
+    w.add("z", true, false);
+    w.hibernated.add("z");
+    rows.set("z", { ...(w.sessions.get("z") as Session), hibernatedAt: now - 2 * MIN, hibernateReason: "pressure", wakeError: null, wakeErrorAt: null } as Session);
+    const m = w.mb.send({ kind: "report", from: "a", to: "z", featureId: 1, body: "done" });
+    await flushPromises();
+    await flushPromises();
+    expect(opened).toEqual([]);
+    expect(await w.mb.deliverNow(m.id)).toEqual({ delivered: false, reason: "hibernated" });
+    await flushPromises();
+    await flushPromises();
+    expect(opened).toEqual([{ id: "z", admitted: false }]);
+    expect(rows.get("z")?.wakeError ?? null).toBeNull();
   });
 
   it("tells the delivered callback about each message it delivers (BTL-256)", async () => {

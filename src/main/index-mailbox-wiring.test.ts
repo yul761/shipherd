@@ -74,8 +74,8 @@ describe("index.ts mail-wakes-a-session wiring (BTL-272 rebase review suggestion
     expect(indexSource).toContain('import { hasSessionMail as sessionMailWakes, headsWithWakingMail, wakesUrgently } from "./mailbox/wake";');
     expect(indexSource).toContain("  const headOf = (id: string): string => sessions.head(id)?.id ?? id;\n");
     expect(indexSource).toContain("  const hasSessionMail = (headId: string): boolean => sessionMailWakes(messagesRepo.queued(), headOf, headId);\n");
-    // 用户点「现在送」：关着的也恢复（总控复核 2）。
-    expect(indexSource).toMatch(/resumer && \(o\.byUser \|\| hasSessionMail\(id\)\)\) void resumer\.request\(id, "mail"\)/);
+    // 用户点「现在送」不为关着的多发一次恢复（预审：那个结果没人接）；关着的 deliverNow 回 closed。
+    expect(indexSource).toMatch(/resumer && hasSessionMail\(id\)\) void resumer\.request\(id, "mail"\)/);
   });
 
   // 总控复核 2、3、4：用户点的按用户叫醒、急不急和信箱同一个判断、send_message 等叫醒的去向再回话。
