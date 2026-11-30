@@ -126,7 +126,7 @@ Shipherd 开的每个 session 都有两个工具，`ask_user` 和 `report`，所
 
 ## 工作流程
 
-工作流程是做完一个 ticket 的一串按顺序的步骤。在 **设置 → 工作流程** 里设，或者在那里点 **用 Claude 设置**，用一句话说你想怎么做。步骤有 **写代码**、**自我 review**、**预审**、**开 PR**、**CI 通过**、**bot review**、**处理意见**、**再请 review**、**人工 review** 和 **合并**。**开 PR** 可以先开 draft，**bot review** 和 **再请 review** 请 Copilot 或 Codex，**再请 review** 最多 5 轮（默认 2 轮），**合并** 写明谁来合：**总控合** 或 **我自己合**。自带两套预设：**快速**（写完开 PR，CI 过了就合）和 **严格**（自审、预审、Copilot review、处理意见、再请 review，再由你合）。
+工作流程是做完一个 ticket 的一串按顺序的步骤。在 **设置 → 工作流程** 里设，或者在那里点 **用 Claude 设置**，用一句话说你想怎么做。步骤有 **写代码**、**自我 review**、**预审**、**开 PR**、**CI 通过**、**bot review**、**处理意见**、**再请 review**、**人工 review** 和 **合并**。**开 PR** 可以先开 draft，**bot review** 和 **再请 review** 请 Copilot 或 Codex，**再请 review** 最多 5 轮（默认 2 轮），**合并** 写明谁来合：**总控合** 或 **我自己合**。自带两套预设：**快速**（写完开 PR，CI 过了就合）和 **严格**（自我 review、预审、Copilot review、处理意见、再请 review，再由你合）。
 
 工作流程可以按全局、产品、仓库、epic 或单个 ticket 设。设了的层里最下面那层生效，整个替换上面的层；都没设就照原来的方式做。ticket 页有一条 **工作流程**；epic 页有 **这个 epic 的流程**，显示每个 ticket 走到哪一步。
 

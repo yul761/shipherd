@@ -12,12 +12,12 @@ The Settings page has six tabs:
 2. **Automation**: see [Automation level](#automation-level).
 3. **Workflow**: see [Workflow](#workflow).
 4. **Advanced**: eleven groups, each collapsed until you open it: **Schedule & status**, **Sessions & memory**, **Model routing**, **Spend & background**, **Comments & CI**, **Pre-review & readiness**, **Stacks**, **Automatic intake**, **Interruptions & notifications**, **Lessons & backups** and **Outward actions**. The sections below describe their settings.
-5. **Health check**: the [environment check](#environment-check), and installing or uninstalling the hooks.
+5. **Health check**: see [Health check](#health-check); you also install or uninstall the hooks there.
 6. **About**: the version, the update check and sending feedback.
 
 The merge coordinator and the `end_session` tool for epic coordinators are described under [Merge coordinator](#merge-coordinator) and in [How Shipherd works](how-it-works.md#merge-coordinator); neither has a setting.
 
-The audit log has its own page, **Audit**, in the sidebar. The **Effect and cost** page has no setting either; see [Effect page](#effect-page).
+The audit log has its own page, **Audit**, in the sidebar. The **Effect and cost** page has no setting either; see [Effect and cost page](#effect-and-cost-page).
 
 ## Automation level
 
@@ -46,7 +46,7 @@ The **Workflow** tab sets the steps a ticket goes through; [How Shipherd works](
 
 When a workflow reaches **Bot review** on a ticket at **Semi-automatic** and **Ask a bot to review** (`externalPrReviewRequest`, off by default, under [Outward actions](#outward-actions)) is on, Shipherd asks the step's **Reviewer** itself: it requests a Copilot review or comments `@codex review` on the PR. Otherwise the session is told to ask. A workflow with **Bot review**, **Address comments**, **Review again** or **Human review** also turns the comment loop on for its tickets, so review comments go to the session; whether replies go to GitHub still follows the **Reply to review comments** switch.
 
-## Environment check
+## Health check
 
 This section shows:
 
@@ -84,10 +84,10 @@ In the first-run wizard, when a step can't get through (no working `claude`, the
 
 | Setting | Key | Default | Accepted values and notes |
 |---------|-----|---------|---------------------------|
-| claude path | `claudePath` | empty | Empty means Shipherd searches your login shell's `PATH`. Otherwise, the absolute path to your company's `claude`, as printed by `which claude` (or `where claude` on Windows). Saving it runs the environment check again. |
+| claude path | `claudePath` | empty | Empty means Shipherd searches your login shell's `PATH`. Otherwise, the absolute path to your company's `claude`, as printed by `which claude` (or `where claude` on Windows). Saving it runs the health check again. |
 | Branch template | `branchTemplate` | `feature/{key}` | Used when Shipherd creates a ticket's branch and you leave the branch name empty. `{key}` is replaced with the ticket id, `{key_lower}` with the ticket id in lower case, and `{title}` with the ticket's title turned into lower-case letters, digits and `-` (at most 50 characters). When the title has no such characters, `{title}` and the `-` or `/` next to it are left out. The template must contain `{key}` or `{key_lower}`, be at most 100 characters, and use only letters, digits and `. _ / -`. It can't start with `-` or `/`, can't contain `..`, `//` or `/.`, and can't end with `/`, `.` or `.lock`. Examples: `users/alice/{key}`, `{key}`, `{key_lower}-{title}` (gives `dms-1234-add-payment-api`). A new branch starts from the remote's default branch: Shipherd first fetches it from `origin` (the branch `origin/HEAD` points to, or else `main` / `master`) and branches off `origin/<default>`, whatever branch your own checkout is on; your checkout is not touched. If the fetch fails or you're offline, it uses the last fetched `origin/<default>` and says so in `main.log`. A repo without `origin` uses its local `main` (or `master`). The new branch has no upstream. A ticket made with `stack_on` starts from the ticket below it instead. |
 | Ticket id pattern | `ticketPattern` | `[A-Z][A-Z0-9]+-\d+` | A JavaScript regular expression for ticket ids. See [Ticket pattern](#ticket-pattern) below. |
-| 语言 / Language | `language` | `auto` | `auto`, `zh` or `en`. `auto` follows the system's preferred language: Chinese for any `zh` locale, English for everything else. The interface, Shipherd's messages and the default prompts sent to `claude` (handoffs, refreshes, memory notes) all switch; prompts you edited yourself are kept as they are. Content generated earlier is not translated. Installs upgraded from 1.2.0 or earlier start on `zh`. After a switch, **Environment check** shows the `/handoff` command as needing an update; click **Install / repair** so `/handoff` in your sessions uses the new language too. The environment variable `SHIPHERD_LANG=zh` or `SHIPHERD_LANG=en` overrides the setting. |
+| 语言 / Language | `language` | `auto` | `auto`, `zh` or `en`. `auto` follows the system's preferred language: Chinese for any `zh` locale, English for everything else. The interface, Shipherd's messages and the default prompts sent to `claude` (handoffs, refreshes, memory notes) all switch; prompts you edited yourself are kept as they are. Content generated earlier is not translated. Installs upgraded from 1.2.0 or earlier start on `zh`. After a switch, **Health check** shows the `/handoff` command as needing an update; click **Install / repair** so `/handoff` in your sessions uses the new language too. The environment variable `SHIPHERD_LANG=zh` or `SHIPHERD_LANG=en` overrides the setting. |
 | Review requests / 请你 review | `reviewRequestScope` | `all` | Which pull requests asking for your review show up on the home page. `all`: every repository your `gh` account can see. `registered`: only repositories Shipherd knows (a ticket repository, or a repository that has a ticket PR). Shipherd runs one `gh search prs --review-requested=@me --state=open` every 5 minutes (every 15 minutes while the computer is idle or locked, and again when you bring the window forward or open the home page if the last query is over a minute old). The search only covers `gh`'s default host, so review requests on a GitHub Enterprise host are not found. |
 | Start Shipherd at login | — | off | Only available in an installed Shipherd, not in development mode. |
 | Check for updates | `updateCheckEnabled` | `1` (on) | `1` or `0`. Once a day, Shipherd uses your own `gh` to ask GitHub for Shipherd's latest release (the same as `gh api repos/<Shipherd's repo>/releases/latest`); Shipherd itself sends no HTTP requests. When a newer version is out, a bar at the top shows "X.Y.Z is available" with the release notes (collapsed), **Download** (opens the release page in your browser), **Skip this version** and a close button. Shipherd only tells you; it never downloads or installs anything. Drafts and pre-releases are never offered. The first check runs shortly after startup, then at most once every 24 hours, including after a failed check. Without `gh`, or when `gh` is not logged in, offline or rate-limited, Shipherd skips quietly; nothing pops up. Every check that ran is recorded as **Update check** under **Outward actions** on the **Audit** page. **Skip this version** hides that version until a newer one comes out; the close button hides it until Shipherd restarts. When off, Shipherd doesn't check on its own and hides the bar. **Help → Check for Updates…** in the menu bar and the button under **Settings → About** always check right away, whether this is on or off, and say what came out: up to date, a new version, or why the check didn't work. This is the one switch that is on by default: it only reads, and leaves nothing on GitHub. |
@@ -139,7 +139,7 @@ The log (`logs/main.log` in Shipherd's data folder) records the reading at start
 | Write the progress, decisions, follow-ups and learnings to StateCore, and give the sessions Shipherd opens their memory | `memoryEnabled` | `1` (on) | `1` or `0`. When off, Shipherd writes nothing to StateCore and starts sessions without the memory MCP servers. Existing memory is kept. When you turn it back on, Shipherd catches up on the tickets it missed. |
 | Pick out the key points of every conversation turn | `flowExtract` | `1` (on) | `1` or `0`. After each turn of any session (the global control, an epic coordinator, a ticket or fix session), Shipherd skips turns too short to hold a decision, then has a low-tier model pick out decisions, conventions, constraints, state changes and things others should know. Each point is written to the narrowest memory that covers who it concerns (a ticket, an epic or the workspace), unless memory already has it (a point that says the opposite of one memory has, such as "not" against no "not", or "on" against "off", counts as new), and sent as a `fact` message to the live sessions that should know (never back to the session it came from, never twice). Important points can resume a closed session a coordinator started; the rest wait until it opens. The **Info flow** tab on an epic page, and the box under the global control's conversation, show what was picked out, where it went and whether it arrived. Off: nothing is picked out. |
 | Sync state changes said in conversation | `flowAutoApply` | `1` (on) | `1` or `0`. When you clearly say in a conversation that a ticket is dropped, a ticket moves to another feature, or a feature goes first, and the model is confident, Shipherd makes that change and shows "Synced for you: …" with **Undo** under **Your turn**; the coordinators are told. Closing PRs, anything an agent said and anything less certain waits for you to confirm instead. Nothing is redone if it is already that way. If the ticket closes but some PRs don't, it doesn't count as synced: **Your turn** lists each reason and offers to retry the rest, leave it or undo, and the point is only remembered and sent once you decide. If you change it back by hand later, the messages about it that are still queued are withdrawn. Off: every change waits for you. Needs `flowExtract`. |
-| Model asks per day, at most | `flowDailyAsks` | `300` | A whole number from 1 to 10000. Info flow asks the model once per round. Once it has asked this many times in the last 24 hours it stops asking: **Now** says so and when it goes on (when enough of those asks are more than 24 hours old to get back under the limit). Rounds that come in meanwhile wait; ones that wait longer than 2 hours are dropped, and **Now** says how many. A timed-out or aborted ask counts too. Changing it takes effect right away. Needs `flowExtract`. |
+| Model asks per day, at most | `flowDailyAsks` | `300` | A whole number from 1 to 10000. Info flow asks the model once per round. Once it has asked this many times in the last 24 hours it stops asking: **Your turn** says so and when it goes on (when enough of those asks are more than 24 hours old to get back under the limit). Rounds that come in meanwhile wait; ones that wait longer than 2 hours are dropped, and **Your turn** says how many. A timed-out or aborted ask counts too. Changing it takes effect right away. Needs `flowExtract`. |
 | Refresh automatically when the context passes this many tokens (0 = off) | `refreshThresholdTokens` | `150000` | `0` turns automatic refresh off, otherwise a whole number of tokens (at most 7 digits). When a Shipherd session has stopped, is not waiting on you and its last turn's context is at least this long, Shipherd types `/handoff`, waits until memory has stored the handoff, saves the last few turns of the conversation to `~/.shipherd/refresh/<session>.md` (no model is called), types `/clear`, then has the session recall the handoff, read that file and carry on with what it was doing (if it was waiting for you, CI or a child session, it says what for and keeps waiting). Needs memory on. The ↻ button next to a running session and a coordinator's `refresh_session` do the same on demand and do not depend on this setting. |
 | Close a session automatically after it has been idle this many minutes (0 = off) | `idleCloseMinutes` | `180` | `0` turns automatic closing off, otherwise a whole number of minutes from 10 up (at most 5 digits). When a Shipherd session's terminal is open but it has stopped for longer than this (time the computer was asleep doesn't count), with nothing waiting on you, no background task, no merge queue or CI run it is waiting on, not in the middle of a refresh and (for a coordinator) no child session at work, Shipherd has it write a handoff (`/handoff`), waits for memory to be written, then ends the terminal like `end_session`. You can resume it later. With memory off, ticket sessions and epic coordinators still write `/handoff` (Shipherd keeps it for the daily brief). Sessions you have hidden are deleted from Shipherd after 14 days; their transcripts stay on disk. **Clean up idle** in a session bar does the same at once for sessions there that have stopped for at least 5 minutes, whatever this setting is. |
 
@@ -319,9 +319,9 @@ When a session hits a limit, its row shows the limit and a **Switch to next tier
 
 Spend by model and by task, health per model and the fallback event log are on the same page. The **Your turn** page shows a model limit or a fallback while it lasts.
 
-## Effect page
+## Effect and cost page
 
-The **Effect** page (in the **Shipherd itself** group of the sidebar, below **Retros and lessons**) shows what Shipherd's PRs cost you and how they compare with before. The global control's `metrics_overview` returns the same data, for 1 to 365 days (30 by default). There is nothing to set.
+The **Effect and cost** page (in the **Shipherd itself** group of the sidebar, below **Retros and lessons**) shows what Shipherd's PRs cost you and how they compare with before. The global control's `metrics_overview` returns the same data, for 1 to 365 days (30 by default). There is nothing to set.
 
 - **Four cards**: per merged Shipherd PR, the average cycle time (PR opened → merged, and ticket started → merged), comments (human and Copilot, plus how many the lesson run marked avoidable), human interventions (and how long sessions waited on you) and cost in weighted tokens (and in dollars, from what Claude Code reports or estimated from the model's registered prices). Cycle time and comments are compared with a baseline; the other two show "before —" because there is nothing to compare them with.
 - **Baseline**: once a day Shipherd reads from GitHub the PRs you opened yourself and that were merged in the 180 days before your first Shipherd session (up to 100 per repo, skipping PRs linked to a ticket), and stores their cycle time and comment counts. Comments from bots are left out, the same way as for Shipherd's PRs. "Ticket started" for these PRs is approximated by the first commit. The cutoff is fixed when the first Shipherd session appears and does not move afterwards. Until a read finds such PRs (for example while gh is not available), the page says there is no baseline yet.
@@ -395,58 +395,58 @@ Old lessons that you had already confirmed, disabled or rejected keep their stat
 
 ### Admission policy
 
-The admission policy decides how the lesson pipeline scores, shelves, backtests, shadows and demotes rules. Every key can be set on three layers: **global**, **product** and **repository**. A repository uses its own value for a key, else the value of a product it belongs to, else the global value, else the default; the layers are merged key by key. When a repository belongs to several products that set the same key differently, the product whose name sorts last wins and **Settings → Advanced → Lessons & backups → Admission policy** shows a warning. Each change is an undoable batch and raises the policy version (scores record the version they were computed with; the current version is kept in `admissionPolicyVersion`, which is not edited directly). The defaults have not been calibrated yet; the page says so.
+The admission policy decides how the lesson pipeline scores, shelves, backtests, shadows and demotes lessons. Every key can be set on three layers: **global**, **product** and **repository**. A repository uses its own value for a key, else the value of a product it belongs to, else the global value, else the default; the layers are merged key by key. When a repository belongs to several products that set the same key differently, the product whose name sorts last wins and **Settings → Advanced → Lessons & backups → Admission policy** shows a warning. Each change is an undoable batch and raises the policy version (scores record the version they were computed with; the current version is kept in `admissionPolicyVersion`, which is not edited directly). The defaults have not been calibrated yet; the page says so.
 
 | Key | Default | Values | What it does |
 |-----|---------|--------|--------------|
 | `score.weight.evidence` | `0.24` | 0–1 | Weight of evidence (hits, PRs, reviewers) in the score |
 | `score.weight.clarity` | `0.16` | 0–1 | Weight of clarity |
-| `score.weight.consistency` | `0.16` | 0–1 | Weight of consistency with the existing rules |
+| `score.weight.consistency` | `0.16` | 0–1 | Weight of consistency with the existing lessons |
 | `score.weight.verifiability` | `0.24` | 0–1 | Weight of verifiability (can it become a check) |
 | `score.weight.performance` | `0.2` | 0–1 | Weight of measured performance in shadow mode |
-| `score.admitLine` | `0.7` | 0–1 | A checkable rule scoring at least this is admitted |
-| `score.dropLine` | `0.3` | 0–1 | A rule scoring below this is shelved |
-| `score.proseAdmitLine` | `0.8` | 0–1 | Admission line for rules that can only stay as prose |
-| `score.untestedCap` | `0.69` | 0–1 | Highest score for a rule that has not been backtested |
-| `score.reviewerBonus` | `0.05` | 0–1 | Bonus when a human reviewer raised the rule |
+| `score.admitLine` | `0.7` | 0–1 | A checkable lesson scoring at least this is admitted |
+| `score.dropLine` | `0.3` | 0–1 | A lesson scoring below this is shelved |
+| `score.proseAdmitLine` | `0.8` | 0–1 | Admission line for lessons that can only stay as prose |
+| `score.untestedCap` | `0.69` | 0–1 | Highest score for a lesson that has not been backtested |
+| `score.reviewerBonus` | `0.05` | 0–1 | Bonus when a human reviewer raised the lesson |
 | `score.recencyHalfLifeDays` | `180` | whole number 1–3650 | Half-life in days for old evidence |
 | `score.degradedPenalty` | `0.1` | 0–1 | Penalty when the analysis ran on a fallback model |
-| `score.evidenceFullHits` | `5` | whole number 1–1000 | Hits that give full marks for how often a rule came up |
+| `score.evidenceFullHits` | `5` | whole number 1–1000 | Hits that give full marks for how often a lesson came up |
 | `score.evidenceFullPrs` | `3` | whole number 1–1000 | Distinct PRs that give full marks for how widely it came up |
-| `score.minClarity` | `0.4` | 0–1 | A rule whose clarity is below this is shelved |
+| `score.minClarity` | `0.4` | 0–1 | A lesson whose clarity is below this is shelved |
 | `batch.sampleSize` | `20` | whole number 1–1000 | How many items of an automatic batch are sampled for review |
 | `batch.minSamplePassRate` | `0.8` | 0–1 | Lowest share of the sample that must pass |
 | `batch.minCoverage` | `0.3` | 0–1 | Lowest share of the batch that must get a verdict |
 | `batch.maxShelvedShare` | `0.7` | 0–1 | Highest share of a batch that may be shelved |
 | `batch.minBacktestRecall` | `0.01` | 0–1 | Lowest backtest recall for the batch as a whole |
 | `batch.maxBacktestFalsePositiveRate` | `0.2` | 0–1 | Highest backtest false-positive rate for the batch |
-| `dedupe.minSimilarity` | `0.35` | 0–1 | Text similarity at which two rules are sent to the model as possible duplicates |
-| `dedupe.maxGroup` | `30` | whole number 2–100 | Rules per duplicate or conflict check call |
-| `generality.minHits` | `2` | whole number 0–1000 | Times a rule must have come up |
+| `dedupe.minSimilarity` | `0.35` | 0–1 | Text similarity at which two lessons are sent to the model as possible duplicates |
+| `dedupe.maxGroup` | `30` | whole number 2–100 | Lessons per duplicate or conflict check call |
+| `generality.minHits` | `2` | whole number 0–1000 | Times a lesson must have come up |
 | `generality.minPrs` | `2` | whole number 0–1000 | Distinct PRs it must have come up in |
 | `generality.minReviewers` | `0` | whole number 0–100 | Distinct reviewers who must have raised it |
 | `generality.allowSingleReviewer` | `true` | `true` / `false` | One reviewer raising the same thing in several PRs counts as a team habit |
 | `backtest.recentPrs` | `50` | whole number 1–1000 | How many recent merged PRs a check is backtested on |
 | `backtest.minRecall` | `0.01` | 0–1 | Lowest recall in the backtest |
 | `backtest.maxFalsePositiveRate` | `0.2` | 0–1 | Highest false-positive rate in the backtest |
-| `backtest.allowUntestedShadow` | `true` | `true` / `false` | Rules that cannot be backtested may still run in shadow mode |
+| `backtest.allowUntestedShadow` | `true` | `true` / `false` | Lessons that cannot be backtested may still run in shadow mode |
 | `backtest.lineTolerance` | `3` | whole number 0–50 | Lines between a backtest hit and a review comment that still count as the same place |
-| `backtest.judgeSample` | `20` | whole number 0–200 | Unmatched backtest hits a model checks per rule (0: every unmatched hit counts as a false positive) |
-| `shadow.minPrs` | `5` | whole number 0–1000 | PRs a rule must run on in shadow mode before promotion |
+| `backtest.judgeSample` | `20` | whole number 0–200 | Unmatched backtest hits a model checks per lesson (0: every unmatched hit counts as a false positive) |
+| `shadow.minPrs` | `5` | whole number 0–1000 | PRs a lesson must run on in shadow mode before promotion |
 | `shadow.minDays` | `7` | whole number 0–365 | Days in shadow mode before promotion |
 | `shadow.maxFalsePositiveRate` | `0.2` | 0–1 | Highest false-positive rate in shadow mode |
 | `shadow.minAdoption` | `0.6` | 0–1 | Lowest share of findings that were acted on |
 | `shadow.autoPromote` | `false` | `true` / `false` | Promote out of shadow mode automatically when the bars are met |
-| `shadow.minHits` | `3` | whole number 0–1000 | Findings a rule must have in shadow mode before promotion is considered |
-| `conflict.autoPickHigherHits` | `false` | `true` / `false` | Settle conflicting rules by keeping the one with more hits |
-| `demote.enabled` | `true` | `true` / `false` | Demote admitted rules that stop paying off |
-| `demote.maxBypassRate` | `0.3` | 0–1 | Demote when a rule is bypassed more often than this |
+| `shadow.minHits` | `3` | whole number 0–1000 | Findings a lesson must have in shadow mode before promotion is considered |
+| `conflict.autoPickHigherHits` | `false` | `true` / `false` | Settle conflicting lessons by keeping the one with more hits |
+| `demote.enabled` | `true` | `true` / `false` | Demote admitted lessons that stop paying off |
+| `demote.maxBypassRate` | `0.3` | 0–1 | Demote when a lesson is bypassed more often than this |
 | `demote.noReductionPrs` | `10` | whole number 1–1000 | Demote after this many PRs without fewer repeat comments |
-| `demote.to` | `shadow` | `shadow` / `review` | Where a demoted rule goes: shadow (shadow mode) or review (back to the queue) |
-| `demote.minEvents` | `5` | whole number 1–1000 | Blocks a rule must have before its bypass rate counts |
+| `demote.to` | `shadow` | `shadow` / `review` | Where a demoted lesson goes: shadow (shadow mode) or review (back to the queue) |
+| `demote.minEvents` | `5` | whole number 1–1000 | Blocks a lesson must have before its bypass rate counts |
 | `review.intervalDays` | `7` | whole number 1–365 | Days between threshold reviews |
 | `review.minSamples` | `10` | whole number 1–1000 | New calibration samples needed before thresholds are reviewed |
-| `admission.autoConfirm` | `false` | `true` / `false` | Confirm rules that pass admission without asking |
+| `admission.autoConfirm` | `false` | `true` / `false` | Confirm lessons that pass admission without asking |
 
 ### Automatic admission
 
@@ -720,7 +720,7 @@ A command you rejected once in a repository is never offered there. **Explain** 
 | Default answers | `interruptChoiceDefaults` | `0` (off) | A question with options that contains one of your keywords is answered right away with your answer, or with the option the session recommended. The session is told the answer came from your default. |
 | Look before asking | `interruptSelfServe` | `0` (off) | Before asking you for a fact, sessions check the ticket through the tracker, the code and docs, memory, and (ticket sessions in an epic) the epic coordinator. |
 
-Every choice made this way is listed under **Choices made for you**, newest first, until you mark it as reviewed. It does not count as a human intervention on the **Effect** page; it counts as an automatically resolved stop.
+Every choice made this way is listed under **Choices made for you**, newest first, until you mark it as reviewed. It does not count as a human intervention on the **Effect and cost** page; it counts as an automatically resolved stop.
 
 ### Notifications
 
@@ -741,9 +741,9 @@ Shipherd can push to one HTTPS webhook when something needs you: `ntfy`-style to
 
 Where the events come from: `decision_needed` is a new question that wasn't answered by a default; `pr_high_risk` and `pr_ready` come from the PR risk and stage checks; `cost_breaker` from the cost breaker pausing or stopping work; `review_comment` from the PR watcher seeing a new comment or review from someone other than the PR's author or a bot. Comments already on a PR when Shipherd first reads it are not pushed.
 
-### Before and after on the Effect page
+### Before and after on the Effect and cost page
 
-The **Effect** page compares equal windows of full days (up to 30 days each) before and after the first time one of these features took effect, leaving out that day itself because it is partly before and partly after: a permission rule confirmed, or the choice rule, default answers or "look before asking" switched on. Each side shows Shipherd PRs merged, human interventions and waiting time per PR, interrupts per day by kind, stops resolved automatically, and fix sessions opened for stuck sessions. Until one of them is on, the panel says the comparison starts then. That first time is stored once in `interruptReductionSince` (not edited directly). Stops resolved by a permission profile are counted from the session's transcript when it stops, so the number is an upper bound: Claude Code might not have asked for every one of them.
+The **Effect and cost** page compares equal windows of full days (up to 30 days each) before and after the first time one of these features took effect, leaving out that day itself because it is partly before and partly after: a permission rule confirmed, or the choice rule, default answers or "look before asking" switched on. Each side shows Shipherd PRs merged, human interventions and waiting time per PR, interrupts per day by kind, stops resolved automatically, and fix sessions opened for stuck sessions. Until one of them is on, the panel says the comparison starts then. That first time is stored once in `interruptReductionSince` (not edited directly). Stops resolved by a permission profile are counted from the session's transcript when it stops, so the number is an upper bound: Claude Code might not have asked for every one of them.
 
 ## Stacks
 
@@ -848,7 +848,7 @@ The policy has global, product and repository layers, like the other policies.
 | `tierMediumRisk` | `mid` | `high` / `mid` / `low` | Lowest tier for medium risk |
 | `tierHighRisk` | `high` | `high` / `mid` / `low` | Lowest tier for high risk |
 
-The tier used is the higher of the size tier and the risk tier. The **Effect** page has an **Automatic intake** card: tickets sorted, started automatically and by you, how often you were called, and the share of tickets whose classification you changed.
+The tier used is the higher of the size tier and the risk tier. The **Effect and cost** page has an **Automatic intake** card: tickets sorted, started automatically and by you, how often you were called, and the share of tickets whose classification you changed.
 
 ## Several companies or profiles
 

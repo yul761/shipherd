@@ -158,6 +158,18 @@ describe.each(["zh", "en"] as const)("Shipherd's own messages (%s)", (lang) => {
     expect(openOf(deliveryText({ ...pre, verdict: "violations", violations: [{ lessonId: null, checkKey: null, severity: "must", file: "a.ts", line: 1, what: "x", fix: "y" }] }))).toBe("silent");
   });
 
+  // BTL-289 把开头从「Shipherd 总控…」改成「全局总控…」：老 transcript 里以前的写法（含 Butler 时期）从头重读时仍要认成静默。
+  it("global-control messages written with the old prefixes stay silent (BTL-289)", () => {
+    setLang(lang);
+    for (const prefix of [
+      "Shipherd 总控发来的消息（你这一轮做完时的最后一段回复会转给它）：",
+      "Butler 总控发来的消息（你这一轮做完时的最后一段回复会转给它）：",
+      "Message from Shipherd control (the last reply you write when you finish this turn goes back to it):",
+      "Message from Butler control (the last reply you write when you finish this turn goes back to it):",
+    ]) expect(openOf(`${prefix}\n帮我看看 PR #60 为什么红了？`), prefix).toBe("silent");
+    expect(openOf("Shipherd 总控为什么没回我？")).toBe("user");
+  });
+
   it("the user talking about Shipherd is still the user", () => {
     expect(openOf("Shipherd 对话页为什么是空的？")).toBe("user");
     expect(openOf("Shipherd is slow, why?")).toBe("user");

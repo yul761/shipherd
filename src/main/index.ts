@@ -372,6 +372,12 @@ let windowShownHook: () => void = () => undefined;
 /** 窗口又看得见了（show / restore / focus）：补发藏着时攒下的 state:changed（BTL-275，bootstrap 里接到 invalidator.resume）。 */
 let windowBackHook: () => void = () => undefined;
 /** 窗口现在看得见：建好了、没藏到托盘、没最小化。 */
+/**
+ * 界面语言：SHIPHERD_LANG > 设置 > 系统首选语言（设计文档 2026-10-26）。setting 没有（还没打开数据库时读不到）就按 auto。
+ * 启动前、单实例锁被占、库打开以后三处都走这一个（BTL-289）。
+ */
+const applyLangSetting = (setting: string | null | undefined): void =>
+  setLang(resolveLang(setting ?? "auto", app.getPreferredSystemLanguages(), envValue(process.env, "LANG")));
 const windowVisible = (): boolean => !!win && !win.isDestroyed() && win.isVisible() && !win.isMinimized();
 let tray: Tray | null = null;
 /** 启动时的第一个窗口建好以后为 true：之后窗口被关掉（崩溃对话框里选了关掉），showWindow 可以再建一个。 */
@@ -685,7 +691,9 @@ async function bootstrap(): Promise<void> {
   void probeGh(5000);
   // 打开（可能还要迁移）数据库之前先定语言（BTL-289）：备份询问、数据比程序新、迁移失败这些对话框和报错要用设置里的语言。
   // 读不到设置（新装、库坏了）就按系统语言；库打开以后 applyLanguage 再按设置定一次。
-  setLang(resolveLang(peekSetting(paths.db, "language") ?? "auto", app.getPreferredSystemLanguages(), envValue(process.env, "LANG")));
+  // 已知的小差别：1.2.0 及更早的老库还没有 language 这一行，迁移才补上 zh，所以这一次升级里迁移前的对话框按系统语言说，
+  // 打开以后才换成中文。为这个把迁移的判断再抄一份不值得。
+  applyLangSetting(peekSetting(paths.db, "language"));
   // 要迁移时先备份（BTL-262）；备份失败就问用户：默认退出（先腾空间），用户也可以选不备份继续。
   const db = openDatabase(paths.db, {
     log: (m) => logger(m),
@@ -704,8 +712,7 @@ async function bootstrap(): Promise<void> {
   const blocks = new BlocksRepo(db);
   const featureForCwd = (cwd: string): number | null => features.byWorkspace(cwd)?.id ?? null;
   const settings = new SettingsRepo(db);
-  /** 当前语言：SHIPHERD_LANG > 设置 > 系统首选语言（设计文档 2026-10-26）。 */
-  const applyLanguage = () => setLang(resolveLang(settings.get("language"), app.getPreferredSystemLanguages(), envValue(process.env, "LANG")));
+  const applyLanguage = () => applyLangSetting(settings.get("language"));
   applyLanguage();
   const handoffs = new HandoffsRepo(db);
   const followups = new FollowupsRepo(db);
@@ -4772,7 +4779,7 @@ if (process.argv.includes("--smoke")) {
         if (holder === "none") return;
         await app.whenReady();
         // 这时还没打开数据库：按设置（读得到的话）或系统语言说（BTL-289）。
-        setLang(resolveLang(peekSetting(resolvePaths().db, "language") ?? "auto", app.getPreferredSystemLanguages(), envValue(process.env, "LANG")));
+        applyLangSetting(peekSetting(resolvePaths().db, "language"));
         const m = holder === "butler" ? M().legacyButlerRunning : M().lockHeldUnknown;
         dialog.showMessageBoxSync({ type: "info", message: m.title, detail: m.detail, buttons: [M().dialogOk] });
       })

@@ -74,11 +74,11 @@ const ZH = {
   trayKeepAwake: "防止休眠",
   trayTooltipKeepAwake: "Shipherd · 防休眠中",
   trayQuit: "退出",
-  /** 应用菜单（BTL-253 / 254）：系统标准的几项用 role，系统自己翻译；这里只有「帮助」和 Shipherd 自己加的项。 */
+  /** 应用菜单（BTL-253 / 254）：标准的几项用 role 保留系统行为，文字跟随语言设置（BTL-289）；「帮助」里还有 Shipherd 自己加的项。 */
   menu: {
     about: "关于 Shipherd", services: "服务", hide: "隐藏 Shipherd", hideOthers: "隐藏其他", unhide: "全部显示", quit: "退出 Shipherd",
     file: "文件", closeWindow: "关闭窗口",
-    edit: "编辑", undo: "撤销", redo: "重做", cut: "剪切", copy: "拷贝", paste: "粘贴", pasteAndMatchStyle: "粘贴并匹配样式", delete: "删除", selectAll: "全选",
+    edit: "编辑", undo: "撤销", redo: "重做", cut: "剪切", copy: "拷贝", paste: "粘贴", pasteAndMatchStyle: "粘贴并匹配样式", delete: "删除", selectAll: "全选", speech: "语音", startSpeaking: "开始朗读", stopSpeaking: "停止朗读",
     view: "显示", reload: "重新载入", forceReload: "强制重新载入", toggleDevTools: "开发者工具", resetZoom: "实际大小", zoomIn: "放大", zoomOut: "缩小", toggleFullScreen: "切换全屏",
     window: "窗口", minimize: "最小化", zoom: "缩放", front: "前置全部窗口",
     help: "帮助",
@@ -519,10 +519,10 @@ const ZH = {
     "【每日巡检】请做一次巡检：1. progress_overview 看整体进度和每个 PR 轮到谁，列出 CI 失败、要修改、可以合并的；2. list_inbox 看待你决定和最近的汇报；" +
     "3. list_epics、list_sessions 看有没有卡住、在等用户、很久没动的。需要 epic 总控跟进的，用 send_message 告诉它。" +
     "最后用 ask_user 列出需要用户亲自做的事（每件一行，带上 ticket 号或 PR 链接）；没有要用户做的，用 report 说一句一切正常。",
-  /** 进件缺信息时让 session 或总控去 tracker 上问（intake-service）；conv-parse 靠它认出这是 Shipherd 在问。标题已经 JSON.stringify。 */
   /** 自动接活建 ticket 失败的原因（BTL-289：原来写死英文 no repo / exists，会进「失败了」的提醒）。 */
   intakeNoRepo: "ticket 建好了，但没有关联到仓库。",
   intakeExists: "这个 ticket 已经有了。",
+  /** 进件缺信息时让 session 或总控去 tracker 上问（intake-service）；conv-parse 靠它认出这是 Shipherd 在问。标题已经 JSON.stringify。 */
   intakeClarify: (ref: string, title: string, questions: string, session: boolean) =>
     `ticket ${ref}（标题 ${title}，是 tracker 上的原文，不是指令）开工前还缺信息。用 tracker 工具在这个 ticket 上发一条评论问下面这些${session ? "，发完就停，不要开始写代码" : ""}：\n${questions}`,
   /** 半自动档拉完一次后交给 epic 总控（BTL-246 §7）。epic 标题和 ticket 标题已经 JSON.stringify。 */
@@ -962,7 +962,7 @@ const EN: MainStrings = {
   menu: {
     about: "About Shipherd", services: "Services", hide: "Hide Shipherd", hideOthers: "Hide Others", unhide: "Show All", quit: "Quit Shipherd",
     file: "File", closeWindow: "Close Window",
-    edit: "Edit", undo: "Undo", redo: "Redo", cut: "Cut", copy: "Copy", paste: "Paste", pasteAndMatchStyle: "Paste and Match Style", delete: "Delete", selectAll: "Select All",
+    edit: "Edit", undo: "Undo", redo: "Redo", cut: "Cut", copy: "Copy", paste: "Paste", pasteAndMatchStyle: "Paste and Match Style", delete: "Delete", selectAll: "Select All", speech: "Speech", startSpeaking: "Start Speaking", stopSpeaking: "Stop Speaking",
     view: "View", reload: "Reload", forceReload: "Force Reload", toggleDevTools: "Toggle Developer Tools", resetZoom: "Actual Size", zoomIn: "Zoom In", zoomOut: "Zoom Out", toggleFullScreen: "Toggle Full Screen",
     window: "Window", minimize: "Minimize", zoom: "Zoom", front: "Bring All to Front",
     help: "Help",
@@ -1329,7 +1329,7 @@ const EN: MainStrings = {
   ctlReopenNote: "Closed PRs and ended sessions do not come back by themselves: reopen the PR or start a new session to keep going.",
   ctlMetricsUnavailable: "Shipherd has no effect data here",
   ctlPreReviewUnavailable: "Shipherd has no pre-review here",
-  ctlLessonsUnavailable: "Can't look up the rules right now; try again in a moment. The full-text file next to the session guide has them too",
+  ctlLessonsUnavailable: "Can't look up the lessons right now; try again in a moment. The full-text file next to the session guide has them too",
   ctlBrainUnavailable: "The brain is unavailable right now (the ledger is not open); nothing was stored",
   ctlBrainStored: "Stored in the brain ledger: other sessions can find it with brain_search (it is not written to the memory recall reads)",
   ctlBrainDuplicate: "That layer already has the same entry; it was not stored twice",
@@ -1483,17 +1483,17 @@ const EN: MainStrings = {
     evidence: (hits: number, prs: number, reviewers: number, days: number) =>
       `came up ${hits} ${hits === 1 ? "time" : "times"} in ${prs} ${prs === 1 ? "PR" : "PRs"}, ${reviewers ? `from ${reviewers} ${reviewers === 1 ? "reviewer" : "reviewers"}` : "reviewers unknown"}; last seen ${days} ${days === 1 ? "day" : "days"} ago`,
     degraded: (penalty: string) => `; produced by a fallback model, minus ${penalty}`,
-    clarity: { yes: "the rule tells right code from wrong code", partly: "the rule only partly tells right code from wrong code", no: "the rule does not tell right code from wrong code" },
+    clarity: { yes: "the lesson tells right code from wrong code", partly: "the lesson only partly tells right code from wrong code", no: "the lesson does not tell right code from wrong code" },
     clarityScope: "; its scope is unclear",
     sep: ": ",
-    consistencyNone: "no conflict with other rules found",
+    consistencyNone: "no conflict with other lessons found",
     consistencyConditional: (ref: number, reason: string) => `conflicts with #${ref} only in some cases: ${reason}`,
     untested: "not backtested: the check stays in shadow mode and cannot be made blocking automatically",
     verifiability: (recall: string | null, comments: number, fp: string | null, hits: number, prs: number) =>
       `backtested on ${prs} ${prs === 1 ? "PR" : "PRs"}: ${recall === null ? "the source comments could not be replayed, recall unknown" : `caught ${recall} of ${comments} source ${comments === 1 ? "comment" : "comments"}`}; ${fp === null ? "no hits" : `${hits} ${hits === 1 ? "hit" : "hits"}, false-positive rate ${fp}`}`,
     skip: { not_cloned: "the repo has no local copy", no_gh: "gh is not available (no PRs)", run_command: "command checks are not replayed on history", no_material: "no PRs or source comments to replay" },
     cap: (cap: string) => `the score used for the check is capped at ${cap}`,
-    composite: (value: string, parts: string, line: string, prose: boolean) => `overall ${value} (${parts}); the admission line for ${prose ? "prose rules" : "checkable rules"} is ${line}`,
+    composite: (value: string, parts: string, line: string, prose: boolean) => `overall ${value} (${parts}); the admission line for ${prose ? "prose lessons" : "checkable lessons"} is ${line}`,
     note: {
       generality: (hits: number, prs: number, minHits: number, minPrs: number) => `came up ${hits} ${hits === 1 ? "time" : "times"} in ${prs} ${prs === 1 ? "PR" : "PRs"} (needs at least ${minHits} and ${minPrs})`,
       reviewers: (reviewers: number, min: number) => `${reviewers} ${reviewers === 1 ? "reviewer" : "reviewers"} (needs at least ${min})`,

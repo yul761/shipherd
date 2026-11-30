@@ -47,6 +47,8 @@ export function appMenuTemplate(o: AppMenuOptions): MenuItemConstructorOptions[]
         { role: "delete", label: t.delete },
         ...(mac ? [] : [SEP]),
         { role: "selectAll", label: t.selectAll },
+        // Electron 默认的 macOS「编辑」菜单最后还有「语音」（开始、停止朗读）。
+        ...(mac ? [SEP, { label: t.speech, submenu: [{ role: "startSpeaking", label: t.startSpeaking }, { role: "stopSpeaking", label: t.stopSpeaking }] } satisfies MenuItemConstructorOptions] : []),
       ],
     },
     {

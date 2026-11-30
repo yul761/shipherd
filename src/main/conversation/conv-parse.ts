@@ -82,6 +82,14 @@ const heads = (pick: (s: (typeof MAIN_STRINGS)["zh"]) => string, n: number): str
  */
 const LEGACY_EPIC_HANDOFF_HEADS = ["Butler 要清空这个 session 的上下", "这个 session 闲置很久了，Butler ", "Butler is about to clear", "This session has been id"];
 const HANDOFF_HEADS = LEGACY_EPIC_HANDOFF_HEADS;
+/**
+ * 全局总控发来的消息以前的开头（BTL-289 改成「全局总控…」之前；中英）。老 transcript 里还有，照旧认成静默，
+ * 不然从头重读时会被当成用户自己说的话。Butler 时期的写法由 withLegacyName 一起带上。
+ */
+const LEGACY_SHIPHERD_MESSAGE_PREFIXES = [
+  "Shipherd 总控发来的消息（你这一轮做完时的最后一段回复会转给它）：",
+  "Message from Shipherd control (the last reply you write when you finish this turn goes back to it):",
+];
 const RELAY_HEADS = heads((s) => s.inboxAnswersIntro, Number.MAX_SAFE_INTEGER);
 /** 只转一条回答时没有 intro，整条就是 inboxAnswer(问题, 回答)：认开头和中间「用户的回答」那一段。 */
 const RELAY_SINGLE = Object.values(MAIN_STRINGS).flatMap((s) =>
@@ -133,6 +141,7 @@ const SILENT_HEADS = [
   ...heads((s) => s.refreshResume("ticket", "X-1", null), 16),
   ...heads((s) => s.inboxReportsIntro, 16),
   ...heads((s) => s.shipherdMessagePrefix, Number.MAX_SAFE_INTEGER),
+  ...LEGACY_SHIPHERD_MESSAGE_PREFIXES.flatMap(withLegacyName),
   ...heads((s) => s.shipherdPatrolMessage, 16),
   ...heads((s) => before0(s.cost.continueAfterDowngrade("\u0000")), Number.MAX_SAFE_INTEGER),
   ...heads((s) => before0(s.cost.continueAfterRaise("\u0000")), Number.MAX_SAFE_INTEGER),
