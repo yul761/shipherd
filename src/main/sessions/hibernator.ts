@@ -1,8 +1,9 @@
-import type { HibernateReason, Session } from "../../shared/types";
+import type { HibernateReason, Session, WakeHold } from "../../shared/types";
 import type { MonitorSample } from "../procs/memory-monitor";
 import type { OwnedProc } from "../procs/orphans";
 import { classifyTree, type ProcInfo, type ProcTable } from "../procs/proc-table";
 import { hibernateBlock, hibernateDue, pressureVictim, underPressure, waitState, type HibernateCandidate, type HibernateQuiet, type WaitInput, type WaitState } from "./hibernation";
+import type { WakeGrant, WakeQueue } from "./wake-queue";
 
 /**
  * 休眠和唤醒（WS-M B、C、G 的 restart，设计 §3、§4、§9）。
@@ -20,6 +21,11 @@ export const WAKE_RETRY_MS = 10 * 60_000;
  * 其他的（ticket 或 session 没了、目录不对）再试也没用：不再算休眠。
  */
 const TRANSIENT_OPEN = new Set(["ticket_busy", "claude_missing", "branch_mismatch", "error"]);
+/**
+ * 因为内存紧张刚休眠的（hibernateReason = pressure），这么久之内不为普通消息叫醒（BTL-290）：
+ * 不然刚省下来的内存马上又被它占回去，下一次采样又得休眠一个。用户点开、直接发给它的指令照样叫醒。
+ */
+export const PRESSURE_WAKE_HOLD_MS = 10 * 60_000;
 /** 结束进程以后等这么久，还活着的强制结束。 */
 export const HIBERNATE_KILL_WAIT_MS = 5_000;
 const POLL_MS = 250;
@@ -31,7 +37,13 @@ export interface HibernateTerminal {
 }
 
 export type WakeWhy = "delivery" | "user" | "memory" | "test";
-export type WakeResult = "woken" | "not_hibernated" | "cooldown" | "failed";
+/** held：这次不叫醒（排队被取消、内存不够、内存压力），休眠留着，消息留在信箱里，下次再来要。 */
+export type WakeResult = "woken" | "not_hibernated" | "cooldown" | "failed" | "held";
+export type { WakeHold };
+export interface WakeOptions {
+  /** 直接给它的指令、用户的话、问题的答案：刚因内存紧张休眠的也叫醒（系统还在压力线以下时仍然不叫）。 */
+  urgent?: boolean;
+}
 export type HibernateResult = "hibernated" | "closed" | "busy" | ReturnType<typeof hibernateBlock>;
 
 export interface HibernatorDeps {
@@ -67,8 +79,13 @@ export interface HibernatorDeps {
   /** 休眠时留下的 watcher：孤儿清理先别动，唤醒或结束时放开（release 以后它们按普通孤儿清理）。 */
   spare(owner: string, procs: OwnedProc[]): void;
   release(owner: string): void;
-  /** 按 session 自己的种类恢复（ticket、feature 总控、Shipherd 总控），都是 --resume。 */
-  open(head: Session): Promise<{ ok: true; termId: string } | { ok: false; reason: string }>;
+  /**
+   * 按 session 自己的种类恢复（ticket、feature 总控、Shipherd 总控），都是 --resume。
+   * admitted：已经从排队那里拿到名额、内存里记过了（不用再记一笔）。alreadyOpen：开的是已经开着的终端。
+   */
+  open(head: Session, o: { admitted: boolean }): Promise<{ ok: true; termId: string; alreadyOpen?: boolean } | { ok: false; reason: string }>;
+  /** 为消息叫醒的排队和内存准入（和后台恢复共用）；没有时照旧马上开。 */
+  queue?: WakeQueue;
   notify(): void;
   now(): number;
   sleep(ms: number): Promise<void>;
@@ -78,6 +95,13 @@ export interface HibernatorDeps {
   /** 刚打开、刚唤醒的安静期（e2e 调短）。 */
   quiet?: HibernateQuiet;
 }
+
+const HOLD_TEXT: Record<Exclude<WakeHold, "queued">, string> = {
+  memory: "not enough memory to open another session",
+  max_running: "the limit on running sessions is reached",
+  pressure: "memory is under the pressure line",
+  pressure_recent: "hibernated for memory pressure a moment ago (only a direct instruction or the user wakes it)",
+};
 
 const SPARE_CLASSES = new Set(["watcher", "dev_server"]);
 const record = (p: ProcInfo): OwnedProc => ({ pid: p.pid, start: p.start, args: p.args });
@@ -92,12 +116,19 @@ export class Hibernator {
   private readonly wokeAt = new Map<string, number>();
   private pressured = false;
   private stopped = false;
+  /** head → 上次为什么没叫醒、到什么时候（日志只在原因变了时写；界面上的说明）。叫醒或打开时清掉。 */
+  private readonly holds = new Map<string, { reason: Exclude<WakeHold, "queued">; until: number }>();
 
   constructor(private readonly d: HibernatorDeps) {}
 
   /** 退出前：之后不再休眠、不再唤醒。 */
   stop(): void {
     this.stopped = true;
+  }
+
+  /** 系统内存在压力线以下（最近一次采样）：这时不为消息叫醒、也不在后台恢复（BTL-290）。 */
+  underPressure(): boolean {
+    return this.pressured;
   }
 
   /** 正在休眠（还没结束完）的 head。 */
@@ -122,7 +153,12 @@ export class Hibernator {
   /** 每次内存采样（C）：内存紧张时休眠一个闲得最久的；上一个还没结束完就等下一次采样。 */
   onSample(s: MonitorSample): void {
     if (this.stopped || !this.d.pressureOn() || !s.system) return;
+    const was = this.pressured;
     this.pressured = underPressure(this.pressured, s.system.freePercent, this.d.pressureLine());
+    if (was && !this.pressured) {
+      this.d.log(`memory pressure over: ${s.system.freePercent}% free; hibernated sessions can be woken for messages again`);
+      this.d.notify();
+    }
     if (!this.pressured || this.hibernating.size > 0) return;
     const now = this.d.now();
     const victim = pressureVictim(this.d.terminals().map((t) => this.candidate(t)), now, this.d.quiet);
@@ -166,6 +202,7 @@ export class Hibernator {
     const release = this.d.reserve(t.termId);
     try {
       this.d.sessions.setHibernated(t.head.id, now, reason, memKb);
+      this.holds.delete(t.head.id);
       if (spared.size > 0) this.d.spare(t.head.id, tree.filter((p) => spared.has(p.pid)).map(record));
       const idleMin = Math.floor((now - this.candidate(t).idleSince) / 60_000);
       this.d.log(`hibernate ${t.head.id} (${reason}): idle ${idleMin} min, freed ~${memKb === null ? "?" : Math.round(memKb / 1024)} MB` +
@@ -206,16 +243,50 @@ export class Hibernator {
    * 其他失败（claude 在 SessionStart 之前退出、60 秒没有 SessionStart、打不开、打开的是别的 session）：清掉休眠，记下 wake_error，提醒用户；
    * 之后它就是一个普通的关着的 session。
    */
-  wake(headId: string, why: WakeWhy): Promise<WakeResult> {
+  wake(headId: string, why: WakeWhy, o: WakeOptions = {}): Promise<WakeResult> {
     const head = this.d.sessions.head(headId);
     if (!head) return Promise.resolve("not_hibernated");
     const running = this.waking.get(head.id);
-    if (running) return running;
+    // 用户点开一个还在排队等名额的：从队里拿掉，马上开（排队的那次拿到 cancelled）。
+    if (running && !(why === "user" && this.d.queue?.cancel(head.id))) return running;
     if (this.stopped || (!head.hibernatedAt && !this.hibernating.has(head.id))) return Promise.resolve("not_hibernated");
     if (why !== "user" && head.wakeErrorAt != null && this.d.now() - head.wakeErrorAt < WAKE_RETRY_MS) return Promise.resolve("cooldown");
-    const p = this.doWake(head.id, why).finally(() => this.waking.delete(head.id));
+    if (why === "delivery") {
+      const now = this.d.now();
+      // 系统内存在压力线以下：为消息叫醒一个就又得休眠一个，谁都不叫（用户点开照样开）。
+      if (this.pressured) return Promise.resolve(this.held(head.id, "pressure", Number.POSITIVE_INFINITY));
+      const since = head.hibernateReason === "pressure" ? head.hibernatedAt : null;
+      if (!o.urgent && since != null && now - since < PRESSURE_WAKE_HOLD_MS) {
+        return Promise.resolve(this.held(head.id, "pressure_recent", since + PRESSURE_WAKE_HOLD_MS));
+      }
+    }
+    const p: Promise<WakeResult> = this.doWake(head.id, why).finally(() => {
+      if (this.waking.get(head.id) === p) this.waking.delete(head.id);
+    });
     this.waking.set(head.id, p);
     return p;
+  }
+
+  /** 这次不叫醒：记下原因（原因变了才写日志），休眠留着，消息留在信箱里。 */
+  private held(headId: string, reason: Exclude<WakeHold, "queued">, until: number, detail?: string): WakeResult {
+    const last = this.holds.get(headId);
+    this.holds.set(headId, { reason, until });
+    if (last?.reason !== reason) {
+      this.d.log(`wake ${headId} not woken: ${HOLD_TEXT[reason]}${detail ? ` (${detail})` : ""}; its messages stay in the mailbox`);
+      this.d.notify();
+    }
+    return "held";
+  }
+
+  /** 为什么还没为消息叫醒（只对还休眠着的）；没有为 null。 */
+  holdOf(headId: string): WakeHold | null {
+    const head = this.d.sessions.head(headId);
+    if (!head?.hibernatedAt) return null;
+    if (this.d.queue?.isQueued(head.id)) return "queued";
+    const h = this.holds.get(head.id);
+    if (!h) return null;
+    if (h.reason === "pressure") return this.pressured ? "pressure" : null;
+    return this.d.now() < h.until ? h.reason : null;
   }
 
   /** 这条链现在是不是休眠着（唤醒中的也算：投递照样等它）。 */
@@ -227,32 +298,57 @@ export class Hibernator {
   private async doWake(headId: string, why: WakeWhy): Promise<WakeResult> {
     // 还在结束进程：等它结束完（终端还开着的时候没法 --resume）。
     await this.hibernating.get(headId);
-    const head = this.d.sessions.head(headId);
-    if (!head?.hibernatedAt) return "not_hibernated";
-    this.d.log(`wake ${headId} (${why})`);
-    let opened: Awaited<ReturnType<HibernatorDeps["open"]>>;
+    if (!this.d.sessions.head(headId)?.hibernatedAt) return "not_hibernated";
+    // 为消息叫醒的排队、问内存（用户点开、restart 不排）。
+    let grant: WakeGrant | null = null;
+    if (why === "delivery" && this.d.queue) {
+      const t = await this.d.queue.acquire(headId, `wake ${headId}`);
+      if (!t.ok) {
+        if (t.reason === "cancelled" || t.reason === "stopped") return this.d.sessions.head(headId)?.hibernatedAt ? "held" : "not_hibernated";
+        return this.held(headId, t.reason, this.d.queue.hold()?.until ?? this.d.now(), t.error);
+      }
+      grant = t;
+    }
     try {
-      opened = await this.d.open(head);
-    } catch (e) {
-      this.d.log(`wake ${headId}: open threw`, e);
-      opened = { ok: false, reason: "error" };
+      // 排队、问内存的时候用户可能已经点开了它、或者不要它了：按现在的情况再看一次。
+      const head = this.d.sessions.head(headId);
+      if (!head?.hibernatedAt || this.stopped) {
+        grant?.release();
+        return head?.hibernatedAt ? "failed" : "not_hibernated";
+      }
+      this.holds.delete(headId);
+      this.d.log(`wake ${headId} (${why})`);
+      let opened: Awaited<ReturnType<HibernatorDeps["open"]>>;
+      try {
+        opened = await this.d.open(head, { admitted: grant !== null });
+      } catch (e) {
+        this.d.log(`wake ${headId}: open threw`, e);
+        opened = { ok: false, reason: "error" };
+      }
+      if (!opened.ok || opened.alreadyOpen) grant?.release();
+      if (!opened.ok) return this.wakeFailed(headId, `open failed: ${opened.reason}`, TRANSIENT_OPEN.has(opened.reason));
+      const termId = opened.termId;
+      // 打开的必须是这条链：Shipherd 总控已经有另一个对话开着时，openShipherd 返回的是那个终端。
+      const got = this.d.sessions.head(termId)?.id ?? termId;
+      if (got !== headId) return this.wakeFailed(headId, `another session (${got}) was opened instead`);
+      const deadline = this.d.now() + (this.d.startTimeoutMs ?? WAKE_START_TIMEOUT_MS);
+      for (;;) {
+        if (this.d.started(termId)) break;
+        if (!this.d.isOpen(termId)) {
+          grant?.release();
+          return this.wakeFailed(headId, "claude --resume exited before it started");
+        }
+        if (this.d.now() >= deadline) return this.wakeFailed(headId, "claude --resume did not start within 60 s");
+        await this.d.sleep(POLL_MS);
+        if (this.stopped) return "failed";
+      }
+      this.d.log(`wake ${headId}: started`);
+      this.d.notify();
+      return "woken";
+    } finally {
+      // 起来了、失败了都让出名额，排着的下一个接着开。
+      grant?.done();
     }
-    if (!opened.ok) return this.wakeFailed(headId, `open failed: ${opened.reason}`, TRANSIENT_OPEN.has(opened.reason));
-    const termId = opened.termId;
-    // 打开的必须是这条链：Shipherd 总控已经有另一个对话开着时，openShipherd 返回的是那个终端。
-    const got = this.d.sessions.head(termId)?.id ?? termId;
-    if (got !== headId) return this.wakeFailed(headId, `another session (${got}) was opened instead`);
-    const deadline = this.d.now() + (this.d.startTimeoutMs ?? WAKE_START_TIMEOUT_MS);
-    for (;;) {
-      if (this.d.started(termId)) break;
-      if (!this.d.isOpen(termId)) return this.wakeFailed(headId, "claude --resume exited before it started");
-      if (this.d.now() >= deadline) return this.wakeFailed(headId, "claude --resume did not start within 60 s");
-      await this.d.sleep(POLL_MS);
-      if (this.stopped) return "failed";
-    }
-    this.d.log(`wake ${headId}: started`);
-    this.d.notify();
-    return "woken";
   }
 
   private wakeFailed(headId: string, why: string, retry = false): WakeResult {
@@ -279,6 +375,9 @@ export class Hibernator {
       this.wokeAt.set(head.id, this.d.now());
     }
     if (head.wakeError) this.d.sessions.setWakeError(head.id, null, null);
+    this.holds.delete(head.id);
+    // 还在排队等名额的那次不用开了（拿到 cancelled）。
+    this.d.queue?.cancel(head.id);
   }
 
   /**
@@ -289,6 +388,8 @@ export class Hibernator {
     if (!head?.hibernatedAt) return;
     this.d.sessions.clearHibernated(head.id);
     this.d.release(head.id);
+    this.holds.delete(head.id);
+    this.d.queue?.cancel(head.id);
     this.d.log(`hibernate ${head.id}: ${why}, no longer hibernated`);
     this.d.notify();
   }

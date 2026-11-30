@@ -211,10 +211,17 @@ export interface Session {
 
 /** 休眠时 session 在等什么（WS-M B）：you 等你、ci 等 CI、review 等 review、idle 闲着；pressure 内存紧张，memory 内存过大重启。 */
 export type HibernateReason = "you" | "ci" | "review" | "idle" | "pressure" | "memory";
+/**
+ * 休眠着、有消息在等却还没为它叫醒的原因（BTL-290）：queued 在排队（同时最多叫醒 2 个）；memory / max_running 内存不够、到了上限；
+ * pressure 系统内存在压力线以下；pressure_recent 刚因为内存紧张休眠（只有直接发的指示、用户点开才叫醒）。
+ */
+export type WakeHold = "queued" | "memory" | "max_running" | "pressure" | "pressure_recent";
 
 /** termId 非空表示这个 session 当前有一个打开的终端（termId 是该终端启动时用的 session id）。 */
 export interface SessionView extends Session {
   termId: string | null;
+  /** 休眠着、为什么还没为消息叫醒（BTL-290）；没有为 null 或不带。 */
+  wakeHold?: WakeHold | null;
   /** replaced_by 链的根 session id（第 4 层对话按它存）；换新、/clear 以后不变。没有更早的段时等于 id。 */
   rootId: string;
 }

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Session } from "../../shared/types";
 import type { SessionMessage } from "../db/session-messages-repo";
+import { WakeQueue } from "./wake-queue";
 import { MAX_RESUME_ATTEMPTS, MEMORY_RETRY_MS, RESUME_RETRY_MS, Resumer, controllerMailSince, restartOrder, resumable, wakeStateFor, type ResumerDeps, type WakeState } from "./resumer";
 
 const session = (over: Partial<Session> = {}): Session => ({
@@ -10,6 +11,7 @@ const session = (over: Partial<Session> = {}): Session => ({
 });
 
 const ctx = { ticketArchived: () => false, epicArchived: () => false };
+const CAP = { availableMb: null, reserveMb: 0, sessionMb: 0, estimate: "setting" as const, pending: 0, canStart: null, running: 0, maxRunning: null, pressure: null, source: null };
 
 describe("resumable", () => {
   it("takes a ticket session a coordinator started", () => {
@@ -390,6 +392,57 @@ describe("Resumer", () => {
     expect(done).toEqual({ resumed: ["a"], waitingMemory: ["b", "c"] });
     expect(admit).toHaveBeenCalledTimes(2);
     expect(d.open).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("Resumer with the shared wake queue (BTL-290)", () => {
+  it("holds the slot until the session started, so a second resume waits for it", async () => {
+    let first!: () => void;
+    // 时间不往前走：s1 一直在等 SessionStart，直到 first()。
+    const { r, d, heads, started, running } = setup({ sleep: () => new Promise((x) => setTimeout(x, 1)) });
+    heads.set("s2", session({ id: "s2" }));
+    const queue = new WakeQueue({ admit: async () => ({ ok: true, release: () => {}, capacity: CAP }), describe: () => "", now: () => 0, log: () => {}, max: () => 1 });
+    d.admit = (what, headId) => queue.acquire(headId, what);
+    d.open = vi.fn(async (h: Session): Promise<Opened> => {
+      running.add(h.id);
+      if (h.id === "s1") first = () => void started.add("s1");
+      else started.add(h.id);
+      return { ok: true, termId: h.id, alreadyOpen: false };
+    });
+    await expect(r.request("s1", "mail")).resolves.toEqual({ state: "resuming" });
+    const second = r.request("s2", "mail");
+    await new Promise((x) => setImmediate(x));
+    expect(d.open).toHaveBeenCalledTimes(1);
+    expect(r.status("s2")).toBe("resuming");
+    first();
+    await expect(second).resolves.toEqual({ state: "resuming" });
+    expect(d.open).toHaveBeenCalledTimes(2);
+    await r.idle();
+  });
+
+  it("does not open one that got opened while it waited for its turn, and hands the memory back", async () => {
+    const release = vi.fn();
+    const done = vi.fn();
+    let go!: () => void;
+    const { r, d, running } = setup();
+    d.admit = () => new Promise((x) => (go = () => x({ ok: true, release, done })));
+    const p = r.request("s1", "mail");
+    await new Promise((x) => setImmediate(x));
+    running.add("s1");
+    go();
+    await expect(p).resolves.toEqual({ state: "running" });
+    expect(d.open).not.toHaveBeenCalled();
+    expect(release).toHaveBeenCalledTimes(1);
+    expect(done).toHaveBeenCalledTimes(1);
+  });
+
+  it("frees the slot when the open fails or claude exits before starting", async () => {
+    const done = vi.fn();
+    const { r, d } = setup();
+    d.admit = vi.fn(async () => ({ ok: true as const, release: vi.fn(), done }));
+    d.open = vi.fn(async (): Promise<Opened> => ({ ok: false, reason: "ticket_busy" }));
+    await r.request("s1", "mail");
+    expect(done).toHaveBeenCalledTimes(1);
   });
 });
 

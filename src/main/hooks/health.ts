@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { createReadStream, existsSync } from "node:fs";
-import { stat } from "node:fs/promises";
+import { readdir, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import type { GhAuthState, HandoffCommandStatus, HealthReport, HookStatus } from "../../shared/types";
 import { handoffCommandPath, handoffCommandStatus, installHandoffCommand, uninstallHandoffCommand } from "../handoff/command";
@@ -14,7 +14,7 @@ import type { ExecText } from "../util/exec";
 import { withPath } from "../util/env";
 import { statecorePluginInstalled } from "../memory/plugin-check";
 import { pathUnder, readMigrationMarker } from "../migrate/legacy-home";
-import { hookBins, hookCommand, hookStatus, installHookBinary, installHooks, readSettings, uninstallHooks } from "./installer";
+import { hookBins, hookCommand, hookStatus, installHookBinary, installHooks, OLD_HOOK_INFIX, readSettings, uninstallHooks } from "./installer";
 
 export interface HealthDeps {
   paths: ShipherdPaths;
@@ -84,6 +84,15 @@ export class HealthService {
   }
 
   /**
+   * session 的 hook 命令（gate、信箱、教训、检查）用哪个程序：平常是 paths.hookBin；这次启动换不掉它时
+   * （Windows 上旧 hook 还在跑、exe 被占着），是同一目录下按内容命名的新版本副本（BTL-290），合并照样检查。
+   */
+  hookBin(): string {
+    return this.activeBin ?? this.d.paths.hookBin;
+  }
+  private activeBin: string | null = null;
+
+  /**
    * 启动时：装着的 shipherd-hook 和随 app 分发的不一样（升级后还是旧版本，不认 gate，会把每条 Bash 命令当成普通 hook 事件）就换成新的。
    * 用户没装过的不替他装。永不抛错：换不了就不开 gate（最终审查 1）。返回 gate 能不能开。
    */
@@ -96,10 +105,12 @@ export class HealthService {
     const dest = this.d.paths.hookBin;
     await this.migrateLegacyHook();
     this.binCurrent = false;
+    this.activeBin = null;
     if (!existsSync(dest)) return false;
     try {
       if (await sameContent(this.d.bundledHookBin, dest)) {
         this.binCurrent = true;
+        await this.cleanHookLeftovers();
         return true;
       }
     } catch (e) {
@@ -110,10 +121,56 @@ export class HealthService {
     try {
       await installHookBinary(this.d.bundledHookBin, dest);
       this.binCurrent = true;
+      await this.cleanHookLeftovers();
     } catch (e) {
-      this.d.log?.(`hook binary: could not replace ${dest}; merges are not checked`, e);
+      // 换不掉（Windows 上旧 hook 正在跑，挪也挪不开）：装一份按内容命名的副本给这次打开的 session 用，合并照样检查；
+      // settings.json 里的全局 hook 还是旧路径上的旧版本，下次启动再换（BTL-290）。
+      const copy = await this.installHookCopy();
+      if (copy !== null) {
+        this.activeBin = copy;
+        this.binCurrent = true;
+        this.d.log?.(`hook binary: could not replace ${dest}; sessions opened from now on use ${copy} (merges are still checked); replacing ${dest} is retried at the next start`, e);
+      } else {
+        this.d.log?.(`hook binary: could not replace ${dest}, nor install a copy next to it; merges are not checked`, e);
+      }
     }
     return this.binCurrent;
+  }
+
+  /** 和 paths.hookBin 同一目录、按内容命名的副本（shipherd-hook-<sha256 前 12 位>）。装好、核对过内容返回路径；不行为 null。 */
+  private async installHookCopy(): Promise<string | null> {
+    const { dir, base, ext } = this.hookName();
+    try {
+      const copy = path.join(dir, `${base}-${(await sha256(this.d.bundledHookBin)).slice(0, 12)}${ext}`);
+      if (!(existsSync(copy) && (await sameContent(this.d.bundledHookBin, copy)))) await installHookBinary(this.d.bundledHookBin, copy);
+      return (await sameContent(this.d.bundledHookBin, copy)) ? copy : null;
+    } catch (e) {
+      this.d.log?.("hook binary: installing a copy under a new name failed", e);
+      return null;
+    }
+  }
+
+  /** paths.hookBin 是新的了：清掉以前换不掉时留下的副本和挪开的旧文件（还在用、删不掉的下次再清）。 */
+  private async cleanHookLeftovers(): Promise<void> {
+    const { dir, base, ext } = this.hookName();
+    const copy = new RegExp(`^${base}-[0-9a-f]{12}${ext.replace(".", "\\.")}$`);
+    const old = `${path.basename(this.d.paths.hookBin)}${OLD_HOOK_INFIX}`;
+    let names: string[];
+    try {
+      names = await readdir(dir);
+    } catch {
+      return;
+    }
+    for (const n of names) {
+      if (!copy.test(n) && !n.startsWith(old)) continue;
+      await rm(path.join(dir, n), { force: true }).catch((e: unknown) => this.d.log?.(`hook binary: could not remove the leftover ${n} (still running?); trying again next start`, e));
+    }
+  }
+
+  private hookName(): { dir: string; base: string; ext: string } {
+    const file = this.d.paths.hookBin;
+    const ext = path.extname(file);
+    return { dir: path.dirname(file), base: path.basename(file, ext), ext };
   }
 
   /**
@@ -242,6 +299,7 @@ export class HealthService {
     await this.binSync;
     await installHookBinary(this.d.bundledHookBin, this.d.paths.hookBin);
     this.binCurrent = true;
+    this.activeBin = null;
     try {
       this.d.onHookBinCurrent?.();
     } catch (e) {

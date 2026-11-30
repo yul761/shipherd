@@ -1811,6 +1811,14 @@ const ZH = {
     unpinNamed: (label: string) => `取消钉住 ${label}`,
     wakeFailed: (why: string) => `上次自动唤醒失败（${why}）。点开会再试一次。`,
     wakeFailedNow: "唤醒失败：claude --resume 没有启动。点开重试，或者新开一个 session",
+    /** 有消息在等、还没为它叫醒的原因（BTL-290）。点开照样马上唤醒。 */
+    held: {
+      queued: "有消息在等，正在排队唤醒（同时最多唤醒 2 个）；点开就马上唤醒",
+      memory: "有消息在等，但内存不够再开一个 session，先不叫醒，消息留在信箱里；点开就马上唤醒",
+      max_running: "有消息在等，但开着的 session 已经到上限，先不叫醒，消息留在信箱里；点开就马上唤醒",
+      pressure: "有消息在等，但系统内存紧张，先不叫醒，消息留在信箱里；点开就马上唤醒",
+      pressure_recent: "刚因为内存紧张休眠，普通消息先不叫醒它（总控直接发的指示照样叫醒）；点开就马上唤醒",
+    } as Record<import("../../shared/types").WakeHold, string>,
     settings: {
       enabled: "停着的 session 休眠（结束进程，事情来了再 --resume）",
       enabledHelp:

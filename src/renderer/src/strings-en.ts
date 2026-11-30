@@ -1797,6 +1797,13 @@ export const EN: UiStrings = {
     unpinNamed: (label: string) => `Unpin ${label}`,
     wakeFailed: (why: string) => `The last automatic wake failed (${why}). Opening it tries again.`,
     wakeFailedNow: "Wake failed: claude --resume did not start. Open it to retry, or start a new session",
+    held: {
+      queued: "Messages are waiting; queued to be woken (at most 2 wake at once). Open it to wake it now",
+      memory: "Messages are waiting, but there is not enough memory for another session, so it is not woken yet and the messages stay in the mailbox. Open it to wake it now",
+      max_running: "Messages are waiting, but the limit on open sessions is reached, so it is not woken yet and the messages stay in the mailbox. Open it to wake it now",
+      pressure: "Messages are waiting, but system memory is tight, so it is not woken yet and the messages stay in the mailbox. Open it to wake it now",
+      pressure_recent: "Hibernated for memory pressure a moment ago, so ordinary messages do not wake it yet (a coordinator's direct instruction still does). Open it to wake it now",
+    },
     settings: {
       enabled: "Hibernate stopped sessions (end their processes, --resume them when something arrives)",
       enabledHelp:

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { hasSessionMail, headsWithWakingMail, type QueuedMail } from "./wake";
+import { PATROL_AUTO } from "../schedule/patrol-turns";
+import { hasSessionMail, headsWithWakingMail, wakesUrgently, type QueuedMail } from "./wake";
 
 // rebase 段复核建议 1：哪些排着的消息叫醒、恢复一个 session。index.ts 里的两处判断抽到这里（接线见 index-mailbox-wiring.test.ts）。
 const same = (id: string): string => id;
@@ -47,5 +48,23 @@ describe("headsWithWakingMail (restored first after a restart)", () => {
   it("maps each recipient to its current head", () => {
     const headOf = (id: string): string => (id === "s-old" ? "s-new" : id);
     expect([...headsWithWakingMail([msg("s-old")], headOf)]).toEqual(["s-new"]);
+  });
+});
+
+describe("wakesUrgently (BTL-290: wakes one just hibernated for memory pressure)", () => {
+  it("a coordinator's direct instruction, the user's words and an answer are urgent", () => {
+    expect(wakesUrgently({ kind: "instruction", fromSession: "s-ctrl", toSession: "s1" })).toBe(true);
+    expect(wakesUrgently({ kind: "shipherd", fromSession: "s-ctrl", toSession: "s1" })).toBe(true);
+    expect(wakesUrgently({ kind: "user", fromSession: null, toSession: "s1" })).toBe(true);
+    expect(wakesUrgently(notice())).toBe(true);
+  });
+  it("a patrol-turn send, a Shipherd notice of the same kind, facts, digests, reports and CI are not", () => {
+    expect(wakesUrgently({ kind: "instruction", fromSession: "s-ctrl", toSession: "s1", meta: { auto: PATROL_AUTO } })).toBe(false);
+    expect(wakesUrgently({ kind: "shipherd", fromSession: null, toSession: "s1" })).toBe(false);
+    expect(wakesUrgently(fact(true))).toBe(false);
+    expect(wakesUrgently({ kind: "brain", fromSession: null, toSession: "s1", meta: { wake: true } })).toBe(false);
+    expect(wakesUrgently({ kind: "report", fromSession: "s2", toSession: "s1" })).toBe(false);
+    expect(wakesUrgently({ kind: "ci", fromSession: null, toSession: "s1" })).toBe(false);
+    expect(wakesUrgently(convention())).toBe(false);
   });
 });

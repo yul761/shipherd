@@ -250,6 +250,7 @@ const ZH = {
     `再开一个预计要 ${needGb}${measured ? "（按开着的 session 实测的平均）" : ""}，开完还要留 ${reserveGb} 给系统。` +
     "先等一些 session 做完，或者用 end_session 关掉已经做完的；也可以请用户关掉别的程序，或者在设置里调低保留的内存。",
   ctlMemoryPressure: "系统的内存压力已经是「严重」，现在不再开新 session。先等一些 session 做完，或者用 end_session 关掉已经做完的；也可以请用户关掉别的程序。",
+  wakeHeldPressure: "系统可用内存低于休眠的压力线，现在不为送消息唤醒或恢复 session；消息留在信箱里，内存缓过来或者用户点开时再送。",
   ctlMaxRunning: (n: number) => `Shipherd 已经开着 ${n} 个终端，到了设置里同时开着的上限。先等其中一些结束，或者请用户在设置里调高或关掉这个上限。`,
   ctlTaskNote: "任务会在新 session 的输入框就绪后提交；如果它先弹出信任文件夹之类的确认，要等用户在 Shipherd 里处理。",
   ctlCoordinator: "总控",
@@ -1097,6 +1098,7 @@ const EN: MainStrings = {
     `another one needs about ${needGb}${measured ? " (the measured average of the open sessions)" : ""}, and ${reserveGb} must stay free for the system. ` +
     "Wait for some sessions to finish, or close finished ones with end_session; you can also ask the user to quit other apps or lower the memory to keep free in Settings.",
   ctlMemoryPressure: "The system's memory pressure is critical, so no new session is opened now. Wait for some sessions to finish, or close finished ones with end_session; you can also ask the user to quit other apps.",
+  wakeHeldPressure: "Free system memory is below the hibernation pressure line, so no session is woken or resumed to deliver messages now; the messages stay in the mailbox until memory recovers or the user opens the session.",
   ctlMaxRunning: (n: number) => `Shipherd already has ${n} terminals open, the cap set in Settings. Wait for some of them to end, or ask the user to raise or turn off the cap in Settings.`,
   ctlTaskNote: "The task is submitted once the new session's prompt is ready. If it first shows a confirmation such as trusting the folder, the user has to answer it in Shipherd.",
   ctlCoordinator: "coordinator",

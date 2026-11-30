@@ -28,6 +28,7 @@ function world() {
   const interrupts: string[] = [];
   const typed: string[] = [];
   const woken: string[] = [];
+  const urgentWakes: boolean[] = [];
   const deliveredMsgs: { id: string; via: string | null }[] = [];
   const held = new Set<string>();
   /** head -> 它的总控（fromController 认的发件人）。 */
@@ -114,7 +115,7 @@ function world() {
     typing: (h, phase) => typed.push(`${h}:${phase}`),
     coordinatorAnswered: (h, o) => coordinatorAnswered.push({ head: h, ...o }),
     awaitingUser: (h) => (!needsYou.has(h) ? null : awaiting.has(h) ? awaiting.get(h)! : { asks: [], text: { reason: "asked in text", at: 0 } }),
-    wake: (h) => woken.push(h),
+    wake: (h, o) => (woken.push(h), urgentWakes.push(o.urgent)),
     successor: (h) => successors.get(h) ?? null,
     hibernated: (h) => hibernated.has(h),
     delivered: (m) => deliveredMsgs.push({ id: m.id, via: m.via }),
@@ -131,7 +132,7 @@ function world() {
   };
   const dirFiles = (term: string) => (existsSync(join(root, term)) ? readdirSync(join(root, term)).sort() : null);
   return {
-    root, repo, mb, sessions, terms, replies, blocked, needsYou, delivered, deliver, interrupts, typed, woken, deliveredMsgs, held, add, dirFiles,
+    root, repo, mb, sessions, terms, replies, blocked, needsYou, delivered, deliver, interrupts, typed, woken, urgentWakes, deliveredMsgs, held, add, dirFiles,
     controllerOf, subordinates, busyReason, typing, lenientRechecks, successors, hibernated, healOnCheck, turnClosed, replyReads, checked, drafts, logs, coordinatorAnswered, awaiting, whileWaiting,
     setWaiting: (id: string, w: boolean) => (sessions.get(id)!.waitingForInput = w),
     tick: (ms: number) => (now += ms),
@@ -832,6 +833,17 @@ describe("Mailbox", () => {
     w.mb.send({ kind: "fact", from: "a", to: "z", featureId: 1, body: "BTL-12 不做了", meta: { item: 2, wake: true } });
     await flushPromises();
     expect(w.woken).toEqual(["z"]);
+  });
+
+  it("says whether the waking mail is urgent: an important fact is not, a coordinator's instruction is (BTL-290)", async () => {
+    const w = world();
+    w.add("z", true, false);
+    w.mb.send({ kind: "fact", from: "a", to: "z", featureId: 1, body: "BTL-12 不做了", meta: { item: 2, wake: true } });
+    await flushPromises();
+    expect(w.urgentWakes).toEqual([false]);
+    w.mb.send(msg("z", "先停一下"));
+    await flushPromises();
+    expect(w.urgentWakes.at(-1)).toBe(true);
   });
 
   it("tells the delivered callback about each message it delivers (BTL-256)", async () => {

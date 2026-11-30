@@ -128,7 +128,7 @@ import { hubRoutes, memoryServers, pruneTerminalMcpConfigs, writeForkMcpConfig, 
 import { McpHub, spawnHub } from "./memory/mcp-hub";
 import { MemoryService } from "./memory/memory-service";
 import { withScope } from "./memory/statecore";
-import { admitOrRefuse } from "./control/admission";
+import { admissionError, admitOrRefuse } from "./control/admission";
 import { controlHandler } from "./control/control-handler";
 import { ControlInbox } from "./control/control-inbox";
 import { HookInbox } from "./hooks/inbox";
@@ -198,6 +198,7 @@ import { transcriptCostBase } from "./fork/cost-base";
 import { autoRefreshNeedsYou, refreshKindOf, SessionRefresher, startRefresh } from "./sessions/session-refresher";
 import { SessionCleanup, working } from "./sessions/session-cleanup";
 import { Hibernator } from "./sessions/hibernator";
+import { WakeQueue } from "./sessions/wake-queue";
 import { Resumer, controllerMailSince, restartOrder, resumable, wakeStateFor } from "./sessions/resumer";
 import { childrenWorking } from "./sessions/managed-by";
 import { needsDiscovery, scanClaudeProjects, syncDiscovered, TranscriptLocator, UNCLAIMED_WINDOW_MS, type HeadCache } from "./sessions/discovery";
@@ -822,7 +823,7 @@ async function bootstrap(): Promise<void> {
     .then(() => (health.takeLegacyHookMigrated() ? health.refresh().then(() => undefined) : undefined))
     .then(
     () => {
-      if (health.hookBinCurrent() && existsSync(paths.hookBin)) seedSkillTracking();
+      if (health.hookBinCurrent() && existsSync(health.hookBin())) seedSkillTracking();
       applyGitResolution(resolveGit(health.claude().pathValue, process.platform), process.platform, (m) => logger(m));
       applyGhResolution(resolveGh(health.claude().pathValue, process.platform), process.platform, (m) => logger(m));
       notify();
@@ -890,6 +891,7 @@ async function bootstrap(): Promise<void> {
   let memoryAdmission: MemoryAdmission | null = null;
   // 后台恢复关着的 session（BTL-256）：和休眠一样，等下面的服务都建好才装。
   let resumer: Resumer | null = null;
+  let wakeQueue: WakeQueue | null = null;
   /** 休眠着的 head（Shipherd 结束了它的终端，等事情来了再 --resume）。 */
   const hibernatedHeads = (): Session[] => sessions.listHibernated();
   /** 这条链休眠着（正在休眠、正在唤醒的也算）。 */
@@ -1439,7 +1441,7 @@ async function bootstrap(): Promise<void> {
   const guideLessonOptions = () => ({
     principles: settings.get("lessonsPrinciples") === "1",
     core: settings.get("lessonsCoreGuide") === "1",
-    checksActive: checksConfig(settings).enabled && health.hookBinCurrent() && existsSync(paths.hookBin),
+    checksActive: checksConfig(settings).enabled && health.hookBinCurrent() && existsSync(health.hookBin()),
     enforcedIn: (slug: string) => checksService.enforcedLessonIds(slug),
   });
   /** 这一层所在的仓库里，有哪个单独开 session 时全文装不下（BTL-274）。 */
@@ -1590,7 +1592,7 @@ async function bootstrap(): Promise<void> {
    */
   const submitTask = (termId: string, message: string) => pty.deliver(termId, message, { singleLine: process.platform === "win32", waitOutDialogs: true });
   /** 装着的 shipherd-hook 是当前版本：只有这时才挂 gate / check hook。 */
-  const hookInstalled = () => health.hookBinCurrent() && existsSync(paths.hookBin);
+  const hookInstalled = () => health.hookBinCurrent() && existsSync(health.hookBin());
   /** 这次启动的 session 为什么跑不了检查（addendum 第 7 节）；没有打开的检查就不算缺。 */
   const checksAbsence = (): CheckAbsenceReason | null => {
     if (!checksService.anyEnabled()) return null;
@@ -1619,6 +1621,7 @@ async function bootstrap(): Promise<void> {
     knownModel: routing.registered,
     tickets, sessions, settings, ticketService, pty, blocks,
     activity: (id) => activityMonitor.get(id),
+    wakeHold: (id) => hibernator?.holdOf(id) ?? null,
     sessionName: (id) => sessionRegistryName(paths.claudeSessions, id),
     submit: submitTask,
     // mergeGate 也在后面才建好。
@@ -1641,11 +1644,11 @@ async function bootstrap(): Promise<void> {
       return projectMcpApprovalSettings(dirs, {
         claudeJson: paths.claudeJson, claudeSettings: paths.claudeSettings, mcpDir: paths.mcp, log: logger, allowTools: SESSIONS_AUTO_ALLOW,
         profileRules,
-        gateCommand: hookInstalled() ? hookCommand(paths.hookBin, process.platform) : undefined,
-        mailboxCommand: hookInstalled() ? mailboxHookCommand(hookCommand(paths.hookBin, process.platform), paths.mailbox, process.platform) : undefined,
+        gateCommand: hookInstalled() ? hookCommand(health.hookBin(), process.platform) : undefined,
+        mailboxCommand: hookInstalled() ? mailboxHookCommand(hookCommand(health.hookBin(), process.platform), paths.mailbox, process.platform) : undefined,
         brainDigest: o?.coordinator === true && brainStore !== null,
         lessons: hookInstalled()
-          ? { command: lessonsHookCommand(hookCommand(paths.hookBin, process.platform), paths.lessonDrip, process.platform), resetCommand: lessonsResetCommand(hookCommand(paths.hookBin, process.platform), paths.lessonDrip, process.platform) }
+          ? { command: lessonsHookCommand(hookCommand(health.hookBin(), process.platform), paths.lessonDrip, process.platform), resetCommand: lessonsResetCommand(hookCommand(health.hookBin(), process.platform), paths.lessonDrip, process.platform) }
           : undefined,
         checks: cc.enabled ? { editTimeoutSec: cc.editTimeoutSec, pushTimeoutSec: cc.pushTimeoutSec } : undefined,
       });
@@ -2319,9 +2322,10 @@ async function bootstrap(): Promise<void> {
     // 休眠着的（WS-M B）叫它醒，醒来停下时 sessionStopped 再送；真关了的、总控管的在后台恢复（BTL-256）。熔断压着的不叫。
     // 真关了的只为别的 session 发来的消息恢复（总控的指示、汇报……）：CI、合并这类 Shipherd 自己的通知排着等下次打开，
     // 免得总控刚 end_session 的 session 被下一条通知又拉起来。
-    wake: (id) => {
+    // 叫醒走排队和内存准入（BTL-290）：同时最多 2 个，内存不够、刚因内存紧张休眠的先不叫（急的指示除外），消息留在信箱里。
+    wake: (id, o) => {
       if (costBreaker?.sessionPaused(id) || quitState.quitting) return;
-      if (hibernator && isHibernated(id)) void hibernator.wake(id, "delivery");
+      if (hibernator && isHibernated(id)) void hibernator.wake(id, "delivery", { urgent: o.urgent });
       else if (resumer && hasSessionMail(id)) void resumer.request(id, "mail");
     },
     // 关着的总控的角色由谁担着（BTL-279）：新开的全局总控、同一个 epic 开着的另一个总控。回复和汇报改投给它。
@@ -2496,7 +2500,7 @@ async function bootstrap(): Promise<void> {
       // 只读 hook 和 gate hook 是同一个 shipherd-hook 命令（forkSettings 在后面加 readonly）；hook 没装好 → null → ForkService 报 no_claude。
       settings: (devSettingsPath) => {
         try {
-          return writeForkSettings({ dir: paths.mcp, devSettingsPath, guardCommand: hookInstalled() ? hookCommand(paths.hookBin, process.platform) : null });
+          return writeForkSettings({ dir: paths.mcp, devSettingsPath, guardCommand: hookInstalled() ? hookCommand(health.hookBin(), process.platform) : null });
         } catch (e) {
           logger("fork: writing the fork settings failed", e);
           return null;
@@ -3609,6 +3613,16 @@ async function bootstrap(): Promise<void> {
     now: () => Date.now(),
     log: logger,
   });
+  // 为送消息开 session 的排队（BTL-290）：休眠唤醒（delivery）和后台恢复共用，同时最多 2 个在起来，轮到时问内存；
+  // 系统内存在休眠的压力线以下时都不开。用户点开不经过这里。
+  const theWakeQueue = wakeQueue = new WakeQueue({
+    admit: (what) => admission.admit(what),
+    describe: admissionError,
+    now: Date.now,
+    log: logger,
+    notify,
+    pressured: () => (hibernator?.underPressure() ? M().wakeHeldPressure : null),
+  });
   hibernator = new Hibernator({
     enabled: () => hibernateOn(settings),
     minutes: (state) => (hibernateAfterMs > 0 ? hibernateAfterMs / 60_000 : hibernateMinutes(settings, state)),
@@ -3650,7 +3664,8 @@ async function bootstrap(): Promise<void> {
     kill: platformKill(process.platform, (cmd, args) => void execFile(cmd, args, { windowsHide: true }, () => undefined)),
     spare: (owner, list) => procServices.orphans.spare(owner, list),
     release: (owner) => void procServices.orphans.release(owner).catch((e: unknown) => logger("hibernate: releasing kept watchers failed", e)),
-    open: (head) => openHibernated(head),
+    open: (head, o) => openHibernated(head, o),
+    queue: theWakeQueue,
     notify,
     now: Date.now,
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
@@ -3666,11 +3681,12 @@ async function bootstrap(): Promise<void> {
     return r.ok ? { ok: true, termId: r.termId, alreadyOpen: r.alreadyOpen } : { ok: false, reason: r.reason };
   };
   /** 唤醒一个休眠的 head。 */
-  const openHibernated = async (head: Session): Promise<{ ok: true; termId: string } | { ok: false; reason: string }> => {
+  const openHibernated = async (head: Session, o: { admitted: boolean }): Promise<{ ok: true; termId: string; alreadyOpen: boolean } | { ok: false; reason: string }> => {
     const r = await openByKind(head);
-    // 唤醒不问内存（要递的消息不能被拒），但记成刚开的，紧接着的 start_session 照样扣掉它（工作流 W）。
-    if (r.ok && !r.alreadyOpen) admission.note(`wake ${head.id}`);
-    return r.ok ? { ok: true, termId: r.termId } : r;
+    // 为消息叫醒的已经在排队那里问过内存、记下了（admitted）；用户点开、restart 不问内存，但记成刚开的，
+    // 紧接着的 start_session 照样扣掉它（工作流 W）。
+    if (r.ok && !r.alreadyOpen && !o.admitted) admission.note(`wake ${head.id}`);
+    return r;
   };
   // 后台恢复关着的 session（BTL-256）：和 start_session 一样先问内存，按种类 --resume，等 SessionStart；起来以后信箱照常送。
   const resumableCtx = {
@@ -3691,7 +3707,11 @@ async function bootstrap(): Promise<void> {
     // 「关了的就打开」（BTL-279）：它自己的总控（全局总控 → epic 总控，epic 总控 → 它的 ticket / 修复 session）发来的指示。
     controllerMailSince: (headId) => controllerMailSince(messagesRepo.queued(), headId, (id) => sessions.head(id)?.id ?? id, mailboxControls),
     transcript: (id) => transcriptLocator.state(id),
-    admit: (what) => admitOrRefuse(admission, what),
+    // 和休眠唤醒同一个排队（BTL-290）：名额一直占到它起来，内存和 start_session 同一个判断。
+    admit: async (what, headId) => {
+      const t = await theWakeQueue.acquire(headId, what);
+      return t.ok ? { ok: true, release: t.release, done: t.done } : { ok: false, error: t.error };
+    },
     open: openByKind,
     started: (termId) => pty.started(termId),
     isOpen: (termId) => pty.isOpen(termId),
@@ -3728,6 +3748,7 @@ async function bootstrap(): Promise<void> {
   shutdownSessions = () => {
     hibernator?.stop();
     resumer?.stop();
+    wakeQueue?.stop();
     void procServices.stop();
     refresher.stop();
     pty.killAll();
@@ -4245,7 +4266,7 @@ async function bootstrap(): Promise<void> {
           tickets,
           features,
           // 休眠着的 Shipherd 总控照样算（WS-M B）。
-          shipherd: ((b) => (b ? { ...b, termId: sessionService.termIdOf(b.id), rootId: sessions.rootOf(b.id) ?? b.id } : null))(
+          shipherd: ((b) => (b ? { ...b, termId: sessionService.termIdOf(b.id), rootId: sessions.rootOf(b.id) ?? b.id, wakeHold: hibernator?.holdOf(b.id) ?? null } : null))(
             sessionService.runningShipherd() ?? hibernatedHeads().find((h) => h.shipherd && h.ticketKey === null) ?? null,
           ),
           activity: (id) => activityMonitor.get(id),
@@ -4638,6 +4659,7 @@ async function bootstrap(): Promise<void> {
     refresher.stop();
     updateChecker.stop();
     hibernator?.stop();
+    wakeQueue?.stop();
     mcpHub.stop();
     clearInterval(discoveryTimer);
     clearInterval(refreshTimer);

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join, posix } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -146,15 +147,42 @@ describe("HealthService", () => {
       expect(health.hookBinCurrent()).toBe(true);
     });
 
-    it("keeps the gate off and does not throw when the copy fails", async () => {
+    it("when the installed one cannot be replaced, sessions use a copy under a new name so merges are still checked (BTL-290)", async () => {
       const { paths, health, logs } = setup();
       mkdirSync(join(paths.home, "bin"), { recursive: true });
       writeFileSync(paths.hookBin, "#!/bin/sh\necho old\n");
-      mkdirSync(`${paths.hookBin}.tmp`); // 临时文件的位置是个目录：写不进去
+      mkdirSync(`${paths.hookBin}.tmp`); // 临时文件的位置是个目录：写不进去（Windows 上是 exe 被占着）
+      expect(health.hookBin()).toBe(paths.hookBin);
+      expect(await health.syncHookBinary()).toBe(true);
+      expect(health.hookBinCurrent()).toBe(true);
+      const copy = health.hookBin();
+      expect(copy).toMatch(/shipherd-hook-[0-9a-f]{12}$/);
+      expect(readFileSync(copy, "utf8")).toBe("#!/bin/sh\necho new\n");
+      expect(readFileSync(paths.hookBin, "utf8")).toBe("#!/bin/sh\necho old\n");
+      expect(logs.some((m) => m.includes("could not replace") && m.includes(copy))).toBe(true);
+      // 下次同步换得了：回到原来的路径，多出来的副本、挪开的旧文件清掉。
+      rmSync(`${paths.hookBin}.tmp`, { recursive: true });
+      writeFileSync(`${paths.hookBin}.old-1`, "older");
+      expect(await health.syncHookBinary()).toBe(true);
+      expect(health.hookBin()).toBe(paths.hookBin);
+      expect(readFileSync(paths.hookBin, "utf8")).toBe("#!/bin/sh\necho new\n");
+      expect(existsSync(copy)).toBe(false);
+      expect(existsSync(`${paths.hookBin}.old-1`)).toBe(false);
+    });
+
+    it("keeps the gate off and does not throw when neither the replacement nor the copy works", async () => {
+      const { paths, health, logs } = setup();
+      mkdirSync(join(paths.home, "bin"), { recursive: true });
+      writeFileSync(paths.hookBin, "#!/bin/sh\necho old\n");
+      mkdirSync(`${paths.hookBin}.tmp`);
+      // 副本的位置也写不进去。
+      const copy = join(paths.home, "bin", `shipherd-hook-${createHash("sha256").update("#!/bin/sh\necho new\n").digest("hex").slice(0, 12)}`);
+      mkdirSync(`${copy}.tmp`);
       expect(await health.syncHookBinary()).toBe(false);
       expect(health.hookBinCurrent()).toBe(false);
+      expect(health.hookBin()).toBe(paths.hookBin);
       expect(readFileSync(paths.hookBin, "utf8")).toBe("#!/bin/sh\necho old\n");
-      expect(logs.some((m) => m.includes("could not replace"))).toBe(true);
+      expect(logs.some((m) => m.includes("merges are not checked"))).toBe(true);
     });
 
     it("does not install a binary the user never installed", async () => {

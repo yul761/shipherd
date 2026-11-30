@@ -21,6 +21,7 @@ export function sessionTitle(s: SessionView): string {
     s.firstPrompt ?? S.untitledSession,
     s.id,
     isHibernated(s) ? `${S.hib.badge}: ${S.hib.reason[s.hibernateReason ?? "idle"]}` : null,
+    isHibernated(s) && s.wakeHold ? S.hib.held[s.wakeHold] : null,
     s.wakeError ? S.hib.wakeFailed(s.wakeError) : null,
   ].filter(Boolean).join("\n");
 }

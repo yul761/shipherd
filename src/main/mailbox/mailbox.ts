@@ -13,6 +13,7 @@ import type { NewSessionMessage, SessionMessage, SessionMessagesRepo } from "../
 import type { DeliveryCheck } from "../sessions/delivery-guard";
 import type { DeliverResult } from "../sessions/pty-manager";
 import { M } from "../strings";
+import { wakesUrgently } from "./wake";
 
 /** 送到之后这么久没回复就不再等。 */
 export const REPLY_WAIT_MS = 24 * 3600_000;
@@ -176,9 +177,9 @@ export interface MailboxDeps {
   coordinatorAnswered?(headId: string, o: { asks: number[]; answer: string; by: string; queuedAt: number }): void;
   /**
    * 目标没开着终端、排着的不只是约定广播：休眠着的就叫它醒（醒来停下时 stopped 再送）；真关了的什么都不做，下次打开再送。
-   * 约定广播不为它叫醒谁。
+   * 约定广播不为它叫醒谁。urgent：排着的里有总控直接发的指示、用户的话、答案（wakesUrgently，BTL-290）。
    */
-  wake?(headId: string): void;
+  wake?(headId: string, o: { urgent: boolean }): void;
   /**
    * 这个关着的 head 的角色现在由另一个开着的 session 担着（新开的全局总控、同一个 epic 新开的总控）；没有为 null（BTL-279）。
    * 发给它的回复和汇报改投给那个：不然用户换了一个总控对话，回复就一直等着旧的那个。
@@ -747,7 +748,7 @@ export class Mailbox {
       }
       if (queued.length > 0) {
         this.block(head, queued, this.d.hibernated?.(head) ? "hibernated" : "closed");
-        if (this.d.wake && queued.some(wakesTarget)) this.d.wake(head);
+        if (this.d.wake && queued.some(wakesTarget)) this.d.wake(head, { urgent: queued.some(wakesUrgently) });
       }
       // 改投的那几条放到最后再送（BTL-279 review）：往 next 里贴最多要一分钟，等完再按之前读的状态挡 head、叫醒它就过时了。
       if (next !== null) await this.flush(next);

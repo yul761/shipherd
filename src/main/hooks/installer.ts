@@ -1,5 +1,5 @@
 import { createReadStream, createWriteStream } from "node:fs";
-import { access, chmod, copyFile, mkdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { access, chmod, copyFile, mkdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { pipeline } from "node:stream/promises";
 import type { HookStatus } from "../../shared/types";
@@ -190,7 +190,11 @@ export async function uninstallHooks(settingsFile: string): Promise<void> {
  * 会被 Gatekeeper 拦下，Claude Code 跑不了 hook。copyFile 带不带扩展属性取决于 libuv 的实现
  * （cp、copyfile(3) 的 COPYFILE_ALL 都会带），流式复制（约 143 MB）一定不带。ad-hoc 签名在文件内容里，不受影响。
  */
-export async function installHookBinary(src: string, dest: string): Promise<void> {
+export async function installHookBinary(
+  src: string,
+  dest: string,
+  o: { rename?: (a: string, b: string) => Promise<void>; platform?: NodeJS.Platform; sleep?: (ms: number) => Promise<void>; now?: () => number } = {},
+): Promise<void> {
   await mkdir(dirname(dest), { recursive: true });
   const tmp = `${dest}.tmp`;
   try {
@@ -200,5 +204,37 @@ export async function installHookBinary(src: string, dest: string): Promise<void
     await rm(tmp, { force: true });
     throw e;
   }
-  await renameWithRetry(tmp, dest);
+  const retry = { ...(o.rename && { rename: o.rename }), ...(o.platform && { platform: o.platform }), ...(o.sleep && { sleep: o.sleep }) };
+  try {
+    await renameWithRetry(tmp, dest, retry);
+  } catch (e) {
+    // Windows 上正在跑的 hook（一次检查可能跑好几分钟）占着 exe：不能覆盖，但能改名（BTL-290，16:01 那次 EPERM）。
+    // 把旧的挪到 .old-<时间>，再把新的换上；挪开的那个还在用、删不掉就留着，下次同步时清掉（HealthService）。
+    const code = (e as NodeJS.ErrnoException)?.code ?? "";
+    if (!BUSY_CODES.has(code)) {
+      await rm(tmp, { force: true });
+      throw e;
+    }
+    const aside = `${dest}${OLD_HOOK_INFIX}${(o.now ?? Date.now)()}`;
+    const doRename = o.rename ?? rename;
+    try {
+      await doRename(dest, aside);
+    } catch {
+      await rm(tmp, { force: true });
+      throw e;
+    }
+    try {
+      await doRename(tmp, dest);
+    } catch (e2) {
+      // 新的也放不进去：把旧的放回原处（不能让 hook 路径上什么都没有），这次算失败。
+      await doRename(aside, dest).catch(() => undefined);
+      await rm(tmp, { force: true });
+      throw e2;
+    }
+    await rm(aside, { force: true }).catch(() => undefined);
+  }
 }
+
+/** 换下来的旧 hook 的后缀（shipherd-hook.exe.old-<毫秒>）。 */
+export const OLD_HOOK_INFIX = ".old-";
+const BUSY_CODES = new Set(["EPERM", "EBUSY", "EACCES"]);

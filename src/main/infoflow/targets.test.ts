@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Session } from "../../shared/types";
-import { narrowestScope, parseTarget, recipients, resolveTargets, withinSource, type RecipientLookup, type SourceInfo, type TargetLookup } from "./targets";
+import { narrowestScope, parseTarget, recipients, wakeRecipients, resolveTargets, withinSource, type RecipientLookup, type SourceInfo, type TargetLookup } from "./targets";
 
 const TICKETS: Record<string, number | null> = { "BTL-12": 4, "BTL-13": 4, "BTL-30": 5, "SOLO-1": null };
 const EPICS: Record<string, number> = { "4": 4, "登录改版": 4, "5": 5, "导出": 5 };
@@ -130,6 +130,17 @@ describe("recipients", () => {
     expect(recipients([{ kind: "coordinator", featureId: 5 }], mk([]), "t12a")).toEqual(["c5"]);
     expect(recipients([{ kind: "workspace" }], mk(["c5"]), "t12a")).toEqual(["g", "c5"]);
     expect(recipients([{ kind: "coordinator", featureId: null }], mk([]), "g")).toEqual([]);
+  });
+
+  it("an important fact wakes only who was named: a ticket's sessions, a coordinator; an epic or the workspace wakes only its coordinator (BTL-290)", () => {
+    const live = mk(["t12a", "t13", "fix4", "c4", "c5"]);
+    expect([...wakeRecipients([{ kind: "epic", featureId: 4 }], live, "t12a")]).toEqual(["c4"]);
+    expect(recipients([{ kind: "epic", featureId: 4 }], live, "t12a").sort()).toEqual(["c4", "fix4", "t13"]);
+    expect([...wakeRecipients([{ kind: "ticket", key: "BTL-13" }, { kind: "epic", featureId: 4 }], live, "c4")]).toEqual(["t13"]);
+    expect([...wakeRecipients([{ kind: "workspace" }], live, "t12a")]).toEqual(["g"]);
+    expect([...wakeRecipients([{ kind: "coordinator", featureId: 5 }], live, "t12a")]).toEqual(["c5"]);
+    // 不在 recipients 里的不叫：epic 4 的总控关着、不是 epic 的收件人。
+    expect([...wakeRecipients([{ kind: "epic", featureId: 4 }], mk(["t13"]), "t12a")]).toEqual([]);
   });
 
   it("does not list a session twice", () => {
