@@ -4,6 +4,7 @@ import { api } from "../api";
 import { reportError } from "../errors";
 import { lastSegment, repoWhere } from "../repos";
 import { S } from "../strings";
+import { fullTimeSec } from "../time-text";
 
 interface Props {
   onRestored: (key: string) => void;
@@ -57,7 +58,7 @@ export function ArchivedPage({ onRestored, onFeatureRestored }: Props) {
               <tr key={t.key}>
                 <td><div>{t.key}</div><div className="muted">{t.title ?? ""}</div></td>
                 <td>{t.repos.map((r) => <div key={r.id}>{repoWhere(r)}</div>)}</td>
-                <td className="muted">{t.archivedAt ? new Date(t.archivedAt).toLocaleString() : ""}</td>
+                <td className="muted">{t.archivedAt ? fullTimeSec(t.archivedAt) : ""}</td>
                 <td className="actions"><button onClick={() => void restore(() => api.unarchive(t.key), () => onRestored(t.key))}>{S.unarchive}</button></td>
               </tr>
             ))}
@@ -91,7 +92,7 @@ function ArchivedTable({ title, nameColumn, rows, onRestore }: ArchivedTableProp
             <tr key={r.id}>
               <td><div>{r.name}</div><div className="muted">{r.workspaceDir}</div></td>
               <td>{r.repos.map((x) => lastSegment(x.repoPath)).join(", ")}</td>
-              <td className="muted">{r.archivedAt ? new Date(r.archivedAt).toLocaleString() : ""}</td>
+              <td className="muted">{r.archivedAt ? fullTimeSec(r.archivedAt) : ""}</td>
               <td className="actions"><button onClick={() => onRestore(r.id)}>{S.unarchive}</button></td>
             </tr>
           ))}

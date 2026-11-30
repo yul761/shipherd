@@ -60,7 +60,7 @@ const allOff = Object.fromEntries(GOVERNED_SETTINGS.map((k) => [k, "0"])) as Rec
 /**
  * 手动 = 什么都不配置时的默认值（等于 4.0 以前的默认）。
  * 半自动：评论送回 session 但不回复、不 resolve；CI 分类，偶发失败重跑一次；栈自动 rebase，栈要用的推送、强推、开 PR；
- * 预审；配了来源的自动接活自动开工。合并永远要人点（Shipherd 没有替你合并的动作）。
+ * 预审；配了来源的自动接活自动开工。Shipherd 自己从不合并：合并由你或某个 session 来做（工作流程可以规定谁合）。
  */
 export const AUTOMATION_PRESETS: Record<AutomationLevel, AutomationPreset> = {
   manual: {

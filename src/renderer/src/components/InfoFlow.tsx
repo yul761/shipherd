@@ -7,8 +7,8 @@ import { reportError } from "../errors";
 import { S } from "../strings";
 import { flowActionButtons, flowActionText, flowDeliveryText, flowMemoryText } from "../infoflow-view";
 import { useStateRefetch } from "./useStateRefetch";
+import { shortTime } from "../time-text";
 
-const shortTime = (iso: string) => new Date(iso).toLocaleString([], { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
 
 function Original({ turnId }: { turnId: number }) {
   const [turn, setTurn] = useState<FlowTurnText | null | "loading">(null);

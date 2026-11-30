@@ -19,7 +19,7 @@ describe("turnSentence", () => {
       [{ owner: "you", kind: "review", author: "amy", title: "Fix", url: "u" }, "amy 请你 review：Fix"],
       [{ owner: "you", kind: "stuck", source: "needs_you", detail: "缺 key", sessionId: null }, "卡住了：缺 key"],
       [{ owner: "you", kind: "stuck", source: "needs_you", detail: null, sessionId: null }, "卡住了，说做不下去"],
-      [{ owner: "you", kind: "stuck", source: "blocked_report", detail: "等接口", sessionId: null }, "报告做不下去：等接口"],
+      [{ owner: "you", kind: "stuck", source: "blocked_report", detail: "等接口", sessionId: null }, "汇报做不下去：等接口"],
       [{ owner: "you", kind: "stuck", source: "silent", detail: null, sessionId: null }, "在跑，但很久没动静"],
       [{ owner: "you", kind: "stuck", source: "silent", detail: "npm test", sessionId: null }, "在跑，但很久没动静：npm test"],
       [{ owner: "you", kind: "stuck", source: "ticket_blocked", detail: null, sessionId: null }, "ticket 标成了阻塞"],

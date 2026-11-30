@@ -5,8 +5,9 @@ import { reportError } from "../errors";
 import { S } from "../strings";
 import { useStateRefetch } from "./useStateRefetch";
 import { FeedbackButton } from "./FeedbackDialog";
+import { fullTime } from "../time-text";
 
-const formatTime = (ms: number) => new Date(ms).toLocaleString([], { year: "numeric", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+const formatTime = (ms: number) => fullTime(ms);
 
 /** 手动检查的结果，一句话。 */
 export function updateResultText(r: UpdateCheckResult): string {

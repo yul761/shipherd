@@ -65,7 +65,7 @@ describe("availabilityRows", () => {
 
   it("a session hit names the source", () => {
     const rows = availabilityRows({ state: "limited", current: { ...hit, source: "session", job: null, sessionId: "s" }, lastHit: null, retryAt: null, lessonsPause: null }, S, now);
-    expect(rows[1][1]).toContain("会话");
+    expect(rows[1][1]).toContain("session");
     expect(rows[1][1]).not.toContain("后台");
     expect(rows[2]).toEqual(["复盘队列", "运行中", "ok", true]);
   });
@@ -97,10 +97,10 @@ describe("ci_undelivered notice", () => {
     const ci = { item: { kind: "pr" as const, id: 3 }, ticketKey: "T-1", number: 34, branch: "feat/a", reason: "owner_closed" as const, since: 0, sessionId: "s1" };
     const target = { page: "ticket" as const, key: "T-1", sessionId: "s1" };
     expect(noticeText({ kind: "ci_undelivered", ci, target, title: null }, S, 35 * 60_000)).toEqual({
-      text: "CI 结果未能送达：T-1 PR #34（feat/a），已等 35 分钟（推这个分支的会话已关闭）", actions: ["resend", "open"],
+      text: "CI 结果未能送达：T-1 PR #34（feat/a），已等 35 分钟（推这个分支的 session 已关闭）", actions: ["resend", "open"],
     });
     expect(noticeText({ kind: "ci_undelivered", ci: { ...ci, number: null, item: { kind: "branch", repoId: 2 }, reason: "unowned" }, target, title: null }, S, 31 * 60_000).text).toBe(
-      "CI 结果未能送达：T-1 分支 feat/a，已等 31 分钟（认不出是哪个会话的）",
+      "CI 结果未能送达：T-1 分支 feat/a，已等 31 分钟（认不出是哪个 session 的）",
     );
   });
 

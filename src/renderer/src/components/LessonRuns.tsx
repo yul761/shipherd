@@ -6,8 +6,9 @@ import { reasonText, runErrorText, retryAllCount, rowButtons, runCountsText, run
 import { S } from "../strings";
 import { LessonRunDetail } from "./LessonRunDetail";
 import { useStateRefetch } from "./useStateRefetch";
+import { shortTime } from "../time-text";
 
-const formatTime = (ms: number) => new Date(ms).toLocaleString([], { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+const formatTime = (ms: number) => shortTime(ms);
 
 /** 一个仓库的分析记录：每个 PR 一行，带状态、原因、重试和取消。 */
 export function LessonRuns({ slug, selectedRunId, onSelect, onOpenSession }: { slug: string; selectedRunId: number | null; onSelect(runId: number | null): void; onOpenSession(id: string): void }) {

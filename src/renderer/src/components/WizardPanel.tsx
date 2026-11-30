@@ -7,8 +7,9 @@ import { reportError } from "../errors";
 import { S } from "../strings";
 import type { BatchNoticeState } from "./LessonBulkBar";
 import { useStateRefetch } from "./useStateRefetch";
+import { shortTime } from "../time-text";
 
-const formatTime = (ms: number) => new Date(ms).toLocaleString([], { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+const formatTime = (ms: number) => shortTime(ms);
 
 /**
  * 初始化向导（addendum 第 8 节）：选范围、看估算、开始；进行中显示阶段、进度和调用次数；

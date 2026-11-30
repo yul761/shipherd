@@ -11,6 +11,7 @@ import { formatUsd } from "../format";
 import { chainText, healthText, HEALTH_TONE, parseChain } from "../routing-view";
 import { S } from "../strings";
 import { useStateRefetch } from "./useStateRefetch";
+import { numberText } from "../time-text";
 
 const LIMIT_KINDS: LimitKind[] = ["usage_limit", "rate_limit", "overloaded", "model_unavailable"];
 const SETTING_FIELDS = ["routingQuotas", "routingThresholds", "routingPeriodStartDay", "routingEffort", "routingMaxConcurrent"] as const;
@@ -240,7 +241,7 @@ function Spend({ view }: { view: RoutingView }) {
         <thead><tr><th /><th>{S.rt.colTokens}</th><th>{S.rt.colUsd}</th></tr></thead>
         <tbody>
           {rows.map((l) => (
-            <tr key={l.key}><td><code>{l.key}</code></td><td>{l.tokens.toLocaleString()}</td><td>{formatUsd(l.usd)}{l.usdPartial && <small className="muted">{S.rt.partial}</small>}</td></tr>
+            <tr key={l.key}><td><code>{l.key}</code></td><td>{numberText(l.tokens)}</td><td>{formatUsd(l.usd)}{l.usdPartial && <small className="muted">{S.rt.partial}</small>}</td></tr>
           ))}
         </tbody>
       </table>
@@ -257,7 +258,7 @@ function Spend({ view }: { view: RoutingView }) {
               <dt><code>{q.target}</code></dt>
               <dd>
                 <span className={`pill ${TONE_PILL[q.level === "ok" ? "ok" : q.level === "soft" ? "warn" : "danger"]}`}>{S.rt.quotaLevel[q.level]}</span>{" "}
-                {q.unit === "usd" ? `${formatUsd(q.used)} / ${formatUsd(q.monthly)}` : `${q.used.toLocaleString()} / ${q.monthly.toLocaleString()}`} ({Math.round(q.ratio * 100)}%)
+                {q.unit === "usd" ? `${formatUsd(q.used)} / ${formatUsd(q.monthly)}` : `${numberText(q.used)} / ${numberText(q.monthly)}`} ({Math.round(q.ratio * 100)}%)
               </dd>
             </div>
           ))}

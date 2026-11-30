@@ -3,6 +3,7 @@ import type { MemoryView, WhyEntry } from "../../../shared/memory";
 import { api } from "../api";
 import { memoryChangeConcerns, memorySections, trailingDebounce, whyLines } from "../memory-view";
 import { S } from "../strings";
+import { shortTime } from "../time-text";
 
 /** 启动补同步、打开记忆时的全量同步会连着来很多次记忆事件；重读要打开 StateCore，所以合并成一次。 */
 const RELOAD_DEBOUNCE_MS = 500;
@@ -10,7 +11,7 @@ const RELOAD_DEBOUNCE_MS = 500;
 const MEMORY_POLL_MS = 30_000;
 
 function formatIso(iso: string): string {
-  return new Date(iso).toLocaleString([], { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  return shortTime(iso);
 }
 
 export function MemoryPanel({ ticketKey }: { ticketKey: string }) {

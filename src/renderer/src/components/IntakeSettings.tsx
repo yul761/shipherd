@@ -90,7 +90,7 @@ function IntakePolicyEditor() {
       const r = await api.intakePolicySet(scope, overrides);
       if (r.ok) {
         setDraft({});
-        setMessage({ text: S.policySaved, error: false });
+        setMessage({ text: S.savedPlain, error: false });
       } else setMessage({ text: S.policyBadValue(r.key), error: true });
     } catch (e) {
       if (e instanceof ShipherdError) setMessage({ text: e.message, error: true });

@@ -10,8 +10,9 @@ import { applyBulkResolution, backupKind, confirmsLesson, diffValue, effectiveRe
 import { S } from "../strings";
 import { BatchNotice, type BatchNoticeState } from "./LessonBulkBar";
 import { useStateRefetch } from "./useStateRefetch";
+import { fullTime } from "../time-text";
 
-const formatTime = (ms: number) => new Date(ms).toLocaleString([], { year: "numeric", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+const formatTime = (ms: number) => fullTime(ms);
 const STATUS_PILL: Record<string, string> = { added: "approved", changed: "merged", conflicting: "changes", unchanged: "none", removed: "pending" };
 
 /** 下拉框里的范围值：all / product:<id> / repo:<slug>。 */

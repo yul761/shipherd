@@ -108,7 +108,7 @@ export class LegacyScanService {
     entry: { handle: JobHandle | null; cancelled: boolean },
   ): Promise<void> {
     const listing = await (this.d.list ?? listRepoFiles)(root);
-    if (!listing.ok) throw new Error(listing.detail || listing.reason);
+    if (!listing.ok) throw new Error(M().legacy.cantList(listing.reason === "not_git", listing.detail));
     if (entry.cancelled) {
       this.d.repo.finishScan(scanId, "cancelled", this.d.now(), { filesTotal: 0, filesScanned: 0, count: 0, error: null });
       return;
@@ -155,7 +155,7 @@ export class LegacyScanService {
     if (end.kind === "crashed") throw new Error(end.message);
     if (error) throw new Error(error === "timeout" ? M().legacy.timeout : error);
     const r = result as LegacyResult | null;
-    if (!r) throw new Error("no result");
+    if (!r) throw new Error(M().legacy.noResult);
     this.d.repo.finishScan(scanId, r.status, now, { filesTotal: r.filesTotal, filesScanned: r.filesScanned, count: r.count, error: null });
   }
 }

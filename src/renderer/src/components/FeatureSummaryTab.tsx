@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { FeatureView } from "../../../shared/types";
 import { S } from "../strings";
 import { useCollapsed } from "./useCollapsed";
+import { shortTime } from "../time-text";
 
 /** 一次「立即更新」的结果：bad 为真时标红（失败、限流、降级）。 */
 export interface SummaryRunMessage { text: string; bad: boolean }
@@ -10,7 +11,7 @@ export interface SummaryRunMessage { text: string; bad: boolean }
 export type FeatureSummaryFeature = Pick<FeatureView, "id" | "summary" | "brief"> & { tickets: Pick<FeatureView["tickets"][number], "key">[] };
 
 function formatTime(ms: number): string {
-  return new Date(ms).toLocaleString([], { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  return shortTime(ms);
 }
 
 /**

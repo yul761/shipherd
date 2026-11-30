@@ -4,6 +4,7 @@ import { api } from "../api";
 import { reportError } from "../errors";
 import { S } from "../strings";
 import { useStateRefetch } from "./useStateRefetch";
+import { fullTimeSec } from "../time-text";
 
 export function UnclaimedPage({ tickets }: { tickets: TicketView[] }) {
   const [items, setItems] = useState<UnclaimedSession[] | null>(null);
@@ -42,7 +43,7 @@ export function UnclaimedPage({ tickets }: { tickets: TicketView[] }) {
               <tr key={s.id}>
                 <td><div>{s.cwd}</div><div className="muted">{s.gitBranch ?? ""}</div></td>
                 <td>{s.firstPrompt ?? ""}</td>
-                <td className="muted">{s.lastActivityAt ? new Date(s.lastActivityAt).toLocaleString() : ""}</td>
+                <td className="muted">{s.lastActivityAt ? fullTimeSec(s.lastActivityAt) : ""}</td>
                 <td className="actions">
                   <select value={selected} onChange={(e) => setChoice({ ...choice, [s.id]: e.target.value })}>
                     <option value="">{S.chooseTicket}</option>

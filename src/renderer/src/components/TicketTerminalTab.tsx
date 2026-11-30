@@ -17,11 +17,12 @@ import { SessionLimit } from "./SessionLimit";
 import { SessionCost } from "./SessionCost";
 import { TerminalPane } from "./TerminalPane";
 import { SessionPreReviewChip } from "./PreReviewChip";
+import { shortTime } from "../time-text";
 
 const VISIBLE_SESSIONS = 3;
 
 function formatShort(ms: number): string {
-  return new Date(ms).toLocaleString([], { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  return shortTime(ms);
 }
 
 interface Mismatch {

@@ -9,6 +9,7 @@ import { reportError } from "../errors";
 import { S } from "../strings";
 import { addableSteps, insertStep, layerTitle, moveStep, removeStep, scopeFor, setStepOption } from "../workflow-edit";
 import { useStateRefetch } from "./useStateRefetch";
+import { fullTimeSec } from "../time-text";
 
 /**
  * 工作流程（BTL-273）的界面：步骤条（ticket 首页、epic 页）、设置页的分层编辑器。
@@ -21,7 +22,7 @@ export function WorkflowSteps({ steps, current }: { steps: { id: WorkflowStepId;
     <ol className="workflow-steps" data-testid="workflow-steps">
       {steps.map((s) => {
         const state = s.state ?? (s.id === current ? "current" : "todo");
-        const title = [s.doneAt ? t.doneAt(new Date(s.doneAt).toLocaleString()) : null, s.rounds ? t.rounds_(s.rounds) : null].filter(Boolean).join(" · ");
+        const title = [s.doneAt ? t.doneAt(fullTimeSec(s.doneAt)) : null, s.rounds ? t.rounds_(s.rounds) : null].filter(Boolean).join(" · ");
         return (
           <li key={s.id} className={`workflow-step ${state}`} data-step={s.id} data-state={state} title={title || undefined}>
             {state === "done" ? "✓ " : ""}{t.steps[s.id]}

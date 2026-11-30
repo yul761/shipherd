@@ -72,7 +72,7 @@ test("intake: a file source is sorted, a complete ticket starts, a missing one o
   await page.getByTestId("intake-input-enabled").selectOption("true");
   await page.getByTestId("intake-input-maxParallel").fill("1");
   await page.getByTestId("intake-policy-save").click();
-  await expect(page.getByTestId("intake-policy-message")).toHaveText(S.policySaved);
+  await expect(page.getByTestId("intake-policy-message")).toHaveText(S.savedPlain);
   await expect(page.getByTestId("intake-effective-enabled")).toHaveText(S.policyBool(true));
 
   // 4. 全部工作页「更多」里的自动接活队列：E2E-31 开工了，E2E-32 缺信息，E2E-33 等名额。
@@ -154,7 +154,7 @@ test("intake in manual mode: tickets are grouped into an epic per Jira epic and 
   await page.getByTestId("intake-input-enabled").selectOption("true");
   await page.getByTestId("intake-input-autoStart").selectOption("false");
   await page.getByTestId("intake-policy-save").click();
-  await expect(page.getByTestId("intake-policy-message")).toHaveText(S.policySaved);
+  await expect(page.getByTestId("intake-policy-message")).toHaveText(S.savedPlain);
 
   // 侧栏：一个 epic「JIRA-7 Checkout」，下面是 E2E-41、E2E-42；E2E-43 不是 ticket。
   const group = page.locator(".sidebar .feature-group").filter({ hasText: "JIRA-7 Checkout" });

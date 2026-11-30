@@ -1,4 +1,6 @@
 import { DENIED_TOOLS, SETTING_SOURCES_ARGS } from "../claude/headless";
+import type { Lang } from "../../shared/i18n";
+import { currentLang } from "../i18n";
 import type { FullForkPlan } from "./fork-cache";
 
 /** 分叉只读：能读文件、搜索、看 git 历史；没有写，也没有别的 shell 命令。 */
@@ -70,9 +72,9 @@ export function continueArgs(first: readonly string[], forkSessionId: string): s
 
 /**
  * 分叉用的 settings：开发那份除 permissions、hooks 以外原样保留（工具集合才不变）；allow 清空，hook 只剩只读那一个。
- * disableAllHooks 固定为 false：用户级（或开发那份）设了 true 也关不掉只读 hook。
+ * disableAllHooks 固定为 false：用户级（或开发那份）设了 true 也关不掉只读 hook。命令末尾的 lang 决定拒绝语用哪种语言。
  */
-export function forkSettings(dev: Record<string, unknown> | null, guardCommand: string): Record<string, unknown> {
+export function forkSettings(dev: Record<string, unknown> | null, guardCommand: string, lang: Lang = currentLang()): Record<string, unknown> {
   const rest = { ...dev };
   delete rest.permissions;
   delete rest.hooks;
@@ -80,6 +82,6 @@ export function forkSettings(dev: Record<string, unknown> | null, guardCommand: 
     ...rest,
     permissions: { allow: [] },
     disableAllHooks: false,
-    hooks: { PreToolUse: [{ matcher: "*", hooks: [{ type: "command", command: `${guardCommand} readonly`, timeout: 10 }] }] },
+    hooks: { PreToolUse: [{ matcher: "*", hooks: [{ type: "command", command: `${guardCommand} readonly ${lang}`, timeout: 10 }] }] },
   };
 }

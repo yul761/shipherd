@@ -123,21 +123,27 @@ describe("forkSettings", () => {
     hooks: { PreToolUse: [{ matcher: "Skill", hooks: [{ type: "command", command: "gate" }] }], Stop: [] },
   };
   it("keeps everything but permissions and hooks", () => {
-    const s = forkSettings(devSettings, "/bin/guard") as unknown as Settings;
+    const s = forkSettings(devSettings, "/bin/guard", "en") as unknown as Settings;
     expect(s.enableAllProjectMcpServers).toBe(true);
     expect(s.disabledMcpjsonServers).toEqual(["x"]);
     expect(s.permissions.allow).toEqual([]);
     expect(Object.keys(s.hooks)).toEqual(["PreToolUse"]);
     expect(s.hooks.PreToolUse).toHaveLength(1);
-    expect(s.hooks.PreToolUse[0].hooks[0].command.endsWith(" readonly")).toBe(true);
+    expect(s.hooks.PreToolUse[0].hooks[0].command.endsWith(" readonly en")).toBe(true);
     expect(JSON.stringify(s)).not.toContain("gate");
     // 用户级（或开发那份）的 disableAllHooks 关不掉只读 hook。
     expect(s.disableAllHooks).toBe(false);
   });
   it("works without dev settings", () => {
-    const s = forkSettings(null, "g") as unknown as Settings;
+    const s = forkSettings(null, "g", "zh") as unknown as Settings;
     expect(Object.keys(s).sort()).toEqual(["disableAllHooks", "hooks", "permissions"]);
     expect(s.disableAllHooks).toBe(false);
-    expect(s.hooks.PreToolUse[0]).toEqual({ matcher: "*", hooks: [{ type: "command", command: "g readonly", timeout: 10 }] });
+    expect(s.hooks.PreToolUse[0]).toEqual({ matcher: "*", hooks: [{ type: "command", command: "g readonly zh", timeout: 10 }] });
+  });
+  it("passes the UI language so the hook denies in that language (BTL-289)", () => {
+    for (const lang of ["zh", "en"] as const) {
+      const s = forkSettings(null, "g", lang) as unknown as Settings;
+      expect(s.hooks.PreToolUse[0].hooks[0].command).toBe(`g readonly ${lang}`);
+    }
   });
 });

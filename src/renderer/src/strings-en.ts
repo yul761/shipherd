@@ -47,8 +47,8 @@ export const EN: UiStrings = {
     stepFeature: { title: "A few related tasks", desc: "New epic: an epic coordinator splits it into tickets, groups them into features and runs them side by side.", button: "New epic" },
     flow: ["Ticket starts", "Agent writes code, opens a PR", "CI / review", "Ready to merge → your turn"] as [string, string, string, string],
     flowNote: "Failures go back to the agent",
-    defaultsOff: "By default Shipherd does nothing outside on your behalf (no comments, no merges).",
-    openFeatureSettings: "To let it do more, choose Semi-automatic in Settings › Automation, or turn features on one by one under Advanced there",
+    defaultsOff: "By default Shipherd does nothing outside on your behalf (no comments, no pushes). Shipherd never merges by itself: you merge on GitHub, or a session merges with your permissions if the workflow says so.",
+    openFeatureSettings: "To let it do more, choose Semi-automatic in Settings → Automation, or turn features on one by one under Advanced there",
   },
   set: {
     tabs: { basic: "Basics", features: "Automation", workflow: "Workflow", advanced: "Advanced", health: "Health check", about: "About" } as Record<SettingsTabId, string>,
@@ -62,7 +62,7 @@ export const EN: UiStrings = {
       stacks: "Stacks",
       intake: "Automatic intake",
       interrupts: "Interruptions & notifications",
-      lessons: "Rules & backups",
+      lessons: "Lessons & backups",
       external: "Outward actions",
     } as Record<AdvancedGroupId, string>,
     feat: {
@@ -71,7 +71,7 @@ export const EN: UiStrings = {
       stacks: { title: "Stack auto-rebase", desc: "When a lower PR merges, rebase the branches above it. Pushing them to GitHub needs its own outward action (Force push)." },
       prereview: { title: "Pre-review before a PR", desc: "Before a PR opens, another agent reviews it and works out the risk and what is still missing." },
       intake: { title: "Automatic intake", desc: "Pick up work from a tracker or a file and create tickets. You also need to choose a source under Advanced." },
-      lessons_auto: { title: "Rules tidy themselves", desc: "Rules from retrospectives are admitted automatically, grouped into principles every day, and only the core rules go into session instructions." },
+      lessons_auto: { title: "Rules tidy themselves", desc: "Shipherd decides on its own whether to admit the rules from retrospectives, groups them into principles every day, and keeps only the core rules in the session guide." },
       fewer_interrupts: { title: "Fewer interruptions", desc: "Sessions stop to ask you less: they take the recommended option and look up missing facts themselves first." },
       hibernate: { title: "Hibernate idle sessions", desc: "Sessions with nothing to do are closed to save memory and resumed as they were when needed." },
       routing_switch: { title: "Switch model at the limit", desc: "When a usage limit is hit, carry on with a model from another tier." },
@@ -81,7 +81,7 @@ export const EN: UiStrings = {
     featuresIntro: "Each row is the main switch for one feature and is the same setting as the one on the Advanced tab. This changes only the global value: settings of a repo or a product stay as they are. Changing a switch the level manages shows the level as Custom.",
     auto: {
       title: "Automation level",
-      intro: "Choose how much Shipherd does for you. Merging always needs your click, and everything it does outside is recorded in the audit.",
+      intro: "Choose how much Shipherd does for you. Shipherd itself never merges, at any level: a merge is run by you or by a session, and the Workflow tab can say who may merge. Every outward action is recorded in the audit.",
       levels: {
         manual: { label: "Manual", desc: "Nothing happens on its own: comments, CI, stacks and intake wait for you." },
         semi: { label: "Semi-automatic", desc: "PR comments go to the session (no replies, nothing resolved); a flaky CI failure is rerun once; stacks rebase on their own and are pushed, force-pushed and opened as PRs; PRs are pre-reviewed; intake with a source set starts work on its own." },
@@ -90,7 +90,7 @@ export const EN: UiStrings = {
       custom: "Custom",
       customHint: (n: number) => (n === 1 ? "1 switch differs from the saved level. Pick a level to put the switches back to its preset." : `${n} switches differ from the saved level. Pick a level to put the switches back to its preset.`),
       customLayers: (names: string) => `Settings of a product or repo also differ from the level (${names}). Picking a level changes only the global switches; change these in the matching group on the Advanced tab.`,
-      semiNoSource: "Intake has no source yet, so that part does nothing: choose one under Advanced › Automatic intake.",
+      semiNoSource: "Intake has no source yet, so that part does nothing: choose one under Advanced → Automatic intake.",
       advanced: "Advanced: switch by switch",
       advancedHint: "To set things per product or per repo, use the matching group on the Advanced tab: the three layers work as before.",
       failed: "Could not read the automation level.",
@@ -169,7 +169,7 @@ export const EN: UiStrings = {
     markAllReviewed: "Mark all as seen",
     noAuto: "None yet.",
     notifyHeading: "Notifications",
-    notifyIntro: "Pushes five kinds of events to your phone or chat: a decision needs you, a high-risk PR awaits review, a PR is ready to submit, the cost breaker tripped, a colleague commented. By default a message says only the kind and how many.",
+    notifyIntro: "Pushes six kinds of events to your phone or chat: a decision needs you, a high-risk PR awaits review, a PR is ready to submit, the cost breaker tripped, a colleague commented, automatic intake needs a decision. By default a message says only the kind and how many.",
     notifySwitchOff: "Push notifications are off: turn on \"Push notifications\" under Settings → Advanced → Outward actions to send anything.",
     notifySwitchOn: "Push notifications are on.",
     webhook: "Webhook address",
@@ -260,7 +260,7 @@ export const EN: UiStrings = {
     followGlobal: "Follow global",
     kind: {
       lesson_analyze: "Lesson analysis", lesson_backfill: "Lesson backfill", lesson_admission: "Lesson admission", backtest: "Backtest",
-      pre_review: "Early review", repo_scan: "Repo scan", intake: "Intake triage",
+      pre_review: "Pre-review", repo_scan: "Repo scan", intake: "Intake triage",
     } as Record<string, string>,
     gateRun: "Can run",
     gate: { manual: "Paused by you", cost: "Spend breaker", quota: "Quota tight", user_active: "Yielding to you", outside_hours: "Outside the hours", memory: "Not enough memory" } as Record<string, string>,
@@ -335,7 +335,7 @@ export const EN: UiStrings = {
     autoSwitch: "Switch a limited session to the next tier automatically (off by default)",
     save: "Save",
     rerunTitle: "Lessons run on a lower tier",
-    rerunHint: "Lessons analyses that ran a tier lower run again automatically once their own tier recovers.",
+    rerunHint: "Lesson analyses that ran a tier lower run again automatically once their own tier recovers.",
     rerun: "Re-run now",
     eventsTitle: "Recent events",
     noEvents: "None yet.",
@@ -431,13 +431,13 @@ export const EN: UiStrings = {
   language: "语言 / Language",
   languageOptions: { auto: "Follow the system", zh: "中文", en: "English" } as Record<string, string>,
   languageHintWizard: "Switches the interface, Shipherd's messages and the default prompts sent to claude.",
-  languageHint: "Switches the interface, Shipherd's messages and the default prompts sent to claude. Prompts you edited yourself are kept, and content generated earlier is not translated. Afterwards, Settings → Health check shows the /handoff command as needing an update: click “Install / repair” so /handoff in your sessions also uses the new language.",
+  languageHint: "Switches the interface, Shipherd's messages and the default prompts sent to claude. Prompts you edited yourself are kept, and content generated earlier is not translated. A session that is already open gets Shipherd's guide in the new language the next time it opens. Afterwards, Settings → Health check shows the /handoff command as needing an update: click “Install / repair” so /handoff in your sessions also uses the new language.",
   labelled: (label: string, value: string) => `${label}: ${value}`,
   newTicket: "New ticket",
   newFeature: "New epic",
   shipherdNav: "Global control",
   shipherdTitle: "Global control",
-  shipherdIntro: "The session that oversees all the work: a morning sweep and coordination across epics. Reports from child sessions arrive here.",
+  shipherdIntro: "The session that oversees all the work and coordinates across epics; with a patrol time set, it also does a daily sweep. Reports from child sessions arrive here.",
   shipherdWorkspace: "Working directory",
   shipherdSession: "Global control",
   newShipherdSession: "Global control",
@@ -512,7 +512,7 @@ export const EN: UiStrings = {
   limitNoReset: (kind: string) => `${kind}`,
   noticeLimited: (line: string, paused: boolean) => `Claude ${line}${paused ? " — lessons paused" : ""}`,
   noticeModel: (line: string) => `The lessons model is unavailable: ${line}. Shipherd will retry later`,
-  noticeLessonsPaused: "The lessons queue is paused",
+  noticeLessonsPaused: "You paused the lessons queue",
   noticeLessonsFailing: (n: number) => `${n} lesson analyses failed in a row`,
   noticeSharedMcpFailed: (err: string) => `The shared MCP could not start (${err}). New sessions use their own MCP processes until Shipherd's retry succeeds`,
   noticeSessionLimited: (title: string, line: string) => `${title}: ${line}`,
@@ -556,15 +556,15 @@ export const EN: UiStrings = {
       session_limited: "This session hit its limit",
       ci_undelivered: "The CI result wasn't delivered",
       cost: "Paused at its cost limit; continue?",
-      commentsReview: (n: number) => `${n} comments to triage`,
-      commentsUndelivered: (n: number) => `${n} comments not delivered`,
+      commentsReview: (count: number) => `${n(count, "comment")} to triage`,
+      commentsUndelivered: (count: number) => `${n(count, "comment")} not delivered`,
       stackConflict: "A stack conflict wasn't handed to a session",
       stackStuck: "The stack rebase is stuck",
       stackConfirm: "A stack rebase needs your OK",
       stackMarkers: "A stack layer has conflict markers and wasn't pushed",
       stackNoPushRemote: "Shipherd can't tell where to push a new stack bottom",
       stackTicketClosed: "A stack layer's ticket is closed (or the branch isn't its any more), so the stack isn't rebased",
-      intake: "Auto-intake needs your decision",
+      intake: "Automatic intake needs your decision",
       other: "Shipherd needs a click",
     },
   },
@@ -629,11 +629,11 @@ export const EN: UiStrings = {
   keepAwakeHint: "While on, the computer won't sleep when idle and the screen stays on, so sessions can keep running with the lid open. Turns off when you close the lid or quit Shipherd.",
   ticketKey: "Ticket id",
   ticketKeyHint: (example: string | null, suggested: "feature" | "all" | null, custom: string | null) =>
-    `Format: ${custom ? `matches the ticket id format in Settings, ${custom}` : "PREFIX-NUMBER, where the prefix is two or more capital letters or digits starting with a letter"}${example ? `, e.g. ${example}` : ""}.` +
+    `Format: ${custom ? `matches the Ticket id pattern setting, ${custom}` : "PREFIX-NUMBER, where the prefix is two or more capital letters or digits starting with a letter"}${example ? `, e.g. ${example}` : ""}.` +
     (suggested === "feature" ? " The next number after this epic's tickets is filled in; you can change it." : suggested === "all" ? " The next number after your existing tickets is filled in; you can change it." : ""),
   ticketKeyFormatError: (input: string, example: string | null, custom: string | null) =>
     custom
-      ? `“${input}” is not a valid ticket id: it must match the ticket id format in Settings, ${custom}${example ? `, e.g. ${example}` : ""}.`
+      ? `“${input}” is not a valid ticket id: it must match the Ticket id pattern setting, ${custom}${example ? `, e.g. ${example}` : ""}.`
       : `“${input}” is not a valid ticket id. Use PREFIX-NUMBER: a prefix of two or more capital letters or digits that starts with a letter, then a hyphen and a number${example ? `, e.g. ${example}` : ""}.`,
   title: "Title (optional)",
   repo: "Repo folder",
@@ -723,7 +723,7 @@ export const EN: UiStrings = {
     reason: "Reason",
     reasonHint: "For example: the need changed, we're not doing this",
     reasonCount: (n: number, max: number) => `${n}/${max}`,
-    reasonTooLong: (max: number) => `Keep the reason under ${max} characters`,
+    reasonTooLong: (max: number) => `Keep the reason to ${max} characters or fewer`,
     closePrs: "Close the ticked PRs too",
     prsLoading: "Looking for this ticket's open PRs…",
     prsNone: "No open PRs",
@@ -740,13 +740,13 @@ export const EN: UiStrings = {
     restLede: "The ticket is closed, but these PRs are still open. Only the ticked ones are closed, with the close reason as the comment.",
     restNone: "No PRs left that can be closed",
     restConfirm: "Close ticked PRs",
-    reopened: (n: number) => (n > 0 ? `Reopened; ${n} follow-ups are back` : "Reopened"),
+    reopened: (count: number) => (count > 0 ? `Reopened; ${n(count, "follow-up")} ${count === 1 ? "is" : "are"} back` : "Reopened"),
     leftTitle: (key: string) => `${key} is closed, but some things are left`,
     leftLede: "The ticket is closed. These were not closed or ended; the reason is under each one. You can retry them, or leave it.",
     leftPrs: (n: number) => (n === 1 ? "1 PR was not closed" : `${n} PRs were not closed`),
     leftSessions: (n: number) => (n === 1 ? "1 session was not ended" : `${n} sessions were not ended`),
     prKind: {
-      failed: "gh failed", skipped: "external actions are off", unverified: "not checked", never_read: "not read yet", given_up: "can't be read",
+      failed: "gh failed", skipped: "outward actions are off", unverified: "couldn't be verified", never_read: "not read yet", given_up: "can't be read",
       foreign: "not in a repo of this ticket", not_own_branch: "not this ticket's branch", shared: "another ticket uses it too",
       shared_branch: "another ticket used this branch name too",
     } as Record<ClosePrErrorKind, string>,
@@ -797,7 +797,7 @@ export const EN: UiStrings = {
   } as Record<string, string>,
   unclaimedHint: "These Claude Code sessions were started outside Shipherd in the last 7 days. Claim one to resume it under its ticket.",
   noUnclaimed: "No unclaimed sessions.",
-  unclaimedOff: "Sessions started outside Shipherd are not shown. To see them, turn on “Show sessions started outside Shipherd” under Settings › Basics.",
+  unclaimedOff: "Sessions started outside Shipherd are not shown. To see them, turn on “Show sessions started outside Shipherd” under Settings → Basics.",
   claim: "Claim",
   dismiss: "Dismiss",
   chooseTicket: "Choose ticket",
@@ -805,7 +805,7 @@ export const EN: UiStrings = {
   colWhere: "Folder / branch",
   colPrompt: "First message",
   colActivity: "Last activity",
-  health: "Environment check",
+  health: "Health check",
   recheck: "Check again",
   claudePath: "claude path",
   claudeVersion: "Version",
@@ -835,7 +835,7 @@ export const EN: UiStrings = {
   nowPr: (num: number | null, state: string) => `PR${num === null ? "" : ` #${num}`} ${state}`,
   nowWaitingDecision: "Waiting for your decision",
   inboxNoReports: "No reports yet.",
-  inboxReportKinds: { progress: "Progress", done: "Done", blocked: "Blocked", choice: "Choice" } as Record<ReportKind, string>,
+  inboxReportKinds: { progress: "Progress", done: "Done", blocked: "Blocked", choice: "Chose on its own" } as Record<ReportKind, string>,
   inboxWho: (role: InboxRole, ticketKey: string | null, repo: string | null) =>
     role === "ticket" ? `${ticketKey ?? ""}${repo ? ` (${repo})` : ""}`
     : role === "feature_coordinator" ? "Epic coordinator"
@@ -874,7 +874,7 @@ export const EN: UiStrings = {
   snoozedUntil: (d: string) => `Snoozed until ${d}`,
   followupDone: "Done",
   followupIgnored: "Ignored",
-  handoffTrigger: { nightly: "Nightly", manual: "Manual", command: "/handoff", refresh: "Morning refresh" } as Record<HandoffTrigger, string>,
+  handoffTrigger: { nightly: "Nightly", manual: "Manual", command: "/handoff", refresh: "Refresh" } as Record<HandoffTrigger, string>,
   handoffStored: "Status updated.",
   handoffDegraded: "Incomplete status: claude's output did not pass validation. The raw text was saved.",
   handoffSkipped: {
@@ -887,12 +887,12 @@ export const EN: UiStrings = {
   nextSteps: "Next steps",
   blockers: "Blockers",
   openQuestions: "Open questions",
-  schedule: "Schedule and status",
+  schedule: "Schedule & status",
   scheduleNote: "Background summaries inherit the commands you allowed in ~/.claude",
   nightlyTime: "Nightly status update time",
   shipherdPatrolTime: "Daily global control patrol at",
   shipherdPatrolOff: "Turn off",
-  shipherdPatrolHelp: "At this time Shipherd opens (or reuses) the global control and has it go over PRs, CI and pending decisions, then list what you need to do yourself under Decisions for you. If it is busy, Shipherd waits until it stops; if the computer was asleep at that time, the patrol runs once after it wakes, the same day. Empty = off (the default).",
+  shipherdPatrolHelp: "At this time Shipherd opens (or reuses) the global control and has it go over PRs, CI and what needs your decision, then list what you need to do yourself as questions on Your turn. If it is busy, Shipherd waits until it stops; if the computer was asleep at that time, the patrol runs once after it wakes, the same day. Empty = off (the default).",
   workingDays: "Working days (the nightly status update runs only on these)",
   weekdayNames: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"],
   trackerTools: "Tracker MCP tools (status updates may call only these; one per line)",
@@ -918,7 +918,7 @@ export const EN: UiStrings = {
     stale: "Needs an update (click “Install / repair”)",
     conflict: "A handoff.md that Shipherd didn't write already exists; Shipherd won't overwrite it",
   } as Record<string, string>,
-  lessons: "Retros and rules",
+  lessons: "Retros and lessons",
   lessonsPendingTitle: "Pending",
   lessonsAdvanced: "Advanced",
   lessonsAdvancedHint: "All rules by repo and product, filters and bulk actions, batches and undo, admission policy, products, import and export, the wizard, calibration, checks and backtests.",
@@ -1048,8 +1048,8 @@ export const EN: UiStrings = {
     draftExists: "already exists",
     confirmLow: "I checked this command and want it",
     lowNote: "Low-confidence ones are the model's guesses: each must be confirmed before it is created; Shipherd never creates them on its own.",
-    adopt: (n: number) => `Create ${n} checks (in shadow mode)`,
-    adopted: (n: number) => `Created ${n} checks, all in shadow mode.`,
+    adopt: (count: number) => `Create ${n(count, "check")} (in shadow mode)`,
+    adopted: (count: number) => (count === 1 ? "Created 1 check, in shadow mode." : `Created ${count} checks, all in shadow mode.`),
     profile: "Profile as sessions see it",
     profileEmpty: "(no profile yet)",
     rules: "Marker table",
@@ -1073,7 +1073,7 @@ export const EN: UiStrings = {
     settingAutoRescan: "Rescan in the background when config files change (no model)",
     settingGuideChars: "Characters per repo in the session guide",
     settingLegacyMax: "Most files a legacy scan reads",
-    summary: (scanned: number, skipped: number) => `${scanned} repos scanned${skipped ? `, ${skipped} skipped` : ""}`,
+    summary: (scanned: number, skipped: number) => `${n(scanned, "repo")} scanned${skipped ? `, ${skipped} skipped` : ""}`,
   },
   legacy: {
     run: "Scan existing code",
@@ -1140,7 +1140,7 @@ export const EN: UiStrings = {
   checksFromLesson: (text: string) => `From lesson: ${text}`,
   checksStats: (s: { fails: number; blocked: number; resolved: number; falsePositives: number }, adoption: string | null) =>
     `${s.fails} hits · ${s.blocked} blocked · ${s.resolved} fixed afterwards${adoption ? ` (adoption ${adoption})` : ""} · ${s.falsePositives} false positives`,
-  checksCouldNot: (timeouts: number, unavailable: number) => `Could not check ${timeouts + unavailable} times (${timeouts} timed out)`,
+  checksCouldNot: (timeouts: number, unavailable: number) => `Could not check ${n(timeouts + unavailable, "time")} (${timeouts} timed out)`,
   checksLastUnavailable: (detail: string) => `Last time it could not run: ${detail}`,
   checksLastHit: (t: string) => `Last hit ${t}`,
   checksEdit: "Edit",
@@ -1162,7 +1162,7 @@ export const EN: UiStrings = {
   checksFormForbid: "Imports not allowed (one per line: repository path globs, or packages such as electron, node:*)",
   checksFormAllow: "Exceptions (one per line)",
   checksFormKeywords: "Keywords (one per line; empty uses the built-in English and Chinese keywords)",
-  checksFormTicket: "Ticket id regular expression (empty uses the ticket pattern setting)",
+  checksFormTicket: "Ticket id regular expression (empty uses the Ticket id pattern setting)",
   checksFormCommand: "Command ({file} is replaced by the changed file, also in $SHIPHERD_CHECK_FILE; without it a single simple command gets the file appended)",
   checksFormStage: "When to run",
   checksStageLabel: { edit: "After each edit (changed file only)", push: "Before a push (once)" },
@@ -1202,7 +1202,7 @@ export const EN: UiStrings = {
   lessonDraftNoClaude: "claude was not found, so no check can be drafted.",
   sessionNoChecks: "No checks",
   sessionNoChecksTitle: {
-    hook_outdated: "When this session started, shipherd-hook was not the current version, so checks were not attached. Update the hook from the environment check.",
+    hook_outdated: "When this session started, shipherd-hook was not the current version, so checks were not attached. Update the hook under Settings → Health check.",
     no_snapshot: "When this session started there was no checks snapshot, so every edit was let through.",
     snapshot_version: "The checks snapshot was written by another Shipherd version, so every edit was let through.",
     disabled: "Checks are turned off in settings.",
@@ -1454,7 +1454,7 @@ export const EN: UiStrings = {
   ioBackupsTitle: "Backups",
   ioBackupDir: (dir: string) => `Backups are kept in ${dir}`,
   ioBackupAuto: (days: number, keep: number) =>
-    days > 0 ? `Backs up automatically every ${n(days, "day")} and keeps the newest ${keep}.` : "Automatic backups are off (turn them on under Settings → Lessons).",
+    days > 0 ? `Backs up automatically every ${n(days, "day")} and keeps the newest ${keep}.` : "Automatic backups are off (turn them on under Settings → Advanced → Lessons & backups).",
   ioBackupNow: "Back up now",
   ioBackupDone: (name: string) => `Backed up: ${name}`,
   ioBackupFailed: "The backup failed.",
@@ -1463,7 +1463,7 @@ export const EN: UiStrings = {
   ioNoBackups: "No backups yet.",
   ioSize: (kb: string) => `${kb} KB`,
   // ---- Settings: lessons (admission policy editor, backups)
-  lessonsSettings: "Lessons",
+  lessonsSettings: "Lessons & backups",
   lessonsSettingsNote: "Automatic backups, the export reminder, and how lessons from reviews are scored, shelved and admitted.",
   configBackupIntervalDays: "Back up all configuration automatically every this many days (0 = off)",
   configBackupKeep: "Automatic backups to keep",
@@ -1488,7 +1488,8 @@ export const EN: UiStrings = {
   policySave: "Save this layer",
   policyClear: "Clear this layer",
   policyDiscard: "Discard changes",
-  policySaved: "Saved. You can undo it under Lessons → Batches.",
+  policySaved: "Saved. You can undo it under Retros and lessons → Advanced → Batches.",
+  savedPlain: "Saved.",
   policyNoChange: "Nothing changed.",
   policyBadValue: (key: string) => `The value for "${key}" isn't valid.`,
   policyConflicts: "This repo belongs to several products that set these keys differently (the product whose name sorts last wins):",
@@ -1614,7 +1615,7 @@ export const EN: UiStrings = {
   lessonRunFact: { status: "Status", started: "Started", duration: "Duration", model: "Model", cost: "Cost", tokens: "Tokens", attempt: "Attempt" },
   audit: "Audit",
   memoryHint: "In a new session for the same ticket, Claude reads these with recall: the latest status, decisions, open follow-ups and what it noted itself.",
-  memoryOff: "Memory is off (Settings → Memory).",
+  memoryOff: "Memory is off (Settings → Basics → Memory (StateCore)).",
   memoryEmpty: "This ticket has no memory yet. Progress, decisions and open follow-ups appear once its status is updated.",
   memoryLoadFailed: (m: string) => `Could not read memory: ${m}`,
   memoryHandoff: "Latest status",
@@ -1640,7 +1641,7 @@ export const EN: UiStrings = {
   showOutsideSessions: "Show sessions started outside Shipherd",
   autoResumeAfterRestart: "Resume the sessions that were working after a restart",
   autoResumeAfterRestartHelp: "When on, Shipherd resumes the coordinator-managed sessions whose terminals were still open when it last quit (working or waiting for a reply), continuing their conversations in the background: ones with unread messages first, then ones with a PR waiting. It checks memory before each one and stops when it runs short; the rest resume when a message arrives. Sessions you ended with × are not resumed. Either way, Shipherd resumes a closed session in the background when a coordinator sends it a message.",
-  showOutsideSessionsHelp: "When on, Shipherd looks through ~/.claude/projects every 5 minutes and lists the Claude Code sessions you started outside Shipherd in the last 7 days under All work › Unclaimed sessions, so you can claim them for a ticket. When off, it doesn't look through that folder for them.",
+  showOutsideSessionsHelp: "When on, Shipherd looks through ~/.claude/projects every 5 minutes and lists the Claude Code sessions you started outside Shipherd in the last 7 days under All work → Unclaimed sessions, so you can claim them for a ticket. When off, it doesn't look through that folder for them.",
   sessionSettings: "How many sessions run at once",
   sessionMemoryReserveMb: "Memory to keep free after opening a session (MB)",
   sessionMemoryReserveMbHelp: "Before opening a session, Shipherd takes the memory available now minus what a new session is expected to use, and opens it only if at least this much is left. Leave it empty for automatic: 10% of physical memory, at least 512 MB and at most 2048 MB (819 MB on an 8 GB machine). When there isn't, start_session and send_message tell the coordinator how much is left and how much is needed. On macOS available memory is worked out from vm_stat (file cache and purgeable memory count as available), and nothing new opens while the system's memory pressure is critical.",
@@ -1680,9 +1681,9 @@ export const EN: UiStrings = {
   wizardHooksTitle: "Install the hooks and the /handoff command",
   wizardHooksHelp: (home: string) => `Shipherd merges a few hooks into your user-level Claude Code settings (your own are kept) and adds a /handoff command. They are how Shipherd knows when a session stops to wait for you and when it is working; without them, “Your turn” won't tell you. They only write events into Shipherd's data folder (${home}), never go online and never block Claude Code. You can uninstall them in Settings with one click at any time.`,
   wizardHooksInstallNext: "Install and continue",
-  wizardHooksNotInstalled: "The hooks were not installed; the status above says why. Fix it and click “Install and continue” again, or click “Next” for now and install them later under Settings › Health check.",
+  wizardHooksNotInstalled: "The hooks were not installed; the status above says why. Fix it and click “Install and continue” again, or click “Next” for now and install them later under Settings → Health check.",
   wizardDoneTitle: "All set",
-  wizardDoneHelp: "Click “Get started” to go to the home page and pick a way to start the first thing there. How much Shipherd does for you is chosen in Settings › Automation, and it starts at Manual. Every night Shipherd updates the status of each ticket with activity. You can change all of this in Settings later, and rerun this wizard from there. If you use a tracker such as Jira or Linear, tick its MCP query tools under Settings › Advanced › Schedule & status; to let sessions run the read-only commands you use often without asking, confirm them in the permission profile under Settings › Advanced › Interruptions & notifications.",
+  wizardDoneHelp: "Click “Get started” to go to the home page and pick a way to start the first thing there. How much Shipherd does for you is chosen in Settings → Automation, and it starts at Manual. Every night Shipherd updates the status of each ticket with activity. You can change all of this in Settings later, and rerun this wizard from there. If you use a tracker such as Jira or Linear, tick its MCP query tools under Settings → Advanced → Schedule & status; to let sessions run the read-only commands you use often without asking, confirm them in the permission profile under Settings → Advanced → Interruptions & notifications.",
   prStage: { design: "Design", dev: "Develop", self_review: "Self-review", ci: "CI", peer_review: "Peer review", merge: "Merge" } as Record<PrStageId, string>,
   prClosed: "Closed",
   prStageSkipped: "Skipped",
@@ -1820,7 +1821,7 @@ export const EN: UiStrings = {
       pressureFree: "Free memory below this percentage counts as low (1–50)",
     },
   },
-  effectNav: "Impact and cost",
+  effectNav: "Effect and cost",
   effect: {
     title: "Effect",
     days: (n: number) => `Last ${n} days`,
@@ -1909,7 +1910,7 @@ export const EN: UiStrings = {
     colPeriod: "Starting",
     otherEvents: "Other events",
     loop: "Comments and CI",
-    loopIntro: "Round trips the comment loop and automatic CI reruns saved you. Turn them on under Settings → Comments & CI.",
+    loopIntro: "Round trips the comment loop and automatic CI reruns saved you. Turn them on under Settings → Advanced → Comments & CI.",
     loopHandled: "Comments handled automatically",
     loopHandledSub: (copilot: number, human: number) => `Copilot ${copilot} · people ${human}`,
     loopReplied: (replied: number, resolved: number) => `${replied} replied, ${resolved} resolved`,
@@ -1936,7 +1937,7 @@ export const EN: UiStrings = {
   externalHeading: "Outward actions",
   externalAuditRetention: "Keep audit records (days)",
   externalAuditRetentionHelp: "How many days to keep the outward-action records on the Audit page and the outside notification log, 1 to 3650, 90 by default. Older records are cleared at startup and as new records come in.",
-  externalIntro: "Actions where Shipherd leaves something on GitHub or another outside service on your behalf. Each has its own switch, all off by default. While a switch is off Shipherd does not act and only records a skip on the Audit page. For now Push branches and Open PRs are used by the repo rule export, and Reply to review comments, Resolve comments and Rerun CI by Comments & CI; the others take effect as later versions start using them.",
+  externalIntro: "Actions where Shipherd leaves something on GitHub or another outside service on your behalf. Each has its own switch, all off by default. While a switch is off Shipherd does not act and only records a skip on the Audit page. Each switch's use is described in the settings group that relies on it (Comments & CI, Stacks, Pre-review & readiness, Automatic intake and so on).",
   sk: {
     title: "Stacks",
     intro: "Stacks Shipherd manages: only the bottom PR is for human review, and the layers above stay branches. When the bottom merges or trunk moves, Shipherd rebases the whole stack onto the new parents and hands conflicts to that layer's session.",
@@ -1953,14 +1954,17 @@ export const EN: UiStrings = {
       if (why === "remote_ahead") {
         const then = toSession ? "hands the conflict to the session" : "leaves the conflict to you (Hand conflicts to the session is off)";
         const noPush = push ? "without a push command" : "and nothing is pushed: the Force push switch is off, so Shipherd doesn't push or give a push command";
-        return `${branches} has a conflict, but the remote has commits the local branch doesn't (maybe pushed by a reviewer). Shipherd didn't hand the conflict over; "Rebase now" ${then} ${noPush}, and you decide how to bring those commits in.`;
+        const many = branches.includes(",");
+        return `${branches} ${many ? "have" : "has"} a conflict, but the remote has commits the local ${many ? "branches don't" : "branch doesn't"} (maybe pushed by a reviewer). Shipherd didn't hand the conflict over; "Rebase now" ${then} ${noPush}, and you decide how to bring those commits in.`;
       }
       const how = push
         ? "Shipherd only runs git rebase and force-pushes. It doesn't build or run tests; afterwards it asks each layer's session to check."
         : "Shipherd only runs git rebase locally (the Force push switch is off, so nothing is pushed). It doesn't build or run tests; afterwards it asks each layer's session to check.";
+      const many = branches.includes(",");
+      const it = many ? "them" : "it";
       return why === "ready_pr"
-        ? `${branches} has a PR under review, so Shipherd didn't rewrite it. Click "Rebase now" to rewrite it: ${how}`
-        : `${branches} belong to a session for now (the conflict on the lowest one isn't solved yet), so Shipherd left them alone. Click "Rebase now" to rewrite them: ${how}`;
+        ? `${branches} ${many ? "have PRs" : "has a PR"} under review, so Shipherd didn't rewrite ${it}. Click "Rebase now" to rewrite ${it}: ${how}`
+        : `${branches} ${many ? "belong" : "belongs"} to a session for now (the conflict on the lowest one isn't solved yet), so Shipherd left ${it} alone. Click "Rebase now" to rewrite ${it}: ${how}`;
     },
     source: { mcp: "set by a coordinator", ticket: "made with stack_on", detected: "detected" } as Record<StackSource, string>,
     state: { branch_only: "branch", draft: "draft PR", ready: "PR", merged: "merged" } as Record<StackLayerState, string>,
@@ -2011,13 +2015,13 @@ export const EN: UiStrings = {
         `The ticket for ${branches} in stack "${stack}" is closed or archived, or the branch isn't its any more. Shipherd doesn't rewrite or push it any more, or open a PR for it, so the whole stack is on hold and isn't rebased. Have that ticket's session or coordinator take it out of the stack with stack_define, click "Stop managing this stack" in the stack section, or reopen the ticket, and the next round carries on.`,
       confirm: (stack: string, branches: string, why: "ready_pr" | "handoff" | "remote_ahead", push = true, toSession = true) =>
         why === "remote_ahead"
-          ? `Stack "${stack}": ${branches} has a conflict, but the remote has commits the local branch doesn't (maybe pushed by a reviewer)` +
+          ? `Stack "${stack}": ${branches} ${branches.includes(",") ? "have" : "has"} a conflict, but the remote has commits the local ${branches.includes(",") ? "branches don't" : "branch doesn't"} (maybe pushed by a reviewer)` +
             (push && toSession ? "; the usual force push from the session would drop them" : "") +
-            `. Shipherd left it alone; "Rebase now" ${toSession ? "hands the conflict to the session" : "leaves the conflict to you"}` +
+            `. Shipherd left ${branches.includes(",") ? "them" : "it"} alone; "Rebase now" ${toSession ? "hands the conflict to the session" : "leaves the conflict to you"}` +
             (push ? " without a push command." : ", and nothing is pushed: the Force push switch is off, so there's no push command either.")
           : why === "ready_pr"
-          ? `Stack "${stack}" needs a rebase, but ${branches} has a PR under review. Shipherd left it alone. Click "Rebase now" if it's OK to rewrite (Shipherd doesn't build or run tests).`
-          : `Stack "${stack}" needs a rebase, but ${branches} belong to a session for now: it still has the conflict on the lowest one. Shipherd left them alone. Click "Rebase now" if it's OK to rewrite (Shipherd doesn't build or run tests).`,
+          ? `Stack "${stack}" needs a rebase, but ${branches} ${branches.includes(",") ? "have PRs" : "has a PR"} under review. Shipherd left ${branches.includes(",") ? "them" : "it"} alone. Click "Rebase now" if it's OK to rewrite (Shipherd doesn't build or run tests).`
+          : `Stack "${stack}" needs a rebase, but ${branches} ${branches.includes(",") ? "belong" : "belongs"} to a session for now: it still has the conflict on the lowest one. Shipherd left ${branches.includes(",") ? "them" : "it"} alone. Click "Rebase now" if it's OK to rewrite (Shipherd doesn't build or run tests).`,
       rewritten: (stack: string, branches: string, asked: string, rest: string) =>
         `Shipherd just rebased ${branches} in stack "${stack}" on its own: git only carried the commits over; nothing was built or tested.` +
         (asked ? ` The session of ${asked} was asked to check.` : "") +
@@ -2114,7 +2118,7 @@ export const EN: UiStrings = {
     effectReruns: (reruns: number, passed: number, wasted: string) => `Reran ${reruns} times; ${passed} passed after a rerun. Flaky runs wasted ${wasted}.`,
     effectDelivered: (code: number, maybe: number) => `Sent ${code} code failures to the session, ${maybe} of them as "possibly flaky".`,
     duration: (ms: number) => (ms < 60_000 ? "under a minute" : ms < 3_600_000 ? `${Math.round(ms / 60_000)} min` : `${(ms / 3_600_000).toFixed(1)} h`),
-    commentsOff: "The comment loop is off for this PR's repo (Settings → Comments & CI).",
+    commentsOff: "The comment loop is off for this PR's repo (Settings → Advanced → Comments & CI).",
     commentsNone: "No comments read yet.",
     pr: (n: number) => `PR #${n}`,
     who: { copilot: "Copilot", human: "Person", bot: "Bot", author: "You" } as Record<CommentWho, string>,
@@ -2149,7 +2153,7 @@ export const EN: UiStrings = {
     intro: "Before a PR goes to review, the dev session hands in evidence (tests, lint, acceptance). Shipherd reruns the commands, has a different model read the diff against your rules, works out readiness and risk, and writes a review brief. Pre-review is off by default; readiness and risk are always worked out.",
     enabled: "Turn on pre-review",
     enabledHint: "When on, dev sessions are asked to hand in evidence, and each new PR gets a pre-review.",
-    off: "Pre-review is off (Settings → Pre-review & readiness). Readiness and risk are still worked out.",
+    off: "Pre-review is off (Settings → Advanced → Pre-review & readiness). Readiness and risk are still worked out.",
     group: { readiness: "Readiness", evidence: "Evidence", risk: "Risk" } as Record<PrPolicyGroup, string>,
     key: {
       "readiness.checks.enabled": "Look at checks and CI",
@@ -2314,7 +2318,7 @@ export const EN: UiStrings = {
       bad_response: "GitHub's reply could not be read.",
       failed: "gh failed.",
     } as Record<UpdateFailReason, string>,
-    autoOff: "Automatic checks are off (Settings › Basics). Checking here still works.",
+    autoOff: "Automatic checks are off (Settings → Basics). Checking here still works.",
   },
   /** Automatic intake (workstream N). */
   ik: {
@@ -2395,7 +2399,7 @@ export const EN: UiStrings = {
     effTitle: "Automatic intake",
     effIntro: "How many pulled tickets were sorted and started automatically. The fewer classifications you change, the closer the rules are.",
     effClassified: "Sorted",
-    effClassifiedSub: (n: number) => `${n} needed missing information asked for`,
+    effClassifiedSub: (count: number) => `${count} ${count === 1 ? "was" : "were"} missing information, so a question was sent`,
     effStarted: "Started automatically",
     effStartedSub: (manual: number) => `${manual} started by you`,
     effDecisions: "Called you",
@@ -2613,7 +2617,7 @@ export const EN: UiStrings = {
     sidebarLabel: "Pre-review",
     sidebarStopped: (reason: string) => `stopped: ${reason}`,
     title: "Pre-review queue",
-    intro: "What is being pre-reviewed, what is waiting, and why the queue is stopped. You can move a queued one to the front or cancel it; to pre-review again after cancelling, use Re-run on the ticket page.",
+    intro: "What is being pre-reviewed, what is waiting, and why the queue is stopped. You can move a queued one to the front or cancel it; to pre-review again after cancelling, click \"Pre-review again\" on the ticket page.",
     runningTitle: "Running",
     queuedTitle: "Queued",
     empty: "Nothing is being pre-reviewed or waiting right now.",
@@ -2669,7 +2673,7 @@ export const EN: UiStrings = {
     extractHelp: "After each round in any session, Shipherd uses a cheap model to pick out decisions, conventions, constraints and state changes, saves them to the right memory, and sends them to the sessions that need to know. Short rounds and rounds with no decisions don't go to the model.",
     autoApply: "Sync state changes said in conversation",
     dailyAsks: "Model asks per day, at most",
-    dailyAsksHelp: "Info flow asks the model once per round. Once it has asked this many times in the last 24 hours it pauses, and the Now page says when it goes on. Default 300.",
+    dailyAsksHelp: "Info flow asks the model once per round. Once it has asked this many times in the last 24 hours it pauses, and Your turn says when it goes on. Default 300.",
     autoApplyHelp: "Changes you clearly said and that can be undone (close a ticket, move a ticket to another feature, do a feature first) are synced right away, and Your turn tells you so you can undo. Closing a PR always asks you first. Turn this off to confirm everything.",
     tab: "Info flow",
     title: "Info flow",
@@ -2734,7 +2738,7 @@ export const EN: UiStrings = {
   workflow: {
     intro: "Set how tickets get done. As each step finishes, Shipherd tells the session what's next, and stops a PR or merge that comes out of order. Lower layers override higher ones; with none set, tickets work as before.",
     askClaude: "Set it up with Claude",
-    askClaudeHint: "Opens the Shipherd coordinator: say in a sentence how you want to work and it sets it up",
+    askClaudeHint: "Opens the global control: say in a sentence how you want to work and it sets it up",
     prefill: "Help me set up the ticket workflow: ",
     none: "No layer is set yet, so tickets work as before.",
     scope: { global: "Global", product: "Product", repo: "Repo", feature: "Epic", ticket: "Ticket" } as Record<WorkflowScopeKind, string>,
@@ -2773,7 +2777,7 @@ export const EN: UiStrings = {
     from: (where: string) => `From ${where}`,
     current: "Now: ",
     allDone: "All done",
-    loopOn: "This workflow turns the comment loop on: review comments on the PR go to the session. Whether replies go to GitHub still follows your External actions › Reply to review comments switch.",
+    loopOn: "This workflow turns the comment loop on: review comments on the PR go to the session. Whether replies go to GitHub still follows your Outward actions → Reply to review comments switch.",
     doneAt: (when: string) => `done ${when}`,
     rounds_: (n: number) => `${n} round${n === 1 ? "" : "s"} asked`,
     epicOwn: "This epic's workflow",

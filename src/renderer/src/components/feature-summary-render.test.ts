@@ -3,10 +3,11 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FeatureHandoffRecord } from "../../../shared/types";
 import { S } from "../strings";
+import { shortTime } from "../time-text";
 import { FeatureSummaryTab, type FeatureSummaryFeature } from "./FeatureSummaryTab";
 
 const at = new Date(2026, 10, 3, 9, 5).getTime();
-const when = new Date(at).toLocaleString([], { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+const when = shortTime(at);
 const record = (over: Partial<FeatureHandoffRecord> = {}): FeatureHandoffRecord => ({
   id: 1, featureId: 7, sessionId: null, trigger: "manual", createdAt: at, coversUntil: null, degraded: false, rawText: null, sourceRef: null, prStatusAt: null,
   payload: { summary: "接口写完，前端联调中。", blockers: ["等设计稿"], next_steps: [{ ticket: "K-1", text: "补测试" }, { ticket: "K-9", text: "已归档的" }], decisions: [], open_questions: [] },

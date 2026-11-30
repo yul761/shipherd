@@ -64,6 +64,28 @@ export function openDatabase(file: string, o: OpenDatabaseOptions = {}): Db {
  * 比 current 旧、版本号最大的那份迁移前备份（MigrationOrderError 指给用户的）；没有就是 undefined。
  * 迁移成功后只留最新两份（KEEP_BACKUPS），平时这里最多看到一份；迁移失败、或者备份失败用户选了不备份接着升时不裁，可能有好几份。
  */
+/**
+ * 不迁移、只读地看一眼某个设置（BTL-289）：启动时打开数据库之前先定界面语言，备份询问、数据比程序新这些对话框才用对语言。
+ * 文件不在、没有 settings 表、打不开都返回 null（调用方按系统语言）。
+ */
+export function peekSetting(file: string, key: string): string | null {
+  if (file === ":memory:" || !existsSync(file)) return null;
+  let db: Db | null = null;
+  try {
+    db = new DatabaseSync(file, { readOnly: true });
+    const row = db.prepare("SELECT value FROM settings WHERE key = ?").get(key) as { value: string } | undefined;
+    return row?.value ?? null;
+  } catch {
+    return null;
+  } finally {
+    try {
+      db?.close();
+    } catch {
+      // 关不掉也不影响启动。
+    }
+  }
+}
+
 export function olderBackup(file: string, current: number): string | undefined {
   for (let v = current - 1; v > 0; v--) if (existsSync(backupPath(file, v))) return backupPath(file, v);
   return undefined;

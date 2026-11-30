@@ -1,6 +1,7 @@
 // 预审徽标、队列页、侧栏指示的文字（BTL-271）。纯函数：传进 S 和 now，测试里两种语言都能跑。
 import type { PreReviewBadge, PreReviewQueueView } from "../../shared/prereview";
 import type { UiStrings } from "./strings";
+import { shortTime } from "./time-text";
 
 export type PreReviewTone = "muted" | "info" | "warn" | "bad" | "good";
 
@@ -12,7 +13,7 @@ export interface PreReviewChipView {
   title: string;
 }
 
-const clock = (ms: number): string => new Date(ms).toLocaleString([], { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+const clock = (ms: number): string => shortTime(ms);
 
 /** 没做完的那类的结论文字（「上一次：违规 2 条」也用它）。 */
 function verdictLabel(state: "clean" | "violations" | "error", violations: number, S: UiStrings): string {

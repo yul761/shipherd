@@ -17,6 +17,7 @@ import { LiveWindow } from "./LiveWindow";
 import { Notice, noticeKey } from "./Notice";
 import { useNow } from "./TicketActivity";
 import { useCollapsed } from "./useCollapsed";
+import { shortTime } from "../time-text";
 
 export interface HomeMoreProps {
   view: NowView;
@@ -182,7 +183,7 @@ const IntakeRecent = memo(function IntakeRecent({ entries, onGo }: { entries: In
         <>
           {entries.map((e) => (
             <div key={`${e.key}:${e.at}`} className="merge-event" data-testid="now-intake-entry">
-              <span className="muted">{new Date(e.at).toLocaleString([], { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}</span>
+              <span className="muted">{shortTime(e.at)}</span>
               <span className="text">{intakeRecentText(e, S)}</span>
             </div>
           ))}
@@ -211,7 +212,7 @@ const RecentMerges = memo(function RecentMerges({ merges, onOpenTicket, liveTick
         const { repo, parts } = mergeEventText(e, S);
         return (
           <div key={e.id} className="merge-event">
-            <span className="muted">{new Date(e.createdAt).toLocaleString([], { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}</span>
+            <span className="muted">{shortTime(e.createdAt)}</span>
             <span className="muted">{repo}</span>
             <span className="text">
               {parts.map((p, n) =>

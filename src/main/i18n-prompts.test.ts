@@ -11,7 +11,8 @@ import { followupNote, handoffSummaryFor } from "./memory/notes";
 import { M } from "./strings";
 import { memDb, tempDir } from "./test-utils";
 
-const hasChinese = (s: string) => /[一-鿿]/.test(s);
+// 汉字，加上全角标点（「」、：；，。 等）：英文提示里混进一个全角冒号也算漏翻（BTL-289）。
+const hasChinese = (s: string) => /[一-鿿\u3000-\u303f\uff00-\uffef]/.test(s);
 const URL_LINE = { zh: "PR 的 url 照 gh 输出的原样复制，不要自己拼或猜。", en: "Copy each PR url exactly as gh prints it; never build or guess one." } as const;
 
 afterEach(() => setLang("zh"));

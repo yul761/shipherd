@@ -83,7 +83,7 @@ export async function requestBotReviewGuarded(
       if (!result.ok) throw new Error(result.error);
       return result;
     });
-    if (!r.ran) return { ok: false, off: true, error: "external action pr_review_request is off" };
+    if (!r.ran) return { ok: false, off: true, error: "outward action pr_review_request is off" };
     return r.value;
   } catch (e) {
     return result ?? { ok: false, error: e instanceof Error ? e.message.split("\n")[0] : String(e) };

@@ -6,23 +6,23 @@ import { currentLang } from "../i18n";
 
 const ZH_STEPS: Record<WorkflowStepId, string> = {
   implement: "写代码",
-  self_review: "自审",
+  self_review: "自我 review",
   pre_review: "预审",
   open_pr: "开 PR",
   ci_green: "CI 通过",
   bot_review: "bot review",
-  address_comments: "处理评论",
+  address_comments: "处理意见",
   re_review: "再请 review",
   human_review: "人工 review",
   merge: "合并",
 };
 
 const EN_STEPS: Record<WorkflowStepId, string> = {
-  implement: "implement",
+  implement: "write the code",
   self_review: "self-review",
   pre_review: "pre-review",
   open_pr: "open the PR",
-  ci_green: "CI green",
+  ci_green: "CI passes",
   bot_review: "bot review",
   address_comments: "address comments",
   re_review: "review again",
@@ -54,7 +54,7 @@ const ZH = {
   botAsked: (bot: ReviewBot) => `Shipherd 已经请了 ${BOT[bot]} review，等结果，意见会转给你。`,
   botAskSession: (bot: ReviewBot, cmds: string[]) => `请你跑一下这条命令请 ${BOT[bot]} review（结果 Shipherd 会转给你）：\n${cmds.join("\n")}`,
   botAskSessionOff: (bot: ReviewBot, cmds: string[]) =>
-    `Shipherd 替你请 bot review 的开关没开（设置 › 高级 › 对外动作 › 请 bot review），请你跑一下这条命令请 ${BOT[bot]} review（结果 Shipherd 会转给你）：\n${cmds.join("\n")}`,
+    `Shipherd 替你请 bot review 的开关没开（设置 → 高级 → 对外动作 → 请 bot review），请你跑一下这条命令请 ${BOT[bot]} review（结果 Shipherd 会转给你）：\n${cmds.join("\n")}`,
   botFailed: (bot: ReviewBot, error: string, cmds: string[]) => `Shipherd 请 ${BOT[bot]} review 没成功（${error}）。请你自己跑一下：\n${cmds.join("\n")}`,
   botWaiting: (bot: ReviewBot) => `等 ${BOT[bot]} 的 review 回来。`,
   reReview: (round: number, max: number) => `改完 push 以后，Shipherd 会再请一次 review（再请的第 ${round} 轮，最多 ${max} 轮）。觉得不用再请了，就调 workflow_step_done（step: re_review）。`,
@@ -113,7 +113,7 @@ const ZH = {
   guideNote: (note: string) => `：${note}`,
   guideNotes: (notes: string) => `补充说明：${notes}`,
   guideCurrent: (step: WorkflowStepId | null) => (step ? `现在是「${ZH_STEPS[step]}」。` : "流程已经走完了。"),
-  guideTool: "写代码、自审、处理评论、再请 review 这几步做完后调 workflow_step_done（step 写步骤名）；别的步骤 Shipherd 自己会判断。",
+  guideTool: "写代码、自我 review、处理意见、再请 review 这几步做完后调 workflow_step_done（step 写步骤名）；别的步骤 Shipherd 自己会判断。",
   noMergeStep: "没有合并这一步：由用户自己合，session 和总控都别合。",
   // 总控工具
   ctlOff: "工作流程没开（Shipherd 版本太旧）。",
@@ -130,12 +130,12 @@ const ZH = {
   ctlPresetsNote: "steps 可以直接用这里的 id，也可以写成 { id, note, draft, bot, maxRounds, mergeBy }。merge 不写 mergeBy 是总控来合；流程里没有 merge 就是用户自己合。",
   stepHelp: {
     implement: "写代码（session 标）",
-    self_review: "自审（用了 review 类 skill 自动算，或 session 标）",
+    self_review: "自我 review（用了 review 类 skill 自动算，或 session 标）",
     pre_review: "预审通过（Shipherd 预审 clean 才算；没过拦 gh pr create）",
     open_pr: "开 PR（可以 draft: true）",
     ci_green: "CI 通过",
     bot_review: "请 bot review 并等结果（bot: copilot / codex）",
-    address_comments: "处理评论（session 标；第一轮没有意见自动算）",
+    address_comments: "处理意见（session 标；第一轮没有意见自动算）",
     re_review: "改完再请 review（maxRounds 1–5，默认 2；没新意见就停）",
     human_review: "人工 review 批准",
     merge: "合并（mergeBy: coordinator / user），要放在最后",
@@ -172,7 +172,7 @@ const EN: WorkflowStrings = {
   botAsked: (bot) => `Shipherd asked ${BOT[bot]} for a review. Wait for it; Shipherd forwards the comments.`,
   botAskSession: (bot, cmds) => `Please run this to ask ${BOT[bot]} for a review (Shipherd forwards the result):\n${cmds.join("\n")}`,
   botAskSessionOff: (bot, cmds) =>
-    `Shipherd asking a bot to review is off (Settings › Advanced › External actions › Ask a bot to review). Please run this to ask ${BOT[bot]} for a review (Shipherd forwards the result):\n${cmds.join("\n")}`,
+    `Shipherd asking a bot to review is off (Settings → Advanced → Outward actions → Ask a bot to review). Please run this to ask ${BOT[bot]} for a review (Shipherd forwards the result):\n${cmds.join("\n")}`,
   botFailed: (bot, error, cmds) => `Shipherd couldn't ask ${BOT[bot]} for a review (${error}). Please run this yourself:\n${cmds.join("\n")}`,
   botWaiting: (bot) => `Waiting for the ${BOT[bot]} review.`,
   reReview: (round, max) => `After you push your fixes, Shipherd asks for another review (extra round ${round}, at most ${max}). If no more review is needed, call workflow_step_done (step: re_review).`,
@@ -237,7 +237,7 @@ const EN: WorkflowStrings = {
   ctlNoProduct: (ref, names) => `No product named ${ref}. Products: ${names || "(none)"}`,
   ctlNoEpic: (ref) => `No epic named ${ref}. Check list_epics for the names.`,
   ctlNoTicket: (ref) => `No ticket ${ref}.`,
-  ctlNotYours: "An epic coordinator can only change the workflow of its own epic and its tickets; ask the global coordinator for global, product or repo workflows.",
+  ctlNotYours: "An epic coordinator can only change the workflow of its own epic and its tickets; ask the global control for global, product or repo workflows.",
   ctlNotYourSession: "Only this ticket's own session can mark steps.",
   ctlSet: (scope) => `The workflow for ${scope} is set; tickets in progress there follow it from now on.`,
   ctlCleared: (scope) => `The workflow for ${scope} is cleared; the layer above applies (or the old behavior if none is set).`,

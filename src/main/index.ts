@@ -50,7 +50,7 @@ import { probeMcpTools } from "./claude/mcp-probe";
 import { projectMcpApprovalSettings, projectMcpConfigs } from "./claude/project-mcp";
 import { MAILBOX_EVENT, mailboxHookCommand } from "../shared/mailbox";
 import { headlessEnv } from "./claude/spawn";
-import { DatabaseBackupError, openDatabase, startupErrorText, withTransaction } from "./db/database";
+import { DatabaseBackupError, openDatabase, peekSetting, startupErrorText, withTransaction } from "./db/database";
 import { FollowupsRepo } from "./db/followups-repo";
 import { HandoffsRepo } from "./db/handoffs-repo";
 import { JobsRepo } from "./db/jobs-repo";
@@ -683,6 +683,9 @@ async function bootstrap(): Promise<void> {
   applyGitResolution(resolveGit(ownPath, process.platform), process.platform, (m) => logger(m));
   applyGhResolution(resolveGh(ownPath, process.platform), process.platform, (m) => logger(m));
   void probeGh(5000);
+  // 打开（可能还要迁移）数据库之前先定语言（BTL-289）：备份询问、数据比程序新、迁移失败这些对话框和报错要用设置里的语言。
+  // 读不到设置（新装、库坏了）就按系统语言；库打开以后 applyLanguage 再按设置定一次。
+  setLang(resolveLang(peekSetting(paths.db, "language") ?? "auto", app.getPreferredSystemLanguages(), envValue(process.env, "LANG")));
   // 要迁移时先备份（BTL-262）；备份失败就问用户：默认退出（先腾空间），用户也可以选不备份继续。
   const db = openDatabase(paths.db, {
     log: (m) => logger(m),
@@ -3287,7 +3290,7 @@ async function bootstrap(): Promise<void> {
           });
         const t = i.epic ? await featureService.withJiraEpic(i.epic, i.repoPath, create).finally(() => notify()) : await create(null);
         const r = t.repos[0];
-        if (!r) return { ok: false, exists: false, message: "no repo" };
+        if (!r) return { ok: false, exists: false, message: M().intakeNoRepo };
         notify();
         return { ok: true, repoId: r.id, branch: r.branch };
       } catch (e) {
@@ -4768,8 +4771,10 @@ if (process.argv.includes("--smoke")) {
       .then(async (holder) => {
         if (holder === "none") return;
         await app.whenReady();
+        // 这时还没打开数据库：按设置（读得到的话）或系统语言说（BTL-289）。
+        setLang(resolveLang(peekSetting(resolvePaths().db, "language") ?? "auto", app.getPreferredSystemLanguages(), envValue(process.env, "LANG")));
         const m = holder === "butler" ? M().legacyButlerRunning : M().lockHeldUnknown;
-        dialog.showMessageBoxSync({ type: "info", message: m.title, detail: m.detail, buttons: ["OK"] });
+        dialog.showMessageBoxSync({ type: "info", message: m.title, detail: m.detail, buttons: [M().dialogOk] });
       })
       .finally(() => app.quit());
 } else {
