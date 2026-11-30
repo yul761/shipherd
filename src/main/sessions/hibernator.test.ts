@@ -3,7 +3,9 @@ import type { HibernateReason, Session } from "../../shared/types";
 import type { MonitorSample } from "../procs/memory-monitor";
 import { parsePsTable, type ProcTable } from "../procs/proc-table";
 import type { HibernateCandidate, WaitInput } from "./hibernation";
-import { Hibernator, WAKE_RETRY_MS, type HibernatorDeps } from "./hibernator";
+import { Hibernator, PRESSURE_WAKE_HOLD_MS, WAKE_RETRY_MS, type HibernatorDeps } from "./hibernator";
+import { MemoryAdmission } from "./memory-admission";
+import { WakeQueue } from "./wake-queue";
 
 const MIN = 60_000;
 const L = {
@@ -22,7 +24,7 @@ const session = (over: Partial<Session> = {}): Session => ({
   lessonRunId: null, hibernatedAt: null, hibernateReason: null, pinned: false, wakeError: null, wakeErrorAt: null, ...over,
 });
 
-function setup(o: { tables?: ProcTable[]; settings?: Partial<Record<string, unknown>>; open?: HibernatorDeps["open"] } = {}) {
+function setup(o: { tables?: ProcTable[]; settings?: Partial<Record<string, unknown>>; open?: HibernatorDeps["open"]; queue?: (now: () => number, log: (m: string) => void) => WakeQueue } = {}) {
   let now = 100 * MIN;
   const rows = new Map<string, Session>([["h", session()]]);
   const open = new Set(["h"]);
@@ -40,6 +42,8 @@ function setup(o: { tables?: ProcTable[]; settings?: Partial<Record<string, unkn
   let ti = 0;
   const settings = { enabled: true, endWatchers: true, pressureOn: false, line: 10, minutes: { you: 30, ci: 20, review: 30, idle: 60 }, ...o.settings };
   const opens: string[] = [];
+  /** 每次 open 带的 admitted（false：没问过内存，打开时要记一笔）。 */
+  const admittedFlags: boolean[] = [];
   const d: HibernatorDeps = {
     enabled: () => settings.enabled as boolean,
     minutes: (s) => (settings.minutes as Record<string, number>)[s],
@@ -82,8 +86,9 @@ function setup(o: { tables?: ProcTable[]; settings?: Partial<Record<string, unkn
     release: (owner) => void released.push(owner),
     open:
       o.open ??
-      (async (head) => {
+      (async (head, oo) => {
         opens.push(head.id);
+        admittedFlags.push(oo.admitted);
         open.add(head.id);
         h.opened(head.id);
         started.add(head.id);
@@ -95,10 +100,11 @@ function setup(o: { tables?: ProcTable[]; settings?: Partial<Record<string, unkn
       now += ms;
     },
     log: (m) => void logs.push(m),
+    ...(o.queue && { queue: o.queue(() => now, (m) => void logs.push(m)) }),
   };
   const h = new Hibernator(d);
   return {
-    h, rows, open, started, events, kills, spared, released, logs, cand, wait, opens, settings,
+    h, rows, open, started, events, kills, spared, released, logs, cand, wait, opens, settings, admittedFlags,
     advance: (ms: number) => (now += ms),
     now: () => now,
     notified: () => notified,
@@ -393,5 +399,372 @@ describe("memory pressure (WS-M C)", () => {
     u.h.onSample(sample(15));
     await flush();
     expect(u.events).toEqual([]);
+  });
+});
+
+describe("delivery wakes wait their turn and ask memory (BTL-290)", () => {
+  /** 内存够开 room 个（每个 1000 MB，留 1000 MB）。 */
+  const memoryFor = (room: number) => (now: () => number, log: (m: string) => void) => {
+    const admission = new MemoryAdmission({
+      read: async () => ({ totalKb: 32 * 1024 * 1024, availableKb: (room + 1) * 1000 * 1024, source: "os", pressure: "normal" }),
+      settings: () => ({ reserveMb: 1000, sessionMb: 1000, maxRunning: 0 }),
+      running: () => 0,
+      now,
+      log,
+    });
+    return new WakeQueue({ admit: (w) => admission.admit(w), describe: (a) => `no room (${a.reason})`, now, log });
+  };
+  const hibernate = (t: ReturnType<typeof setup>, ids: string[], reason: HibernateReason = "idle", at = t.now() - 30 * MIN) => {
+    for (const id of ids) t.rows.set(id, session({ id, hibernatedAt: at, hibernateReason: reason }));
+  };
+  const ten = Array.from({ length: 10 }, (_, i) => `s${i}`);
+  const CAP = { availableMb: null, reserveMb: 0, sessionMb: 0, estimate: "setting" as const, pending: 0, canStart: null, running: 0, maxRunning: null, pressure: null, source: null };
+
+  it("ten hibernated sessions get waking mail with memory for two: two start, the other eight stay hibernated with their mail", async () => {
+    const t = setup({ queue: memoryFor(2) });
+    hibernate(t, ten);
+    const results = await Promise.all(ten.map((id) => t.h.wake(id, "delivery")));
+    expect(t.opens).toEqual(["s0", "s1"]);
+    expect(results.filter((r) => r === "woken")).toHaveLength(2);
+    expect(results.filter((r) => r === "held")).toHaveLength(8);
+    for (const id of ten.slice(2)) {
+      const row = t.rows.get(id)!;
+      expect(row.hibernatedAt).not.toBeNull();
+      expect(row.wakeError ?? null).toBeNull();
+      expect(t.h.holdOf(id)).toBe("memory");
+    }
+    expect(t.logs.filter((l) => l.startsWith("wake ") && l.endsWith("(delivery)"))).toHaveLength(2);
+    expect(t.logs.some((l) => /wake s2 not started: no room \(memory\); its messages stay in the mailbox/.test(l))).toBe(true);
+    expect(t.logs.some((l) => /wake s3 not woken: not enough memory to open another session .*; its messages stay in the mailbox/.test(l))).toBe(true);
+  });
+
+  it("at most two open at once; the next opens when one has started", async () => {
+    const gates = new Map<string, () => void>();
+    const t: ReturnType<typeof setup> = setup({
+      queue: memoryFor(10),
+      open: (head) =>
+        new Promise((resolve) => {
+          t.opens.push(head.id);
+          gates.set(head.id, () => {
+            t.open.add(head.id);
+            t.h.opened(head.id);
+            t.started.add(head.id);
+            resolve({ ok: true, termId: head.id });
+          });
+        }),
+    });
+    hibernate(t, ten.slice(0, 4));
+    const all = ten.slice(0, 4).map((id) => t.h.wake(id, "delivery"));
+    await flush();
+    expect(t.opens).toEqual(["s0", "s1"]);
+    expect(t.h.holdOf("s2")).toBe("queued");
+    expect(t.h.isHibernated("s2")).toBe(true);
+    expect(t.logs.some((l) => l.includes("wake s2 waits for a free slot"))).toBe(true);
+    gates.get("s0")!();
+    await flush();
+    await flush();
+    expect(t.opens).toEqual(["s0", "s1", "s2"]);
+    gates.get("s1")!();
+    gates.get("s2")!();
+    await flush();
+    await flush();
+    gates.get("s3")!();
+    expect(await Promise.all(all)).toEqual(["woken", "woken", "woken", "woken"]);
+  });
+
+  it("the user opening one that is waiting in the line opens it right away", async () => {
+    const gates = new Map<string, () => void>();
+    const t: ReturnType<typeof setup> = setup({
+      queue: memoryFor(10),
+      open: (head) =>
+        new Promise((resolve) => {
+          t.opens.push(head.id);
+          gates.set(head.id, () => {
+            t.open.add(head.id);
+            t.h.opened(head.id);
+            t.started.add(head.id);
+            resolve({ ok: true, termId: head.id });
+          });
+        }),
+    });
+    hibernate(t, ["s0", "s1", "s2"]);
+    void t.h.wake("s0", "delivery");
+    void t.h.wake("s1", "delivery");
+    const queued = t.h.wake("s2", "delivery");
+    await flush();
+    expect(t.opens).toEqual(["s0", "s1"]);
+    const user = t.h.wake("s2", "user");
+    await flush();
+    expect(t.opens).toEqual(["s0", "s1", "s2"]);
+    gates.get("s2")!();
+    expect(await user).toBe("woken");
+    expect(await queued).toBe("held");
+    expect(t.h.holdOf("s2")).toBeNull();
+  });
+
+  it("one the user opened while it waited in the line leaves the line without asking memory", async () => {
+    const gates = new Map<string, () => void>();
+    const asked: string[] = [];
+    const t: ReturnType<typeof setup> = setup({
+      queue: (now, log) =>
+        new WakeQueue({ admit: async (w) => (asked.push(w), { ok: true, release: () => {}, capacity: CAP }), describe: () => "", now, log, max: () => 1 }),
+      open: (head) =>
+        new Promise((resolve) => {
+          t.opens.push(head.id);
+          gates.set(head.id, () => {
+            t.open.add(head.id);
+            t.h.opened(head.id);
+            t.started.add(head.id);
+            resolve({ ok: true, termId: head.id });
+          });
+        }),
+    });
+    hibernate(t, ["s0", "s1"]);
+    void t.h.wake("s0", "delivery");
+    const s1 = t.h.wake("s1", "delivery");
+    await flush();
+    expect(t.h.holdOf("s1")).toBe("queued");
+    // 用户直接点开了 s1（SessionService 打开终端，不经 wake）。
+    t.h.opened("s1");
+    expect(await s1).toBe("not_hibernated");
+    gates.get("s0")!();
+    await flush();
+    expect(t.opens).toEqual(["s0"]);
+    expect(asked).toEqual(["wake s0"]);
+  });
+
+  it("one the user opened while memory was being asked is not opened again, and its memory is handed back", async () => {
+    const released: string[] = [];
+    let answer!: () => void;
+    const t: ReturnType<typeof setup> = setup({
+      queue: (now, log) =>
+        new WakeQueue({
+          admit: (w) => new Promise((resolve) => (answer = () => resolve({ ok: true, release: () => void released.push(w), capacity: CAP }))),
+          describe: () => "",
+          now,
+          log,
+        }),
+    });
+    hibernate(t, ["s0"]);
+    const s0 = t.h.wake("s0", "delivery");
+    await flush();
+    t.h.opened("s0");
+    answer();
+    expect(await s0).toBe("not_hibernated");
+    expect(t.opens).toEqual([]);
+    expect(released).toEqual(["wake s0"]);
+  });
+
+  it("an open that fails hands the memory back and lets the next one start; a failed wake is not a hold", async () => {
+    const released: string[] = [];
+    const t: ReturnType<typeof setup> = setup({
+      queue: (now, log) => new WakeQueue({ admit: async (w) => ({ ok: true, release: () => void released.push(w), capacity: CAP }), describe: () => "", now, log, max: () => 1 }),
+      open: async (head) => {
+        t.opens.push(head.id);
+        if (head.id === "s0") return { ok: false, reason: "no_session" };
+        t.open.add(head.id);
+        t.h.opened(head.id);
+        t.started.add(head.id);
+        return { ok: true, termId: head.id };
+      },
+    });
+    hibernate(t, ["s0", "s1"]);
+    const r = await Promise.all([t.h.wake("s0", "delivery"), t.h.wake("s1", "delivery")]);
+    expect(r).toEqual(["failed", "woken"]);
+    expect(released).toEqual(["wake s0"]);
+    expect(t.h.holdOf("s0")).toBeNull();
+  });
+
+  it("one hibernated for memory pressure is not woken for ordinary mail for a while; a direct instruction, the user, or time lets it", async () => {
+    const t = setup({ queue: memoryFor(10) });
+    hibernate(t, ["p"], "pressure", t.now() - 2 * MIN);
+    expect(await t.h.wake("p", "delivery")).toBe("held");
+    expect(t.h.holdOf("p")).toBe("pressure_recent");
+    expect(t.logs.filter((l) => /wake p not woken: hibernated for memory pressure/.test(l))).toHaveLength(1);
+    // 每个 tick 再来要：不重复写日志。
+    expect(await t.h.wake("p", "delivery")).toBe("held");
+    expect(t.logs.filter((l) => /wake p not woken/.test(l))).toHaveLength(1);
+    expect(t.opens).toEqual([]);
+    expect(await t.h.wake("p", "delivery", { urgent: true })).toBe("woken");
+    hibernate(t, ["q"], "pressure", t.now() - 2 * MIN);
+    expect(await t.h.wake("q", "user")).toBe("woken");
+    hibernate(t, ["r"], "pressure", t.now() - PRESSURE_WAKE_HOLD_MS);
+    expect(await t.h.wake("r", "delivery")).toBe("woken");
+    // 别的原因休眠的不受影响。
+    hibernate(t, ["s"], "ci", t.now() - 2 * MIN);
+    expect(await t.h.wake("s", "delivery")).toBe("woken");
+  });
+
+  it("while memory is under the pressure line ordinary mail wakes nothing; urgent mail (an answer, a direct instruction) and the user still do", async () => {
+    const t = setup({ queue: memoryFor(10), settings: { pressureOn: true, line: 10 } });
+    t.open.clear();
+    t.h.onSample({ system: { freePercent: 7 } } as MonitorSample);
+    hibernate(t, ["a", "b", "c"]);
+    expect(await t.h.wake("a", "delivery")).toBe("held");
+    expect(t.h.holdOf("a")).toBe("pressure");
+    expect(t.logs.some((l) => /wake a not woken: memory is under the pressure line/.test(l))).toBe(true);
+    expect(await t.h.wake("b", "user")).toBe("woken");
+    // 总控复核 1：急的不因为压力线被拒，照样占名额，没问内存（打开时记一笔）。
+    expect(await t.h.wake("c", "delivery", { urgent: true })).toBe("woken");
+    expect(t.admittedFlags).toEqual([false, false]);
+    t.h.onSample({ system: { freePercent: 30 } } as MonitorSample);
+    expect(await t.h.wake("a", "delivery")).toBe("woken");
+    expect(t.h.holdOf("a")).toBeNull();
+  });
+
+  it("urgent mail wakes one even when memory says no (an 8 GB machine stuck near the line), every time, without a minute's hold", async () => {
+    const t = setup({ queue: memoryFor(0) });
+    hibernate(t, ["a", "b", "c"]);
+    expect(await t.h.wake("a", "delivery")).toBe("held");
+    expect(t.h.holdOf("a")).toBe("memory");
+    expect(await t.h.wake("b", "delivery", { urgent: true })).toBe("woken");
+    expect(await t.h.wake("c", "delivery", { urgent: true })).toBe("woken");
+    expect(t.opens).toEqual(["b", "c"]);
+    expect(t.admittedFlags).toEqual([false, false]);
+    expect(t.rows.get("a")?.hibernatedAt).not.toBeNull();
+  });
+
+  it("urgent mail for one already waiting in the line, or already asking memory, still opens it", async () => {
+    const gates = new Map<string, () => void>();
+    let answer: ((ok: boolean) => void) | null = null;
+    const t: ReturnType<typeof setup> = setup({
+      queue: (now, log) =>
+        new WakeQueue({
+          admit: (w) =>
+            w === "wake s0" || w === "wake s1"
+              ? Promise.resolve({ ok: true, release: () => {}, capacity: CAP })
+              : new Promise((resolve) => (answer = (ok) => resolve(ok ? { ok: true, release: () => {}, capacity: CAP } : { ok: false, reason: "memory", capacity: CAP }))),
+          describe: () => "no room",
+          now,
+          log,
+        }),
+      open: (head, oo) =>
+        new Promise((resolve) => {
+          t.opens.push(head.id);
+          t.admittedFlags.push(oo.admitted);
+          gates.set(head.id, () => {
+            t.open.add(head.id);
+            t.h.opened(head.id);
+            t.started.add(head.id);
+            resolve({ ok: true, termId: head.id });
+          });
+        }),
+    });
+    hibernate(t, ten.slice(0, 4));
+    const all = ten.slice(0, 4).map((id) => t.h.wake(id, "delivery"));
+    await flush();
+    expect(t.opens).toEqual(["s0", "s1"]);
+    // s3 排着，来了急的：挪到 s2 前面。
+    expect(t.h.wake("s3", "delivery", { urgent: true })).toBe(all[3]);
+    gates.get("s0")!();
+    await flush();
+    await flush();
+    expect(t.opens).toEqual(["s0", "s1", "s3"]);
+    expect(t.admittedFlags).toEqual([true, true, false]);
+    // s2 在问内存时来了急的：内存说不行也开。
+    gates.get("s1")!();
+    await flush();
+    await flush();
+    expect(answer).not.toBeNull();
+    t.h.wake("s2", "delivery", { urgent: true });
+    answer!(false);
+    await flush();
+    await flush();
+    expect(t.opens).toEqual(["s0", "s1", "s3", "s2"]);
+    expect(t.admittedFlags.at(-1)).toBe(false);
+    gates.get("s3")!();
+    gates.get("s2")!();
+    expect(await Promise.all(all)).toEqual(["woken", "woken", "woken", "woken"]);
+  });
+
+  it("turning pressure hibernation off (or losing the system reading) under the line does not hold mail forever", async () => {
+    const t = setup({ queue: memoryFor(10), settings: { pressureOn: true, line: 10 } });
+    t.open.clear();
+    t.h.onSample({ system: { freePercent: 7 } } as MonitorSample);
+    expect(t.h.underPressure()).toBe(true);
+    hibernate(t, ["a", "b"]);
+    expect(await t.h.wake("a", "delivery")).toBe("held");
+    // 用户关掉了内存紧张时休眠：不再采样，旧的「压力线以下」不算数。
+    t.settings.pressureOn = false;
+    expect(t.h.underPressure()).toBe(false);
+    expect(t.h.holdOf("a")).toBeNull();
+    expect(await t.h.wake("a", "delivery")).toBe("woken");
+    // 开着，但这次采样没有系统内存：同样不算压力线以下。
+    t.settings.pressureOn = true;
+    t.h.onSample({ system: { freePercent: 7 } } as MonitorSample);
+    t.h.onSample({} as MonitorSample);
+    expect(t.h.underPressure()).toBe(false);
+    expect(await t.h.wake("b", "delivery")).toBe("woken");
+  });
+
+  it("a second pressure episode logs again why mail does not wake a session", async () => {
+    const t = setup({ queue: memoryFor(10), settings: { pressureOn: true, line: 10 } });
+    t.open.clear();
+    hibernate(t, ["a"]);
+    t.h.onSample({ system: { freePercent: 7 } } as MonitorSample);
+    expect(await t.h.wake("a", "delivery")).toBe("held");
+    t.h.onSample({ system: { freePercent: 30 } } as MonitorSample);
+    t.h.onSample({ system: { freePercent: 7 } } as MonitorSample);
+    expect(await t.h.wake("a", "delivery")).toBe("held");
+    expect(t.logs.filter((l) => /wake a not woken: memory is under the pressure line/.test(l))).toHaveLength(2);
+  });
+
+  it("the user opening one whose mail wake is already asking memory opens it even if memory says no", async () => {
+    let answer!: (ok: boolean) => void;
+    const t: ReturnType<typeof setup> = setup({
+      queue: (now, log) =>
+        new WakeQueue({
+          admit: () => new Promise((resolve) => (answer = (ok) => resolve(ok ? { ok: true, release: () => {}, capacity: CAP } : { ok: false, reason: "memory", capacity: CAP }))),
+          describe: () => "no room",
+          now,
+          log,
+        }),
+    });
+    hibernate(t, ["s0"]);
+    const mail = t.h.wake("s0", "delivery");
+    await flush();
+    const user = t.h.wake("s0", "user");
+    answer(false);
+    expect(await user).toBe("woken");
+    expect(await mail).toBe("woken");
+    expect(t.opens).toEqual(["s0"]);
+  });
+
+  // 总控复核 3：send_message 要照实说是在叫醒、在排队，还是因为什么没叫醒（不能一律「正在叫醒」）。
+  it("wakeStart says whether it is waking, waiting in the line, or held and why", async () => {
+    const gates = new Map<string, () => void>();
+    const t: ReturnType<typeof setup> = setup({
+      queue: memoryFor(2),
+      open: (head) =>
+        new Promise((resolve) => {
+          t.opens.push(head.id);
+          gates.set(head.id, () => {
+            t.open.add(head.id);
+            t.h.opened(head.id);
+            t.started.add(head.id);
+            resolve({ ok: true, termId: head.id });
+          });
+        }),
+    });
+    hibernate(t, ten.slice(0, 4));
+    hibernate(t, ["p"], "pressure", t.now() - 2 * MIN);
+    expect(await t.h.wakeStart("s0", {})).toEqual({ state: "waking" });
+    expect(await t.h.wakeStart("s1", {})).toEqual({ state: "waking" });
+    expect(await t.h.wakeStart("s2", {})).toEqual({ state: "queued" });
+    expect(await t.h.wakeStart("p", {})).toMatchObject({ state: "held", hold: "pressure_recent" });
+    gates.get("s0")!();
+    await flush();
+    await flush();
+    // s2 轮到时内存只够两个：没叫醒，原因是内存。
+    hibernate(t, ["s3"]);
+    gates.get("s1")!();
+    expect(await t.h.wakeStart("s3", {})).toMatchObject({ state: "held", hold: "memory" });
+    expect(await t.h.wakeStart("nobody", {})).toEqual({ state: "not_hibernated" });
+  });
+
+  it("without a queue (older wiring) delivery wakes open as before", async () => {
+    const t = setup();
+    hibernate(t, ["a"]);
+    expect(await t.h.wake("a", "delivery")).toBe("woken");
   });
 });

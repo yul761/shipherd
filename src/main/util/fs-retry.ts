@@ -7,8 +7,9 @@ export const RENAME_ATTEMPTS = 6;
 /** 20、40、80、160、320 毫秒：最多多等约 0.6 秒。 */
 const delay = (attempt: number): number => 20 * 2 ** attempt;
 /** 只有 Windows 上这些错误才是“短暂占用”；其他平台立刻失败，不要卡住主线程。 */
-const retryable = (e: unknown, platform: NodeJS.Platform): boolean =>
+export const busyOnWindows = (e: unknown, platform: NodeJS.Platform): boolean =>
   platform === "win32" && RETRYABLE.has((e as NodeJS.ErrnoException)?.code ?? "");
+const retryable = busyOnWindows;
 
 export async function renameWithRetry(
   from: string,

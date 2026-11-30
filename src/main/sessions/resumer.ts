@@ -1,8 +1,9 @@
 import type { Session } from "../../shared/types";
 import type { SessionMessage } from "../db/session-messages-repo";
 import { M } from "../strings";
-import { sentByPatrol } from "../schedule/patrol-turns";
+import { controllerInstruction } from "../mailbox/wake";
 import type { TranscriptState } from "./discovery";
+import type { WakeStart } from "./hibernator";
 
 /**
  * 在后台恢复关着的 session（BTL-256，设计 docs/superpowers/specs/2026-11-21-btl-256-resume-closed-sessions-design.md）。
@@ -28,9 +29,28 @@ const PERMANENT_OPEN = new Set(["no_ticket", "no_session", "no_repo", "pick_repo
 /** 总控看得到的、一个关着的 session 收到消息时会怎样（list_sessions 的 wake）。 */
 export type WakeState = "running" | "hibernated" | "resumes" | "resuming" | "waiting_memory" | "resume_failed" | "ended_by_user" | "not_managed";
 
+/** wake_queued、wake_held：休眠着的，为这条消息叫醒在排队、这次没叫醒（Hibernator.wakeStart，总控复核 3）。 */
 export type ResumeStart =
-  | { state: "resuming" | "running" | "hibernated" | "ended_by_user" | "not_managed" }
-  | { state: "waiting_memory" | "resume_failed"; error: string };
+  | { state: "resuming" | "running" | "hibernated" | "wake_queued" | "ended_by_user" | "not_managed" }
+  | { state: "waiting_memory" | "resume_failed" | "wake_held"; error: string };
+
+/** 休眠着的这次叫醒的去向，换成 send_message 回给总控的 ResumeStart：在叫醒、在排队、没叫醒和原因、失败。 */
+export function resumeStartOfWake(w: WakeStart): ResumeStart {
+  switch (w.state) {
+    case "waking":
+      return { state: "hibernated" };
+    case "queued":
+      return { state: "wake_queued" };
+    case "not_hibernated":
+      return { state: "running" };
+    case "held": {
+      const why = w.hold ? M().wakeHoldReason[w.hold] : M().wakeHoldOther;
+      return { state: "wake_held", error: w.error && w.error !== why ? `${why}: ${w.error}` : why };
+    }
+    case "failed":
+      return { state: "resume_failed", error: w.error };
+  }
+}
 
 export interface ResumableContext {
   ticketArchived(key: string): boolean;
@@ -81,9 +101,8 @@ export function restartOrder(heads: Session[], hasMail: (headId: string) => bool
 export function controllerMailSince(queued: readonly SessionMessage[], headId: string, headOf: (id: string) => string, controls: (from: string | null, headId: string) => boolean): number | null {
   let since: number | null = null;
   for (const m of queued) {
-    if ((m.kind !== "instruction" && m.kind !== "shipherd") || headOf(m.toSession) !== headId) continue;
-    if (sentByPatrol(m.meta)) continue;
-    if (controls(m.fromSession, headId) && (since === null || m.queuedAt > since)) since = m.queuedAt;
+    if (headOf(m.toSession) !== headId) continue;
+    if (controllerInstruction(m, (x) => controls(x.fromSession, headId)) && (since === null || m.queuedAt > since)) since = m.queuedAt;
   }
   return since;
 }
@@ -100,8 +119,11 @@ export interface ResumerDeps {
    */
   controllerMailSince?(headId: string): number | null;
   transcript(headId: string): TranscriptState;
-  /** 和 start_session 一样的内存准入（admitOrRefuse）。 */
-  admit(what: string): Promise<{ ok: true; release: () => void } | { ok: false; error: string }>;
+  /**
+   * 排队拿名额、问内存（和休眠唤醒共用的 WakeQueue，BTL-290；准入和 start_session 一样）。
+   * release 把内存的预留还回去；done 让出同时打开的名额（起来了、失败了）。
+   */
+  admit(what: string, headId: string): Promise<{ ok: true; release: () => void; done?: () => void } | { ok: false; error: string; reason?: string }>;
   /** 按种类 --resume（ticket、epic 总控、修复 session）。 */
   open(h: Session): Promise<{ ok: true; termId: string; alreadyOpen: boolean } | { ok: false; reason: string }>;
   started(termId: string): boolean;
@@ -274,43 +296,77 @@ export class Resumer {
     return since !== null && (h.userEndedAt == null || since > h.userEndedAt);
   }
 
-  private async doRequest(h: Session, why: "mail" | "restart"): Promise<ResumeStart> {
+  /** 现在恢复不了的原因（排队前、排完队都按这一套看，BTL-290）；能恢复为 null。 */
+  private refusal(h: Session): ResumeStart | null {
+    if (this.stopped) return { state: "not_managed" };
     if (this.d.running(h.id)) return { state: "running" };
     if (h.hibernatedAt) return { state: "hibernated" };
     const insisted = this.insisted(h);
     if (!this.d.resumable(h, insisted)) return { state: "not_managed" };
     if (h.userEndedAt != null && !insisted) return { state: "ended_by_user" };
-    if (insisted && (h.userEndedAt != null || !this.d.resumable(h))) this.d.log(`resume ${h.id}: its coordinator sent an instruction; opening it though ${h.userEndedAt != null ? "the user ended it" : "the user opened it"}`);
     const blocked = this.blockedByFailure(h);
     if (blocked !== null) return { state: "resume_failed", error: blocked };
+    return null;
+  }
+
+  private async doRequest(h: Session, why: "mail" | "restart"): Promise<ResumeStart> {
+    const no = this.refusal(h);
+    if (no) return no;
+    if (this.insisted(h) && (h.userEndedAt != null || !this.d.resumable(h))) this.d.log(`resume ${h.id}: its coordinator sent an instruction; opening it though ${h.userEndedAt != null ? "the user ended it" : "the user opened it"}`);
     const m = this.memory.get(h.id);
     if (m && this.d.now() - m.at < MEMORY_RETRY_MS) return { state: "waiting_memory", error: m.error };
     // 对话文件没了：说过话的接不上原来的对话，算永久失败；一句话都没说过的（开了就重启了）照常打开，消息就是它的第一句。
     if (h.firstPrompt !== null && this.d.transcript(h.id) === "absent") return this.fail(h, M().resumeNoTranscript, true);
-    const room = await this.d.admit(`resume ${h.id}`);
+    const room = await this.d.admit(`resume ${h.id}`, h.id);
     if (!room.ok) {
+      if (this.stopped) return { state: "not_managed" };
+      // 从队里拿掉的（用户自己点开了）：不是内存不够。
+      if (room.reason === "cancelled") return this.refusal(this.d.head(h.id) ?? h) ?? { state: "running" };
       this.memory.set(h.id, { at: this.d.now(), error: room.error });
-      this.d.log(`resume ${h.id} (${why}): waiting for memory`);
+      this.d.log(`resume ${h.id} (${why}): not started: ${room.error}; its messages stay in the mailbox`);
       this.d.notify();
       return { state: "waiting_memory", error: room.error };
     }
-    this.memory.delete(h.id);
-    this.d.log(`resume ${h.id} (${why})`);
-    let opened: Awaited<ReturnType<ResumerDeps["open"]>>;
+    // 名额交给 waitStarted 以后由它让出；在那之前的每条路都在 finally 里让出。
+    let handedOff = false;
     try {
-      opened = await this.d.open(h);
-    } catch (e) {
-      this.d.log(`resume ${h.id}: open threw`, e);
-      opened = { ok: false, reason: "error" };
+      // 排队、问内存可能等了几分钟：期间它可能被打开、休眠、隐藏、用户点了 ×、ticket 归档、链接上了新的一段，
+      // 或者 Shipherd 在退出。按现在的情况、和排队前同一套条件再看一次。
+      const now = this.d.head(h.id);
+      if (!now || now.id !== h.id) {
+        room.release();
+        return now && this.d.running(now.id) ? { state: "running" } : { state: "not_managed" };
+      }
+      const later = this.refusal(now);
+      if (later) {
+        room.release();
+        return later;
+      }
+      h = now;
+      this.memory.delete(h.id);
+      this.d.log(`resume ${h.id} (${why})`);
+      let opened: Awaited<ReturnType<ResumerDeps["open"]>>;
+      try {
+        opened = await this.d.open(h);
+      } catch (e) {
+        this.d.log(`resume ${h.id}: open threw`, e);
+        opened = { ok: false, reason: "error" };
+      }
+      if (!opened.ok || opened.alreadyOpen) room.release();
+      if (!opened.ok) return this.fail(h, M().resumeOpenFailed(opened.reason), PERMANENT_OPEN.has(opened.reason));
+      if (opened.alreadyOpen) return { state: "running" };
+      const termId = opened.termId;
+      const wait = this.waitStarted(h, termId, h.userEndedAt ?? null).finally(() => {
+        this.starting.delete(h.id);
+        room.done?.();
+      });
+      handedOff = true;
+      this.starting.set(h.id, wait);
+      this.d.notify();
+      return { state: "resuming" };
+    } finally {
+      if (!handedOff) room.done?.();
     }
-    if (!opened.ok || opened.alreadyOpen) room.release();
-    if (!opened.ok) return this.fail(h, M().resumeOpenFailed(opened.reason), PERMANENT_OPEN.has(opened.reason));
-    if (opened.alreadyOpen) return { state: "running" };
-    const termId = opened.termId;
-    const wait = this.waitStarted(h, termId, h.userEndedAt ?? null).finally(() => this.starting.delete(h.id));
-    this.starting.set(h.id, wait);
-    this.d.notify();
-    return { state: "resuming" };
   }
 
   /** endedBefore：恢复前的 userEndedAt。之后变了才是用户这次点了 ×（打开时 opened 会清掉它）。 */

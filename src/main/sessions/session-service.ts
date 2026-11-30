@@ -23,6 +23,7 @@ import {
   type TicketRepo,
   type TicketView,
   type UnclaimedSession,
+  type WakeHold,
 } from "../../shared/types";
 import { launchEnv, type LaunchDeps, resolveLaunch, withArgs } from "../claude/launch";
 import type { GuideKind } from "../claude/session-guide";
@@ -129,6 +130,8 @@ export interface SessionServiceDeps {
   opened?: (termId: string) => void;
   /** 休眠着的 session 不再算休眠（Hibernator.forget）：被隐藏了，或者被另开的 Shipherd 总控取代了。 */
   hidden?: (headId: string) => void;
+  /** 休眠着的为什么还没为消息叫醒（Hibernator.holdOf，BTL-290）：放进 SessionView.wakeHold 给界面。 */
+  wakeHold?: (headId: string) => WakeHold | null;
   /** 度量（契约 4.7）：开了修复 session 记一条 stuck_fix_opened（ws-j 设计 5）。 */
   recordEvent?: RecordEvent;
 }
@@ -447,7 +450,7 @@ export class SessionService {
     const { sessions, hiddenSessions } = this.split(this.d.sessions.listShipherd(), heads);
     const lessonRows = this.d.sessions.listLessonSessions();
     const roots = this.d.sessions.rootsOf(lessonRows.map((s) => s.id));
-    const lessonSessions = lessonRows.map((s) => ({ ...s, termId: heads.get(s.id) ?? null, rootId: roots.get(s.id) ?? s.id }));
+    const lessonSessions = lessonRows.map((s) => this.view(s, heads, roots));
     return { workspaceDir: this.d.shipherdWorkspace ?? "", sessions, hiddenSessions, lessonSessions };
   }
 
@@ -780,11 +783,17 @@ export class SessionService {
     return this.liveHeads(false).some(this.inFeature(featureId));
   }
 
+  /** session 行 → 界面上的：加上终端、链根，休眠着的加上为什么还没叫醒。 */
+  view(s: Session, heads: Map<string, string>, roots: Map<string, string>): SessionView {
+    const termId = heads.get(s.id) ?? null;
+    return { ...s, termId, rootId: roots.get(s.id) ?? s.id, wakeHold: termId === null && s.hibernatedAt ? (this.d.wakeHold?.(s.id) ?? null) : null };
+  }
+
   /** session 行加上它的终端；分成显示的和隐藏的（正在运行的终端永远显示，隐藏只对没在跑的 session 起作用）。 */
   private split(rows: Session[], heads: Map<string, string>, rootsKnown?: Map<string, string>): { sessions: SessionView[]; hiddenSessions: SessionView[] } {
     const live = rows.filter((s) => !s.replacedBy);
     const roots = rootsKnown ?? this.d.sessions.rootsOf(live.map((s) => s.id));
-    const all = live.map((s) => ({ ...s, termId: heads.get(s.id) ?? null, rootId: roots.get(s.id) ?? s.id }));
+    const all = live.map((s) => this.view(s, heads, roots));
     return { sessions: all.filter((s) => !s.dismissed || s.termId !== null), hiddenSessions: all.filter((s) => s.dismissed && s.termId === null) };
   }
 

@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Session } from "../../shared/types";
 import type { SessionMessage } from "../db/session-messages-repo";
-import { MAX_RESUME_ATTEMPTS, MEMORY_RETRY_MS, RESUME_RETRY_MS, Resumer, controllerMailSince, restartOrder, resumable, wakeStateFor, type ResumerDeps, type WakeState } from "./resumer";
+import { WakeQueue } from "./wake-queue";
+import { MAX_RESUME_ATTEMPTS, MEMORY_RETRY_MS, RESUME_RETRY_MS, Resumer, controllerMailSince, restartOrder, resumable, resumeStartOfWake, wakeStateFor, type ResumerDeps, type WakeState } from "./resumer";
 
 const session = (over: Partial<Session> = {}): Session => ({
   id: "s1", ticketKey: "ABC-1", cwd: "/w", origin: "shipherd", gitBranch: null, firstPrompt: null, lastActivityAt: null, waitingForInput: false,
@@ -10,6 +11,7 @@ const session = (over: Partial<Session> = {}): Session => ({
 });
 
 const ctx = { ticketArchived: () => false, epicArchived: () => false };
+const CAP = { availableMb: null, reserveMb: 0, sessionMb: 0, estimate: "setting" as const, pending: 0, canStart: null, running: 0, maxRunning: null, pressure: null, source: null };
 
 describe("resumable", () => {
   it("takes a ticket session a coordinator started", () => {
@@ -393,6 +395,104 @@ describe("Resumer", () => {
   });
 });
 
+describe("Resumer with the shared wake queue (BTL-290)", () => {
+  it("holds the slot until the session started, so a second resume waits for it", async () => {
+    let first!: () => void;
+    // 时间不往前走：s1 一直在等 SessionStart，直到 first()。
+    const { r, d, heads, started, running } = setup({ sleep: () => new Promise((x) => setTimeout(x, 1)) });
+    heads.set("s2", session({ id: "s2" }));
+    const queue = new WakeQueue({ admit: async () => ({ ok: true, release: () => {}, capacity: CAP }), describe: () => "", now: () => 0, log: () => {}, max: () => 1 });
+    d.admit = (what, headId) => queue.acquire(headId, what);
+    d.open = vi.fn(async (h: Session): Promise<Opened> => {
+      running.add(h.id);
+      if (h.id === "s1") first = () => void started.add("s1");
+      else started.add(h.id);
+      return { ok: true, termId: h.id, alreadyOpen: false };
+    });
+    await expect(r.request("s1", "mail")).resolves.toEqual({ state: "resuming" });
+    const second = r.request("s2", "mail");
+    await new Promise((x) => setImmediate(x));
+    expect(d.open).toHaveBeenCalledTimes(1);
+    expect(r.status("s2")).toBe("resuming");
+    first();
+    await expect(second).resolves.toEqual({ state: "resuming" });
+    expect(d.open).toHaveBeenCalledTimes(2);
+    await r.idle();
+  });
+
+  it("does not open one that got opened while it waited for its turn, and hands the memory back", async () => {
+    const release = vi.fn();
+    const done = vi.fn();
+    let go!: () => void;
+    const { r, d, running } = setup();
+    d.admit = () => new Promise((x) => (go = () => x({ ok: true, release, done })));
+    const p = r.request("s1", "mail");
+    await new Promise((x) => setImmediate(x));
+    running.add("s1");
+    go();
+    await expect(p).resolves.toEqual({ state: "running" });
+    expect(d.open).not.toHaveBeenCalled();
+    expect(release).toHaveBeenCalledTimes(1);
+    expect(done).toHaveBeenCalledTimes(1);
+  });
+
+  it("one taken out of the line (the user opened it) is not a memory refusal, and the restart resume goes on with the rest", async () => {
+    const { r, d, heads, running } = setup();
+    heads.set("s2", session({ id: "s2" }));
+    d.admit = vi.fn(async (_w: string, headId: string) => {
+      if (headId === "s1") {
+        running.add("s1");
+        return { ok: false as const, reason: "cancelled", error: "cancelled" };
+      }
+      return { ok: true as const, release: vi.fn() };
+    });
+    await expect(r.resumeAll([heads.get("s1")!, heads.get("s2")!])).resolves.toEqual({ resumed: ["s2"], waitingMemory: [] });
+    expect(r.status("s1")).not.toBe("waiting_memory");
+    await r.idle();
+  });
+
+  it("looks again at everything after waiting its turn: hidden, ended by the user, or a newer segment is not resumed", async () => {
+    for (const change of [
+      (h: Session) => ({ ...h, dismissed: true }),
+      (h: Session) => ({ ...h, userEndedAt: 5 }),
+    ]) {
+      const release = vi.fn();
+      let go!: () => void;
+      const { r, d, heads } = setup();
+      d.admit = () => new Promise((x) => (go = () => x({ ok: true, release })));
+      const p = r.request("s1", "mail");
+      await new Promise((x) => setImmediate(x));
+      heads.set("s1", change(heads.get("s1")!));
+      go();
+      expect((await p).state).not.toBe("resuming");
+      expect(d.open).not.toHaveBeenCalled();
+      expect(release).toHaveBeenCalledTimes(1);
+    }
+    // 等的时候链往后接了一段：不 --resume 旧的那段。
+    const release = vi.fn();
+    let go!: () => void;
+    const { r, d, heads } = setup();
+    d.head = (id) => heads.get(id === "s1" && heads.has("s1b") ? "s1b" : id) ?? null;
+    d.admit = () => new Promise((x) => (go = () => x({ ok: true, release })));
+    const p = r.request("s1", "mail");
+    await new Promise((x) => setImmediate(x));
+    heads.set("s1b", session({ id: "s1b" }));
+    go();
+    expect((await p).state).not.toBe("resuming");
+    expect(d.open).not.toHaveBeenCalled();
+    expect(release).toHaveBeenCalledTimes(1);
+  });
+
+  it("frees the slot when the open fails or claude exits before starting", async () => {
+    const done = vi.fn();
+    const { r, d } = setup();
+    d.admit = vi.fn(async () => ({ ok: true as const, release: vi.fn(), done }));
+    d.open = vi.fn(async (): Promise<Opened> => ({ ok: false, reason: "ticket_busy" }));
+    await r.request("s1", "mail");
+    expect(done).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("controllerMailSince (BTL-279)", () => {
   const m = (over: Partial<SessionMessage>) => msg({ kind: "shipherd", fromSession: "bt", toSession: "ec", queuedAt: 10, ...over });
   const headOf = (id: string) => (id === "ec-old" ? "ec" : id);
@@ -471,5 +571,18 @@ describe("wakeStateFor (list_sessions wake, BTL-279 fourth review)", () => {
     expect(x.asked).toEqual([]);
     expect(wakeStateFor("epic", "bt", deps({ resumer: false }).d)).toBe("not_managed");
     expect(wakeStateFor("epic", "bt", deps({ resumer: false, hibernated: true }).d)).toBe("hibernated");
+  });
+});
+
+// 总控复核 3：休眠着的这次叫醒的去向，换成 send_message 回的 ResumeStart。
+describe("resumeStartOfWake", () => {
+  it("maps waking, queued, held (with the reason) and failed", () => {
+    expect(resumeStartOfWake({ state: "waking" })).toEqual({ state: "hibernated" });
+    expect(resumeStartOfWake({ state: "queued" })).toEqual({ state: "wake_queued" });
+    expect(resumeStartOfWake({ state: "not_hibernated" })).toEqual({ state: "running" });
+    expect(resumeStartOfWake({ state: "held", hold: "pressure_recent" })).toEqual({ state: "wake_held", error: "它刚因为内存紧张休眠，普通消息先不叫醒它" });
+    expect(resumeStartOfWake({ state: "held", hold: "memory", error: "only 1 GB free" })).toEqual({ state: "wake_held", error: "内存不够再开一个 session: only 1 GB free" });
+    expect(resumeStartOfWake({ state: "held", hold: null })).toMatchObject({ state: "wake_held" });
+    expect(resumeStartOfWake({ state: "failed", error: "boom" })).toEqual({ state: "resume_failed", error: "boom" });
   });
 });

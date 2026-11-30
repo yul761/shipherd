@@ -71,10 +71,20 @@ describe("index.ts mailbox and patrol wiring (BTL-279 fourth review)", () => {
 
 describe("index.ts mail-wakes-a-session wiring (BTL-272 rebase review suggestion 1)", () => {
   it("the background restore asks wake.ts's hasSessionMail with the queued messages and the head mapping", () => {
-    expect(indexSource).toContain('import { hasSessionMail as sessionMailWakes, headsWithWakingMail } from "./mailbox/wake";');
+    expect(indexSource).toContain('import { hasSessionMail as sessionMailWakes, headsWithWakingMail, wakesUrgently } from "./mailbox/wake";');
     expect(indexSource).toContain("  const headOf = (id: string): string => sessions.head(id)?.id ?? id;\n");
     expect(indexSource).toContain("  const hasSessionMail = (headId: string): boolean => sessionMailWakes(messagesRepo.queued(), headOf, headId);\n");
+    // 用户点「现在送」不为关着的多发一次恢复（预审：那个结果没人接）；关着的 deliverNow 回 closed。
     expect(indexSource).toMatch(/resumer && hasSessionMail\(id\)\) void resumer\.request\(id, "mail"\)/);
+  });
+
+  // 总控复核 2、3、4：用户点的按用户叫醒、急不急和信箱同一个判断、send_message 等叫醒的去向再回话。
+  it("wakes hibernated sessions as the user when the user asked, as urgent for urgent mail, and replies with where the wake went", () => {
+    expect(indexSource).toContain('if (hibernator && isHibernated(id)) void hibernator.wake(id, o.byUser ? "user" : "delivery", { urgent: o.urgent });');
+    expect(indexSource).toContain('void hibernator.wake(id, o.byUser ? "user" : "delivery", { urgent: o.urgent === true });');
+    expect(indexSource).toContain("wakesUrgently(m, (x) => mailboxFromController(x, head))");
+    expect(indexSource).toContain("resumeStartOfWake(await hibernator.wakeStart(id, { urgent: urgentMailFor(id) }))");
+    expect(indexSource).not.toContain('isHibernated(id) ? { state: "hibernated" }');
   });
 
   it("the restart order puts first the heads from wake.ts's headsWithWakingMail", () => {

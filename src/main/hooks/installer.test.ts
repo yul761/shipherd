@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, lstatSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { tempDir } from "../test-utils";
@@ -182,6 +182,43 @@ describe("installHookBinary", () => {
     await installHookBinary(src, dest);
     expect(readFileSync(dest, "utf8")).toBe("v2");
     expect(existsSync(`${dest}.tmp`)).toBe(false);
+  });
+
+  it("when the installed hook is busy (Windows EPERM: a running check holds the exe), moves it aside and puts the new one in place (BTL-290)", async () => {
+    const dir = tempDir();
+    const src = join(dir, "src-hook");
+    const dest = join(dir, "bin", "shipherd-hook.exe");
+    mkdirSync(join(dir, "bin"), { recursive: true });
+    writeFileSync(dest, "old");
+    writeFileSync(src, "new");
+    // 正在跑的 exe：不能被覆盖（rename 到它上面 EPERM），但能被改名挪开。
+    let busy = dest;
+    const rename = async (a: string, b: string) => {
+      if (b === busy) throw Object.assign(new Error("EPERM: operation not permitted, rename"), { code: "EPERM" });
+      if (a === busy) busy = b;
+      renameSync(a, b);
+    };
+    await installHookBinary(src, dest, { rename, platform: "win32", sleep: async () => {}, now: () => 42 });
+    expect(readFileSync(dest, "utf8")).toBe("new");
+    expect(existsSync(`${dest}.tmp`)).toBe(false);
+    // 挪开的旧文件删得掉就删（Windows 上还在跑时删不掉，留着下次同步再清）。
+    expect(readdirSync(join(dir, "bin"))).toEqual(["shipherd-hook.exe"]);
+  });
+
+  it("puts the old one back and fails when the new one cannot be moved in either", async () => {
+    const dir = tempDir();
+    const src = join(dir, "src-hook");
+    const dest = join(dir, "bin", "shipherd-hook.exe");
+    mkdirSync(join(dir, "bin"), { recursive: true });
+    writeFileSync(dest, "old");
+    writeFileSync(src, "new");
+    const rename = async (a: string, b: string) => {
+      if (a.endsWith(".tmp")) throw Object.assign(new Error("EPERM"), { code: "EPERM" });
+      renameSync(a, b);
+    };
+    await expect(installHookBinary(src, dest, { rename, platform: "win32", sleep: async () => {}, now: () => 42 })).rejects.toThrow("EPERM");
+    expect(readFileSync(dest, "utf8")).toBe("old");
+    expect(readdirSync(join(dir, "bin"))).toEqual(["shipherd-hook.exe"]);
   });
 
   it("fails without leaving a temp file when the source is missing", async () => {

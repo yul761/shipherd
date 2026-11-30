@@ -19,8 +19,8 @@ import type { ExtractContext, ExtractedItem, ExtractOutcome, RawChange } from ".
 import { prefilterTurn } from "./prefilter";
 import { maskSecrets } from "./secrets";
 import {
-  coveringScopes, narrowestScope, parseTargetLabel, recipients, resolveTargets, targetLabel, withinSource, type RecipientLookup, type SourceInfo,
-  type TargetLookup,
+  coveringScopes, narrowestScope, parseTargetLabel, recipients, resolveTargets, targetLabel, wakeRecipients, withinSource, type RecipientLookup,
+  type SourceInfo, type TargetLookup,
 } from "./targets";
 
 /**
@@ -589,7 +589,10 @@ export class InfoflowService {
       return t ? [t] : [];
     });
     const body = maskSecrets(str.fact(sourceName, str.kinds[item.kind] ?? item.kind, item.text));
-    for (const to of recipients(targets, d.recipients, this.sourceHead(item))) this.deliver(item, to, body, item.importance === "high");
+    const source = this.sourceHead(item);
+    // 重要的只叫醒被直接点名的（wakeRecipients，BTL-290）；发给整个 epic 的，别的休眠着的排在信箱里等醒来。
+    const wake = item.importance === "high" ? wakeRecipients(targets, d.recipients, source) : new Set<string>();
+    for (const to of recipients(targets, d.recipients, source)) this.deliver(item, to, body, wake.has(to));
   }
 
   private sourceHead(item: FlowItemRow): string {

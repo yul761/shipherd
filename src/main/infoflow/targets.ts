@@ -160,6 +160,20 @@ export function recipients(targets: readonly FlowTarget[], look: RecipientLookup
 }
 
 /**
+ * 重要的要点为谁叫醒（BTL-290）：只叫醒被直接点名的——ticket 目标的那几个 session、coordinator 目标的那个总控；
+ * epic 目标只叫醒这个 epic 的总控，workspace 只叫醒全局总控。其余收件人（epic 里别的 ticket session、别的 epic 的总控）
+ * 照样收到，排在信箱里，开着的马上送，休眠着的等醒来再看：以前一条发给整个 epic 的重要要点同一秒叫醒了 10 个休眠的 session。
+ * 只是 recipients 的一个子集（同一套查找），不在 recipients 里的不会出现在这里。
+ */
+export function wakeRecipients(targets: readonly FlowTarget[], look: RecipientLookup, sourceHead: string): Set<string> {
+  const direct = targets.map((t): FlowTarget =>
+    t.kind === "epic" ? { kind: "coordinator", featureId: t.featureId } : t.kind === "workspace" ? { kind: "coordinator", featureId: null } : t,
+  );
+  const all = new Set(recipients(targets, look, sourceHead));
+  return new Set(recipients(direct, look, sourceHead).filter((id) => all.has(id)));
+}
+
+/**
  * 去重比较的范围：自己这一级，加上盖住它的几级（ticket → 它的 epic → workspace）。别的 epic、别的 ticket 说过的一样的话不算重复：
  * 那边知道了，这边还不知道。
  */

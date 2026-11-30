@@ -372,6 +372,13 @@ describe("InfoflowService (BTL-272)", () => {
     expect(t.svc.proposals()).toHaveLength(1);
   });
 
+  it("an important fact for the whole epic wakes only its coordinator; the epic's other sessions get it queued (BTL-290)", async () => {
+    const t = setup({ extract: decision({ targets: ["epic:4"], text: "4 号 epic 的接口统一用 v2" }) });
+    t.turn("t12", USER, AGENT);
+    await t.run();
+    expect(t.sent.map((s) => [s.to, s.wake]).sort()).toEqual([["c4", true], ["t13", false]]);
+  });
+
   it("drops a waiting card when things change, and a background turn never wakes anyone", async () => {
     const t = setup({ autoApply: false });
     t.turn("c4", USER, AGENT);

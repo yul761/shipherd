@@ -5,7 +5,7 @@ import type { RefreshRefusal, Session } from "../../shared/types";
 import { isHandoffInvocation } from "../handoff/transcript";
 import { setLang } from "../i18n";
 import { M } from "../strings";
-import type { DeliveryBlock, DeliveryCheck } from "./delivery-guard";
+import type { DeliveryBlock, DeliveryCheck, WakeAsk } from "./delivery-guard";
 import {
   autoRefreshNeedsYou, REFRESH_CLEAR_MS, REFRESH_COOLDOWN_MS, REFRESH_HANDOFF_MS, REFRESH_MEMORY_MS, refreshKindOf, SessionRefresher, startRefresh, type RefreshKind, type RefreshResult, type SessionRefresherDeps,
 } from "./session-refresher";
@@ -77,7 +77,10 @@ function setup(o: { threshold?: number; commandReady?: boolean; noEndTerminal?: 
 
   const termOf = (id: string) => terms.find((t) => t.chain.includes(id)) ?? null;
   const headOf = (t: Term): Session => base({ ...t.session, id: t.chain[t.chain.length - 1] });
-  const check = (respectNeedsYou: boolean) => (id: string): DeliveryCheck => {
+  /** 每次 guard.check 带的叫醒方式（总控复核 4）。 */
+  const wakeAsks: (WakeAsk | undefined)[] = [];
+  const check = (respectNeedsYou: boolean) => (id: string, o?: { wake?: WakeAsk }): DeliveryCheck => {
+    wakeAsks.push(o?.wake);
     const t = termOf(id);
     if (!t) return { ok: false, block: "closed" };
     if (t.block) return { ok: false, block: t.block };
@@ -189,7 +192,7 @@ function setup(o: { threshold?: number; commandReady?: boolean; noEndTerminal?: 
     await new Promise((res) => setImmediate(res));
   };
   const texts = () => typed.map((x) => x.text);
-  return { r, state, terms, typed, texts, logs, ended, resumes, synced, addTerm, settle, later, notified: () => notified };
+  return { r, state, terms, typed, texts, logs, ended, resumes, synced, addTerm, settle, later, wakeAsks, notified: () => notified };
 }
 
 /** 测试里 writeTail 默认写到的尾巴文件。 */
@@ -995,5 +998,18 @@ describe("autoRefreshNeedsYou (R33)", () => {
     ["要拆成两个 PR 吗？", true, true, true],
   ])("reason=%s undecided=%s refreshing=%s → %s", (reason, undecided, refreshing, expected) => {
     expect(autoRefreshNeedsYou({ reason, undecided, refreshing })).toBe(expected);
+  });
+});
+
+// 总控复核 4：guard 碰上休眠着的会叫醒它；叫醒的方式跟着触发方：用户点的按用户，总控的按急的，自动的、闲置关闭按普通的。
+describe("how a refresh wakes a hibernated session", () => {
+  it("manual wakes it as the user, the coordinator's as urgent, automatic and idle close as ordinary", () => {
+    const t = setup();
+    t.addTerm("s1", { block: "hibernated" });
+    expect(t.r.precheck("s1", "manual")).toBe("busy");
+    t.r.precheck("s1", "coordinator");
+    t.r.precheck("s1", "auto");
+    t.r.precheckClose("s1", "manual");
+    expect(t.wakeAsks).toEqual([{ byUser: true }, { urgent: true }, {}, {}]);
   });
 });
