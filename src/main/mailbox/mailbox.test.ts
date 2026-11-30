@@ -841,7 +841,12 @@ describe("Mailbox", () => {
     w.mb.send({ kind: "fact", from: "a", to: "z", featureId: 1, body: "BTL-12 不做了", meta: { item: 2, wake: true } });
     await flushPromises();
     expect(w.urgentWakes).toEqual([false]);
+    // 预审：发件人不是 z 的总控，指示也不急（和 controllerMailSince 同一个判断，fromController）。
     w.mb.send(msg("z", "先停一下"));
+    await flushPromises();
+    expect(w.urgentWakes.at(-1)).toBe(false);
+    w.controllerOf.set("z", "boss");
+    w.mb.send(msg("z", "真的先停一下"));
     await flushPromises();
     expect(w.urgentWakes.at(-1)).toBe(true);
   });

@@ -177,7 +177,7 @@ export interface MailboxDeps {
   coordinatorAnswered?(headId: string, o: { asks: number[]; answer: string; by: string; queuedAt: number }): void;
   /**
    * 目标没开着终端、排着的不只是约定广播：休眠着的就叫它醒（醒来停下时 stopped 再送）；真关了的什么都不做，下次打开再送。
-   * 约定广播不为它叫醒谁。urgent：排着的里有总控直接发的指示、用户的话、答案（wakesUrgently，BTL-290）。
+   * 约定广播不为它叫醒谁。urgent：排着的里有它自己的总控直接发的指示（fromController）、用户的话、答案（wakesUrgently，BTL-290）。
    */
   wake?(headId: string, o: { urgent: boolean }): void;
   /**
@@ -748,7 +748,7 @@ export class Mailbox {
       }
       if (queued.length > 0) {
         this.block(head, queued, this.d.hibernated?.(head) ? "hibernated" : "closed");
-        if (this.d.wake && queued.some(wakesTarget)) this.d.wake(head, { urgent: queued.some(wakesUrgently) });
+        if (this.d.wake && queued.some(wakesTarget)) this.d.wake(head, { urgent: queued.some((m) => wakesUrgently(m, (x) => this.fromController(x, head))) });
       }
       // 改投的那几条放到最后再送（BTL-279 review）：往 next 里贴最多要一分钟，等完再按之前读的状态挡 head、叫醒它就过时了。
       if (next !== null) await this.flush(next);

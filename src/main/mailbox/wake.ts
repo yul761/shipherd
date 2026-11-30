@@ -26,17 +26,26 @@ export function headsWithWakingMail(queued: readonly QueuedMail[], headOf: (id: 
   return new Set(queued.flatMap((m) => (wakesTarget(m) ? [headOf(m.toSession)] : [])));
 }
 
-/** 别的 session 发来、算直接找它的：总控的指示、给 Shipherd 总控的话（巡检那一轮自动发的不算）。 */
-const DIRECT_FROM_SESSION = new Set(["instruction", "shipherd"]);
+/** 总控发的指示的两类：instruction、给 Shipherd 总控的话（shipherd）。 */
+const INSTRUCTION_KINDS: ReadonlySet<string> = new Set(["instruction", "shipherd"]);
 /** 用户的话、ask_user 的答案：不管谁转来都算。 */
 const FROM_THE_USER = new Set(["user", "answer"]);
+
+/**
+ * 这条是收件人自己的总控直接发的指示（BTL-279、BTL-290 预审）：instruction 或 shipherd，有发件 session，不是巡检那一轮自动发的，
+ * 并且 fromController 认它是收件人的总控（index.ts 里是 mailboxControls → isControllerOf）。
+ * controllerMailSince（用户点 × 关掉的也为它恢复）和 wakesUrgently（刚因内存紧张休眠的也叫醒）都用这一个判断。
+ */
+export function controllerInstruction<M extends QueuedMail>(m: M, fromController: (m: M) => boolean): boolean {
+  return INSTRUCTION_KINDS.has(m.kind) && m.fromSession !== null && !sentByPatrol(m.meta) && fromController(m);
+}
 
 /**
  * 排着的这些消息里有没有急的（BTL-290）：刚因内存紧张休眠的 session 照样为它叫醒（Hibernator.wake 的 urgent）。
  * 急的 = 总控直接发给它的指示（不是巡检那一轮自动发的）、用户的话、问题的答案；要点、大脑摘要、汇报、CI、评审这些等内存缓过来再说。
  */
-export function wakesUrgently(m: QueuedMail): boolean {
+export function wakesUrgently<M extends QueuedMail>(m: M, fromController: (m: M) => boolean): boolean {
   if (!wakesTarget(m)) return false;
   if (FROM_THE_USER.has(m.kind)) return true;
-  return DIRECT_FROM_SESSION.has(m.kind) && m.fromSession !== null && !sentByPatrol(m.meta);
+  return controllerInstruction(m, fromController);
 }

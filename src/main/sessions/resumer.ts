@@ -1,7 +1,7 @@
 import type { Session } from "../../shared/types";
 import type { SessionMessage } from "../db/session-messages-repo";
 import { M } from "../strings";
-import { sentByPatrol } from "../schedule/patrol-turns";
+import { controllerInstruction } from "../mailbox/wake";
 import type { TranscriptState } from "./discovery";
 
 /**
@@ -81,9 +81,8 @@ export function restartOrder(heads: Session[], hasMail: (headId: string) => bool
 export function controllerMailSince(queued: readonly SessionMessage[], headId: string, headOf: (id: string) => string, controls: (from: string | null, headId: string) => boolean): number | null {
   let since: number | null = null;
   for (const m of queued) {
-    if ((m.kind !== "instruction" && m.kind !== "shipherd") || headOf(m.toSession) !== headId) continue;
-    if (sentByPatrol(m.meta)) continue;
-    if (controls(m.fromSession, headId) && (since === null || m.queuedAt > since)) since = m.queuedAt;
+    if (headOf(m.toSession) !== headId) continue;
+    if (controllerInstruction(m, (x) => controls(x.fromSession, headId)) && (since === null || m.queuedAt > since)) since = m.queuedAt;
   }
   return since;
 }
