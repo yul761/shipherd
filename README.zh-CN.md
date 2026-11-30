@@ -6,9 +6,9 @@
 
 **下载：** [macOS（Apple silicon）](https://github.com/yul761/shipherd/releases/latest) · [Windows](https://github.com/yul761/shipherd/releases/latest) · MIT · [shipherd.statecore.io](https://shipherd.statecore.io) · [English](README.md) | **简体中文**
 
-- **交出去的是一块活，不是一条提示词。** 把一个 epic 讲给它的总控听。总控把活拆成几个 ticket，每个 ticket 有自己的 session 和 git worktree。总控按顺序推进。这些 session 要合并时（`gh pr merge`、`git merge` 或推到目标分支），Shipherd 先用 git 检查：两个分支冲突时，先合的先合，另一个 ticket 会被告知要 rebase。你在 GitHub 网页上点的合并、在自己开的终端里跑的合并，都不经过这道检查。
+- **交出去的是一块活，不是一条提示词。** 把一个 epic 讲给它的总控听。总控把活拆成几个 ticket，每个 ticket 有自己的 session 和 git worktree。总控按顺序推进。这些 session 要合并时（`gh pr merge`、`git merge` 或推到目标分支），Shipherd 先用 git 检查：两个分支冲突时，先合的先合，另一个 ticket 会被告知要 rebase。你在 GitHub 网页上点的合并、在自己开的终端里跑的合并，都不经过这道检查。你还可以给 ticket 定一套[工作流程](docs/how-it-works.zh-CN.md#工作流程)，比如写代码、自我 review、预审、开 PR、CI、合并：Shipherd 告诉每个 session 下一步做什么，顺序不对的开 PR 和合并会被拦住。
 - **在一个地方回答。** session 需要你的时候，**轮到你** 页上就会出现一张卡片：一个问题、一个权限确认、一个可以合并的 PR。停住不动的 session 也会有一张卡片，附上可能的原因。
-- **session 共享记忆。** 一个 session 存进 epic 记忆的约定，比如 API 约定，会发给这个 epic 里其他正在跑的 session。上下文太长的 session 会先写交接、清空，再从记忆里接着做。
+- **session 共享记忆。** 一个 session 存进 epic 记忆的约定，比如 API 约定，会发给这个 epic 里其他正在跑的 session。session 学到的东西还会记进同一个[共用大脑](docs/how-it-works.zh-CN.md#共用大脑)，Shipherd 开的每个 session 都能查。上下文太长的 session 会先写交接、清空，再从记忆里接着做。
 
 **本地优先。** Shipherd 自己没有模型，也没有 API key：后台的活都经你自己的 `claude` 做，也不发遥测。这些后台的活（handoff、汇总、卡住检查）用的是你自己的 Claude 额度，**设置 → 高级 → 花费与后台** 里可以按 session、按 ticket [设花费上限](docs/configuration.zh-CN.md#花费上限)，记到 ticket 上的后台调用也算在内。数据只会经你自己的 `claude`、`git` 和 `gh` 离开你的电脑，另外就是你自己设了的通知 webhook。连每天一次的更新检查也走 `gh`，只提示，不下载不安装。
 

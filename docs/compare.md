@@ -9,8 +9,8 @@ Running several Claude Code sessions side by side, each in its own git worktree,
 With parallel sessions alone, you are the coordinator. You split the work, write a prompt for each session, watch every terminal for a question, carry decisions from one session to the next, and work out which PR should merge first. Shipherd takes those jobs over:
 
 - **It splits the work.** You describe an epic to its coordinator, a Claude Code session that sees every ticket of the epic. The coordinator creates the tickets, sorts them into features it works through in order, opens a session in each ticket, each in its own worktree, and hands it its task.
-- **It keeps merges from colliding.** The coordinator is told to push the features forward one at a time, running features that don't depend on each other at the same time. When a session Shipherd opened is about to merge (`gh pr merge`, `git merge` or a push to the target branch), Shipherd checks with git whether it conflicts with another ticket's branch in the same repo: the first merge goes ahead and the other ticket is told to rebase, and a merge that conflicts with one already under way waits for it. Merges you click on GitHub or run in your own terminal aren't checked. Stacked branches are tracked as a stack.
-- **Sessions share memory.** A convention one session saves, such as the API contract between frontend and backend, goes into the epic's memory, and the other running sessions of the epic get it in their mailbox. When a session's context grows too long, Shipherd has it write a handoff, clears it and lets it carry on from memory.
+- **It keeps merges from colliding.** The coordinator is told to push the features forward one at a time, running features that don't depend on each other at the same time. When a session Shipherd opened is about to merge (`gh pr merge`, `git merge` or a push to the target branch), Shipherd checks with git whether it conflicts with another ticket's branch in the same repo: the first merge goes ahead and the other ticket is told to rebase, and a merge that conflicts with one already under way waits for it. Merges you click on GitHub or run in your own terminal aren't checked. Stacked branches are tracked as a stack. A [workflow](how-it-works.md#workflows) can also set the steps before a PR and a merge, and who merges.
+- **Sessions share memory.** A convention one session saves, such as the API contract between frontend and backend, goes into the epic's memory, and the other running sessions of the epic get it in their mailbox. Decisions and conventions also go into one [shared brain](how-it-works.md#shared-brain) that any session can search. When a session's context grows too long, Shipherd has it write a handoff, clears it and lets it carry on from memory.
 - **It calls you only when it's your turn.** A question asked with `ask_user`, a permission prompt, a PR ready to merge, a review requested from you, a session that is really stuck: each one becomes a card on the **Your turn** page. A reply such as "Shall I continue?" doesn't.
 - **It keeps track for you.** Each ticket shows whose turn it is (yours, an agent's, or CI's or a reviewer's), the stages of its PRs, and a status your own `claude` writes each working day.
 
@@ -43,7 +43,7 @@ Some tools start from the work rather than the sessions, as Shipherd does:
 
 - It works with Claude Code only.
 - It has no model of its own. Every model call, including Shipherd's background checks and handoffs, is your own `claude`, under your login and settings.
-- It never merges on its own. A merge is your click on GitHub, or your yes when a session asks to run `gh pr merge`.
+- Shipherd itself never merges. A merge is your click on GitHub, or a session (such as the coordinator, when a workflow lets it) running `gh pr merge` under your Claude Code permissions.
 - It runs on macOS (Apple silicon) and Windows. There is no Linux build yet.
 
 More on each part in [How Shipherd works](how-it-works.md).

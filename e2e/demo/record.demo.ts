@@ -58,9 +58,12 @@ async function sessionsServer(s: Sandbox, server: McpServerConfig, from: string)
 /** 假 gh：FERN-101 的分支上有 PR #42，approved、CI 绿、可以合；merged 为真时它已经合进去了。 */
 function ghFixture(d: DemoData, merged: boolean): FakeGhFixture {
   const url = `https://github.com/${ORG}/web/pull/${PR_NUMBER}`;
+  // 相对录制时间：写死的日期会让卡片上出现「235 小时前」这种随录制日期变长的时间。
+  const created = new Date(Date.now() - 20 * 60_000).toISOString();
+  const done = new Date().toISOString();
   const list = {
     number: PR_NUMBER, url, state: merged ? ("MERGED" as const) : ("OPEN" as const), headRefName: `feature/${PR_TICKET}`,
-    createdAt: "2026-11-20T08:00:00Z", mergedAt: merged ? "2026-11-20T09:30:00Z" : null, closedAt: merged ? "2026-11-20T09:30:00Z" : null,
+    createdAt: created, mergedAt: merged ? done : null, closedAt: merged ? done : null,
   };
   const view: PrViewFixture = {
     ...list, isDraft: false, reviewDecision: "APPROVED", headRefOid: "c0ffee42", author: { login: "you" }, reviews: [], comments: [], commits: [],
