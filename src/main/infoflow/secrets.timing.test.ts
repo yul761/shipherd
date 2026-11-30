@@ -1,15 +1,17 @@
 import { describe, expect, it, vi } from "vitest";
+import { expectLinearGrowth } from "../testing/timing-growth";
 import { maskSecrets } from "./secrets";
 /*
- * 计时（BTL-288）：不卡绝对时间，卡长度翻 8 倍（25KB → 200KB）时耗时的倍数。线性约 8 倍（本机 200 多个输入最多 8.6），
- * 平方级约 64 倍（注释里记的那些在 200KB 下都是几百 ms 到几秒），上限 20 倍，两边各留两三倍余量。以前卡的是 200KB 下 50ms，
- * macOS runner 忽快忽慢，大约每 5 次挂 1 次（50.5、52.5、55.4、63.5、73.5ms），本机同样的输入最慢 12ms。
- * 抖动这样压：小的先不计时跑一遍（正则按输入的字节宽度分别编译，大小两份宽度一样），然后小、大交替各跑一次算一轮，
- * 各取最好的；一轮比下来没到上限就停，到了再跑，最多 5 轮（交替跑：runner 慢下来的那一阵两边一起慢，倍数不受影响）。
- * 小的不足 1ms 按 1ms 算（不然零点几毫秒的抖动就能翻出很大的倍数；这时大的不到 20ms，平方级的远不止）。
+ * 计时（BTL-288）：同一形状 25KB 和 200KB 各量一次，用 testing/timing-growth.ts 的 expectLinearGrowth 判断（和 dedupe.timing 共用）：
+ * - 倍数：长度翻 8 倍时耗时的倍数在 20 以内。线性约 8 倍（本机 200 多个输入、每个 6 种变体，最好的一轮最多约 9），
+ *   平方级约 64 倍（注释里记的那些在 200KB 下都是几百 ms 到几秒），两边各留两三倍余量。
+ * - 兜底：200KB 本机 50ms、CI 250ms 以内。每段长度固定（表格每行 500 格、URL 往回看的窗口、每两三个字一串的兼容数字）时，
+ *   段内变慢、每个字慢一个常数倍，倍数都还是 8 左右，只有这条线拦得住（例：每格都重扫整行，200KB 329ms，倍数 8.8）。
+ * 以前只卡 200KB 下 50ms，macOS runner 忽快忽慢，大约每 5 次挂 1 次（50.5、52.5、55.4、63.5、73.5ms），本机同样的输入最慢 12ms；
+ * CI 上的线和 brain-search.timing 的 LIMIT_MS 一样放宽到 250ms。抖动怎么压见 timing-growth.ts。
  * 这个文件在 vitest.config.mts 里单独一个 project（timing）：排在别的测试全跑完以后、只用一个 worker，不和并行的测试抢 CPU
  * （vitest 5 没有 describe.sequential，同一个文件里的用例本来就是一个接一个跑的；抖动来自别的文件的 worker）。
- * 每条规则各扫一遍整篇这类「常数倍」的变慢，倍数看不出来（计时也拦不住），靠下面数调用次数的用例。
+ * 「每条规则各扫一遍整篇」这类常数倍的变慢在 CI 的宽线以内时看不出来，靠下面数调用次数的用例。
  */
 /** 让每条 KEY 规则（YAML 以外）都改一次文本的前缀（复核 f780e9ef 的复现）。 */
 const REWRITE_EACH_KEY_RULE =
@@ -248,31 +250,12 @@ describe("maskSecrets stays linear on adversarial input (BTL-272; BTL-288: 8× l
   });
   const N = 200_000;
   const SMALL = N / 8;
-  const MAX_GROWTH = 20;
-  const FLOOR_MS = 1;
-  const ROUNDS = 5;
+  const LIMITS = { maxGrowth: 20, maxMs: process.env.CI ? 250 : 50 };
   const sized: Record<number, Record<string, string>> = { [SMALL]: makeInputs(SMALL), [N]: makeInputs(N) };
-  const once = (input: string): number => {
-    const t = performance.now();
-    maskSecrets(input);
-    return performance.now() - t;
-  };
-  /** make(n) 造长度约 n 的输入；量 make(SMALL) 和 make(N) 的耗时，倍数要在 MAX_GROWTH 以内。 */
-  const expectLinear = (make: (n: number) => string, label: string): void => {
-    const small = make(SMALL);
-    const large = make(N);
-    maskSecrets(small);
-    let ts = Infinity;
-    let tl = Infinity;
-    for (let i = 0; i < ROUNDS; i++) {
-      ts = Math.min(ts, once(small));
-      tl = Math.min(tl, once(large));
-      if (tl / Math.max(ts, FLOOR_MS) < MAX_GROWTH) break;
-    }
-    const growth = tl / Math.max(ts, FLOOR_MS);
-    expect(growth, `${label}: ${ts.toFixed(1)}ms → ${tl.toFixed(1)}ms`).toBeLessThan(MAX_GROWTH);
-  };
-  // 每个输入末尾都加一个「中」（串里有非 Latin1 的字时，带 i 标志的反向引用每个字慢十倍），再跑一次双字节版本。
+  /** make(n) 造长度约 n 的输入；make(SMALL) 到 make(N) 的耗时要在 LIMITS 以内。 */
+  const expectLinear = (make: (n: number) => string, label: string): void =>
+    expectLinearGrowth(maskSecrets, make(SMALL), make(N), LIMITS, label);
+  // 每个输入末尾都加一个「中」（串里有非 Latin1 的字时正则走双字节的路径，带 i 标志的反向引用每个字慢十倍，兜底的线拦它），再跑一次双字节版本。
   const wide = (s: string): string => s.replace(/a/g, "。").replace(/ /g, "　");
   // 第十轮：再跑两种全角引号的版本（ASCII 引号换成开引号“‘、闭引号”’）。
   const fwOpen = (s: string): string => s.replace(/"/g, "“").replace(/'/g, "‘");
