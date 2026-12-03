@@ -1,6 +1,6 @@
 {
   "name": "shipherd",
-  "version": "4.4.2",
+  "version": "4.4.3",
   "private": true,
   "description": "One coordinator for all your Claude Code sessions",
   "author": "Yuchen Lin",
