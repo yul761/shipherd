@@ -110,6 +110,15 @@ describe("runGate", () => {
     expect(parseGateRequest(req)?.prCreate).toEqual(req.prCreate);
   });
 
+  it("carries a gh pr ready in front of a merge, so the merge stays the main action (BTL-296)", async () => {
+    const s = setup();
+    await runGate(s.input("gh pr ready 12 && gh pr merge 12 --auto", "PostToolUse"), s.env, s.deps);
+    const req = JSON.parse(readFileSync(join(s.home, "gate", "requests", s.requests()[0]), "utf8"));
+    expect(req.action).toMatchObject({ kind: "pr_merge", pr: "12" });
+    expect(req.reviewAct).toEqual({ kind: "pr_ready", dir: null, pr: "12", repo: null });
+    expect(parseGateRequest(req)?.reviewAct).toEqual(req.reviewAct);
+  });
+
   it("treats PostToolUseFailure (the command failed) as post too", async () => {
     const s = setup();
     const t0 = s.now();

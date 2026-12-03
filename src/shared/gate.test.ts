@@ -38,6 +38,16 @@ describe("parseGateRequest", () => {
     expect(parseGateRequest({ ...base, prCreate: { kind: "switch", dir: null, branch: "b", create: true } })).toBeNull();
   });
 
+  it("reads an optional reviewAct (pr_ready or pr_review only) and a pr_create's copilot mark (BTL-296)", () => {
+    const reviewAct = { kind: "pr_ready", dir: null, pr: "12", repo: null };
+    expect(parseGateRequest({ ...base, reviewAct })?.reviewAct).toEqual(reviewAct);
+    expect(parseGateRequest(base)).not.toHaveProperty("reviewAct");
+    expect(parseGateRequest({ ...base, reviewAct: { kind: "pr_create", dir: null, head: null, draft: false, repo: null } })).toBeNull();
+    const copilot = { kind: "pr_create", dir: null, head: null, draft: true, repo: null, copilot: true };
+    expect(parseGateRequest({ ...base, action: copilot })?.action).toEqual(copilot);
+    expect(parseGateRequest({ ...base, action: { ...copilot, copilot: "yes" } })).toBeNull();
+  });
+
   it("leaves out a push source that was not given", () => {
     expect(parseGateRequest(base)?.action).not.toHaveProperty("source");
   });

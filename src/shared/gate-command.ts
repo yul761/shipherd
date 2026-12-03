@@ -9,8 +9,11 @@ export type GateAction =
   /** source：推的是哪个本地分支（可能是 HEAD，即当前分支）。没写 `src:` 时和 target 同名。 */
   | { kind: "push"; dir: string | null; target: string; source?: string }
   | { kind: "switch"; dir: string | null; branch: string; create: boolean }
-  /** `gh pr create`（BTL-273 的工作流程闸门）：head 是 --head 写的分支（去掉 `owner:`），没写是 null（当前分支）；draft：带了 --draft / -d。 */
-  | { kind: "pr_create"; dir: string | null; head: string | null; draft: boolean; repo: string | null }
+  /**
+   * `gh pr create`（BTL-273 的工作流程闸门）：head 是 --head 写的分支（去掉 `owner:`），没写是 null（当前分支）；draft：带了 --draft / -d。
+   * copilot：--reviewer 里有 Copilot（BTL-296：draft 也等于马上请了 review，要等预审）；没有时不写这个字段。
+   */
+  | { kind: "pr_create"; dir: string | null; head: string | null; draft: boolean; repo: string | null; copilot?: true }
   /** `gh pr ready`（BTL-296：这个提交的预审还没出结果、没送到时拦）：pr 是号、链接或分支，没写是当前分支；repo 同 pr_merge。 */
   | { kind: "pr_ready"; dir: string | null; pr: string | null; repo: string | null }
   /**
@@ -18,6 +21,9 @@ export type GateAction =
    * 带 copilot 的 requested_reviewers。repo 是 -R 或接口路径里的 owner/repo（`{owner}/{repo}` 是 null，按目录的仓库）。
    */
   | { kind: "pr_review"; dir: string | null; pr: string | null; repo: string | null };
+
+/** 标 ready、请 Copilot review（BTL-296）：要等这个提交的预审。 */
+export type ReviewAction = Extract<GateAction, { kind: "pr_ready" | "pr_review" }>;
 
 /**
  * PreToolUse Bash 的 shell 预筛选（BTL-292，hook-prefilter.ts）：命令里没有这些字样、也没有引号和反斜杠时，不起 shipherd-hook。
@@ -146,15 +152,18 @@ function ghPrSub(tokens: string[], i: number): { sub: string | undefined; args: 
 function prCreate(args: string[], dir: string | null, env: string | null): GateAction {
   let head: string | null = null;
   let draft = false;
+  let copilot = false;
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if ((a === "--head" || a === "-H") && args[i + 1]) head = args[++i];
     else if (a.startsWith("--head=")) head = a.slice(7);
     else if (a === "--draft" || a === "-d") draft = true;
+    else if ((a === "-r" || a === "--reviewer") && args[i + 1] !== undefined) copilot ||= args[++i].split(",").some((r) => COPILOT.test(r));
+    else if (a.startsWith("--reviewer=")) copilot ||= a.slice(11).split(",").some((r) => COPILOT.test(r));
     else if (["-t", "--title", "-b", "--body", "-F", "--body-file", "-B", "--base", "-a", "--assignee", "-l", "--label", "-m", "--milestone", "-p", "--project", "-r", "--reviewer", "-T", "--template", "-R", "--repo"].includes(a)) i++;
   }
   const branch = head ? head.slice(head.indexOf(":") + 1) || null : null;
-  return { kind: "pr_create", dir, head: branch, draft, repo: prMergeRepo(args, null, env) };
+  return { kind: "pr_create", dir, head: branch, draft, repo: prMergeRepo(args, null, env), ...(copilot && { copilot: true as const }) };
 }
 
 /** reviewers 里有 Copilot（`@copilot`、`copilot-pull-request-reviewer[bot]`、`Copilot`）。 */
@@ -179,23 +188,60 @@ function addedReviewers(args: string[]): string[] {
 
 /** `gh api` 带值的选项。 */
 const GH_API_VALUE_OPTS = ["-X", "--method", "-f", "--raw-field", "-F", "--field", "-H", "--header", "--input", "-q", "--jq", "-t", "--template", "--hostname", "-p", "--preview", "--cache"];
-/** PR 的请 review 接口：`[/]repos/<owner>/<repo>/pulls/<N>/copilot-code-review|requested_reviewers`。 */
-const REVIEW_ENDPOINT = /^\/?repos\/([^/\s]+)\/([^/\s]+)\/pulls\/(\d+)\/(copilot-code-review|requested_reviewers)\/?$/;
+/** `gh api` 写请求体的选项：带了它们、又没写 -X 时 gh 发 POST，否则发 GET。 */
+const GH_API_FIELD_OPTS = ["-f", "--raw-field", "-F", "--field", "--input"];
+/**
+ * PR 的请 review 接口：`[/]repos/<owner>/<repo>/pulls/<N>/copilot-code-review|requested_reviewers`，也认完整链接
+ * （`https://api.github.com/repos/…`、GHES 的 `https://host/api/v3/repos/…`）和后面的 `?…`。
+ */
+const REVIEW_ENDPOINT = /^(?:https?:\/\/([^/\s]+)(?:\/api\/v3)?)?\/?repos\/([^/\s]+)\/([^/\s]+)\/pulls\/(\d+)\/(copilot-code-review|requested_reviewers)\/?(?:\?\S*)?$/;
 
-/** `gh api … <请 Copilot review 的接口>`；别的 gh api 返回 null。删除 reviewer（-X DELETE）不算。 */
-function ghApiReview(args: string[], dir: string | null): GateAction | null {
-  const endpoint = positionals(args, GH_API_VALUE_OPTS)[0];
-  const m = endpoint ? REVIEW_ENDPOINT.exec(endpoint) : null;
-  if (!m) return null;
+/** `gh api` 写的字段值（`-f k=v`、`--field=k=v`）；--input 的文件读不到，单独看。 */
+function apiFields(args: string[]): { values: string[]; input: boolean } {
+  const values: string[] = [];
+  let input = false;
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
-    const method = a === "-X" || a === "--method" ? args[i + 1] : a.startsWith("--method=") ? a.slice(9) : /^-X./.test(a) ? a.slice(2) : null;
-    if (method && method.toUpperCase() !== "POST") return null;
+    if (a === "--input" || a.startsWith("--input=")) input = true;
+    else if (GH_API_FIELD_OPTS.includes(a) && args[i + 1] !== undefined) values.push(args[++i]);
+    else {
+      const eq = GH_API_FIELD_OPTS.find((o) => o.startsWith("--") && a.startsWith(`${o}=`));
+      if (eq) values.push(a.slice(eq.length + 1));
+    }
   }
-  // requested_reviewers 也用来请人：只有字段里写了 copilot 才算。
-  if (m[4] === "requested_reviewers" && !args.some((a) => COPILOT.test(a))) return null;
-  const placeholder = m[1] === "{owner}" || m[2] === "{repo}";
-  return { kind: "pr_review", dir, pr: m[3], repo: placeholder ? null : `${m[1]}/${m[2]}` };
+  return { values, input };
+}
+
+/**
+ * `gh api … <请 Copilot review 的接口>`、GraphQL 的 requestReviews 带 bot（BTL-296）；别的 gh api 返回 null。
+ * 删除 reviewer（-X DELETE）、只读（没写 -X 也没写字段时 gh 发 GET）不算。
+ */
+function ghApiReview(args: string[], dir: string | null): GateAction | null {
+  const endpoint = positionals(args, GH_API_VALUE_OPTS)[0];
+  const fields = apiFields(args);
+  let method: string | null = null;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    const m = a === "-X" || a === "--method" ? args[i + 1] : a.startsWith("--method=") ? a.slice(9) : /^-X./.test(a) ? a.slice(2) : null;
+    if (m) method = m.toUpperCase();
+  }
+  method ??= fields.values.length > 0 || fields.input ? "POST" : "GET";
+  if (method !== "POST") return null;
+  // GraphQL 请 review：PR 用的是节点 id，认不出是哪个，按目录当前分支的 PR 看（读不到时闸门照常先拦一次）。
+  if (endpoint === "graphql") {
+    const q = fields.values.join("\n");
+    return /requestReviews/.test(q) && (/botIds/.test(q) || COPILOT.test(q)) ? { kind: "pr_review", dir, pr: null, repo: null } : null;
+  }
+  const m = endpoint ? REVIEW_ENDPOINT.exec(endpoint) : null;
+  if (!m) return null;
+  // requested_reviewers 也用来请人：只有字段值里写了 copilot 才算（仓库名里带 copilot 不算）。请求体在 --input 文件里时看不到，当作可能请了。
+  if (m[5] === "requested_reviewers" && !fields.input && !fields.values.some((v) => COPILOT.test(v))) return null;
+  const placeholder = m[2] === "{owner}" || m[3] === "{repo}";
+  // GHE：链接里的主机或 --hostname 写进仓库（HOST/owner/repo，和 -R 的写法一样），闸门才按那台主机读 PR。github.com 的不带。
+  const hostArg = args.findIndex((a) => a === "--hostname");
+  const host = (m[1] ?? (hostArg >= 0 ? args[hostArg + 1] : args.find((a) => a.startsWith("--hostname="))?.slice(11)))?.toLowerCase() ?? null;
+  const ghe = host !== null && host !== "github.com" && host !== "api.github.com" ? `${host}/` : "";
+  return { kind: "pr_review", dir, pr: m[4], repo: placeholder ? null : `${ghe}${m[2]}/${m[3]}` };
 }
 
 function classifySegment(tokens: string[], dir: string | null): GateAction | null {
@@ -278,6 +324,8 @@ export function classifyGateCommand(command: string): GateAction | null {
   let ownPush: GateAction | null = null;
   // 开 PR 也一样往后放：`gh pr create … && gh pr merge --auto` 审核合并（合并的检查已经要求 PR 开之前的步骤都做完）。
   let prOpen: GateAction | null = null;
+  // 标 ready、请 Copilot 也往后放（BTL-296）：`gh pr ready && gh pr merge --auto` 主动作是合并，ready 由 gateReviewAct 带上、闸门先审。
+  let reviewAct: GateAction | null = null;
   for (const tokens of splitSegments(command)) {
     let i = 0;
     while (i < tokens.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[i])) i++;
@@ -289,10 +337,12 @@ export function classifyGateCommand(command: string): GateAction | null {
     const action = classifySegment(tokens, dir);
     if (action?.kind === "push" && action.source && action.source !== "HEAD" && action.source === action.target) ownPush ??= action;
     else if (action?.kind === "pr_create") prOpen ??= action;
+    else if (action?.kind === "pr_ready" || action?.kind === "pr_review") reviewAct ??= action;
     else if (action) return action;
   }
   // 推自己的分支再开 PR：主动作仍是推送（跑完以后照旧马上查一次），开 PR 由 gatePrCreate 带上、闸门先审。
-  return ownPush ?? prOpen;
+  // 开 PR 又标 ready（`gh pr create -d && gh pr ready`）：主动作是 ready，开 PR 由 gatePrCreate 带上（和以前一样）。
+  return ownPush ?? reviewAct ?? prOpen;
 }
 
 export type PrCreateAction = Extract<GateAction, { kind: "pr_create" }>;
@@ -312,6 +362,25 @@ export function gatePrCreate(command: string): PrCreateAction | null {
     }
     const action = classifySegment(tokens, dir);
     if (action?.kind === "pr_create") return action;
+  }
+  return null;
+}
+
+/**
+ * 命令里第一个标 ready 或请 Copilot review 的动作（没有为 null）。和 gatePrCreate 一样：主动作是别的时
+ * （`gh pr ready && gh pr merge --auto`、`git switch x && gh pr ready`）它也要单独审，不能被主动作挡掉（BTL-296）。
+ */
+export function gateReviewAct(command: string): ReviewAction | null {
+  let dir: string | null = null;
+  for (const tokens of splitSegments(command)) {
+    let i = 0;
+    while (i < tokens.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[i])) i++;
+    if (tokens[i] === "cd") {
+      if (tokens[i + 1]) dir = joinDir(dir, tokens[i + 1]);
+      continue;
+    }
+    const action = classifySegment(tokens, dir);
+    if (action?.kind === "pr_ready" || action?.kind === "pr_review") return action;
   }
   return null;
 }

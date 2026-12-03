@@ -1,4 +1,4 @@
-import type { GateAction, PrCreateAction } from "./gate-command";
+import type { GateAction, PrCreateAction, ReviewAction } from "./gate-command";
 
 /**
  * 合并总控的闸门（设计文档 2026-11-04）：PreToolUse hook ↔ Shipherd 主进程，走文件。
@@ -12,10 +12,13 @@ export const GATE_WAIT_MS = 5000;
 /** 请求里任何字符串的长度上限。 */
 const STRING_LIMIT = 4096;
 
-/** prCreate：action 不是开 PR、但同一条命令里还有 `gh pr create` 时带上它，闸门先审开 PR（BTL-273；旧 hook 没有这个字段）。 */
+/**
+ * prCreate：action 不是开 PR、但同一条命令里还有 `gh pr create` 时带上它，闸门先审开 PR（BTL-273；旧 hook 没有这个字段）。
+ * reviewAct：同理，action 不是标 ready / 请 Copilot、但命令里还有时带上（BTL-296）。
+ */
 export type GateRequest =
-  | { v: 1; phase: "pre"; action: GateAction; prCreate?: PrCreateAction; cwd: string; session: string | null; ticket: string | null }
-  | { v: 1; phase: "post"; action: GateAction; prCreate?: PrCreateAction; cwd: string; session: string | null; ticket: string | null };
+  | { v: 1; phase: "pre"; action: GateAction; prCreate?: PrCreateAction; reviewAct?: ReviewAction; cwd: string; session: string | null; ticket: string | null }
+  | { v: 1; phase: "post"; action: GateAction; prCreate?: PrCreateAction; reviewAct?: ReviewAction; cwd: string; session: string | null; ticket: string | null };
 
 /** note：放行，但要让 session 知道的话（BTL-296：预审停着时请 review 只提醒）；hook 当作 additionalContext 交给它。旧 hook 不认，照样放行。 */
 export type GateResult = { v: 1; decision: "allow"; note?: string } | { v: 1; decision: "deny"; reason: string };
@@ -45,8 +48,8 @@ function parseAction(raw: unknown): GateAction | null {
     case "switch":
       return okStr(a.branch) && typeof a.create === "boolean" ? { kind: "switch", dir, branch: a.branch, create: a.create } : null;
     case "pr_create":
-      if (!okNullable(a.head) || typeof a.draft !== "boolean" || !okNullable(a.repo)) return null;
-      return { kind: "pr_create", dir, head: a.head, draft: a.draft, repo: a.repo };
+      if (!okNullable(a.head) || typeof a.draft !== "boolean" || !okNullable(a.repo) || (a.copilot !== undefined && a.copilot !== true)) return null;
+      return { kind: "pr_create", dir, head: a.head, draft: a.draft, repo: a.repo, ...(a.copilot === true && { copilot: true as const }) };
     case "pr_ready":
     case "pr_review":
       if (!okNullable(a.pr) || !okNullable(a.repo)) return null;
@@ -71,5 +74,11 @@ export function parseGateRequest(raw: unknown): GateRequest | null {
     if (!p || p.kind !== "pr_create") return null;
     prCreate = p;
   }
-  return { v: 1, phase: o.phase, action, ...(prCreate && { prCreate }), cwd: o.cwd, session: o.session, ticket: o.ticket };
+  let reviewAct: ReviewAction | undefined;
+  if (o.reviewAct !== undefined) {
+    const r = parseAction(o.reviewAct);
+    if (!r || (r.kind !== "pr_ready" && r.kind !== "pr_review")) return null;
+    reviewAct = r;
+  }
+  return { v: 1, phase: o.phase, action, ...(prCreate && { prCreate }), ...(reviewAct && { reviewAct }), cwd: o.cwd, session: o.session, ticket: o.ticket };
 }

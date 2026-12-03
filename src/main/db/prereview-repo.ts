@@ -276,8 +276,15 @@ export class PreReviewRepo {
     return (this.db.prepare(`SELECT ${BRIEF_COLUMNS} FROM pre_reviews WHERE ${col} = ? ORDER BY id DESC LIMIT ?`).all(v, limit) as Row[]).map(toBrief);
   }
 
-  latestForSession(sessionId: string): PreReviewRow | null {
-    const r = this.db.prepare(`SELECT * FROM pre_reviews WHERE session_id = ? ORDER BY id DESC LIMIT 1`).get(sessionId) as Row | undefined;
+  /**
+   * 这些 session id（一个 session 的整条 /clear、compact 链）最近一次预审；sha 给了时只看这个提交（前缀，已按十六进制验过，没有 LIKE 的通配符）的（BTL-296）。
+   */
+  latestForSession(sessionIds: string[], sha?: string): PreReviewRow | null {
+    if (sessionIds.length === 0) return null;
+    const marks = sessionIds.map(() => "?").join(",");
+    const r = this.db
+      .prepare(`SELECT * FROM pre_reviews WHERE session_id IN (${marks})${sha ? " AND head_sha LIKE ?" : ""} ORDER BY id DESC LIMIT 1`)
+      .get(...sessionIds, ...(sha ? [`${sha}%`] : [])) as Row | undefined;
     return r ? toReview(r) : null;
   }
 
@@ -358,6 +365,11 @@ export class PreReviewRepo {
         )
         .get(repoSlug, since) !== undefined
     );
+  }
+
+  /** 有没有任何一次预审（BTL-296）：从没用过预审的，开 PR 时闸门不用找目录、读分支。 */
+  hasAny(): boolean {
+    return this.db.prepare(`SELECT 1 FROM pre_reviews LIMIT 1`).get() !== undefined;
   }
 
   /** 开 PR 时因为建议项没答复拦过一次的时间（BTL-296）；没拦过为 null。 */

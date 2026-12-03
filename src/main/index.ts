@@ -2843,11 +2843,12 @@ async function bootstrap(): Promise<void> {
     ],
     external: externalActions,
     // 工作流程（BTL-273）：自动开栈底的 PR 不经过 hook，照样用 hook 的判断（工作流程服务在下面才建好）。
-    // 预审（BTL-296）：流程让开了，这个提交的预审还没出结果、没送到 session，也先留着 draft。
+    // 预审（BTL-296）：流程让开了，这个提交的预审还没出结果、没送到 session，或者仓库设了 shouldBlocks、建议项没答完，也先不开：
+    // 已经有 draft 的留着 draft，还没有 PR 的这轮不推、不开。和 hook 拦 gh pr create 用同一个判断（prOpen）。
     workflowGate: async (i) => {
       const g = (await workflowHooks.service?.prOpenMode(i)) ?? { mode: "open" as const };
       if (g.mode !== "open") return g;
-      const v = await preReviewGateHook.gate?.review({ repoPath: i.repoPath, branch: i.branch, headSha: null }, "ready", "shipherd");
+      const v = await preReviewGateHook.gate?.prOpen({ repoPath: i.repoPath, branch: i.branch }, "ready", "shipherd");
       return v && "deny" in v ? { mode: "blocked" as const, reason: v.deny } : g;
     },
     workRoot: join(paths.home, "stack-work"),
@@ -2942,6 +2943,7 @@ async function bootstrap(): Promise<void> {
   });
   const preReview = new PreReviewService({
     repo: preReviewRepo,
+    sessionChain: (id) => sessions.chainOf(sessions.head(id)?.id ?? id),
     queue: bgQueue,
     placeOf: (id) => preReviewStatus.placeOf(id),
     enabled: preReviewActive,
@@ -4481,8 +4483,8 @@ async function bootstrap(): Promise<void> {
       brain,
       preReview: {
         submit: (id, raw) => preReview.submitEvidence(id, raw),
-        latest: (id) => preReview.latestForSession(id),
-        respond: (id, raw) => preReview.respondShould(id, raw),
+        latest: (id, sha) => preReview.latestForSession(id, sha),
+        respond: (id, raw, sha) => preReview.respondShould(id, raw, sha),
       },
       // lessons 工具（BTL-274）：这个 ticket 的仓库的规矩全文；路径按 worktree 和主仓库目录对到仓库（同名分支也分得开）。
       lessons: (t, q) => lookupLessons(

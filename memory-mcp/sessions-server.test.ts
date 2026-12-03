@@ -487,6 +487,16 @@ describe("ask_user and report for every Shipherd session (BTL-190 2+3)", () => {
     expect(existsSync(requestsDir) ? readdirSync(requestsDir) : []).toEqual([]);
   });
 
+  it("pre_review_result / pre_review_respond pass a commit sha through; a malformed one is refused before sending (BTL-296)", async () => {
+    const { server, answer, requestsDir } = setup(2000, { ticketKey: "P-1" });
+    const r = callTool(server, "pre_review_result", { sha: "ABCDEF1" });
+    expect(await answer({ v: 1, ok: true, value: {} })).toEqual({ v: 1, ticketKey: "P-1", from: "boss", op: "pre_review_result", sha: "abcdef1" });
+    await r;
+    const bad = (await callTool(server, "pre_review_respond", { answers: [{ item: "S1", status: "fixed", reason: "" }], sha: "nope" })) as { result: { isError?: boolean } };
+    expect(bad.result.isError).toBe(true);
+    expect(existsSync(requestsDir) ? readdirSync(requestsDir) : []).toEqual([]);
+  });
+
   it("a ticket session cannot call session-management tools; nothing is sent", async () => {
     const { server, requestsDir } = setup(200, { ticketKey: "P-1" });
     const r = (await callTool(server, "start_session", { repo: "api", task: "t" })) as { result: { isError?: boolean; content: { text: string }[] } };

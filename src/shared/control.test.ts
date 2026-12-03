@@ -11,6 +11,18 @@ describe("parseControlRequest", () => {
     expect(parseControlRequest({ v: 1, ticketKey: "P-1", from: null, op: "start_session", repo: "api", task: "写接口" })).toBeNull();
   });
 
+  it("pre_review_result / pre_review_respond take an optional commit sha: 7-40 hex, lowercased; anything else is refused (BTL-296)", () => {
+    const base = { v: 1, ticketKey: "P-1", from: "s1" };
+    expect(parseControlRequest({ ...base, op: "pre_review_result", sha: "ABCDEF1" })).toEqual({ ...base, op: "pre_review_result", sha: "abcdef1" });
+    const answers = [{ item: "S1", status: "fixed", reason: "" }];
+    expect(parseControlRequest({ ...base, op: "pre_review_respond", answers, sha: "a".repeat(40) })).toMatchObject({ sha: "a".repeat(40) });
+    for (const sha of ["abc", "a".repeat(41), "xyz1234", 1234567]) {
+      expect(parseControlRequest({ ...base, op: "pre_review_result", sha }), String(sha)).toBeNull();
+    }
+    // 空串、null 当作没填
+    expect(parseControlRequest({ ...base, op: "pre_review_result", sha: "" })).toEqual({ ...base, op: "pre_review_result" });
+  });
+
   it("accepts a ticket session's lessons lookup and refuses malformed paths or query (BTL-274)", () => {
     const base = { v: 1, ticketKey: "P-1", from: "s1", op: "lessons" };
     expect(parseControlRequest({ ...base, paths: ["a.ts"], query: "x" })).toEqual({ ...base, paths: ["a.ts"], query: "x" });

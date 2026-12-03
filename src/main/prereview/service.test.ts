@@ -41,6 +41,8 @@ function setup(o: { enabled?: boolean | ((ticketKey?: string | null) => boolean)
     placeOf: o.placeOf,
     enabled: (k) => (typeof o.enabled === "function" ? o.enabled(k) : (o.enabled ?? true)),
     place: (sid) => (sid === "s1" ? { cwd: "/w", ticketKey: "T-1", slug: "o/app" } : null),
+    // s1 被 /clear 以后换成 s1b：同一条链。
+    sessionChain: (sid) => (sid === "s1" || sid === "s1b" ? ["s1b", "s1"] : [sid]),
     git,
     recipient: () => "s1",
     cwdOf: () => "/w",
@@ -187,6 +189,20 @@ describe("pre-review runner and delivery", () => {
     expect(s.changes()).toBe(before + 1);
     expect(s.service.respondShould("s1", { answers: [{ item: "s2", status: "declined", reason: "belongs to another ticket" }] }).message).toContain("All should-fix items are answered");
     expect(s.service.latestForSession("s1")!.shouldAnswers.map((a) => [a.item, a.status])).toEqual([[1, "fixed"], [2, "declined"]]);
+  });
+  it("after /clear the session's new id still fetches and answers the pre-review it asked for (BTL-296)", async () => {
+    const should = (what: string, line = 3) => ({ lessonId: 7, checkKey: null, file: "src/a.ts", line, severity: "should", what, fix: "" });
+    const s = setup({ guardOk: false, review: { violations: [should("a")], summary: "1 note" } });
+    const r = await s.service.submitEvidence("s1", evidence);
+    if (!r.ok) throw new Error(r.message);
+    await s.handler(s.ctx(r.preReviewId).c);
+    expect(s.service.latestForSession("s1b")!.deliveredAt).toBe(1000);
+    expect(s.mailbox.queuedByRef(`prereview:${r.preReviewId}`)).toBeFalsy();
+    expect(s.service.respondShould("s1b", { answers: [{ item: "S1", status: "fixed" }] }, SHA.slice(0, 7))).toMatchObject({ ok: true });
+    expect(s.repo.shouldAnswers(r.preReviewId)).toHaveLength(1);
+    expect(s.service.respondShould("s1b", { answers: [{ item: "S1", status: "fixed" }] }, "deadbee")).toEqual({ ok: false, message: expect.stringContaining("deadbee") });
+    // 别的 session 拿不到
+    expect(s.service.latestForSession("s9")).toBeNull();
   });
   it("a result the session fetches itself counts as delivered: the queued copy is withdrawn (BTL-296)", async () => {
     const s = setup({ guardOk: false });

@@ -128,9 +128,9 @@ export type TicketControlRequest =
   /** 开发 session 交完成证据（工作流 G）：参数原样带过来，主进程按 parseSubmitEvidence 验。 */
   | { v: 1; ticketKey: string; from: string | null; op: "submit_evidence"; evidence: Record<string, unknown> }
   /** 开发 session 取自己最近一次预审的结果（工作流 G）。只读。 */
-  | { v: 1; ticketKey: string; from: string | null; op: "pre_review_result" }
-  /** 开发 session 答复预审的建议项（BTL-296）：原样带过来，主进程按 parseShouldAnswers 验。 */
-  | { v: 1; ticketKey: string; from: string | null; op: "pre_review_respond"; answers: unknown[] }
+  | { v: 1; ticketKey: string; from: string | null; op: "pre_review_result"; sha?: string }
+  /** 开发 session 答复预审的建议项（BTL-296）：原样带过来，主进程按 parseShouldAnswers 验。sha：哪个提交的预审（前缀），没给是最近一次。 */
+  | { v: 1; ticketKey: string; from: string | null; op: "pre_review_respond"; answers: unknown[]; sha?: string }
   /** 开发 session 查这个 ticket 的仓库的规矩全文（BTL-274）：按要改的文件（适用范围）、关键词或 #编号。只读。 */
   | { v: 1; ticketKey: string; from: string | null; op: "lessons"; paths?: string[]; query?: string }
   /** 开发 session 标做完流程里的一步（BTL-273）。 */
@@ -385,6 +385,15 @@ function ticketStatusOp<B extends object>(base: B, o: Record<string, unknown>): 
 const isSessionOp = (op: unknown) => op === "session_activity" || op === "end_session" || op === "refresh_session";
 
 /** 主进程按运行时类型检查请求（文件谁都能写）：不合规返回 null。ticketKey 和 featureId 必须正好有一个。 */
+/**
+ * pre_review_result、pre_review_respond 的 sha 参数（BTL-296）：选哪个提交的预审（栈里几个分支同一个 session 时用），7–40 位十六进制前缀。
+ * 没给是 undefined（最近一次），不合规是 false。MCP 那边和主进程共用这一个判断。
+ */
+export function preReviewShaArg(x: unknown): string | undefined | false {
+  if (x === undefined || x === null || x === "") return undefined;
+  return typeof x === "string" && /^[0-9a-f]{7,40}$/i.test(x) ? x.toLowerCase() : false;
+}
+
 export function parseControlRequest(raw: unknown): ControlRequest | null {
   let o = raw as Record<string, unknown> | null;
   if (!o || typeof o !== "object" || o.v !== CONTROL_VERSION) return null;
@@ -473,8 +482,12 @@ export function parseControlRequest(raw: unknown): ControlRequest | null {
   const base = { v: 1 as const, ticketKey: o.ticketKey, from };
   if (isInboxOp(o.op)) return inboxOp(base, o);
   if (o.op === "brain_remember") return brainOp(base, o);
-  if (o.op === "pre_review_result") return { ...base, op: "pre_review_result" };
-  if (o.op === "pre_review_respond") return Array.isArray(o.answers) ? { ...base, op: "pre_review_respond", answers: o.answers } : null;
+  if (o.op === "pre_review_result" || o.op === "pre_review_respond") {
+    const sha = preReviewShaArg(o.sha);
+    if (sha === false) return null;
+    if (o.op === "pre_review_result") return { ...base, op: "pre_review_result", ...(sha && { sha }) };
+    return Array.isArray(o.answers) ? { ...base, op: "pre_review_respond", answers: o.answers, ...(sha && { sha }) } : null;
+  }
   if (o.op === "lessons") {
     const paths = o.paths;
     if (paths !== undefined && (!Array.isArray(paths) || paths.length > LESSONS_TOOL_MAX_PATHS || !paths.every((x) => typeof x === "string" && x.length > 0 && x.length <= 4096))) return null;

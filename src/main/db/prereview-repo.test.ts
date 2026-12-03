@@ -39,10 +39,23 @@ describe("PreReviewRepo", () => {
     expect(got).toMatchObject({ id: a, status: "done", verdict: "violations", lessonIds: [3], checks: null });
     expect(got.violations[0]).toMatchObject({ lessonId: 3, severity: "must" });
     expect(repo.latestForBranch("a/b", "feat")?.id).toBe(b);
-    expect(repo.latestForSession("s")?.id).toBe(b);
+    expect(repo.latestForSession(["s"])?.id).toBe(b);
     expect(repo.undelivered(0).map((r) => r.id)).toEqual([a]);
     repo.update(a, { deliveredAt: 10 });
     expect(repo.undelivered(0)).toEqual([]);
+  });
+
+  it("latestForSession looks across the session's whole chain and can pick a commit by hash prefix (BTL-296)", () => {
+    const { repo } = setup();
+    const x1 = repo.insert({ ticketKey: "T-1", sessionId: "old", target: { ...T, branch: "x-1", headSha: "aaaa1111" + "0".repeat(32) }, cwd: "/w", base: "main", prId: null, trigger: "evidence", createdAt: 1 });
+    const x2 = repo.insert({ ticketKey: "T-1", sessionId: "old", target: { ...T, branch: "x-2", headSha: "bbbb2222" + "0".repeat(32) }, cwd: "/w", base: "x-1", prId: null, trigger: "evidence", createdAt: 2 });
+    repo.insert({ ticketKey: "T-2", sessionId: "other", target: { ...T, headSha: "aaaa1111" + "f".repeat(32) }, cwd: "/w", base: "main", prId: null, trigger: "evidence", createdAt: 3 });
+    // /clear 以后 session 换成了 new：行上记的还是 old。
+    expect(repo.latestForSession(["new"])).toBeNull();
+    expect(repo.latestForSession(["new", "old"])?.id).toBe(x2);
+    expect(repo.latestForSession(["new", "old"], "aaaa111")?.id).toBe(x1);
+    expect(repo.latestForSession(["new", "old"], "cccc333")).toBeNull();
+    expect(repo.latestForSession([])).toBeNull();
   });
 
   it("keeps one answer per should item, a later answer replacing the earlier one, and drops them with the pre-review (BTL-296)", () => {

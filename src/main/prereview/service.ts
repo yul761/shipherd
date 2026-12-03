@@ -5,6 +5,7 @@ import type { TicketPr } from "../db/ticket-prs-repo";
 import type { RepoProfile } from "../../shared/baselines";
 import type { ResolvedPrPolicy } from "../../shared/pr-policy";
 import { sanitizeTask } from "../../shared/control";
+import { PRE_REVIEW_REF } from "../../shared/mailbox";
 import {
   parseShouldAnswers, parseSubmitEvidence, SHOULD_ANSWER_LIMITS, shouldItems, shouldLabel, unansweredShould, type EvidenceGap, type ShouldAnswerParseError, type PreReviewPauseReason, type PreReviewQueueActResult, type PreReviewView, type ReviewTarget } from "../../shared/prereview";
 import type { GitRun } from "./diff";
@@ -36,6 +37,8 @@ export interface PreReviewServiceDeps {
   enabled(ticketKey?: string | null): boolean;
   /** session 在哪（worktree、ticket、仓库 slug）；不认识的 session 为 null。 */
   place(sessionId: string): SessionPlace | null;
+  /** 这个 session 的整条链（/clear、compact 前后的 id，BTL-296）：预审行记的是交证据时的 id，之后换了 id 也要认。 */
+  sessionChain(sessionId: string): string[];
   git: GitRun;
   /** 这个 PR 该送给哪个 session（和 CI 递送同一套挑法）；没有为 null。 */
   recipient(pr: TicketPr): string | null;
@@ -94,6 +97,7 @@ const MSG = {
       too_many: `At most ${SHOULD_ANSWER_LIMITS.answers} answers in one call.`,
     } satisfies Record<ShouldAnswerParseError, string>,
     respondNone: "This session has no pre-review yet.",
+    respondNoSha: (sha: string) => `This session has no pre-review of commit ${sha}.`,
     respondPending: "The pre-review is still queued or running. Wait for the result, then answer.",
     respondNothing: "The latest pre-review has no should-fix items to answer.",
     respondUnknown: (items: string[], n: number) => `${items.join(", ")} not found: the latest pre-review has S1–S${n}. Nothing was recorded.`,
@@ -123,6 +127,7 @@ const MSG = {
       too_many: `一次最多答 ${SHOULD_ANSWER_LIMITS.answers} 条。`,
     } satisfies Record<ShouldAnswerParseError, string>,
     respondNone: "这个 session 还没有预审。",
+    respondNoSha: (sha: string) => `这个 session 没有提交 ${sha} 的预审。`,
     respondPending: "预审还在排队或在跑。等结果出来再答复。",
     respondNothing: "最近一次预审没有建议改的项，不用答复。",
     respondUnknown: (items: string[], n: number) => `没有 ${items.join("、")}：最近一次预审的建议项是 S1–S${n}。这次什么都没记。`,
@@ -146,7 +151,7 @@ export class PreReviewService {
 
   constructor(private readonly d: PreReviewServiceDeps) {
     d.mailbox.on("prereview", (m) => {
-      const id = Number(m.ref?.slice("prereview:".length));
+      const id = Number(m.ref?.slice(PRE_REVIEW_REF.length));
       this.d.repo.update(id, { deliveredAt: m.deliveredAt ?? this.d.now() });
       this.d.log(`pre-review ${id}: sent the result to ${m.toSession} (${m.via})`);
       this.d.changed();
@@ -229,7 +234,7 @@ export class PreReviewService {
     if (row.jobId !== null) this.d.queue.cancel(row.jobId);
     this.d.log(`pre-review ${id}: cancelled (${row.status})`);
     if (row.sessionId && row.trigger === "evidence") {
-      this.d.mailbox.send({ kind: "review", from: null, to: row.sessionId, featureId: null, body: sanitizeTask(this.m().cancelled(row.target.headSha.slice(0, 7))), ref: `prereview:${id}` });
+      this.d.mailbox.send({ kind: "review", from: null, to: row.sessionId, featureId: null, body: sanitizeTask(this.m().cancelled(row.target.headSha.slice(0, 7))), ref: `${PRE_REVIEW_REF}${id}` });
     }
     this.d.changed();
     return { ok: true };
@@ -322,14 +327,14 @@ export class PreReviewService {
   }
 
   /**
-   * MCP pre_review_result：这个 session 最近一次预审。已经出结果、还在信箱里排着的，session 自己取到了就算送到（BTL-296）：
-   * 撤回排着的那条，门不再因为「结果没送到」拦它。
+   * MCP pre_review_result：这个 session（整条链）最近一次预审，sha 给了时是这个提交的。已经出结果、还在信箱里排着的，
+   * session 自己取到了就算送到（BTL-296）：撤回排着的那条，门不再因为「结果没送到」拦它。
    */
-  latestForSession(sessionId: string): PreReviewView | null {
-    const row = this.d.repo.latestForSession(sessionId);
+  latestForSession(sessionId: string, sha?: string): PreReviewView | null {
+    const row = this.d.repo.latestForSession(this.d.sessionChain(sessionId), sha);
     if (!row) return null;
-    if (row.deliveredAt === null && row.sessionId === sessionId && isDeliverable(row)) {
-      this.d.mailbox.withdraw(`prereview:${row.id}`);
+    if (row.deliveredAt === null && isDeliverable(row)) {
+      this.d.mailbox.withdraw(`${PRE_REVIEW_REF}${row.id}`);
       this.d.repo.update(row.id, { deliveredAt: this.d.now() });
       this.d.log(`pre-review ${row.id}: ${sessionId} fetched the result itself`);
       this.d.changed();
@@ -341,12 +346,12 @@ export class PreReviewService {
    * MCP pre_review_respond（BTL-296）：session 答复最近一次预审的建议项（S1、S2……）。只认已经出结果的那次；
    * 编号对不上的整次拒掉，不记一半。
    */
-  respondShould(sessionId: string, raw: unknown): { ok: true; message: string } | { ok: false; message: string } {
+  respondShould(sessionId: string, raw: unknown, sha?: string): { ok: true; message: string } | { ok: false; message: string } {
     const m = this.m();
     const parsed = parseShouldAnswers(raw);
     if (!parsed.ok) return { ok: false, message: m.respondBad[parsed.why] };
-    const row = this.d.repo.latestForSession(sessionId);
-    if (!row) return { ok: false, message: m.respondNone };
+    const row = this.d.repo.latestForSession(this.d.sessionChain(sessionId), sha);
+    if (!row) return { ok: false, message: sha ? m.respondNoSha(sha) : m.respondNone };
     if (row.status === "queued" || row.status === "running") return { ok: false, message: m.respondPending };
     const items = shouldItems(row.violations);
     if (row.status !== "done" || items.length === 0) return { ok: false, message: m.respondNothing };
@@ -370,7 +375,7 @@ export class PreReviewService {
     if (!row.sessionId) return Promise.resolve("no_session");
     if (!isDeliverable(row)) return Promise.resolve("not_done");
     if (row.finishedAt !== null && this.d.now() - row.finishedAt > PRE_REVIEW_DELIVERY_MS) return Promise.resolve("expired");
-    const ref = `prereview:${row.id}`;
+    const ref = `${PRE_REVIEW_REF}${row.id}`;
     if (this.d.mailbox.queuedByRef(ref)) return Promise.resolve("queued");
     const body = sanitizeTask(
       deliveryText({
@@ -386,7 +391,7 @@ export class PreReviewService {
   async flush(): Promise<void> {
     // 排了 24 小时还没送到（目标一直关着）：撤回，打开时不再送过期的结论。
     for (const ref of this.d.mailbox.queuedRefs("prereview")) {
-      const row = this.d.repo.get(Number(ref.slice("prereview:".length)));
+      const row = this.d.repo.get(Number(ref.slice(PRE_REVIEW_REF.length)));
       if (!row || (row.finishedAt !== null && this.d.now() - row.finishedAt > PRE_REVIEW_DELIVERY_MS)) this.d.mailbox.withdraw(ref);
     }
     for (const row of this.d.repo.undelivered(this.d.now() - PRE_REVIEW_DELIVERY_MS)) {

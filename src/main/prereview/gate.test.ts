@@ -105,49 +105,64 @@ describe("PreReviewGate: should items when opening a PR (BTL-296)", () => {
     const t = setup();
     const id = t.add("done", { violations: [v("should", 1), v("must", 2), v("should", 3)], ...delivered });
     t.repo.answerShould(id, [{ item: 2, status: "fixed", reason: "" }], "s", 9_600);
-    const r = await t.gate.prOpen(t.target, true, "s");
+    const r = await t.gate.prOpen(t.target, null, "s");
     expect(r).toMatchObject({ shownId: id });
     const text = (r as { deny: string }).deny;
     expect(text).toContain("S1 a.ts:1: w1");
     expect(text).not.toContain("S2");
     expect(text).toContain("pre_review_respond");
     // 调用方真交出去了才记
-    expect(await t.gate.prOpen(t.target, true, "s")).toHaveProperty("deny");
+    expect(await t.gate.prOpen(t.target, null, "s")).toHaveProperty("deny");
     t.gate.shown(id);
-    expect(await t.gate.prOpen(t.target, true, "s")).toBeNull();
+    expect(await t.gate.prOpen(t.target, null, "s")).toBeNull();
   });
 
   it("answering every item lets it through", async () => {
     const t = setup();
     const id = t.add("done", { violations: [v("should", 1)], ...delivered });
     t.repo.answerShould(id, [{ item: 1, status: "declined", reason: "out of scope" }], "s", 9_600);
-    expect(await t.gate.prOpen(t.target, false, "s")).toBeNull();
+    expect(await t.gate.prOpen(t.target, "ready", "s")).toBeNull();
   });
 
   it("shouldBlocks makes it a real block: showing it once doesn't let it through, and other sessions are blocked too", async () => {
     const t = setup({ blocks: true });
     const id = t.add("done", { violations: [v("should", 1)], ...delivered });
-    const r = await t.gate.prOpen(t.target, true, "s");
+    const r = await t.gate.prOpen(t.target, null, "s");
     expect(r).toMatchObject({ deny: expect.stringContaining("shouldBlocks") });
     expect(r).not.toHaveProperty("shownId");
     t.gate.shown(id);
-    expect(await t.gate.prOpen(t.target, true, "s")).toHaveProperty("deny");
-    expect(await t.gate.prOpen(t.target, true, "x")).toHaveProperty("deny");
+    expect(await t.gate.prOpen(t.target, null, "s")).toHaveProperty("deny");
+    expect(await t.gate.prOpen(t.target, null, "x")).toHaveProperty("deny");
     t.repo.answerShould(id, [{ item: 1, status: "fixed", reason: "" }], "s", 9_700);
-    expect(await t.gate.prOpen(t.target, true, "s")).toBeNull();
+    expect(await t.gate.prOpen(t.target, null, "s")).toBeNull();
   });
 
   it("someone else opening the PR only gets a note", async () => {
     const t = setup();
     t.add("done", { violations: [v("should", 1)], ...delivered });
-    expect(await t.gate.prOpen(t.target, true, "x")).toMatchObject({ note: expect.stringContaining("1 条建议项") });
+    expect(await t.gate.prOpen(t.target, null, "x")).toMatchObject({ note: expect.stringContaining("1 条建议项") });
   });
 
   it("a non-draft PR is checked like marking ready first; a draft only for should items", async () => {
     const t = setup();
     t.add("running");
-    expect(await t.gate.prOpen(t.target, false, "s")).toMatchObject({ deny: expect.stringContaining("在跑") });
-    expect(await t.gate.prOpen(t.target, true, "s")).toBeNull();
+    expect(await t.gate.prOpen(t.target, "ready", "s")).toMatchObject({ deny: expect.stringContaining("在跑") });
+    expect(await t.gate.prOpen(t.target, null, "s")).toBeNull();
+  });
+
+  it("Shipherd opening a stack's PR itself: should items only warn, unless shouldBlocks; the deny names the sha to answer with", async () => {
+    const t = setup();
+    t.add("done", { violations: [v("should", 1)], ...delivered });
+    expect(await t.gate.prOpen(t.target, "ready", "shipherd")).toMatchObject({ note: expect.stringContaining("1 条建议项") });
+    const b = setup({ blocks: true });
+    b.add("done", { violations: [v("should", 1)], ...delivered });
+    expect(await b.gate.prOpen(b.target, "ready", "shipherd")).toMatchObject({ deny: expect.stringContaining(`pre_review_respond（sha 填 ${SHA.slice(0, 7)}）`) });
+  });
+
+  it("a draft that asks Copilot for a review waits like a review request", async () => {
+    const t = setup();
+    t.add("queued");
+    expect(await t.gate.prOpen(t.target, "review", "s")).toMatchObject({ deny: expect.stringContaining("请 Copilot review") });
   });
 
   it("the shown mark survives a new gate (restart)", async () => {
@@ -156,6 +171,6 @@ describe("PreReviewGate: should items when opening a PR (BTL-296)", () => {
     t.gate.shown(id);
     expect(t.repo.shouldGateShown(id)).toBe(10_000);
     const again = new PreReviewGate({ ...(t.gate as unknown as { d: ConstructorParameters<typeof PreReviewGate>[0] }).d });
-    expect(await again.prOpen(t.target, true, "s")).toBeNull();
+    expect(await again.prOpen(t.target, null, "s")).toBeNull();
   });
 });

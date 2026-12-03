@@ -75,7 +75,7 @@ function setup(o: { tickets?: (repo: string) => Ticket[]; repo?: string; pr?: (p
     repo, openTerminals, git: gitDeps, prInfo, notify: (e) => events.push(e), now: o.now ?? (() => 1000), log: (m) => logs.push(m), deadlineMs: o.deadlineMs ?? TEST_DEADLINE_MS,
     whoOf: (t, b) => (t ? `${t}（支付）` : b), checkSoon, onPrHold, repoOfSlug: o.repoOfSlug, workflow: o.workflow, preReview: o.preReview,
   });
-  const ask = (action: GateAction, extra: Partial<Pick<GateRequest, "session" | "ticket" | "cwd" | "phase" | "prCreate">> = {}, meta?: { ageMs?: number }) =>
+  const ask = (action: GateAction, extra: Partial<Pick<GateRequest, "session" | "ticket" | "cwd" | "phase" | "prCreate" | "reviewAct">> = {}, meta?: { ageMs?: number }) =>
     gate.handle({ v: 1, phase: "pre", action, cwd: repoPath, session: "s-req", ticket: null, ...extra } as GateRequest, meta);
   const merge = (source: string, extra: Parameters<typeof ask>[1] = {}, meta?: { ageMs?: number }) => ask({ kind: "local_merge", dir: null, source }, extra, meta);
   const outcomes = () => db.prepare(`SELECT branch, outcome FROM merge_holds ORDER BY id`).all() as { branch: string; outcome: string | null }[];
@@ -870,8 +870,9 @@ describe("MergeGate: workflow (BTL-273)", () => {
 
 describe("MergeGate: pre-review before ready, Copilot review and opening a PR (BTL-296)", () => {
   type Hooks = NonNullable<MergeGateDeps["preReview"]>;
-  function hooks(o: { watching?: boolean; review?: Awaited<ReturnType<Hooks["review"]>>; prOpen?: Awaited<ReturnType<Hooks["prOpen"]>> } = {}) {
+  function hooks(o: { inUse?: boolean; watching?: boolean; review?: Awaited<ReturnType<Hooks["review"]>>; prOpen?: Awaited<ReturnType<Hooks["prOpen"]>> } = {}) {
     const h = {
+      inUse: vi.fn(() => o.inUse ?? true),
       watching: vi.fn(async () => o.watching ?? true),
       review: vi.fn(async () => o.review ?? null),
       prOpen: vi.fn(async () => o.prOpen ?? null),
@@ -919,7 +920,15 @@ describe("MergeGate: pre-review before ready, Copilot review and opening a PR (B
     const t = setup({ preReview: h });
     const prCreate = { kind: "pr_create" as const, dir: null, head: null, draft: true, repo: null };
     expect(await t.ask({ kind: "pr_ready", dir: null, pr: null, repo: null }, { prCreate })).toMatchObject({ decision: "deny", reason: "先别标 ready" });
-    expect(h.prOpen).toHaveBeenCalledWith({ repoPath: t.repoPath, branch: "main" }, true, "s-req");
+    expect(h.prOpen).toHaveBeenCalledWith({ repoPath: t.repoPath, branch: "main" }, null, "s-req");
+    expect(h.review).toHaveBeenCalledWith({ repoPath: t.repoPath, branch: "main", headSha: null }, "ready", "s-req");
+  });
+
+  it("gh pr create -d && gh pr ready on a branch whose old PR was closed: ready is checked on the local branch, not the old PR", async () => {
+    const h = hooks({ review: { deny: "先别标 ready" } });
+    const t = setup({ preReview: h, pr: () => ({ ...prOf(), state: "CLOSED" as const, head: "main", headSha: "d".repeat(40) }) });
+    const prCreate = { kind: "pr_create" as const, dir: null, head: null, draft: true, repo: null };
+    expect(await t.ask({ kind: "pr_ready", dir: null, pr: null, repo: null }, { prCreate })).toMatchObject({ reason: "先别标 ready" });
     expect(h.review).toHaveBeenCalledWith({ repoPath: t.repoPath, branch: "main", headSha: null }, "ready", "s-req");
   });
 
@@ -927,8 +936,15 @@ describe("MergeGate: pre-review before ready, Copilot review and opening a PR (B
     const h = hooks({ prOpen: { deny: "S1 没答复", shownId: 42 } });
     const t = setup({ preReview: h });
     expect(await t.ask({ kind: "pr_create", dir: null, head: "dms-2", draft: false, repo: null }, { session: "s2" })).toEqual({ v: 1, decision: "deny", reason: "S1 没答复" });
-    expect(h.prOpen).toHaveBeenCalledWith({ repoPath: t.repoPath, branch: "dms-2" }, false, "s2");
+    expect(h.prOpen).toHaveBeenCalledWith({ repoPath: t.repoPath, branch: "dms-2" }, "ready", "s2");
     expect(h.shown).toHaveBeenCalledWith(42);
+  });
+
+  it("no workflow and no pre-review ever: gh pr create doesn't touch git (BTL-296)", async () => {
+    const h = hooks({ inUse: false, prOpen: { deny: "x" } });
+    const t = setup({ preReview: h, git: { currentBranch: vi.fn(async () => { throw new Error("git broke"); }) } });
+    expect(await t.ask({ kind: "pr_create", dir: null, head: null, draft: false, repo: null })).toEqual({ v: 1, decision: "allow" });
+    expect(h.prOpen).not.toHaveBeenCalled();
   });
 
   it("a workflow that denies first: the should items aren't asked (or marked shown)", async () => {
@@ -946,6 +962,37 @@ describe("MergeGate: pre-review before ready, Copilot review and opening a PR (B
     const t = setup({ preReview: h, now: () => (clock += 70_000) });
     expect(await t.ask({ kind: "pr_create", dir: null, head: "dms-2", draft: true, repo: null })).toEqual({ v: 1, decision: "allow" });
     expect(h.shown).not.toHaveBeenCalled();
+  });
+
+  it("gh pr ready && gh pr merge: ready is checked first, and the merge is still checked after it (BTL-296)", async () => {
+    const reviewAct = { kind: "pr_ready" as const, dir: null, pr: null, repo: null };
+    const merge = { kind: "local_merge" as const, dir: null, source: "dms-3" };
+    const noMerge: NonNullable<MergeGateDeps["workflow"]> = { anyWorkflow: () => true, prCreate: async () => null, merge: () => "别合并：由用户自己合" };
+    // ready 被拦：整条命令拦下，合并没走到。
+    const h = hooks({ review: { deny: "先别标 ready" } });
+    const t = setup({ preReview: h, pr: prOf, workflow: noMerge });
+    expect(await t.ask(merge, { reviewAct })).toEqual({ v: 1, decision: "deny", reason: "先别标 ready" });
+    // ready 放行（这个仓库没有在等的预审）：合并照常审，流程不让合就拦。
+    const t2 = setup({ preReview: hooks({ watching: false }), pr: prOf, workflow: noMerge });
+    expect(await t2.ask(merge, { reviewAct })).toEqual({ v: 1, decision: "deny", reason: "别合并：由用户自己合" });
+    // ready 只提醒：话带上，合并照常占位。
+    const t3 = setup({ preReview: hooks({ review: { note: "预审停着" } }), pr: prOf });
+    expect(await t3.ask(merge, { reviewAct })).toEqual({ v: 1, decision: "allow", note: "预审停着" });
+    expect(t3.repo.activeHold(t3.repoPath, "dms-3")).not.toBeNull();
+  });
+
+  it("a carried ready whose repository isn't on this machine is skipped, not the whole command (BTL-296)", async () => {
+    const noMerge: NonNullable<MergeGateDeps["workflow"]> = { anyWorkflow: () => true, prCreate: async () => null, merge: () => "别合并" };
+    const t = setup({ preReview: hooks({ review: { deny: "x" } }), pr: prOf, workflow: noMerge, repoOfSlug: () => null });
+    const reviewAct = { kind: "pr_ready" as const, dir: "/nowhere", pr: "3", repo: "else/where" };
+    expect(await t.ask({ kind: "local_merge", dir: null, source: "dms-3" }, { reviewAct })).toEqual({ v: 1, decision: "deny", reason: "别合并" });
+  });
+
+  it("gh pr create -d --reviewer copilot asks the pre-review gate as a review request (BTL-296)", async () => {
+    const h = hooks({ prOpen: { deny: "先别请 review" } });
+    const t = setup({ preReview: h });
+    expect(await t.ask({ kind: "pr_create", dir: null, head: "dms-2", draft: true, repo: null, copilot: true })).toMatchObject({ reason: "先别请 review" });
+    expect(h.prOpen).toHaveBeenCalledWith({ repoPath: t.repoPath, branch: "dms-2" }, "review", "s-req");
   });
 
   it("a note from the gh pr create in the same command is kept when the main action is allowed", async () => {
