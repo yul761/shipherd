@@ -1,5 +1,6 @@
 // 预审的后台处理函数（设计 §4.2）：取 diff → 选规矩 → 收检查结果 → 复跑 → 两次模型调用（并行）→ 写结果 → 评估和简报 → 递送。
 // 可打断：检查点存复跑做到哪、已经拿到的模型结果。
+import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,7 +13,9 @@ import type { Lesson } from "../../shared/lessons";
 import type { ResolvedPrPolicy } from "../../shared/pr-policy";
 import type { CheckSummary, DiffFile, EvidenceVerified, Violation } from "../../shared/prereview";
 import { diffForModel, type PrDiff } from "./diff";
-import { preReviewByModel, verifyEvidenceByModel, type ExecRun, type Lang, type PreReviewModelResult } from "./model";
+import { batchesOf, PRE_REVIEW_BATCH } from "./lesson-rank";
+import { mergeReviews, preReviewByModel, verifyEvidenceByModel, type ExecRun, type Lang, type PreReviewModelInput, type PreReviewModelResult } from "./model";
+import type { RepoRules } from "./repo-rules";
 import { applyRerun, rerunEvidence, rerunPlan, rerunSummary, type RerunDeps, type RerunOutcome, type RerunResult } from "./rerun";
 
 /** pre_reviews.files 最多存这么多个（设计 §2）。 */
@@ -25,7 +28,8 @@ export interface PreReviewPayload {
 interface Checkpoint {
   rerun?: RerunResult[];
   rerunDone?: RerunOutcome;
-  review?: PreReviewModelResult;
+  /** 已经拿到的各批预审结果；key 是这一批给了什么（批次、规矩 id、仓库规矩 id），给的东西变了就不复用。 */
+  reviews?: { key: string; result: PreReviewModelResult & { ok: true } }[];
   verify?: { ok: true; verdicts: [number, { verified: EvidenceVerified; detail: string }][]; model: string | null } | { ok: false; detail: string };
 }
 
@@ -33,7 +37,12 @@ export interface RunnerDeps {
   repo: PreReviewRepo;
   /** 这份代码的 diff（worktree 里算，不行就走 GitHub compare）；拿不到为 null。 */
   diff(row: PreReviewRow): Promise<PrDiff | null>;
-  lessons(slug: string, files: string[]): { lessons: Lesson[]; total: number };
+  /** 适用于这些文件的已确认规矩，按和改动的相关度排好（不截断：多了分批给模型）。 */
+  lessons(slug: string, files: string[], diffText: string): Lesson[];
+  /** 仓库自己写的规矩（worktree 里的 CLAUDE.md、.claude/rules）。读不到为空。 */
+  repoRules?(cwd: string, files: string[]): Promise<RepoRules>;
+  /** ticket 的描述（tracker 来的，常带验收条件）；没有为 null。 */
+  ticketDescription?(key: string | null): string | null;
   /** session 的检查情况（E1）：checks_absent 和命中。没有 session 时 absent 为 null、hits 为空。 */
   checks(sessionId: string | null): { absent: string | null; hits: CheckHitView[] };
   /** PR 的 CI；没有 PR 为 null。 */
@@ -148,7 +157,8 @@ async function runOnce(d: RunnerDeps, ctx: BgJobContext, row: PreReviewRow): Pro
   const slug = row.target.repoSlug;
   const policy = d.policy(slug);
   const profile = d.profile(slug);
-  const { lessons, total } = d.lessons(slug, paths);
+  const { text: diffText } = diffForModel(diff, policy.risk.paths.generated);
+  const lessons = d.lessons(slug, paths, diffText);
   const checks = d.checks(row.sessionId);
   const failing = summarizeHits(checks.hits);
   d.repo.update(row.id, { base: diff.base ?? row.base, files, lessonIds: lessons.map((l) => l.id) });
@@ -179,23 +189,18 @@ async function runOnce(d: RunnerDeps, ctx: BgJobContext, row: PreReviewRow): Pro
   const lang = d.lang();
   const producer = d.producer(row.sessionId);
   const ticketTitle = d.ticketTitle(row.ticketKey);
-  const { text: diffText } = diffForModel(diff, policy.risk.paths.generated);
   const pending = toVerify(evidence);
+  const noRules: RepoRules = { rules: [], omitted: 0 };
+  const repoRules = row.cwd && d.repoRules ? await d.repoRules(row.cwd, paths).catch((e: unknown) => (d.log(`pre-review ${row.id}: repo rules unreadable`, e), noRules)) : noRules;
+  if (ctx.signal.aborted) return { defer: true };
+  const base: Omit<PreReviewModelInput, "lessons" | "batch" | "repoRules" | "repoRulesOmitted" | "checks"> = {
+    cwd: "", addDirs: d.addDirs?.(row), ticketKey: row.ticketKey, ticketTitle, ticketDescription: d.ticketDescription?.(row.ticketKey) ?? null, producer, files, diffText,
+    evidence, lang,
+  };
   const modelCwd = row.cwd ?? emptyCwd();
+  const batches = batchesOf(lessons, PRE_REVIEW_BATCH);
   const [review, verify] = await Promise.all([
-    cp.review ??
-      preReviewByModel(d.exec, {
-        cwd: modelCwd, addDirs: d.addDirs?.(row), ticketKey: row.ticketKey, ticketTitle, producer, files, diffText,
-        lessons: lessons.map((l) => ({ id: l.id, text: l.text, strength: l.strength, scopeGlobs: l.scopeGlobs })), lessonsTotal: total,
-        checks: summary, evidence, lang,
-      }).then((r) => {
-        // 让路时模型调用不会停：拿到的结果照样存下，下次不用再调一遍。
-        if (r.ok) {
-          cp.review = r;
-          save();
-        }
-        return r;
-      }),
+    reviewInBatches(d, ctx, row, cp, save, batches, { ...base, cwd: modelCwd }, summary, repoRules),
     cp.verify ??
       verifyEvidenceByModel(d.exec, { cwd: modelCwd, ticketKey: row.ticketKey, ticketTitle, producer, items: pending, rerun: summary.rerun, files, lang }).then((r) => {
         const stored: Checkpoint["verify"] = r.ok ? { ok: true, verdicts: [...r.verdicts], model: r.model } : r;
@@ -225,13 +230,58 @@ async function runOnce(d: RunnerDeps, ctx: BgJobContext, row: PreReviewRow): Pro
   } else {
     d.repo.update(row.id, {
       checks: summary, violations: review.violations, summary: review.summary, verdict: verdictOf(review.violations, failing),
-      model: review.model, status: "done", detail: total > lessons.length ? `${total - lessons.length} rules left out` : null, finishedAt: d.now(),
+      model: review.model, status: "done", detail: batches.length > 1 ? `${lessons.length} rules reviewed in ${batches.length} batches` : null, finishedAt: d.now(),
     });
   }
   // 结论一写下就刷新：后面的评估、简报还要一会儿，界面不能一直显示「预审中」。
   d.changed?.();
   await afterAndDeliver(d, row.id);
   return { done: true };
+}
+
+/**
+ * 预审分批跑（BTL-297）：规矩按相关度切成每批 PRE_REVIEW_BATCH 条，一批调一次模型，串行（不同时起多个 claude）。
+ * 检查结果和仓库规矩只放在第一批（其余批不给检查结果，也不收检查的违规）。每批的结果存进检查点，让路回来不用重调。任何一批失败，整次算失败（不拿部分结果当结论）。
+ * 每批开始前看一眼：让路了、行被取消了就停（返回 ok: false，调用方按 aborted / 状态处理）。
+ */
+async function reviewInBatches(
+  d: RunnerDeps, ctx: BgJobContext, row: PreReviewRow, cp: Checkpoint, save: () => void, batches: Lesson[][],
+  base: Omit<PreReviewModelInput, "lessons" | "batch" | "repoRules" | "repoRulesOmitted" | "checks">, summary: CheckSummary, repoRules: RepoRules,
+): Promise<PreReviewModelResult> {
+  const total = batches.reduce((n, b) => n + b.length, 0);
+  const results: (PreReviewModelResult & { ok: true })[] = [];
+  let first = 1;
+  for (const [i, batch] of batches.entries()) {
+    const lead = i === 0;
+    const rules = lead ? repoRules : { rules: [], omitted: 0 };
+    const lessons = batch.map((l) => ({ id: l.id, text: l.text, strength: l.strength, scopeGlobs: l.scopeGlobs }));
+    const checks = lead ? summary : null;
+    // 键带上这一批给模型的全部输入（规矩原文、仓库规矩原文、检查结果、ticket 描述）：让路期间有一样变了就重调，不复用旧结果。
+    const inputs = JSON.stringify([lessons, rules, checks, base.ticketDescription]);
+    const key = `${i + 1}/${batches.length}:${createHash("sha256").update(inputs).digest("hex").slice(0, 32)}`;
+    const range = { index: i + 1, count: batches.length, first, last: first + batch.length - 1, total };
+    first += batch.length;
+    const done = cp.reviews?.find((r) => r.key === key);
+    if (done) {
+      results.push(done.result);
+      continue;
+    }
+    if (ctx.signal.aborted || d.repo.get(row.id)?.status !== "running") return { ok: false, detail: "stopped" };
+    const r = await preReviewByModel(d.exec, {
+      ...base,
+      lessons,
+      batch: batches.length > 1 ? range : null,
+      repoRules: rules.rules,
+      repoRulesOmitted: rules.omitted,
+      checks,
+    });
+    if (!r.ok) return batches.length > 1 ? { ok: false, detail: `batch ${i + 1}/${batches.length}: ${r.detail}`.slice(0, 300) } : r;
+    // 让路时模型调用不会停：拿到的结果照样存下，下次不用再调一遍。
+    cp.reviews = [...(cp.reviews ?? []).filter((x) => x.key !== key), { key, result: r }];
+    save();
+    results.push(r);
+  }
+  return mergeReviews(results);
 }
 
 async function afterAndDeliver(d: RunnerDeps, id: number): Promise<void> {

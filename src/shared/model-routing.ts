@@ -86,7 +86,7 @@ export const TASKS: Readonly<Record<TaskId, TaskDef>> = Object.fromEntries(
     t("check_draft", "high", "wait"),
     t("repo_scan_infer", "mid", "fallback"),
     t("backtest_judge", "mid", "fallback"),
-    t("pre_review", "high", "wait", { reviewer: true }),
+    t("pre_review", "high", "wait", { reviewer: true, legacy: "opus" }),
     t("evidence_verify", "high", "wait", { reviewer: true }),
     t("pr_brief", "mid", "fallback"),
     t("comment_classify", "mid", "fallback"),

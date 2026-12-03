@@ -67,6 +67,8 @@ export interface Violation {
   fix: string;
   /** 规矩的一句话（只给界面和递送用，不是规矩全文的列表）。 */
   lessonText?: string | null;
+  /** 违反的是仓库自己写的规矩（CLAUDE.md、.claude/rules）时，它的 id（如「CLAUDE.md#16」）；此时 lessonId、checkKey 为 null。 */
+  repoRule?: string | null;
 }
 
 /** 预审时收集到的检查结果摘要（设计 §4.3）。 */

@@ -229,6 +229,7 @@ import { makePreReviewHandler, type PreReviewPayload } from "./prereview/runner"
 import { PreReviewStatusService, preReviewLockKey } from "./prereview/status";
 import { defaultBase, fromCompare, prDiff } from "./prereview/diff";
 import { relevantLessons } from "./prereview/lessons";
+import { readRepoRules } from "./prereview/repo-rules";
 import type { ExecRun } from "./prereview/model";
 import { PreReviewRepo } from "./db/prereview-repo";
 import { AssessRepo } from "./db/assess-repo";
@@ -3014,7 +3015,10 @@ async function bootstrap(): Promise<void> {
       const rows = await compareFiles(prGhDir(pr), pr.baseBranch, row.target.headSha, 60_000, pr.slug);
       return rows ? fromCompare(rows) : null;
     },
-    lessons: (slug, files) => relevantLessons(lessonsRepo, [slug], files),
+    lessons: (slug, files, diffText) => relevantLessons(lessonsRepo, [slug], files, diffText),
+    // 路径相对仓库根：worktree 是子目录时先找到根。
+    repoRules: async (cwd, files) => readRepoRules(await git.repoRoot(cwd).catch(() => cwd), files),
+    ticketDescription: (key) => (key ? intakeRepo.forTicket(key)?.payload.description.trim() || null : null),
     checks: sessionChecks,
     ci: (prId) => {
       const ci = prId !== null ? ticketPrs.get(prId)?.ci : null;

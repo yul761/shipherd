@@ -65,8 +65,10 @@ describe("planTask", () => {
   });
 
   it("an empty tier range falls back to the legacy model", () => {
-    // pre_review needs the high tier; only a low model is registered: use the default model as 2.1.0 would.
-    expect(planTask(input({ task: "pre_review", config: cfg([m("L", "low")]) }))).toMatchObject({ mode: "legacy", model: null, why: "no_models" });
+    // pre_review needs the high tier; only a low model is registered: fall back to its legacy alias (opus since BTL-297).
+    expect(planTask(input({ task: "pre_review", config: cfg([m("L", "low")]) }))).toMatchObject({ mode: "legacy", model: "opus", why: "no_models" });
+    // A task without a legacy alias keeps the default model.
+    expect(planTask(input({ task: "evidence_verify", config: cfg([m("L", "low")]) }))).toMatchObject({ mode: "legacy", model: null, why: "no_models" });
     expect(planTask(input({ task: "needs_you", config: cfg([m("H", "high")]) }))).toMatchObject({ mode: "routed", candidates: [{ model: "H" }] });
   });
 

@@ -60,7 +60,7 @@ function setup(o: { enabled?: boolean | ((ticketKey?: string | null) => boolean)
   const rd: RunnerDeps = {
     repo,
     diff: async () => ({ base: "b".repeat(40), files: [{ path: "src/a.ts", added: 5, deleted: 1, binary: false }], patches: new Map([["src/a.ts", "+x"]]), source: "git" }),
-    lessons: () => ({ lessons: [lesson(7, "FULL RULE TEXT: never swallow errors")], total: 1 }),
+    lessons: () => [lesson(7, "FULL RULE TEXT: never swallow errors")],
     checks: () => ({ absent: null, hits: [] }),
     ci: () => null,
     profile: sd.profile,
@@ -425,5 +425,152 @@ describe("pre-review visibility and queue actions (BTL-271)", () => {
     s.repo.update(id, { status: "running", startedAt: 500, jobId: 3 });
     expect(s.service.moveToFront(id)).toEqual({ ok: true });
     expect(s.fronted).toEqual([3]);
+  });
+});
+
+describe("pre-review input quality (BTL-297)", () => {
+  const many = (n: number) => Array.from({ length: n }, (_, i) => lesson(100 + i, `rule ${100 + i}`));
+  const answer = (violations: unknown[] = [], summary = "fine") => ok({ violations, summary });
+  const promptOf = (x: { prompt: string }) => x.prompt;
+
+  async function start(s: ReturnType<typeof setup>) {
+    const r = await s.service.submitEvidence("s1", evidence);
+    if (!r.ok) throw new Error(r.message);
+    return r.preReviewId;
+  }
+
+  it("gives every applicable rule, in batches of 80, one model call at a time, and merges the findings", async () => {
+    const s = setup();
+    const id = await start(s);
+    const calls: string[] = [];
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const exec: ExecRun = async (x) => {
+      if (x.task !== "pre_review") return ok({ items: [] });
+      calls.push(promptOf(x));
+      maxInFlight = Math.max(maxInFlight, ++inFlight);
+      await new Promise((res) => setTimeout(res, 1));
+      inFlight--;
+      // 第三批里的规矩被报了。
+      return calls.length === 3 ? answer([{ lessonId: 265, checkKey: null, file: "src/a.ts", line: 2, severity: "must", what: "late rule broken", fix: "fix it" }], "One must.") : answer();
+    };
+    const h = makePreReviewHandler({
+      ...s.rd, exec, lessons: () => many(170),
+      checks: () => ({ absent: null, hits: [] }),
+      repoRules: async () => ({ rules: [{ id: "CLAUDE.md#3", source: "CLAUDE.md", text: "Sort imports" }], omitted: 0 }),
+      ticketDescription: (k) => (k === "T-1" ? "AC: the export button works offline" : null),
+    });
+    expect(await h(s.ctx(id).c)).toEqual({ done: true });
+    expect(calls).toHaveLength(3);
+    expect(maxInFlight).toBe(1);
+    expect(calls[0]).toContain("batch 1 of 3: rules 1–80 of 170");
+    expect(calls[2]).toContain("batch 3 of 3: rules 161–170 of 170");
+    expect(calls[2]).toContain("id=265");
+    // 仓库规矩只在第一批；ticket 描述每批都有。
+    expect(calls[0]).toContain("repoRule=CLAUDE.md#3: Sort imports");
+    expect(calls[1]).not.toContain("repoRule=CLAUDE.md#3");
+    expect(calls[0]).toContain("## Check results");
+    expect(calls[1]).not.toContain("## Check results");
+    for (const c of calls) expect(c).toContain("AC: the export button works offline");
+    const row = s.repo.get(id)!;
+    expect(row.lessonIds).toHaveLength(170);
+    expect(row).toMatchObject({ status: "done", verdict: "violations", summary: "One must.", detail: "170 rules reviewed in 3 batches" });
+    expect(row.violations.map((v) => v.lessonId)).toEqual([265]);
+  });
+
+  it("one failed batch fails the whole pre-review instead of passing on the batches that answered", async () => {
+    const s = setup();
+    const id = await start(s);
+    let n = 0;
+    const exec: ExecRun = async (x) => (x.task !== "pre_review" ? ok({ items: [] }) : ++n === 2 ? { ok: false, reason: "timeout", message: "slow", limit: null, stderr: "", result: null, rawText: null, route } : answer());
+    await makePreReviewHandler({ ...s.rd, exec, lessons: () => many(100) })(s.ctx(id).c);
+    expect(s.repo.get(id)).toMatchObject({ status: "failed", verdict: "error", detail: "batch 2/2: timeout: slow" });
+  });
+
+  it("yielding between batches keeps the finished batches in the checkpoint and does not call them again", async () => {
+    const s = setup();
+    const id = await start(s);
+    const ctl = new AbortController();
+    let n = 0;
+    const exec: ExecRun = async (x) => {
+      if (x.task !== "pre_review") return ok({ items: [] });
+      n++;
+      ctl.abort(); // 第一批跑完就让路
+      return answer([{ lessonId: 100, checkKey: null, file: "src/a.ts", line: 1, severity: "should", what: "first batch", fix: "x" }], "First.");
+    };
+    const h = makePreReviewHandler({ ...s.rd, exec, lessons: () => many(100) });
+    const first = s.ctx(id, null, ctl.signal);
+    expect(await h(first.c)).toEqual({ defer: true });
+    expect(n).toBe(1);
+    const cp = first.saved.at(-1) as { reviews: unknown[] };
+    expect(cp.reviews).toHaveLength(1);
+    n = 0;
+    expect(await h(s.ctx(id, cp).c)).toEqual({ done: true });
+    expect(n).toBe(1);
+    expect(s.repo.get(id)!.violations.map((v) => v.what)).toEqual(["first batch"]);
+  });
+
+  it("a saved batch is reused only when everything it was given is the same (rule text included)", async () => {
+    const s = setup();
+    const id = await start(s);
+    const ctl = new AbortController();
+    let n = 0;
+    const exec: ExecRun = async (x) => (x.task === "pre_review" ? (n++, ctl.abort(), answer([], `call ${n}`)) : ok({ items: [] }));
+    const first = s.ctx(id, null, ctl.signal);
+    expect(await makePreReviewHandler({ ...s.rd, exec })(first.c)).toEqual({ defer: true });
+    const cp = first.saved.at(-1);
+    // 同样的输入：不重调。
+    const same = { ...s.rd, exec: (async (x) => (x.task === "pre_review" ? (n++, answer([], "again")) : ok({ items: [] }))) as ExecRun };
+    n = 0;
+    const s2 = setup();
+    const id2 = await start(s2);
+    expect(await makePreReviewHandler({ ...same, repo: s2.repo, deliver: s2.rd.deliver })(s2.ctx(id2, cp).c)).toEqual({ done: true });
+    expect(n).toBe(0);
+    expect(s2.repo.get(id2)!.summary).toBe("call 1");
+    // 规矩原文改了（id 没变）：重调。
+    n = 0;
+    expect(await makePreReviewHandler({ ...same, lessons: () => [lesson(7, "EDITED rule text")] })(s.ctx(id, cp).c)).toEqual({ done: true });
+    expect(n).toBe(1);
+    expect(s.repo.get(id)!.summary).toBe("again");
+  });
+
+  it("a cancel between batches stops before the next model call", async () => {
+    const s = setup();
+    const id = await start(s);
+    let n = 0;
+    const exec: ExecRun = async (x) => {
+      if (x.task !== "pre_review") return ok({ items: [] });
+      n++;
+      s.service.cancel(id);
+      return answer();
+    };
+    expect(await makePreReviewHandler({ ...s.rd, exec, lessons: () => many(200) })(s.ctx(id).c)).toEqual({ done: true });
+    expect(n).toBe(1);
+    expect(s.repo.get(id)).toMatchObject({ status: "skipped", summary: null });
+  });
+
+  it("records the concrete model claude reports, and accepts a finding against a repo rule", async () => {
+    const s = setup();
+    const id = await start(s);
+    const exec: ExecRun = async (x) =>
+      x.task !== "pre_review"
+        ? ok({ items: [] })
+        : { ...answer([{ lessonId: null, checkKey: null, repoRule: "CLAUDE.md#3", file: "src/a.ts", line: 1, severity: "must", what: "imports unsorted", fix: "sort" }]), result: { model: "claude-opus-5-5" } as never };
+    const h = makePreReviewHandler({ ...s.rd, exec, repoRules: async () => ({ rules: [{ id: "CLAUDE.md#3", source: "CLAUDE.md", text: "Sort imports" }], omitted: 0 }) });
+    await h(s.ctx(id).c);
+    const row = s.repo.get(id)!;
+    expect(row.model).toBe("claude-opus-5-5");
+    expect(row.violations).toEqual([expect.objectContaining({ repoRule: "CLAUDE.md#3", severity: "should", lessonText: "Sort imports" })]);
+    // 仓库规矩最多 should：不把结论变成 violations。
+    expect(row.verdict).toBe("clean");
+  });
+
+  it("unreadable repo rules are logged and the pre-review still runs", async () => {
+    const s = setup();
+    const id = await start(s);
+    const logs: string[] = [];
+    await makePreReviewHandler({ ...s.rd, repoRules: async () => { throw new Error("EACCES"); }, log: (m) => void logs.push(m) })(s.ctx(id).c);
+    expect(s.repo.get(id)).toMatchObject({ status: "done", verdict: "clean" });
+    expect(logs.some((l) => l.includes("repo rules unreadable"))).toBe(true);
   });
 });
