@@ -28,28 +28,55 @@ export interface ComboDeps {
 
 /**
  * 几步同时跑（BTL-292 后续）：和以前各自一个 hook 进程时一样（Claude Code 本来就并行跑同一事件的几个 hook），
- * 一步卡住、等用户或者出了没接住的异常，都不会让别的步骤跳过或排在它后面；耗时是最慢的那一步，不是几步加起来，
+ * 一步卡住、等用户或者出了错，都不会让别的步骤跳过或排在它后面；耗时是最慢的那一步，不是几步加起来，
  * 不会把共用的 hook 超时吃光。每一步的输出一出来就放进 outs 里它自己的位置（按步骤顺序，不按完成顺序）：
  * 进程中途出事（未捕获的异常、被 Claude Code 杀掉）时，调用方还能把已经算出来的结果（比如闸门的拒绝）写出去。
- * 一步出错只当它没说话，别的照跑。
+ * 一步出错只当它没说话，别的照跑。pending 里放每一步跑完的 Promise（和 outs 同一个位置）：出了没接住的异常时，
+ * 调用方用它等还没回答的闸门（见 outsOnCrash）。
  */
-export async function runCombo(steps: readonly ComboStep[], raw: string, env: NodeJS.ProcessEnv, deps: ComboDeps, opts: CheckRunOptions, outs: string[]): Promise<string> {
+export async function runCombo(
+  steps: readonly ComboStep[],
+  raw: string,
+  env: NodeJS.ProcessEnv,
+  deps: ComboDeps,
+  opts: CheckRunOptions,
+  outs: string[],
+  pending: Promise<void>[] = [],
+): Promise<string> {
   const base = outs.length;
   for (let i = 0; i < steps.length; i++) outs.push("");
-  await Promise.allSettled(
-    steps.map(async (step, i) => {
-      let out = "";
-      try {
-        if (step === "gate") out = await runGate(raw, env, deps.gate);
-        else if (step === "check-push") out = await runPushCheck(raw, env, deps.check, opts);
-        else ship(raw, env, deps.now());
-      } catch {
-        out = "";
-      }
-      outs[base + i] = out;
-    }),
-  );
+  const runs = steps.map(async (step, i) => {
+    let out = "";
+    try {
+      if (step === "gate") out = await runGate(raw, env, deps.gate);
+      else if (step === "check-push") out = await runPushCheck(raw, env, deps.check, opts);
+      else ship(raw, env, deps.now());
+    } catch {
+      out = "";
+    }
+    outs[base + i] = out;
+  });
+  runs.forEach((r, i) => (pending[base + i] = r));
+  await Promise.allSettled(runs);
   return mergeHookOutputs(outs);
+}
+
+/**
+ * 进程要因为没接住的异常退出时，组合模式该写出去的各步输出（BTL-292 后续）。几步同时跑，异常可能来自别的步骤，
+ * 而闸门还在等结果：它的拒绝不能跟着丢（以前依次跑时，闸门总是先回答完）。所以闸门还没回答就等它，最多 waitMs；
+ * 别的步骤只取此刻已经有的输出：调用方随后要杀掉还在跑的检查命令，被杀出来的「失败」不算数。
+ * outs、pending 是 runCombo 从空数组开始填的（位置和 steps 一一对应）。
+ */
+export async function outsOnCrash(steps: readonly ComboStep[], outs: readonly string[], pending: readonly Promise<void>[], waitMs: number): Promise<string[]> {
+  const snap = outs.slice();
+  const g = steps.indexOf("gate");
+  const gate = g < 0 ? undefined : pending[g];
+  if (!gate) return snap;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([gate, new Promise<void>((resolve) => (timer = setTimeout(resolve, waitMs)))]);
+  clearTimeout(timer);
+  snap[g] = outs[g] ?? "";
+  return snap;
 }
 
 type Specific = { hookEventName?: unknown; permissionDecision?: unknown; permissionDecisionReason?: unknown; additionalContext?: unknown };

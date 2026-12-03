@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import { tempDir } from "../main/test-utils";
 import { classifyBypass, classifyGateCommand, classifyPrState, classifyPush, classifyShip, gatePrCreate, HOOK_PREFILTER_WORDS } from "./gate-command";
-import { PREFILTER_MAX_CHARS, PREFILTER_READ_TIMEOUT_SEC, prefilterBashHook } from "./hook-prefilter";
+import { PREFILTER_MAX_CHARS, PREFILTER_READ_CHUNK, PREFILTER_READ_TIMEOUT_SEC, prefilterBashHook } from "./hook-prefilter";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 /** 和 Claude Code 一样：macOS 用 /bin/sh，Windows 用 Git Bash（e2e 的假 claude 也是这么找的）。 */
@@ -198,23 +198,77 @@ describe("prefilterBashHook (BTL-292)", () => {
 
   it.runIf(hasShell)("stops waiting for a stdin that never closes and hands the hook what it read", async () => {
     const dir = tempDir("prefilter-");
+    // 假 hook 和 shipherd-hook 的 readStdin 一样，自己也只等一会儿：stdin 不关时它记下收到的就退出。
+    writeFileSync(join(dir, "h.sh"), 'cat >"$1" & p=$!\nsleep 4\nkill $p 2>/dev/null\nexit 0\n');
     const line = payload("git push origin main");
-    // 整行读到了、stdin 不关：认得出的命令照常交给 hook，内容一字不差。
-    const whole = startPrefilter("cat >got-whole.json", `${line}\n`, true, dir);
-    // 读到一半、stdin 不关：拿不准，也交给 hook（bash 3.2 丢掉半行，bash 4+ 留着；都不能卡到 hook 超时）。
-    const half = startPrefilter("cat >got-half.json", line.slice(0, 40), true, dir);
+    const whole = startPrefilter("/bin/sh ./h.sh got-whole.json", `${line}\n`, true, dir);
+    const half = startPrefilter("/bin/sh ./h.sh got-half.json", line.slice(0, 40), true, dir);
     try {
       for (const r of [await whole.exited, await half.exited]) {
         expect(r.code, r.stderr).toBe(0);
-        expect(r.ms).toBeLessThan((PREFILTER_READ_TIMEOUT_SEC * 2 + 4) * 1000);
+        // 不会卡到 hook 超时：读一块的超时加假 hook 自己的 4 秒。
+        expect(r.ms).toBeLessThan((PREFILTER_READ_TIMEOUT_SEC + 4 + 4) * 1000);
       }
-      expect(JSON.parse(readFileSync(join(dir, "got-whole.json"), "utf8"))).toEqual(JSON.parse(line));
-      expect(existsSync(join(dir, "got-half.json"))).toBe(true);
+      // 起了 hook（没有当成读完了去筛）。bash 4 起超时把读到一半的那块留着，hook 拿到的一字不差；
+      // macOS 的 bash 3.2 把它丢掉，hook 只能拿到 stdin 后面再来的（stdin 不关本来就不该发生，这里只保证不卡住）。
+      const got = [readFileSync(join(dir, "got-whole.json"), "utf8"), readFileSync(join(dir, "got-half.json"), "utf8")];
+      if (process.platform === "win32") expect(got).toEqual([`${line}\n`, line.slice(0, 40)]);
     } finally {
-      whole.child.kill();
-      half.child.kill();
+      for (const r of [whole, half]) {
+        r.child.stdin.destroy();
+        r.child.kill();
+      }
     }
   }, 30_000);
+
+  it.runIf(hasShell)("hands a large input that comes through a pipe to the hook whole, quickly (the read timeout is per chunk)", () => {
+    // 文件是可寻址的，bash 会整块读；管道只能一个字节一个字节读，以前整行 2 秒的超时在大输入上会到点，hook 只拿到半截。
+    const input = payload(`cat > f <<'EOF'\n${"x".repeat(3_000_000)}\nEOF\ngit push origin main`);
+    const t0 = Date.now();
+    const r = spawnSync(SHELL, ["-c", `${prefilterBashHook("cat")}\n`], { input, encoding: "utf8", maxBuffer: 16_000_000, timeout: 60_000, windowsHide: true });
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout.length).toBe(input.length);
+    expect(r.stdout === input).toBe(true);
+    expect(Date.now() - t0).toBeLessThan(15_000);
+  });
+
+  it.runIf(hasShell)("keeps reading a slow but steady input, and hands what arrives after a timeout to the hook too", async () => {
+    const dir = tempDir("prefilter-");
+    const line = payload(`git push origin main # ${"y".repeat(4000)}`);
+    // 慢但不停：每 600 毫秒来 500 个字符，整份超过 2 秒，但每一块都等不到 2 秒。读完照常筛、一字不差。
+    const slow = startPrefilter("cat >got-slow.json", "", true, dir);
+    for (let i = 0; i < line.length; i += 500) {
+      slow.child.stdin.write(line.slice(i, i + 500));
+      await new Promise((r) => setTimeout(r, 600));
+    }
+    slow.child.stdin.end();
+    // 中途停了 3 秒（超过一块的超时）：不筛，读到的加上后面再来的都交给 hook。bash 3.2 丢掉的是等超时的那一块，
+    // 前面读满的块和后面再来的都在。
+    const head = line.slice(0, 2 * PREFILTER_READ_CHUNK);
+    const gap = startPrefilter("cat >got-gap.json", head, true, dir);
+    await new Promise((r) => setTimeout(r, (PREFILTER_READ_TIMEOUT_SEC + 1) * 1000));
+    gap.child.stdin.end("TAIL");
+    for (const r of [await slow.exited, await gap.exited]) expect(r.code, r.stderr).toBe(0);
+    expect(readFileSync(join(dir, "got-slow.json"), "utf8")).toBe(line);
+    const got = readFileSync(join(dir, "got-gap.json"), "utf8");
+    expect(got.startsWith(line.slice(0, PREFILTER_READ_CHUNK))).toBe(true);
+    expect(got.endsWith("TAIL")).toBe(true);
+  }, 30_000);
+
+  it.runIf(hasShell)("hands the hook everything when it cannot tell it read to the end (input a whole number of chunks long)", () => {
+    const base = payload("pnpm lint");
+    const input = base.replace('"Run git push"', `"${"z".repeat(2 * PREFILTER_READ_CHUNK - base.length + '"Run git push"'.length - 2)}"`);
+    expect(input).toHaveLength(2 * PREFILTER_READ_CHUNK);
+    expect(runsHook([input, `${input} `])).toEqual([true, false]);
+  });
+
+  // macOS 的 /bin/sh 可以换成 dash（/private/var/select/sh）：dash 不认 read 的 -t、-d、-n，读不了就把整份 stdin 交给 hook。
+  it.runIf(existsSync("/bin/dash"))("falls back to handing the hook all of stdin when the shell's read does not take -t (dash)", () => {
+    const input = payload("gh pr merge 12");
+    const r = spawnSync("/bin/dash", ["-c", `${prefilterBashHook("cat")}\n`], { input, encoding: "utf8", timeout: 30_000 });
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toBe(input);
+  });
 
   it("feeds the hook through a pipe, not a here-doc (no temp file to fail on, the command never touches the disk)", () => {
     expect(prefilterBashHook('"C:/Program Files/Shipherd/shipherd-hook.exe" gate+check-push')).not.toContain("<<");

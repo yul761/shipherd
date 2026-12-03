@@ -8,7 +8,7 @@ vi.mock("./gate", () => ({ runGate: (raw: string) => (calls.push("gate"), gate(r
 vi.mock("./check", () => ({ runPushCheck: (raw: string, _env: unknown, _d: unknown, opts: unknown) => (calls.push("check-push"), pushCheck(raw, opts)) }));
 vi.mock("./shipherd-hook", () => ({ ship: (raw: string) => (calls.push("ship"), ship(raw)) }));
 
-const { mergeHookOutputs, parseCombo, runCombo } = await import("./combo");
+const { mergeHookOutputs, outsOnCrash, parseCombo, runCombo } = await import("./combo");
 const { POST_BASH_COMBO, PRE_BASH_COMBO } = await import("../src/shared/hook-modes");
 
 const deny = (reason: string) => JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason } });
@@ -108,6 +108,52 @@ describe("runCombo (BTL-292)", () => {
     expect(parse(mergeHookOutputs(outs))).toMatchObject({ permissionDecision: "deny", permissionDecisionReason: "wait for DMS-1" });
     release("");
     await run;
+  });
+});
+
+describe("outsOnCrash (BTL-292 follow-up)", () => {
+  it("waits for a gate that has not answered yet, and leaves out what the push check says after the crash", async () => {
+    let releaseGate!: (v: string) => void;
+    let releaseCheck!: (v: string) => void;
+    gate.mockReturnValue(new Promise((r) => (releaseGate = r)));
+    pushCheck.mockReturnValue(new Promise((r) => (releaseCheck = r)));
+    const outs: string[] = [];
+    const pending: Promise<void>[] = [];
+    const run = runCombo(["gate", "check-push"], "RAW", {}, deps, {}, outs, pending);
+    await vi.waitFor(() => expect(pushCheck).toHaveBeenCalled());
+    // 这时 check-push 那边出了没接住的异常：闸门还没回答。
+    const crash = outsOnCrash(["gate", "check-push"], outs, pending, 60_000);
+    // 检查命令被杀以后 check-push 才回答的「失败」不算。
+    releaseCheck(deny("PUSH CHECK KILLED"));
+    await Promise.resolve();
+    releaseGate(deny("wait for DMS-1"));
+    expect(parse(mergeHookOutputs(await crash))).toMatchObject({ permissionDecision: "deny", permissionDecisionReason: "wait for DMS-1" });
+    await run;
+  });
+
+  it("keeps what was already there, and gives up on a gate that never answers after the wait", async () => {
+    vi.useFakeTimers();
+    try {
+      gate.mockReturnValue(new Promise(() => {}));
+      pushCheck.mockResolvedValue(hint("lint is slow"));
+      const outs: string[] = [];
+      const pending: Promise<void>[] = [];
+      void runCombo(["gate", "check-push"], "RAW", {}, deps, {}, outs, pending);
+      await vi.waitFor(() => expect(outs[1]).not.toBe(""));
+      const crash = outsOnCrash(["gate", "check-push"], outs, pending, 6000);
+      await vi.advanceTimersByTimeAsync(6000);
+      expect(await crash).toEqual(["", hint("lint is slow")]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not wait when there is no gate step or it has not started", async () => {
+    const outs: string[] = [];
+    const pending: Promise<void>[] = [];
+    await runCombo(["ship"], "RAW", {}, deps, {}, outs, pending);
+    expect(await outsOnCrash(["ship"], outs, pending, 60_000)).toEqual([""]);
+    expect(await outsOnCrash(["gate", "ship"], [], [], 60_000)).toEqual([]);
   });
 });
 
