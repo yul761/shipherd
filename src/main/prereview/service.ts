@@ -1,11 +1,13 @@
 // 预审的入口（设计 §3.1、§4.1、§4.5）：session 交证据、Shipherd 看到 PR 的新提交、手动重跑；结果送回 session。
 import type { Mailbox } from "../mailbox/mailbox";
-import type { PreReviewRepo, PreReviewRow } from "../db/prereview-repo";
+import { isDeliverable, type PreReviewRepo, type PreReviewRow } from "../db/prereview-repo";
 import type { TicketPr } from "../db/ticket-prs-repo";
 import type { RepoProfile } from "../../shared/baselines";
 import type { ResolvedPrPolicy } from "../../shared/pr-policy";
 import { sanitizeTask } from "../../shared/control";
-import { parseSubmitEvidence, type EvidenceGap, type PreReviewPauseReason, type PreReviewQueueActResult, type PreReviewView, type ReviewTarget } from "../../shared/prereview";
+import { PRE_REVIEW_REF } from "../../shared/mailbox";
+import {
+  parseShouldAnswers, parseSubmitEvidence, SHOULD_ANSWER_LIMITS, shouldItems, shouldLabel, unansweredShould, type EvidenceGap, type ShouldAnswerParseError, type PreReviewPauseReason, type PreReviewQueueActResult, type PreReviewView, type ReviewTarget } from "../../shared/prereview";
 import type { GitRun } from "./diff";
 import { deliveryText } from "./delivery";
 import { evidenceStatus, requiredEvidence } from "./evidence";
@@ -35,6 +37,8 @@ export interface PreReviewServiceDeps {
   enabled(ticketKey?: string | null): boolean;
   /** session 在哪（worktree、ticket、仓库 slug）；不认识的 session 为 null。 */
   place(sessionId: string): SessionPlace | null;
+  /** 这个 session 的整条链（/clear、compact 前后的 id，BTL-296）：预审行记的是交证据时的 id，之后换了 id 也要认。 */
+  sessionChain(sessionId: string): string[];
   git: GitRun;
   /** 这个 PR 该送给哪个 session（和 CI 递送同一套挑法）；没有为 null。 */
   recipient(pr: TicketPr): string | null;
@@ -50,6 +54,8 @@ export interface PreReviewServiceDeps {
   mailbox: Pick<Mailbox, "send" | "on" | "queuedByRef" | "withdraw" | "queuedRefs">;
   lang(): Lang;
   changed(): void;
+  /** 建议项答复变了（BTL-296）：PR 的就绪度按没答复的算，要重新评估。 */
+  answered?(row: PreReviewRow, pr: TicketPr | null): void;
   now(): number;
   log(msg: string, err?: unknown): void;
 }
@@ -74,7 +80,7 @@ const MSG = {
     unknown: "Shipherd does not know this session's worktree.",
     noGit: "Could not read HEAD and branch in the worktree.",
     dirty: "The worktree has uncommitted changes. Commit first: evidence has to match a specific commit.",
-    queued: (sha: string, place: string) => `Evidence received for ${sha}. ${place}The result will be sent here. Until then, do not change the worktree. End this turn now.`,
+    queued: (sha: string, place: string) => `Evidence received for ${sha}. ${place}The result will be sent here. Until then, do not change the worktree, and don't mark the PR ready or request a review (Copilot). End this turn now.`,
     place: (p: QueuePlace | null): string => {
       if (!p || p.position === null) return "Shipherd is pre-reviewing it. ";
       const at = p.position === 1 ? "It is next in the pre-review queue" : `It is number ${p.position} in the pre-review queue (${p.ahead} ahead)`;
@@ -82,6 +88,21 @@ const MSG = {
       return `${at}${why}. `;
     },
     cancelled: (sha: string) => `The pre-review of ${sha} was cancelled in Shipherd. No result is coming; carry on with your flow.`,
+    respondBad: {
+      empty: "Give answers: a list of { item (S1, S2…), status (fixed or declined), reason }.",
+      bad_item: "item must be a should-fix number like S1 or 1.",
+      bad_status: "status must be fixed or declined.",
+      need_reason: "A declined item needs the reason you are not changing it.",
+      too_long: `A reason is over ${SHOULD_ANSWER_LIMITS.reason} characters. Shorten it; nothing was recorded.`,
+      too_many: `At most ${SHOULD_ANSWER_LIMITS.answers} answers in one call.`,
+    } satisfies Record<ShouldAnswerParseError, string>,
+    respondNone: "This session has no pre-review yet.",
+    respondNoSha: (sha: string) => `This session has no pre-review of commit ${sha}.`,
+    respondPending: "The pre-review is still queued or running. Wait for the result, then answer.",
+    respondNothing: "The latest pre-review has no should-fix items to answer.",
+    respondUnknown: (items: string[], n: number) => `${items.join(", ")} not found: the latest pre-review has S1–S${n}. Nothing was recorded.`,
+    respondDone: (sha: string, n: number, left: string[]) =>
+      `Recorded ${n} answer(s) for the pre-review of ${sha}. ${left.length ? `Still to answer: ${left.join(", ")}.` : "All should-fix items are answered; you can open the PR."}`,
   },
   zh: {
     off: "Shipherd 没开预审，证据没有记录。继续就行。",
@@ -89,7 +110,7 @@ const MSG = {
     unknown: "Shipherd 不认识这个 session 的 worktree。",
     noGit: "读不到 worktree 里的 HEAD 和分支。",
     dirty: "worktree 里有没提交的改动。先提交：证据要对应一个确定的提交。",
-    queued: (sha: string, place: string) => `已收到 ${sha} 的证据。${place}结果会送进来。在那之前不要改 worktree。现在结束这一轮。`,
+    queued: (sha: string, place: string) => `已收到 ${sha} 的证据。${place}结果会送进来。在那之前不要改 worktree，也先别标 ready、请 review（Copilot）。现在结束这一轮。`,
     place: (p: QueuePlace | null): string => {
       if (!p || p.position === null) return "Shipherd 正在预审。";
       const at = p.position === 1 ? "排在预审队列第 1 个" : `排在预审队列第 ${p.position} 个（前面还有 ${p.ahead} 个）`;
@@ -97,6 +118,21 @@ const MSG = {
       return `${at}${why}。`;
     },
     cancelled: (sha: string) => `${sha} 的预审在 Shipherd 里被取消了，不会有结果送来。按流程继续就行。`,
+    respondBad: {
+      empty: "要给 answers：每条是 { item（S1、S2……）, status（fixed 或 declined）, reason }。",
+      bad_item: "item 要写建议项的编号，比如 S1 或 1。",
+      bad_status: "status 只能是 fixed 或 declined。",
+      need_reason: "declined 要写不改的理由。",
+      too_long: `有条理由超过 ${SHOULD_ANSWER_LIMITS.reason} 字。写短一点再答；这次什么都没记。`,
+      too_many: `一次最多答 ${SHOULD_ANSWER_LIMITS.answers} 条。`,
+    } satisfies Record<ShouldAnswerParseError, string>,
+    respondNone: "这个 session 还没有预审。",
+    respondNoSha: (sha: string) => `这个 session 没有提交 ${sha} 的预审。`,
+    respondPending: "预审还在排队或在跑。等结果出来再答复。",
+    respondNothing: "最近一次预审没有建议改的项，不用答复。",
+    respondUnknown: (items: string[], n: number) => `没有 ${items.join("、")}：最近一次预审的建议项是 S1–S${n}。这次什么都没记。`,
+    respondDone: (sha: string, n: number, left: string[]) =>
+      `记下了 ${sha} 预审的 ${n} 条答复。${left.length ? `还没答复：${left.join("、")}。` : "建议项都答复了，可以开 PR。"}`,
   },
 };
 
@@ -115,7 +151,7 @@ export class PreReviewService {
 
   constructor(private readonly d: PreReviewServiceDeps) {
     d.mailbox.on("prereview", (m) => {
-      const id = Number(m.ref?.slice("prereview:".length));
+      const id = Number(m.ref?.slice(PRE_REVIEW_REF.length));
       this.d.repo.update(id, { deliveredAt: m.deliveredAt ?? this.d.now() });
       this.d.log(`pre-review ${id}: sent the result to ${m.toSession} (${m.via})`);
       this.d.changed();
@@ -198,7 +234,7 @@ export class PreReviewService {
     if (row.jobId !== null) this.d.queue.cancel(row.jobId);
     this.d.log(`pre-review ${id}: cancelled (${row.status})`);
     if (row.sessionId && row.trigger === "evidence") {
-      this.d.mailbox.send({ kind: "review", from: null, to: row.sessionId, featureId: null, body: sanitizeTask(this.m().cancelled(row.target.headSha.slice(0, 7))), ref: `prereview:${id}` });
+      this.d.mailbox.send({ kind: "review", from: null, to: row.sessionId, featureId: null, body: sanitizeTask(this.m().cancelled(row.target.headSha.slice(0, 7))), ref: `${PRE_REVIEW_REF}${id}` });
     }
     this.d.changed();
     return { ok: true };
@@ -285,14 +321,47 @@ export class PreReviewService {
       id: row.id, ticketKey: row.ticketKey, sessionId: row.sessionId, target: row.target, base: row.base, prId: row.prId, trigger: row.trigger,
       status: row.status, verdict: row.verdict, summary: row.summary, detail: row.detail, files: row.files, lessonIds: row.lessonIds, checks: row.checks,
       violations: row.violations, evidence, missingEvidence: row.status === "done" || row.status === "failed" ? this.gaps(row) : [],
+      shouldAnswers: this.d.repo.shouldAnswers(row.id),
       model: row.model, deliveredAt: row.deliveredAt, createdAt: row.createdAt, finishedAt: row.finishedAt,
     };
   }
 
-  /** MCP pre_review_result：这个 session 最近一次预审。 */
-  latestForSession(sessionId: string): PreReviewView | null {
-    const row = this.d.repo.latestForSession(sessionId);
-    return row ? this.view(row) : null;
+  /**
+   * MCP pre_review_result：这个 session（整条链）最近一次预审，sha 给了时是这个提交的。已经出结果、还在信箱里排着的，
+   * session 自己取到了就算送到（BTL-296）：撤回排着的那条，门不再因为「结果没送到」拦它。
+   */
+  latestForSession(sessionId: string, sha?: string): PreReviewView | null {
+    const row = this.d.repo.latestForSession(this.d.sessionChain(sessionId), sha);
+    if (!row) return null;
+    if (row.deliveredAt === null && isDeliverable(row)) {
+      this.d.mailbox.withdraw(`${PRE_REVIEW_REF}${row.id}`);
+      this.d.repo.update(row.id, { deliveredAt: this.d.now() });
+      this.d.log(`pre-review ${row.id}: ${sessionId} fetched the result itself`);
+      this.d.changed();
+    }
+    return this.view(this.d.repo.get(row.id) ?? row);
+  }
+
+  /**
+   * MCP pre_review_respond（BTL-296）：session 答复最近一次预审的建议项（S1、S2……）。只认已经出结果的那次；
+   * 编号对不上的整次拒掉，不记一半。
+   */
+  respondShould(sessionId: string, raw: unknown, sha?: string): { ok: true; message: string } | { ok: false; message: string } {
+    const m = this.m();
+    const parsed = parseShouldAnswers(raw);
+    if (!parsed.ok) return { ok: false, message: m.respondBad[parsed.why] };
+    const row = this.d.repo.latestForSession(this.d.sessionChain(sessionId), sha);
+    if (!row) return { ok: false, message: sha ? m.respondNoSha(sha) : m.respondNone };
+    if (row.status === "queued" || row.status === "running") return { ok: false, message: m.respondPending };
+    const items = shouldItems(row.violations);
+    if (row.status !== "done" || items.length === 0) return { ok: false, message: m.respondNothing };
+    const unknown = parsed.answers.filter((a) => !items.some((s) => s.item === a.item)).map((a) => shouldLabel(a.item));
+    if (unknown.length) return { ok: false, message: m.respondUnknown(unknown, items.length) };
+    this.d.repo.answerShould(row.id, parsed.answers, sessionId, this.d.now());
+    this.d.changed();
+    this.d.answered?.(row, this.d.openPrFor(row.ticketKey, row.target));
+    const left = unansweredShould(row.violations, this.d.repo.shouldAnswers(row.id)).map((s) => shouldLabel(s.item));
+    return { ok: true, message: m.respondDone(row.target.headSha.slice(0, 7), parsed.answers.length, left) };
   }
 
   /**
@@ -304,9 +373,9 @@ export class PreReviewService {
     const row = this.d.repo.get(given.id) ?? given;
     if (row.deliveredAt !== null) return Promise.resolve("already");
     if (!row.sessionId) return Promise.resolve("no_session");
-    if (row.status !== "done" && !(row.status === "failed" && row.trigger === "evidence")) return Promise.resolve("not_done");
+    if (!isDeliverable(row)) return Promise.resolve("not_done");
     if (row.finishedAt !== null && this.d.now() - row.finishedAt > PRE_REVIEW_DELIVERY_MS) return Promise.resolve("expired");
-    const ref = `prereview:${row.id}`;
+    const ref = `${PRE_REVIEW_REF}${row.id}`;
     if (this.d.mailbox.queuedByRef(ref)) return Promise.resolve("queued");
     const body = sanitizeTask(
       deliveryText({
@@ -322,7 +391,7 @@ export class PreReviewService {
   async flush(): Promise<void> {
     // 排了 24 小时还没送到（目标一直关着）：撤回，打开时不再送过期的结论。
     for (const ref of this.d.mailbox.queuedRefs("prereview")) {
-      const row = this.d.repo.get(Number(ref.slice("prereview:".length)));
+      const row = this.d.repo.get(Number(ref.slice(PRE_REVIEW_REF.length)));
       if (!row || (row.finishedAt !== null && this.d.now() - row.finishedAt > PRE_REVIEW_DELIVERY_MS)) this.d.mailbox.withdraw(ref);
     }
     for (const row of this.d.repo.undelivered(this.d.now() - PRE_REVIEW_DELIVERY_MS)) {

@@ -1072,6 +1072,44 @@ describe("Mailbox: getting into an idle session (BTL-269)", () => {
     expect(w.delivered[0].text).not.toContain(M().mailboxNotUserAnswer);
   });
 
+  it("a session waiting on the user still gets its pre-review result, marked as not the user's answer; other Shipherd notices keep waiting (BTL-296)", async () => {
+    const w = world();
+    w.add("t1", true);
+    w.needsYou.add("t1");
+    w.awaiting.set("t1", { asks: [{ id: 5, question: "force-push?", at: w.now() - 1 }], text: null });
+    const result = w.mb.send({ kind: "review", from: null, to: "t1", featureId: null, body: "Shipherd 预审（abc1234）：有违规", ref: "prereview:222" });
+    // 不是预审结果的 review（比如 PR 评论汇总）、CI 通知照样等用户回答完。
+    const other = w.mb.send({ kind: "review", from: null, to: "t1", featureId: null, body: "Copilot left 3 comments", ref: "review:9" });
+    const ci = w.mb.send({ kind: "ci", from: null, to: "t1", featureId: 1, body: "CI failed" });
+    await flushPromises();
+    await w.mb.flush("t1");
+    const typedIn = w.delivered.map((d) => d.text).join("\n");
+    expect(typedIn).toContain("Shipherd 预审（abc1234）");
+    expect(typedIn).toContain(M().mailboxNotUserAnswer);
+    expect(typedIn).not.toContain("Copilot left 3 comments");
+    expect(typedIn).not.toContain("CI failed");
+    expect(w.repo.get(result.id)!.status).toBe("delivered");
+    expect(w.repo.get(other.id)!.blockedReason).toBe("needs_you");
+    expect(w.repo.get(ci.id)!.blockedReason).toBe("needs_you");
+    expect(w.coordinatorAnswered).toEqual([]);
+  });
+
+  it("a pre-review result held while judging goes in once judging has run too long, like the coordinator's messages (BTL-296)", async () => {
+    const w = world();
+    w.add("t1", true);
+    w.needsYou.add("t1");
+    w.awaiting.set("t1", null);
+    const { id } = w.mb.send({ kind: "review", from: null, to: "t1", featureId: null, body: "预审结果", ref: "prereview:150" });
+    await flushPromises();
+    w.tick(JUDGING_HOLD_MS - 1000);
+    await w.mb.tick();
+    expect(w.repo.get(id)!.blockedReason).toBe("judging");
+    w.tick(1000);
+    await w.mb.tick();
+    expect(w.repo.get(id)!.status).toBe("delivered");
+    expect(w.delivered[0].text).toContain(M().mailboxNotUserAnswer);
+  });
+
   it("judging that never settles holds the coordinator's message only so long; then it goes in marked as not the user's answer (BTL-279)", async () => {
     const w = world();
     w.add("t1", true);

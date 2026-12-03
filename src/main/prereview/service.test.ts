@@ -41,6 +41,8 @@ function setup(o: { enabled?: boolean | ((ticketKey?: string | null) => boolean)
     placeOf: o.placeOf,
     enabled: (k) => (typeof o.enabled === "function" ? o.enabled(k) : (o.enabled ?? true)),
     place: (sid) => (sid === "s1" ? { cwd: "/w", ticketKey: "T-1", slug: "o/app" } : null),
+    // s1 被 /clear 以后换成 s1b：同一条链。
+    sessionChain: (sid) => (sid === "s1" || sid === "s1b" ? ["s1b", "s1"] : [sid]),
     git,
     recipient: () => "s1",
     cwdOf: () => "/w",
@@ -154,6 +156,80 @@ describe("pre-review runner and delivery", () => {
     expect(s.sent[0]).toContain("src/a.ts:3: swallows the error → rethrow it");
     expect(s.sent[0]).not.toContain("FULL RULE TEXT");
     expect(s.sent[0]).toContain("submit_evidence");
+  });
+  it("lists should items apart, numbered S1…, and asks for an answer to each before the PR (BTL-296)", async () => {
+    const should = (what: string, line = 3) => ({ lessonId: 7, checkKey: null, file: "src/a.ts", line, severity: "should", what, fix: "" });
+    const s = setup({ review: { violations: [should("name it better"), should("add a test", 9)], summary: "2 notes" } });
+    const r = await s.service.submitEvidence("s1", evidence);
+    if (!r.ok) throw new Error(r.message);
+    await s.handler(s.ctx(r.preReviewId).c);
+    expect(s.repo.get(r.preReviewId)!.verdict).toBe("clean");
+    const text = s.sent[0]!;
+    expect(text).toContain("Should fix (2;");
+    expect(text).toContain("- S1 src/a.ts:3: name it better");
+    expect(text).toContain("- S2 src/a.ts:9: add a test");
+    expect(text).toContain("pre_review_respond");
+    expect(text).not.toContain("Must fix");
+    expect(text).toContain("mark the PR ready only after");
+  });
+  it("answers to should items: recorded for the latest finished pre-review, refused while it runs, unknown numbers refuse the whole call (BTL-296)", async () => {
+    const should = (what: string, line = 3) => ({ lessonId: 7, checkKey: null, file: "src/a.ts", line, severity: "should", what, fix: "" });
+    const s = setup({ review: { violations: [should("a"), should("b", 9)], summary: "2 notes" } });
+    expect(s.service.respondShould("s1", { answers: [{ item: "S1", status: "fixed" }] })).toMatchObject({ ok: false });
+    const r = await s.service.submitEvidence("s1", evidence);
+    if (!r.ok) throw new Error(r.message);
+    expect(s.service.respondShould("s1", { answers: [{ item: "S1", status: "fixed" }] })).toMatchObject({ ok: false, message: expect.stringContaining("still queued") });
+    await s.handler(s.ctx(r.preReviewId).c);
+    expect(s.service.respondShould("s1", { answers: [{ item: "S1", status: "fixed" }, { item: "S3", status: "fixed" }] })).toMatchObject({ ok: false, message: expect.stringContaining("S3") });
+    expect(s.repo.shouldAnswers(r.preReviewId)).toEqual([]);
+    expect(s.service.respondShould("s1", { answers: [{ item: "S2", status: "declined" }] })).toMatchObject({ ok: false, message: expect.stringContaining("reason") });
+    const before = s.changes();
+    const ok = s.service.respondShould("s1", { answers: [{ item: "S1", status: "fixed" }] });
+    expect(ok).toEqual({ ok: true, message: expect.stringContaining("Still to answer: S2") });
+    expect(s.changes()).toBe(before + 1);
+    expect(s.service.respondShould("s1", { answers: [{ item: "s2", status: "declined", reason: "belongs to another ticket" }] }).message).toContain("All should-fix items are answered");
+    expect(s.service.latestForSession("s1")!.shouldAnswers.map((a) => [a.item, a.status])).toEqual([[1, "fixed"], [2, "declined"]]);
+  });
+  it("a repo rule's should item (lessonId and checkKey null, repoRule set) is numbered, delivered and answered like any other (BTL-296 × BTL-297)", async () => {
+    const lesson = { lessonId: 7, checkKey: null, file: "src/a.ts", line: 3, severity: "should", what: "name it better", fix: "" };
+    const rule = { lessonId: null, checkKey: null, repoRule: "CLAUDE.md#2", file: "src/a.ts", line: 5, severity: "should", what: "use the repo logger", fix: "" };
+    const s = setup({ review: { violations: [lesson, rule], summary: "2 notes" } });
+    const r = await s.service.submitEvidence("s1", evidence);
+    if (!r.ok) throw new Error(r.message);
+    const h = makePreReviewHandler({ ...s.rd, repoRules: async () => ({ rules: [{ id: "CLAUDE.md#2", source: "CLAUDE.md", text: "Use the repo logger", paths: [] }], omitted: 0 }) });
+    await h(s.ctx(r.preReviewId).c);
+    expect(s.repo.get(r.preReviewId)!.violations[1]).toMatchObject({ repoRule: "CLAUDE.md#2", lessonId: null });
+    const text = s.sent[0]!;
+    expect(text).toContain("- S2 src/a.ts:5: use the repo logger");
+    expect(s.service.respondShould("s1", { answers: [{ item: "S2", status: "declined", reason: "logger lands in BTL-300" }] })).toMatchObject({ ok: true });
+    expect(s.repo.shouldAnswers(r.preReviewId)).toEqual([expect.objectContaining({ item: 2, status: "declined" })]);
+  });
+  it("after /clear the session's new id still fetches and answers the pre-review it asked for (BTL-296)", async () => {
+    const should = (what: string, line = 3) => ({ lessonId: 7, checkKey: null, file: "src/a.ts", line, severity: "should", what, fix: "" });
+    const s = setup({ guardOk: false, review: { violations: [should("a")], summary: "1 note" } });
+    const r = await s.service.submitEvidence("s1", evidence);
+    if (!r.ok) throw new Error(r.message);
+    await s.handler(s.ctx(r.preReviewId).c);
+    expect(s.service.latestForSession("s1b")!.deliveredAt).toBe(1000);
+    expect(s.mailbox.queuedByRef(`prereview:${r.preReviewId}`)).toBeFalsy();
+    expect(s.service.respondShould("s1b", { answers: [{ item: "S1", status: "fixed" }] }, SHA.slice(0, 7))).toMatchObject({ ok: true });
+    expect(s.repo.shouldAnswers(r.preReviewId)).toHaveLength(1);
+    expect(s.service.respondShould("s1b", { answers: [{ item: "S1", status: "fixed" }] }, "deadbee")).toEqual({ ok: false, message: expect.stringContaining("deadbee") });
+    // 别的 session 拿不到
+    expect(s.service.latestForSession("s9")).toBeNull();
+  });
+  it("a result the session fetches itself counts as delivered: the queued copy is withdrawn (BTL-296)", async () => {
+    const s = setup({ guardOk: false });
+    const r = await s.service.submitEvidence("s1", evidence);
+    if (!r.ok) throw new Error(r.message);
+    await s.handler(s.ctx(r.preReviewId).c);
+    expect(s.mailbox.queuedByRef(`prereview:${r.preReviewId}`)).toBeTruthy();
+    expect(s.repo.get(r.preReviewId)!.deliveredAt).toBeNull();
+    expect(s.service.latestForSession("s1")!.deliveredAt).toBe(1000);
+    expect(s.mailbox.queuedByRef(`prereview:${r.preReviewId}`)).toBeFalsy();
+    s.setGuard(true);
+    s.deliverQueued();
+    expect(s.sent).toEqual([]);
   });
   it("a busy session gets it later from its mailbox, and flush does not queue it twice (BTL-245)", async () => {
     const s = setup({ guardOk: false });

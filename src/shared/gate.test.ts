@@ -19,7 +19,10 @@ describe("parseGateRequest", () => {
       { kind: "switch", dir: null, branch: "b", create: true },
       { kind: "pr_create", dir: null, head: null, draft: false, repo: null },
       { kind: "pr_create", dir: "/x", head: "feat", draft: true, repo: "o/r" },
+      { kind: "pr_ready", dir: null, pr: null, repo: null },
+      { kind: "pr_review", dir: "/x", pr: "3", repo: "o/r" },
     ]) expect(parseGateRequest({ ...base, action })).toMatchObject({ action });
+    expect(parseGateRequest({ ...base, action: { kind: "pr_review", dir: null, pr: 3, repo: null } })).toBeNull();
   });
 
   it("accepts a pr_merge repo, and reads an old hook's request without one as null (BTL-267)", () => {
@@ -33,6 +36,16 @@ describe("parseGateRequest", () => {
     expect(parseGateRequest({ ...base, prCreate })?.prCreate).toEqual(prCreate);
     expect(parseGateRequest(base)).not.toHaveProperty("prCreate");
     expect(parseGateRequest({ ...base, prCreate: { kind: "switch", dir: null, branch: "b", create: true } })).toBeNull();
+  });
+
+  it("reads an optional reviewAct (pr_ready or pr_review only) and a pr_create's copilot mark (BTL-296)", () => {
+    const reviewAct = { kind: "pr_ready", dir: null, pr: "12", repo: null };
+    expect(parseGateRequest({ ...base, reviewAct })?.reviewAct).toEqual(reviewAct);
+    expect(parseGateRequest(base)).not.toHaveProperty("reviewAct");
+    expect(parseGateRequest({ ...base, reviewAct: { kind: "pr_create", dir: null, head: null, draft: false, repo: null } })).toBeNull();
+    const copilot = { kind: "pr_create", dir: null, head: null, draft: true, repo: null, copilot: true };
+    expect(parseGateRequest({ ...base, action: copilot })?.action).toEqual(copilot);
+    expect(parseGateRequest({ ...base, action: { ...copilot, copilot: "yes" } })).toBeNull();
   });
 
   it("leaves out a push source that was not given", () => {

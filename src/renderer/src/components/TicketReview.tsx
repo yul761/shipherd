@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { PrAssessmentView, ReviewActResult } from "../../../shared/prereview";
+import { shouldItems, shouldLabel, type PrAssessmentView, type PreReviewView, type ReviewActResult } from "../../../shared/prereview";
 import { api } from "../api";
 import { reportError } from "../errors";
 import { assessmentTitle, riskPill } from "../review-view";
@@ -107,6 +107,12 @@ function RiskBlock({ a }: { a: PrAssessmentView }) {
   );
 }
 
+/** 违规按原顺序，建议项带上编号：和送给 session 的 S1、S2… 同一个编法（shouldItems）。 */
+function numbered(vs: PreReviewView["violations"]): { v: PreReviewView["violations"][number]; item: number | null }[] {
+  const items = new Map(shouldItems(vs).map((s) => [s.violation, s.item]));
+  return vs.map((v) => ({ v, item: items.get(v) ?? null }));
+}
+
 function PreReviewBlock({ a }: { a: PrAssessmentView }) {
   const p = a.preReview;
   const add = p?.files.reduce((n, f) => n + f.added, 0) ?? 0;
@@ -124,13 +130,20 @@ function PreReviewBlock({ a }: { a: PrAssessmentView }) {
           {p.detail && <p className="muted">{p.detail}</p>}
           {p.violations.length > 0 && (
             <ul data-testid="review-violations">
-              {p.violations.map((v, i) => (
-                <li key={i}>
-                  <span className={v.severity === "must" ? "pill changes" : "pill pending"}>{R().severity[v.severity]}</span>{" "}
-                  <code>{v.file}{v.line !== null ? `:${v.line}` : ""}</code> {v.what}
-                  {v.fix && <><br /><span className="muted">{v.fix}</span></>}
-                </li>
-              ))}
+              {numbered(p.violations).map(({ v, item }, i) => {
+                // 建议项带编号（S1…）和 session 的答复（BTL-296）。
+                const ans = item === null ? undefined : p.shouldAnswers.find((x) => x.item === item);
+                return (
+                  <li key={i}>
+                    <span className={v.severity === "must" ? "pill changes" : "pill pending"}>{R().severity[v.severity]}{item !== null && ` ${shouldLabel(item)}`}</span>{" "}
+                    <code>{v.file}{v.line !== null ? `:${v.line}` : ""}</code> {v.what}
+                    {v.fix && <><br /><span className="muted">{v.fix}</span></>}
+                    {item !== null && (
+                      <><br /><span className="muted" data-testid="review-should-answer">{ans ? R().shouldAnswer[ans.status](ans.reason) : R().shouldUnanswered}</span></>
+                    )}
+                  </li>
+                );
+              })}
             </ul>
           )}
         </div>

@@ -100,25 +100,38 @@ export interface PrInfo {
   base: string;
   state: "OPEN" | "MERGED" | "CLOSED";
   autoMerge: boolean;
+  /** head 的提交（BTL-296：预审按提交认）；gh 没给是 null。 */
+  headSha: string | null;
 }
 
 /** gh pr view [pr]：pr 为 null 时看 cwd 当前分支的 PR。gh 没装、没登录、超时、输出不对都返回 null，从不抛错。 */
 export function prInfo(cwd: string, pr: string | null, timeoutMs: number): Promise<PrInfo | null> {
   const bin = ghBinary();
   if (bin === null) return Promise.resolve(null);
-  return new Promise((done) => {
-    const args = ["pr", "view", ...(pr === null ? [] : [pr]), "--json", "number,url,headRefName,baseRefName,state,autoMergeRequest"];
-    execFile(bin, args, { cwd, timeout: timeoutMs, windowsHide: true, maxBuffer: 1024 * 1024 }, (err, stdout) => {
-      if (err) return done(null);
-      try {
-        const j = JSON.parse(String(stdout)) as Record<string, unknown>;
-        if (typeof j.number !== "number" || typeof j.url !== "string" || typeof j.headRefName !== "string" || typeof j.baseRefName !== "string") return done(null);
-        if (j.state !== "OPEN" && j.state !== "MERGED" && j.state !== "CLOSED") return done(null);
-        done({ number: j.number, url: j.url, head: j.headRefName, base: j.baseRefName, state: j.state, autoMerge: j.autoMergeRequest !== null && j.autoMergeRequest !== undefined });
-      } catch {
-        done(null);
-      }
+  const view = (fields: string): Promise<{ out: string } | { err: string }> =>
+    new Promise((done) => {
+      execFile(bin, ["pr", "view", ...(pr === null ? [] : [pr]), "--json", fields], { cwd, timeout: timeoutMs, windowsHide: true, maxBuffer: 1024 * 1024 }, (err, stdout, stderr) =>
+        done(err ? { err: String(stderr) } : { out: String(stdout) }),
+      );
     });
+  const parse = (stdout: string): PrInfo | null => {
+    try {
+      const j = JSON.parse(stdout) as Record<string, unknown>;
+      if (typeof j.number !== "number" || typeof j.url !== "string" || typeof j.headRefName !== "string" || typeof j.baseRefName !== "string") return null;
+      if (j.state !== "OPEN" && j.state !== "MERGED" && j.state !== "CLOSED") return null;
+      const headSha = typeof j.headRefOid === "string" && /^[0-9a-f]{40}$/.test(j.headRefOid) ? j.headRefOid : null;
+      return { number: j.number, url: j.url, head: j.headRefName, base: j.baseRefName, state: j.state, autoMerge: j.autoMergeRequest !== null && j.autoMergeRequest !== undefined, headSha };
+    } catch {
+      return null;
+    }
+  };
+  const base = "number,url,headRefName,baseRefName,state,autoMergeRequest";
+  return view(`${base},headRefOid`).then(async (r) => {
+    if ("out" in r) return parse(r.out);
+    // 很旧的 gh（< 2.18）不认 headRefOid：不带它再问一次，合并闸门照常能用，headSha 为 null（预审的门退回按本地分支认）。
+    if (!/unknown json field/i.test(r.err)) return null;
+    const again = await view(base);
+    return "out" in again ? parse(again.out) : null;
   });
 }
 

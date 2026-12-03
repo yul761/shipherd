@@ -12,8 +12,7 @@ const indexes = (db: DatabaseSync) =>
   db.prepare(`SELECT name, sql FROM sqlite_master WHERE type = 'index' AND tbl_name = 'session_messages' AND name NOT LIKE 'sqlite_%' ORDER BY name`).all();
 
 describe("the brain message kind migration (BTL-280)", () => {
-  it("is the last one, upgrades a database one version older, and keeps every column, value and index of session_messages", () => {
-    expect(AT).toBe(MIGRATIONS.length - 1);
+  it("upgrades a database one version older and keeps every column, value and index of session_messages", () => {
     expect(AT).toBe(67);
     const db = new DatabaseSync(":memory:");
     db.exec("PRAGMA foreign_keys = ON;");

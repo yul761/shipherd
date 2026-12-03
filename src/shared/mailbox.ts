@@ -49,6 +49,16 @@ export function mailboxHookCommand(hook: string, dir: string, platform: NodeJS.P
   return `[ ! -d "${d}/\${SHIPHERD_SESSION:-_}" ] || exec ${hook} mailbox "${d}"`;
 }
 
+/** 预审结果在信箱里的 ref 前缀（BTL-245）：`prereview:<预审 id>`。 */
+export const PRE_REVIEW_REF = "prereview:";
+
+/**
+ * Shipherd 送给 session 的预审结果（BTL-296）。它在等用户回答问题时也送：结果压着不送，session 就会在没看结果的情况下开 PR、请 review。
+ */
+export function isPreReviewResult(m: { kind: string; ref?: string | null }): boolean {
+  return m.kind === "review" && typeof m.ref === "string" && m.ref.startsWith(PRE_REVIEW_REF);
+}
+
 /**
  * 排着这条消息时要不要叫醒目标（休眠着的叫醒；总控开的、真关了的在后台恢复）。约定广播不叫；信息流转的要点（fact，BTL-272）
  * 和大脑的变化摘要（brain，BTL-280：有更正或重要的）只有 meta.wake 为 true 才叫，其余排着等下次打开。

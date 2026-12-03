@@ -476,6 +476,27 @@ describe("ask_user and report for every Shipherd session (BTL-190 2+3)", () => {
     expect(existsSync(requestsDir) ? readdirSync(requestsDir) : []).toEqual([]);
   });
 
+  it("a member sends pre_review_respond answers through as given; without an answers list nothing is sent (BTL-296)", async () => {
+    const { server, answer, requestsDir } = setup(2000, { ticketKey: "P-1" });
+    const answers = [{ item: "S1", status: "declined", reason: "out of scope" }];
+    const r = callTool(server, "pre_review_respond", { answers });
+    expect(await answer({ v: 1, ok: true, value: { note: "ok" } })).toEqual({ v: 1, ticketKey: "P-1", from: "boss", op: "pre_review_respond", answers });
+    await r;
+    const bad = (await callTool(server, "pre_review_respond", { answers: "S1 fixed" })) as { result: { isError?: boolean } };
+    expect(bad.result.isError).toBe(true);
+    expect(existsSync(requestsDir) ? readdirSync(requestsDir) : []).toEqual([]);
+  });
+
+  it("pre_review_result / pre_review_respond pass a commit sha through; a malformed one is refused before sending (BTL-296)", async () => {
+    const { server, answer, requestsDir } = setup(2000, { ticketKey: "P-1" });
+    const r = callTool(server, "pre_review_result", { sha: "ABCDEF1" });
+    expect(await answer({ v: 1, ok: true, value: {} })).toEqual({ v: 1, ticketKey: "P-1", from: "boss", op: "pre_review_result", sha: "abcdef1" });
+    await r;
+    const bad = (await callTool(server, "pre_review_respond", { answers: [{ item: "S1", status: "fixed", reason: "" }], sha: "nope" })) as { result: { isError?: boolean } };
+    expect(bad.result.isError).toBe(true);
+    expect(existsSync(requestsDir) ? readdirSync(requestsDir) : []).toEqual([]);
+  });
+
   it("a ticket session cannot call session-management tools; nothing is sent", async () => {
     const { server, requestsDir } = setup(200, { ticketKey: "P-1" });
     const r = (await callTool(server, "start_session", { repo: "api", task: "t" })) as { result: { isError?: boolean; content: { text: string }[] } };
@@ -484,8 +505,8 @@ describe("ask_user and report for every Shipherd session (BTL-190 2+3)", () => {
     for (const name of ["list_sessions", "list_repos", "session_activity", "end_session", "refresh_session"]) {
       expect(await callTool(server, name, { session: "s", reason: "r" }), name).toMatchObject({ result: { isError: true } });
     }
-    // ticket 的 session 只有这六个工具：没有总控的那一套（BTL-274 加了 lessons，BTL-273 加了 workflow_step_done）。
-    expect((await tools(server)).map((t) => t.name)).toEqual(["submit_evidence", "pre_review_result", "lessons", "workflow_step_done", "ask_user", "report"]);
+    // ticket 的 session 只有这七个工具：没有总控的那一套（BTL-274 加了 lessons，BTL-273 加了 workflow_step_done，BTL-296 加了 pre_review_respond）。
+    expect((await tools(server)).map((t) => t.name)).toEqual(["submit_evidence", "pre_review_result", "lessons", "workflow_step_done", "pre_review_respond", "ask_user", "report"]);
     expect(existsSync(requestsDir) ? readdirSync(requestsDir) : []).toEqual([]);
   });
 

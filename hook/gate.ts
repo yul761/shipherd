@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { classifyGateCommand, gatePrCreate } from "../src/shared/gate-command";
+import { classifyGateCommand, gatePrCreate, gateReviewAct } from "../src/shared/gate-command";
 import { GATE_VERSION, GATE_WAIT_MS, type GateRequest, type GateResult } from "../src/shared/gate";
 import { homeFromEnv } from "../src/main/paths";
 import { envValue } from "../src/shared/legacy-env";
@@ -67,7 +67,8 @@ export async function runGate(raw: string, env: NodeJS.ProcessEnv, deps: GateDep
     if (!alive || typeof alive.pid !== "number" || !deps.pidAlive(alive.pid)) return "";
 
     const prCreate = action.kind === "pr_create" ? null : gatePrCreate(command);
-    const request: GateRequest = { v: GATE_VERSION, phase, action, ...(prCreate && { prCreate }), cwd: p.cwd, session: envValue(env, "SESSION")?.trim() || null, ticket: envValue(env, "TICKET")?.trim() || null };
+    const reviewAct = action.kind === "pr_ready" || action.kind === "pr_review" ? null : gateReviewAct(command);
+    const request: GateRequest = { v: GATE_VERSION, phase, action, ...(prCreate && { prCreate }), ...(reviewAct && { reviewAct }), cwd: p.cwd, session: envValue(env, "SESSION")?.trim() || null, ticket: envValue(env, "TICKET")?.trim() || null };
     const id = deps.newId();
     const reqDir = join(gateDir, "requests");
     mkdirSync(reqDir, { recursive: true });
@@ -90,6 +91,10 @@ export async function runGate(raw: string, env: NodeJS.ProcessEnv, deps: GateDep
         rm(resFile);
         if (res && res.v === GATE_VERSION && res.decision === "deny" && typeof res.reason === "string") {
           return JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: res.reason } });
+        }
+        // 放行但有话要说（BTL-296）：不写 permissionDecision，权限照常走，只把话交给 session。
+        if (res && res.v === GATE_VERSION && res.decision === "allow" && typeof res.note === "string" && res.note) {
+          return JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", additionalContext: res.note } });
         }
         return "";
       }

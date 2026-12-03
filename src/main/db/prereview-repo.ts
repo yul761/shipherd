@@ -1,7 +1,7 @@
-import type { Db } from "./database";
+import { withTransaction, type Db } from "./database";
 import type {
   CheckSummary, DiffFile, EvidenceCategory, EvidenceItem, EvidenceKind, EvidenceVerified, PreReviewStatus, PreReviewTrigger,
-  PreReviewVerdict, ReviewTarget, Violation,
+  PreReviewVerdict, ReviewTarget, ShouldAnswer, ShouldAnswerInput, Violation,
 } from "../../shared/prereview";
 
 /** pre_reviews 的一行（工作流 G，设计 §2）。 */
@@ -157,6 +157,13 @@ const GROUP_SQL: Record<PreReviewGroup, { col: string; by: string }> = {
 };
 
 /** 预审和完成证据（工作流 G）。 */
+/**
+ * 出了要送给 session 的结果：跑完了，或者 session 交证据的那次失败了（要告诉它）。deliver、flush、门（BTL-296）同一个口径；
+ * DELIVERABLE_SQL 是同一个条件的 SQL 写法。
+ */
+export const isDeliverable = (r: Pick<PreReviewRow, "status" | "trigger">): boolean => r.status === "done" || (r.status === "failed" && r.trigger === "evidence");
+const DELIVERABLE_SQL = `(status = 'done' OR (status = 'failed' AND "trigger" = 'evidence'))`;
+
 export class PreReviewRepo {
   constructor(private readonly db: Db) {}
 
@@ -193,6 +200,14 @@ export class PreReviewRepo {
     const r = this.db
       .prepare(`SELECT * FROM pre_reviews WHERE repo_slug = ? AND branch = ? AND head_sha = ? ORDER BY id DESC LIMIT 1`)
       .get(t.repoSlug, t.branch, t.headSha) as Row | undefined;
+    return r ? toReview(r) : null;
+  }
+
+  /** 这个分支最近一次跑完的预审（BTL-296）：当前提交没预审过时，开 PR 前沿用它没答复的建议项，换个提交不交证据绕不过去。 */
+  latestDoneOnBranch(t: { repoSlug: string; branch: string }): PreReviewRow | null {
+    const r = this.db
+      .prepare(`SELECT * FROM pre_reviews WHERE repo_slug = ? AND branch = ? AND status = 'done' ORDER BY id DESC LIMIT 1`)
+      .get(t.repoSlug, t.branch) as Row | undefined;
     return r ? toReview(r) : null;
   }
 
@@ -269,8 +284,15 @@ export class PreReviewRepo {
     return (this.db.prepare(`SELECT ${BRIEF_COLUMNS} FROM pre_reviews WHERE ${col} = ? ORDER BY id DESC LIMIT ?`).all(v, limit) as Row[]).map(toBrief);
   }
 
-  latestForSession(sessionId: string): PreReviewRow | null {
-    const r = this.db.prepare(`SELECT * FROM pre_reviews WHERE session_id = ? ORDER BY id DESC LIMIT 1`).get(sessionId) as Row | undefined;
+  /**
+   * 这些 session id（一个 session 的整条 /clear、compact 链）最近一次预审；sha 给了时只看这个提交（前缀，已按十六进制验过，没有 LIKE 的通配符）的（BTL-296）。
+   */
+  latestForSession(sessionIds: string[], sha?: string): PreReviewRow | null {
+    if (sessionIds.length === 0) return null;
+    const marks = sessionIds.map(() => "?").join(",");
+    const r = this.db
+      .prepare(`SELECT * FROM pre_reviews WHERE session_id IN (${marks})${sha ? " AND head_sha LIKE ?" : ""} ORDER BY id DESC LIMIT 1`)
+      .get(...sessionIds, ...(sha ? [`${sha}%`] : [])) as Row | undefined;
     return r ? toReview(r) : null;
   }
 
@@ -289,7 +311,7 @@ export class PreReviewRepo {
     return (
       this.db
         .prepare(
-          `SELECT * FROM pre_reviews WHERE (status = 'done' OR (status = 'failed' AND "trigger" = 'evidence')) AND delivered_at IS NULL AND session_id IS NOT NULL AND finished_at >= ? ORDER BY id`,
+          `SELECT * FROM pre_reviews WHERE ${DELIVERABLE_SQL} AND delivered_at IS NULL AND session_id IS NOT NULL AND finished_at >= ? ORDER BY id`,
         )
         .all(since) as Row[]
     ).map(toReview);
@@ -336,6 +358,54 @@ export class PreReviewRepo {
       )
       .get(t.repoSlug, t.branch, t.headSha) as { pre_review_id: number } | undefined;
     return last ? this.evidenceOf(last.pre_review_id) : [];
+  }
+
+  /**
+   * 这个仓库有没有门要看的预审（BTL-296）：还在排队、在跑，或者出了结果、有 session 要收、since 之后结束却还没送到。
+   * 门先用它挡掉绝大多数 `gh pr ready`，不用每次都调 gh。
+   */
+  hasOpenFor(repoSlug: string, since: number): boolean {
+    return (
+      this.db
+        .prepare(
+          `SELECT 1 FROM pre_reviews WHERE repo_slug = ? AND (status IN ('queued','running')
+             OR (delivered_at IS NULL AND session_id IS NOT NULL AND ${DELIVERABLE_SQL} AND finished_at >= ?)) LIMIT 1`,
+        )
+        .get(repoSlug, since) !== undefined
+    );
+  }
+
+  /** 有没有任何一次预审（BTL-296）：从没用过预审的，开 PR 时闸门不用找目录、读分支。 */
+  hasAny(): boolean {
+    return this.db.prepare(`SELECT 1 FROM pre_reviews LIMIT 1`).get() !== undefined;
+  }
+
+  /** 开 PR 时因为建议项没答复拦过一次的时间（BTL-296）；没拦过为 null。 */
+  shouldGateShown(id: number): number | null {
+    const r = this.db.prepare(`SELECT should_gate_shown_at AS at FROM pre_reviews WHERE id = ?`).get(id) as { at: number | null } | undefined;
+    return r?.at ?? null;
+  }
+
+  markShouldGateShown(id: number, at: number): void {
+    this.db.prepare(`UPDATE pre_reviews SET should_gate_shown_at = ? WHERE id = ?`).run(at, id);
+  }
+
+  /** 记下建议项的答复（BTL-296）：同一条再答一次就换成新的。 */
+  answerShould(preReviewId: number, answers: readonly ShouldAnswerInput[], sessionId: string | null, at: number): void {
+    const stmt = this.db.prepare(
+      `INSERT INTO pre_review_should_answers (pre_review_id, item, status, reason, session_id, answered_at) VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT (pre_review_id, item) DO UPDATE SET status = excluded.status, reason = excluded.reason, session_id = excluded.session_id, answered_at = excluded.answered_at`,
+    );
+    withTransaction(this.db, () => {
+      for (const a of answers) stmt.run(preReviewId, a.item, a.status, a.reason, sessionId, at);
+    });
+  }
+
+  shouldAnswers(preReviewId: number): ShouldAnswer[] {
+    const rows = this.db
+      .prepare(`SELECT item, status, reason, answered_at FROM pre_review_should_answers WHERE pre_review_id = ? ORDER BY item`)
+      .all(preReviewId) as { item: number; status: ShouldAnswer["status"]; reason: string; answered_at: number }[];
+    return rows.map((r) => ({ item: r.item, status: r.status, reason: r.reason, answeredAt: r.answered_at }));
   }
 
   setVerified(id: number, verified: EvidenceVerified, detail: string | null, rerunOutput: string | null, at: number): void {

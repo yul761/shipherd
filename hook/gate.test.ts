@@ -72,6 +72,16 @@ describe("runGate", () => {
     expect(readdirSync(join(s.home, "gate", "results"))).toEqual([]);
   });
 
+  it("an allow with a note goes to the session as additional context, without a permission decision (BTL-296)", async () => {
+    const s = setup({
+      onSleep: (home) => {
+        for (const n of readdirSync(join(home, "gate", "requests"))) writeFileSync(join(home, "gate", "results", n), JSON.stringify({ v: 1, decision: "allow", note: "pre-review is paused" }));
+      },
+    });
+    const out = JSON.parse(await runGate(s.input("gh pr ready 12"), s.env, s.deps));
+    expect(out.hookSpecificOutput).toEqual({ hookEventName: "PreToolUse", additionalContext: "pre-review is paused" });
+  });
+
   it("times out after 5000ms, allows, and removes its request", async () => {
     const s = setup();
     const t0 = s.now();
@@ -98,6 +108,15 @@ describe("runGate", () => {
     expect(req.action).toMatchObject({ kind: "push", source: "HEAD" });
     expect(req.prCreate).toEqual({ kind: "pr_create", dir: null, head: null, draft: false, repo: null });
     expect(parseGateRequest(req)?.prCreate).toEqual(req.prCreate);
+  });
+
+  it("carries a gh pr ready in front of a merge, so the merge stays the main action (BTL-296)", async () => {
+    const s = setup();
+    await runGate(s.input("gh pr ready 12 && gh pr merge 12 --auto", "PostToolUse"), s.env, s.deps);
+    const req = JSON.parse(readFileSync(join(s.home, "gate", "requests", s.requests()[0]), "utf8"));
+    expect(req.action).toMatchObject({ kind: "pr_merge", pr: "12" });
+    expect(req.reviewAct).toEqual({ kind: "pr_ready", dir: null, pr: "12", repo: null });
+    expect(parseGateRequest(req)?.reviewAct).toEqual(req.reviewAct);
   });
 
   it("treats PostToolUseFailure (the command failed) as post too", async () => {

@@ -68,6 +68,11 @@ export interface WorkflowServiceDeps {
   };
   /** 分支现在的提交（本地 ref）；读不到 null。 */
   headSha(dir: string, branch: string): Promise<string | null>;
+  /**
+   * 请 bot review 之前（BTL-296）：这个 PR 的提交的预审还在排队、在跑，或者结果还没送到 session 时返回原因；这一轮先不占、不请，
+   * 结果送到以后（预审的变化会让有流程的 ticket 重新判断）接着请。不给就不等。
+   */
+  reviewHeld?(pr: TicketPr): Promise<string | null>;
   level(ticketKey: string): AutomationLevel;
   /** withdraw：撤回了一条还排着的为 true（已经送到了、本来就没有为 false）。 */
   mailbox: { send(i: { kind: "shipherd"; from: null; to: string; featureId: number | null; body: string; ref: string }): unknown; withdraw(ref: string): boolean };
@@ -102,6 +107,8 @@ export class WorkflowService {
   private readonly chains = new Map<string, Promise<void>>();
   /** 没设流程的 ticket 上次判断时 PR 行的样子（prRead 用）。 */
   private readonly readSig = new Map<string, string>();
+  /** 等预审时只记一次日志（PR@提交）。 */
+  private readonly heldLogged = new Set<string>();
 
   constructor(private readonly d: WorkflowServiceDeps) {
     this.resolver = new LayeredResolver<WorkflowHolder>({
@@ -579,6 +586,17 @@ export class WorkflowService {
       // 再请：上一轮回来了、还有意见、没到上限，而且之后 push 过（head 变了）。
       if (current === "re_review" && last && last.reviewedAt !== null && (last.reviewComments ?? 0) > 0 && rs.length - 1 < max && pr.headSha && pr.headSha !== last.sha) round = rs.length + 1;
       if (round === null) continue;
+      // 先等预审：占住这一轮就不会再请了，所以在占之前看。
+      const held = this.d.reviewHeld ? await this.d.reviewHeld(pr) : null;
+      if (held !== null) {
+        const k = `${pr.id}@${pr.headSha}`;
+        if (!this.heldLogged.has(k)) {
+          if (this.heldLogged.size > 1000) this.heldLogged.clear();
+          this.heldLogged.add(k);
+          this.d.log(`workflow: ${t.key} PR #${pr.number} round ${round}: waiting for the pre-review before asking ${bot}: ${held}`);
+        }
+        continue;
+      }
       const claim = this.d.repo.claimBotRequest(t.key, pr.id, round, bot, pr.headSha, this.d.now());
       if (!claim) continue;
       any = true;

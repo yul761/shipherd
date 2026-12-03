@@ -2247,6 +2247,8 @@ const ZH = {
     verdict: { clean: "通过", violations: "有要改的", error: "没做完" } as Record<PreReviewVerdict, string>,
     trigger: { evidence: "session 交了证据", pr: "PR 开出来", manual: "你点的" } as Record<PreReviewTrigger, string>,
     severity: { must: "必须改", should: "建议改" } as Record<"must" | "should", string>,
+    shouldAnswer: { fixed: () => "已改", declined: (r: string) => `不改：${r}` } as Record<"fixed" | "declined", (reason: string) => string>,
+    shouldUnanswered: "还没答复",
     files: (n: number, add: number, del: number) => `${n} 个文件，+${add} -${del}`,
     evidence: "证据",
     evidenceNone: "没交证据。",

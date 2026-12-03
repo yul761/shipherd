@@ -224,6 +224,7 @@ import {
   flowDailyAsks, memoryPressureFreePercent, memoryPressureOn, refreshThreshold, scheduleConfig, sessionAdmission, SettingError, trackerTools,
 } from "./settings/settings-values";
 import { evidenceGuideLines, type GuideRepo } from "./prereview/guide-lines";
+import { PreReviewGate } from "./prereview/gate";
 import { PreReviewService } from "./prereview/service";
 import { makePreReviewHandler, type PreReviewPayload } from "./prereview/runner";
 import { PreReviewStatusService, preReviewLockKey } from "./prereview/status";
@@ -1276,6 +1277,16 @@ async function bootstrap(): Promise<void> {
   /** 预审（工作流 G）开着吗；给了 ticket 时它所在的 epic 自己选的档位优先（BTL-247）。 */
   // 工作流程（BTL-273）在后面才建好：预审开关、评论闭环的策略在这之前就要定义，用到时才读它。
   const workflowHooks: { service: WorkflowService | null } = { service: null };
+  /** 预审的先后（BTL-296）：栈在预审服务之前建好，用的时候再取。 */
+  const preReviewGateHook: { gate: PreReviewGate | null } = { gate: null };
+  /** 分支在仓库里的提交（本地 ref）；读不到 null。流程和预审的门共用。 */
+  const branchHead = async (dir: string, branch: string): Promise<string | null> => {
+    try {
+      return (await git.git(dir, ["rev-parse", "--verify", "--quiet", `${branch}^{commit}`])).trim() || null;
+    } catch {
+      return null;
+    }
+  };
   /** 预审的结果这类不知道是哪个 ticket 的变化：隔 2 秒把有流程的 ticket 都过一遍（只读库）。 */
   const workflowSweep = throttle(() => {
     if (workflowHooks.service?.anyWorkflow()) void workflowHooks.service.evaluateAll();
@@ -2832,7 +2843,14 @@ async function bootstrap(): Promise<void> {
     ],
     external: externalActions,
     // 工作流程（BTL-273）：自动开栈底的 PR 不经过 hook，照样用 hook 的判断（工作流程服务在下面才建好）。
-    workflowGate: async (i) => workflowHooks.service?.prOpenMode(i) ?? { mode: "open" },
+    // 预审（BTL-296）：流程让开了，这个提交的预审还没出结果、没送到 session，或者仓库设了 shouldBlocks、建议项没答完，也先不开：
+    // 已经有 draft 的留着 draft，还没有 PR 的这轮不推、不开。和 hook 拦 gh pr create 用同一个判断（prOpen）。
+    workflowGate: async (i) => {
+      const g = (await workflowHooks.service?.prOpenMode(i)) ?? { mode: "open" as const };
+      if (g.mode !== "open") return g;
+      const v = await preReviewGateHook.gate?.prOpen({ repoPath: i.repoPath, branch: i.branch }, "ready", "shipherd");
+      return v && "deny" in v ? { mode: "blocked" as const, reason: v.deny } : g;
+    },
     workRoot: join(paths.home, "stack-work"),
     execPath: process.execPath,
     now: Date.now,
@@ -2925,6 +2943,7 @@ async function bootstrap(): Promise<void> {
   });
   const preReview = new PreReviewService({
     repo: preReviewRepo,
+    sessionChain: (id) => sessions.chainOf(sessions.head(id)?.id ?? id),
     queue: bgQueue,
     placeOf: (id) => preReviewStatus.placeOf(id),
     enabled: preReviewActive,
@@ -2952,6 +2971,9 @@ async function bootstrap(): Promise<void> {
     policy: prPolicyFor,
     mailbox,
     lang: () => currentLang(),
+    answered: (_row, pr) => {
+      if (pr) void assessment.assess(pr.id).catch((e: unknown) => logger(`assess: PR ${pr.id} after should answers failed`, e));
+    },
     changed: () => {
       notify();
       workflowSweep();
@@ -2959,6 +2981,19 @@ async function bootstrap(): Promise<void> {
     now: Date.now,
     log: logger,
   });
+  const preReviewGate = new PreReviewGate({
+    repo: preReviewRepo,
+    slugOf: (path) => repoIdentity.slugOfAsync(path),
+    headSha: branchHead,
+    enabled: preReviewActive,
+    shouldBlocks: (slug) => prPolicyFor(slug).readiness.shouldBlocks,
+    pausedWhy: (id) => preReviewStatus.placeOf(id)?.reason ?? null,
+    // resume 会换 id：按链头比。
+    sameSession: (a, b) => (sessions.head(a)?.id ?? a) === (sessions.head(b)?.id ?? b),
+    now: Date.now,
+    lang: () => currentLang(),
+  });
+  preReviewGateHook.gate = preReviewGate;
   const assessment = new AssessmentService({
     prs: ticketPrs,
     preReviews: preReviewRepo,
@@ -3079,12 +3114,14 @@ async function bootstrap(): Promise<void> {
     prs: ticketPrs,
     stages: prStages,
     preReviews: preReviewRepo,
-    headSha: async (dir, branch) => {
-      try {
-        return (await git.git(dir, ["rev-parse", "--verify", "--quiet", `${branch}^{commit}`])).trim() || null;
-      } catch {
-        return null;
-      }
+    headSha: branchHead,
+    // 请 bot review 先等这个提交的预审（BTL-296）：和 hook 拦 session 自己请的是同一个判断。
+    reviewHeld: async (pr) => {
+      const repo = pr.repoId !== null ? tickets.getRepo(pr.repoId) : null;
+      const gate = preReviewGateHook.gate;
+      if (!gate || !repo || !pr.headBranch) return null;
+      const v = await gate.review({ repoPath: repo.repoPath, branch: pr.headBranch, headSha: pr.headSha }, "review", "shipherd");
+      return v && "deny" in v ? v.deny : null;
     },
     level: (key) => automation.levelForTicket(key),
     mailbox: { send: (x) => mailbox.send({ ...x, body: sanitizeTask(x.body) }), withdraw: (ref) => mailbox.withdraw(ref) },
@@ -3217,6 +3254,8 @@ async function bootstrap(): Promise<void> {
     tickets, repo: gateRepo, git, prInfo, whoOf,
     // 工作流程（BTL-273）：开 PR 前的步骤、谁能合、合并前的步骤。
     workflow,
+    // 预审的先后（BTL-296）：标 ready、请 Copilot review 等预审；开 PR 时建议项没答复拦一次。
+    preReview: preReviewGate,
     repoOfSlug: (slug, cwdRepo) => {
       const remotesOf = (p: string) => {
         const origin = [repoIdentity.slugOf(p), repoIdentity.rawSlugOf(p)].filter((x): x is string => x !== null);
@@ -4444,7 +4483,8 @@ async function bootstrap(): Promise<void> {
       brain,
       preReview: {
         submit: (id, raw) => preReview.submitEvidence(id, raw),
-        latest: (id) => preReview.latestForSession(id),
+        latest: (id, sha) => preReview.latestForSession(id, sha),
+        respond: (id, raw, sha) => preReview.respondShould(id, raw, sha),
       },
       // lessons 工具（BTL-274）：这个 ticket 的仓库的规矩全文；路径按 worktree 和主仓库目录对到仓库（同名分支也分得开）。
       lessons: (t, q) => lookupLessons(

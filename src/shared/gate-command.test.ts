@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classifyBypass, classifyGateCommand, classifyPush, classifyShip, classifyPrState, gatePrCreate } from "./gate-command";
+import { classifyBypass, classifyGateCommand, classifyPush, classifyShip, classifyPrState, gatePrCreate, gateReviewAct } from "./gate-command";
 
 describe("classifyGateCommand", () => {
   it("recognises gh pr merge", () => {
@@ -109,6 +109,72 @@ describe("classifyGateCommand", () => {
     expect(classifyGateCommand("git push -u origin HEAD && gh pr create --fill")).toMatchObject({ kind: "push" });
     expect(gatePrCreate("git push -u origin HEAD && cd sub && gh pr create --fill -d")).toEqual({ kind: "pr_create", dir: "sub", head: null, draft: true, repo: null });
     expect(gatePrCreate("git push origin HEAD:feat")).toBeNull();
+  });
+
+  it("recognises gh pr ready and asking Copilot for a review (BTL-296)", () => {
+    expect(classifyGateCommand("gh pr ready")).toEqual({ kind: "pr_ready", dir: null, pr: null, repo: null });
+    expect(classifyGateCommand("cd wt && gh pr ready 12 -R o/r")).toEqual({ kind: "pr_ready", dir: "wt", pr: "12", repo: "o/r" });
+    expect(classifyGateCommand("gh pr ready https://github.com/o/r/pull/7")).toEqual({ kind: "pr_ready", dir: null, pr: "https://github.com/o/r/pull/7", repo: "o/r" });
+    expect(classifyGateCommand("gh pr ready 12 --undo")).toBeNull();
+    expect(classifyGateCommand("gh pr edit 12 --add-reviewer @copilot")).toEqual({ kind: "pr_review", dir: null, pr: "12", repo: null });
+    expect(classifyGateCommand("gh pr edit --title x --add-reviewer=alice,Copilot -R o/r")).toEqual({ kind: "pr_review", dir: null, pr: null, repo: "o/r" });
+    expect(classifyGateCommand("gh pr edit 12 --add-reviewer alice")).toBeNull();
+    expect(classifyGateCommand("gh pr edit 12 --remove-reviewer copilot")).toBeNull();
+    expect(classifyGateCommand("gh api -X POST repos/o/r/pulls/12/copilot-code-review")).toEqual({ kind: "pr_review", dir: null, pr: "12", repo: "o/r" });
+    expect(classifyGateCommand(`gh api --method POST /repos/{owner}/{repo}/pulls/3/requested_reviewers -f "reviewers[]=copilot-pull-request-reviewer[bot]"`))
+      .toEqual({ kind: "pr_review", dir: null, pr: "3", repo: null });
+    // 请人、撤掉 reviewer、别的接口：不管。
+    expect(classifyGateCommand(`gh api -X POST repos/o/r/pulls/3/requested_reviewers -f "reviewers[]=alice"`)).toBeNull();
+    expect(classifyGateCommand(`gh api -X DELETE repos/o/r/pulls/3/requested_reviewers -f "reviewers[]=copilot-pull-request-reviewer[bot]"`)).toBeNull();
+    expect(classifyGateCommand("gh api repos/o/r/pulls/3/comments")).toBeNull();
+    // 先开 PR 再标 ready：审 ready，开 PR 由 gatePrCreate 带上。
+    expect(classifyGateCommand("gh pr create -d --fill && gh pr ready")).toMatchObject({ kind: "pr_ready" });
+    expect(gatePrCreate("gh pr create -d --fill && gh pr ready")).toMatchObject({ kind: "pr_create", draft: true });
+  });
+
+  it("a ready or Copilot request in front of a merge or push doesn't hide it: the merge is the main action, the request is carried (BTL-296)", () => {
+    expect(classifyGateCommand("gh pr ready 12 && gh pr merge 12 --squash")).toMatchObject({ kind: "pr_merge", pr: "12" });
+    expect(gateReviewAct("gh pr ready 12 && gh pr merge 12 --squash")).toEqual({ kind: "pr_ready", dir: null, pr: "12", repo: null });
+    expect(classifyGateCommand("gh pr edit 12 --add-reviewer copilot && gh pr merge 12 --auto")).toMatchObject({ kind: "pr_merge" });
+    expect(gateReviewAct("gh pr edit 12 --add-reviewer copilot && gh pr merge 12 --auto")).toMatchObject({ kind: "pr_review", pr: "12" });
+    expect(classifyGateCommand("gh api -X POST repos/o/r/pulls/12/copilot-code-review && git push origin HEAD:main")).toMatchObject({ kind: "push", target: "main" });
+    expect(gateReviewAct("gh api -X POST repos/o/r/pulls/12/copilot-code-review && git push origin HEAD:main")).toMatchObject({ kind: "pr_review" });
+    // 反过来写也一样带上
+    expect(classifyGateCommand("git switch x && gh pr ready")).toMatchObject({ kind: "switch" });
+    expect(gateReviewAct("git switch x && gh pr ready")).toMatchObject({ kind: "pr_ready" });
+    expect(gateReviewAct("cd wt && gh pr merge 12 --auto && gh pr ready 12")).toEqual({ kind: "pr_ready", dir: "wt", pr: "12", repo: null });
+    // 只有推自己的分支：主动作仍是推送
+    expect(classifyGateCommand("git push -u origin feat && gh pr ready")).toMatchObject({ kind: "push" });
+    expect(gateReviewAct("gh pr merge 12")).toBeNull();
+  });
+
+  it("gh api review requests: GET is read-only, full URLs, query strings, --input and GraphQL (BTL-296)", () => {
+    // 没写 -X 也没写字段：gh 发 GET，只是读
+    expect(classifyGateCommand("gh api repos/o/r/pulls/3/copilot-code-review")).toBeNull();
+    expect(classifyGateCommand(`gh api repos/o/r/pulls/3/requested_reviewers --jq '.users[] | select(.login == "Copilot")'`)).toBeNull();
+    // 有字段、没写 -X：gh 发 POST
+    expect(classifyGateCommand(`gh api repos/o/r/pulls/3/requested_reviewers -f "reviewers[]=Copilot"`)).toMatchObject({ kind: "pr_review", pr: "3" });
+    // 仓库名带 copilot 不算请 Copilot
+    expect(classifyGateCommand(`gh api repos/o/copilot-x/pulls/3/requested_reviewers -f "reviewers[]=alice"`)).toBeNull();
+    // 请求体在文件里：看不到，当作可能请了
+    expect(classifyGateCommand("gh api repos/o/r/pulls/3/requested_reviewers --input body.json")).toMatchObject({ kind: "pr_review", repo: "o/r" });
+    expect(classifyGateCommand("gh api -X POST https://api.github.com/repos/o/r/pulls/3/copilot-code-review")).toEqual({ kind: "pr_review", dir: null, pr: "3", repo: "o/r" });
+    expect(classifyGateCommand(`gh api -X POST "repos/o/r/pulls/3/requested_reviewers?x=1" -f "reviewers[]=copilot"`)).toMatchObject({ kind: "pr_review", pr: "3" });
+    expect(classifyGateCommand(`gh api graphql -f query='mutation { requestReviews(input: {pullRequestId: "PR_x", botIds: ["B_1"]}) { clientMutationId } }'`))
+      .toEqual({ kind: "pr_review", dir: null, pr: null, repo: null });
+    expect(classifyGateCommand(`gh api graphql -f query='mutation { requestReviews(input: {pullRequestId: "PR_x", userIds: ["U_1"]}) { clientMutationId } }'`)).toBeNull();
+    expect(classifyGateCommand(`gh api graphql -f query='{ viewer { login } }'`)).toBeNull();
+    // GHE：主机写进仓库，闸门按那台主机读 PR
+    expect(classifyGateCommand("gh api --hostname ghe.x -X POST repos/o/r/pulls/12/copilot-code-review")).toEqual({ kind: "pr_review", dir: null, pr: "12", repo: "ghe.x/o/r" });
+    expect(classifyGateCommand("gh api -X POST https://GHE.x/api/v3/repos/o/r/pulls/12/copilot-code-review")).toMatchObject({ repo: "ghe.x/o/r" });
+    expect(classifyGateCommand("gh api --hostname github.com -X POST repos/o/r/pulls/12/copilot-code-review")).toMatchObject({ repo: "o/r" });
+  });
+
+  it("gh pr create --reviewer copilot is marked, other reviewers aren't (BTL-296)", () => {
+    expect(classifyGateCommand("gh pr create -d --reviewer @copilot")).toEqual({ kind: "pr_create", dir: null, head: null, draft: true, repo: null, copilot: true });
+    expect(classifyGateCommand("gh pr create --fill -r alice,Copilot")).toMatchObject({ copilot: true });
+    expect(classifyGateCommand("gh pr create --fill --reviewer=copilot-pull-request-reviewer")).toMatchObject({ copilot: true });
+    expect(classifyGateCommand("gh pr create --fill -r alice")).toEqual({ kind: "pr_create", dir: null, head: null, draft: false, repo: null });
   });
 
   it("ignores everything else", () => {
