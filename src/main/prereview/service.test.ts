@@ -362,6 +362,30 @@ describe("pre-review runner and delivery", () => {
     expect(s.mailbox.queuedByRef(`prereview-held:${lone}`)).toBeFalsy();
   });
 
+  it("a run that finishes withdraws the held notice it supersedes right away, without flush, even when its own result isn't sent (BTL-296 follow-up)", async () => {
+    // 收件 session 送不到：新结果和旧提醒都只能排着
+    const s = setup({ guardOk: false });
+    const should = { lessonId: 7, checkKey: null, file: "src/a.ts", line: 3, severity: "should" as const, what: "w", fix: "" };
+    const old = s.repo.insert({ ticketKey: "T-1", sessionId: "s1", target: { repoSlug: "o/app", branch: "feat/x", headSha: "b".repeat(40) }, cwd: "/w", base: null, prId: null, trigger: "evidence", createdAt: 1 });
+    s.repo.update(old, { status: "done", violations: [should], finishedAt: 900, deliveredAt: 900, verdict: "clean" });
+    s.service.heldBy(s.repo.get(old)!, "held old");
+    expect(s.mailbox.queuedByRef(`prereview-held:${old}`)).toBeTruthy();
+    const r = await s.service.submitEvidence("s1", evidence);
+    if (!r.ok) throw new Error(r.message);
+    expect(s.repo.get(r.preReviewId)).toMatchObject({ ticketKey: "T-1", target: { repoSlug: "o/app", branch: "feat/x" } });
+    // 跑完前还在
+    expect(s.mailbox.queuedByRef(`prereview-held:${old}`)).toBeTruthy();
+    expect(await s.handler(s.ctx(r.preReviewId).c)).toEqual({ done: true });
+    expect(s.repo.get(r.preReviewId)!.status).toBe("done");
+    expect(s.mailbox.queuedByRef(`prereview-held:${old}`)).toBeFalsy();
+    // 提前 return 的分支（没有 session 可送）也先撤
+    s.service.heldBy(s.repo.get(r.preReviewId)!, "held mid");
+    const last = s.repo.insert({ ticketKey: "T-1", sessionId: null, target: { repoSlug: "o/app", branch: "feat/x", headSha: "d".repeat(40) }, cwd: "/w", base: null, prId: null, trigger: "pr", createdAt: 3 });
+    s.repo.update(last, { status: "done", violations: [], finishedAt: 990, verdict: "clean" });
+    expect(await s.service.deliver(s.repo.get(last)!)).toBe("no_session");
+    expect(s.mailbox.queuedByRef(`prereview-held:${r.preReviewId}`)).toBeFalsy();
+  });
+
   it("a stack held by should items tells the pre-review's session once (BTL-296 follow-up)", () => {
     const s = setup();
     const id = s.repo.insert({ ticketKey: "T-1", sessionId: "s1", target: { repoSlug: "o/app", branch: "feat", headSha: SHA }, cwd: "/w", base: null, prId: null, trigger: "evidence", createdAt: 1 });

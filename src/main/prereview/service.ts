@@ -419,6 +419,8 @@ export class PreReviewService {
    * 返回 queued，或者为什么不送。
    */
   deliver(given: PreReviewRow): Promise<"queued" | string> {
+    // runner 每跑完一次都走这里：它取代掉的旧「栈卡住」提醒先撤（不管下面送不送），不等下一轮 flush。
+    this.dropStaleHeld();
     // 重新读一遍：flush 手里的是一轮开始时的旧行，期间 runner 可能已经送过了。
     const row = this.d.repo.get(given.id) ?? given;
     if (row.deliveredAt !== null) return Promise.resolve("already");
