@@ -166,7 +166,7 @@ describe("PreReviewGate: should items when opening a PR (BTL-296)", () => {
     expect(await t.gate.prOpen(t.target, "review", "s")).toMatchObject({ deny: expect.stringContaining("请 Copilot review") });
   });
 
-  it("a newer commit without a pre-review can't skip the branch's unanswered should items; a pre-review of the new commit takes over (BTL-296)", async () => {
+  it("a newer commit can't skip the branch's unanswered should items, whether it has no pre-review or one still queued; a finished one takes over (BTL-296)", async () => {
     const t = setup({ blocks: true });
     t.add("done", { violations: [v("should", 1)], ...delivered });
     const b = { ...t.target, headSha: "b".repeat(40) };
@@ -178,9 +178,14 @@ describe("PreReviewGate: should items when opening a PR (BTL-296)", () => {
     const oid = once.add("done", { violations: [v("should", 1)], ...delivered });
     once.commit(b.headSha);
     expect(await once.gate.prOpen(b, null, "s")).toMatchObject({ shownId: oid });
-    // B 自己有预审了：只看 B 的（排队中不拦建议项，跑完没有建议项就放行）
+    // B 交了证据、预审在排队、在跑或失败：仍按 A 拦（draft，不走 ready 的检查）
     const bid = t.repo.insert({ ticketKey: "T-1", sessionId: "s", target: { ...T, headSha: b.headSha }, cwd: null, base: null, prId: null, trigger: "evidence", createdAt: 2 });
-    expect(await t.gate.prOpen(b, null, "s")).toBeNull();
+    expect(await t.gate.prOpen(b, null, "s")).toMatchObject({ deny: expect.stringContaining(`上一次预审（提交 ${SHA.slice(0, 7)}）`) });
+    t.repo.update(bid, { status: "running" });
+    expect(await t.gate.prOpen(b, null, "s")).toHaveProperty("deny");
+    t.repo.update(bid, { status: "failed", finishedAt: 9_500 });
+    expect(await t.gate.prOpen(b, null, "s")).toHaveProperty("deny");
+    // B 跑完、没有建议项：换成 B 的结果，放行
     t.repo.update(bid, { status: "done", violations: [], deliveredAt: 9_600, finishedAt: 9_500, verdict: "clean" });
     expect(await t.gate.prOpen(b, null, "s")).toBeNull();
     expect(t.repo.latestDoneOnBranch(T)?.id).toBe(bid);

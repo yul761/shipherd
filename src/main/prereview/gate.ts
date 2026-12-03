@@ -51,7 +51,7 @@ const MSG = {
     should: (sha: string, lines: string[], more: number, blocks: boolean, earlier: boolean) =>
       [
         earlier
-          ? `先别开 PR：当前提交还没预审过，这个分支上一次预审（提交 ${sha}）还有 ${lines.length + more} 条建议项没答复：`
+          ? `先别开 PR：当前提交的预审还没出结果，这个分支上一次预审（提交 ${sha}）还有 ${lines.length + more} 条建议项没答复：`
           : `先别开 PR：这个提交（${sha}）的预审还有 ${lines.length + more} 条建议项没答复：`,
         ...lines,
         ...(more > 0 ? [`- 还有 ${more} 条，pre_review_result（sha 填 ${sha}）里看全部`] : []),
@@ -69,7 +69,7 @@ const MSG = {
     should: (sha: string, lines: string[], more: number, blocks: boolean, earlier: boolean) =>
       [
         earlier
-          ? `Don't open the PR yet: this commit hasn't been pre-reviewed, and the branch's last pre-review (commit ${sha}) has ${lines.length + more} should items you haven't answered:`
+          ? `Don't open the PR yet: this commit's pre-review has no result yet, and the branch's last pre-review (commit ${sha}) has ${lines.length + more} should items you haven't answered:`
           : `Don't open the PR yet: the pre-review of this commit (${sha}) has ${lines.length + more} should items you haven't answered:`,
         ...lines,
         ...(more > 0 ? [`- ${more} more; see them all with pre_review_result (sha: ${sha})`] : []),
@@ -157,11 +157,11 @@ export class PreReviewGate {
   }
 
   private shouldAt(target: ReviewTarget, who: Requester): PreReviewVerdict {
-    // 当前提交没预审过：沿用这个分支上一次跑完的预审，换个提交、不交证据绕不过没答复的建议项。
-    // 当前提交有预审（排队、在跑也算）时只看它：新结果会取代旧的。
+    // 当前提交的预审跑完了才看它（新结果取代旧的）；没预审过、还在排队或在跑、失败了，都沿用这个分支上一次跑完的预审：
+    // 换个提交、交了证据趁排队开 PR，都绕不过没答复的建议项。
     const exact = this.d.repo.latestFor(target);
-    const row = exact ?? this.d.repo.latestDoneOnBranch(target);
-    if (!row || row.status !== "done" || !this.d.enabled(row.ticketKey)) return null;
+    const row = exact?.status === "done" ? exact : this.d.repo.latestDoneOnBranch(target);
+    if (!row || !this.d.enabled(row.ticketKey)) return null;
     const open = unansweredShould(row.violations, this.d.repo.shouldAnswers(row.id));
     if (open.length === 0) return null;
     const { msg } = this.m();
@@ -172,7 +172,7 @@ export class PreReviewGate {
     if (!blocks && (who === "shipherd" || !this.isRecipient(row, who))) return { note: msg.shouldOther(sha, open.length) };
     if (!blocks && this.d.repo.shouldGateShown(row.id) !== null) return null;
     const lines = open.slice(0, DELIVERY_MAX_VIOLATIONS).map((s) => `- ${shouldLabel(s.item)} ${violationLine(s.violation)}`);
-    const deny = msg.should(sha, lines, open.length - lines.length, blocks, exact === null);
+    const deny = msg.should(sha, lines, open.length - lines.length, blocks, row !== exact);
     return blocks ? { deny } : { deny, shownId: row.id };
   }
 }
