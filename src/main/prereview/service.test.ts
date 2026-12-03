@@ -293,8 +293,10 @@ describe("pre-review runner and delivery", () => {
     // session 一直在忙：信箱里的都排着不送。
     const s = setup({ guardOk: false });
     const should = { lessonId: 7, checkKey: null, file: "src/a.ts", line: 3, severity: "should" as const, what: "w", fix: "" };
+    // 各在各的分支：不互相取代（取代另测）
+    let n = 0;
     const mk = (finishedAt: number) => {
-      const id = s.repo.insert({ ticketKey: "T-1", sessionId: "s1", target: { repoSlug: "o/app", branch: "feat", headSha: SHA }, cwd: "/w", base: null, prId: null, trigger: "evidence", createdAt: 1 });
+      const id = s.repo.insert({ ticketKey: "T-1", sessionId: "s1", target: { repoSlug: "o/app", branch: `feat-${++n}`, headSha: SHA }, cwd: "/w", base: null, prId: null, trigger: "evidence", createdAt: 1 });
       s.repo.update(id, { status: "done", violations: [should, { ...should, line: 4 }], finishedAt, deliveredAt: finishedAt, verdict: "clean" });
       s.service.heldBy(s.repo.get(id)!, "held");
       return id;
@@ -313,6 +315,51 @@ describe("pre-review runner and delivery", () => {
     expect(s.mailbox.queuedByRef(`prereview-held:${b}`)).toBeFalsy();
     expect(s.mailbox.queuedByRef(`prereview-held:${c}`)).toBeFalsy();
     expect(s.mailbox.queuedByRef(`prereview-held:${d}`)).toBeTruthy();
+  });
+
+  it("a newer finished pre-review on the same branch supersedes the held notice: withdrawn even while the session can't be reached (BTL-296 follow-up)", async () => {
+    // 收件 session 一直送不到：信箱里的都排着
+    const s = setup({ guardOk: false });
+    const should = { lessonId: 7, checkKey: null, file: "src/a.ts", line: 3, severity: "should" as const, what: "w", fix: "" };
+    const mk = (o: { ticketKey?: string | null; sessionId?: string; repoSlug?: string; branch?: string; sha?: string; done?: boolean } = {}) => {
+      const id = s.repo.insert({ ticketKey: o.ticketKey === undefined ? "T-1" : o.ticketKey, sessionId: o.sessionId ?? "s1", target: { repoSlug: o.repoSlug ?? "o/app", branch: o.branch ?? "feat", headSha: o.sha ?? SHA }, cwd: "/w", base: null, prId: null, trigger: "evidence", createdAt: 1 });
+      if (o.done !== false) s.repo.update(id, { status: "done", violations: [should], finishedAt: 950, deliveredAt: 950, verdict: "clean" });
+      return id;
+    };
+    const old = mk();
+    s.service.heldBy(s.repo.get(old)!, "held old");
+    expect(s.mailbox.queuedByRef(`prereview-held:${old}`)).toBeTruthy();
+    // 还没跑完的新一次、别的仓库同名分支、别的 ticket 跑完的：都不取代
+    mk({ sha: "b".repeat(40), done: false });
+    mk({ repoSlug: "o/other" });
+    mk({ ticketKey: "T-2" });
+    await s.service.flush();
+    expect(s.mailbox.queuedByRef(`prereview-held:${old}`)).toBeTruthy();
+    // 同一分支、同一 ticket 后来跑完一次：flush 撤回旧的
+    const next = mk({ sha: "c".repeat(40) });
+    await s.service.flush();
+    expect(s.mailbox.queuedByRef(`prereview-held:${old}`)).toBeFalsy();
+    // 新的那次又卡住：照发；旧的那次若再拿来说也会重新说（heldTold 清了）
+    s.service.heldBy(s.repo.get(next)!, "held next");
+    expect(s.mailbox.queuedRefs("prereview-held")).toEqual([`prereview-held:${next}`]);
+
+    // 发新提醒之前也先撤：不等 flush
+    const t2 = mk({ ticketKey: "T-9", branch: "b2" });
+    s.service.heldBy(s.repo.get(t2)!, "held t2");
+    const t2b = mk({ ticketKey: "T-9", branch: "b2", sha: "d".repeat(40) });
+    s.service.heldBy(s.repo.get(t2b)!, "held t2b");
+    expect(s.mailbox.queuedByRef(`prereview-held:${t2}`)).toBeFalsy();
+    expect(s.mailbox.queuedByRef(`prereview-held:${t2b}`)).toBeTruthy();
+
+    // 没有 ticket：别的 session 后来在同名分支跑完的不取代；同一条链的取代
+    const lone = mk({ ticketKey: null, branch: "b3" });
+    s.service.heldBy(s.repo.get(lone)!, "held lone");
+    mk({ ticketKey: null, branch: "b3", sessionId: "s9", sha: "e".repeat(40) });
+    await s.service.flush();
+    expect(s.mailbox.queuedByRef(`prereview-held:${lone}`)).toBeTruthy();
+    mk({ ticketKey: null, branch: "b3", sessionId: "s1b", sha: "f".repeat(40) });
+    await s.service.flush();
+    expect(s.mailbox.queuedByRef(`prereview-held:${lone}`)).toBeFalsy();
   });
 
   it("a stack held by should items tells the pre-review's session once (BTL-296 follow-up)", () => {

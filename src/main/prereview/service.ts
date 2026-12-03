@@ -358,10 +358,12 @@ export class PreReviewService {
 
   /**
    * shouldBlocks 下栈被没答复的建议项卡住（PreReviewGate 的 held）：告诉那次预审的 session。信箱里已经排着这条的不再排；
-   * 进程内每次预审只记一次日志、只发一次（重启后还卡着的会再说一次）。答复完（respondShould）、过了送达期限（flush）撤回。
+   * 进程内每次预审只记一次日志、只发一次（重启后还卡着的会再说一次）。答复完（respondShould）、过了送达期限、
+   * 被同一分支后来跑完的预审取代（闸门不再拿它拦）时撤回（flush，以及这里发新的之前）。
    */
   private readonly heldTold = new Set<number>();
   heldBy(row: PreReviewRow, text: string): void {
+    this.dropStaleHeld();
     if (this.heldTold.has(row.id)) return;
     this.heldTold.add(row.id);
     this.d.log(`pre-review ${row.id}: a stack layer on ${row.target.branch} is held by unanswered should items`);
@@ -408,7 +410,7 @@ export class PreReviewService {
     this.d.answered?.(row, this.d.openPrFor(row.ticketKey, row.target));
     const left = unansweredShould(row.violations, this.d.repo.shouldAnswers(row.id)).map((s) => shouldLabel(s.item));
     // 答完了：栈被卡住时发的那条（还排着的）撤回，免得 session 之后醒来读到过时的「栈卡住了」。
-    if (left.length === 0) this.d.mailbox.withdraw(`${PRE_REVIEW_HELD_REF}${row.id}`);
+    if (left.length === 0) this.dropHeld(row.id);
     return { ok: true, message: m.respondDone(row.target.headSha.slice(0, 7), parsed.answers.length, left) };
   }
 
@@ -435,6 +437,33 @@ export class PreReviewService {
     return Promise.resolve("queued");
   }
 
+  /** 撤回栈卡住的提醒，进程内的「说过了」也清掉：之后再被这一次卡住会重新说。 */
+  private dropHeld(id: number): void {
+    this.d.mailbox.withdraw(`${PRE_REVIEW_HELD_REF}${id}`);
+    this.heldTold.delete(id);
+  }
+
+  /**
+   * 信箱里排着的栈卡住提醒，已经过时的撤回：24 小时送达期限过了、行没了、建议项都答复了（别处答完、或者答复时没撤成的），
+   * 或者被取代：同一分支、同一 ticket（没有 ticket 时同一 session 链）后来又跑完一次，闸门按 latestDoneOnBranch 现在依据的是那一次。
+   */
+  private dropStaleHeld(): void {
+    for (const ref of this.d.mailbox.queuedRefs(PRE_REVIEW_HELD_REF.slice(0, -1))) {
+      const id = Number(ref.slice(PRE_REVIEW_HELD_REF.length));
+      const row = this.d.repo.get(id);
+      if (!row || (row.finishedAt !== null && this.d.now() - row.finishedAt > PRE_REVIEW_DELIVERY_MS) || this.supersededOnBranch(row)
+        || unansweredShould(row.violations, this.d.repo.shouldAnswers(row.id)).length === 0) this.dropHeld(id);
+    }
+  }
+
+  private supersededOnBranch(row: PreReviewRow): boolean {
+    const latest = this.d.repo.latestDoneOnBranch({
+      repoSlug: row.target.repoSlug, branch: row.target.branch, ticketKey: row.ticketKey,
+      sessionIds: row.sessionId ? this.d.sessionChain(row.sessionId) : [],
+    });
+    return latest !== null && latest.id > row.id;
+  }
+
   /** roundDone、启动时：还没送到的再送一次（24 小时为止）。 */
   async flush(): Promise<void> {
     // 排了 24 小时还没送到（目标一直关着）：撤回，打开时不再送过期的结论。
@@ -442,12 +471,7 @@ export class PreReviewService {
       const row = this.d.repo.get(Number(ref.slice(PRE_REVIEW_REF.length)));
       if (!row || (row.finishedAt !== null && this.d.now() - row.finishedAt > PRE_REVIEW_DELIVERY_MS)) this.d.mailbox.withdraw(ref);
     }
-    // 栈卡住的提醒：同样 24 小时为止；建议项都答复了的也撤回（别处答完、或者答复时没撤成的）。
-    for (const ref of this.d.mailbox.queuedRefs(PRE_REVIEW_HELD_REF.slice(0, -1))) {
-      const row = this.d.repo.get(Number(ref.slice(PRE_REVIEW_HELD_REF.length)));
-      const stale = !row || (row.finishedAt !== null && this.d.now() - row.finishedAt > PRE_REVIEW_DELIVERY_MS);
-      if (stale || unansweredShould(row.violations, this.d.repo.shouldAnswers(row.id)).length === 0) this.d.mailbox.withdraw(ref);
-    }
+    this.dropStaleHeld();
     for (const row of this.d.repo.undelivered(this.d.now() - PRE_REVIEW_DELIVERY_MS)) {
       try {
         await this.deliver(row);
