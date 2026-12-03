@@ -23,6 +23,8 @@ export const PREFILTER_MAX_CHARS = 16384;
  * 其余情况 exec `hook`，stdin 用 here-doc 交过去（展开后的内容不会再被解释）。拿不准一律交给 shipherd-hook：宁可多起一次，不能漏审。
  * 跳过时和 shipherd-hook 自己的结果一样：认不出的命令它也是不写文件、不说话、退出 0。
  * 变量名带前缀：用户环境里 export 过的 x、c 之类不会被改掉再传给 hook 和它起的检查命令。
+ * 脚本里不能出现连续两个反斜杠：Windows 上命令经命令行交给 Git Bash（MSYS），那一层会把 `\\` 折成 `\`，
+ *   `*\\*` 就成了只认星号的 `*\*`，带反斜杠的命令会被放过。所以反斜杠写成单引号里的 `'\'`。
  * hook 是带引号的程序路径加参数（`"…/shipherd-hook" gate+check-push --budget-ms 600000`）。
  */
 export function prefilterBashHook(hook: string): string {
@@ -31,7 +33,7 @@ export function prefilterBashHook(hook: string): string {
   return [
     `__shp_x=;while IFS= read -r __shp_l;do __shp_x="$__shp_x$__shp_l`,
     `";done;__shp_x="$__shp_x$__shp_l";if [ \${#__shp_x} -le ${PREFILTER_MAX_CHARS} ];then __shp_c=\${__shp_x#*\\"command\\":\\"};` +
-      `case $__shp_c in "$__shp_x"|*\\"command\\":\\"*) ;; *) case \${__shp_c%%\\"*} in *\\\\*|*\\'*|${words}) ;; *) exit 0;; esac;; esac;fi;exec ${hook} <<SHIPHERD_STDIN`,
+      `case $__shp_c in "$__shp_x"|*\\"command\\":\\"*) ;; *) case \${__shp_c%%\\"*} in *'\\'*|*\\'*|${words}) ;; *) exit 0;; esac;; esac;fi;exec ${hook} <<SHIPHERD_STDIN`,
     `$__shp_x`,
     `SHIPHERD_STDIN`,
     ``,

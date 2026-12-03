@@ -114,6 +114,10 @@ describe("prefilterBashHook (BTL-292)", () => {
     expect(runsHook(Object.values(only).map(payload))).toEqual(Object.values(only).map(() => true));
   });
 
+  it("never has two backslashes in a row (Windows hands the command to Git Bash through a command line that folds them)", () => {
+    expect(prefilterBashHook('"C:/Program Files/Shipherd/shipherd-hook.exe" gate+check-push')).not.toContain("\\\\");
+  });
+
   it.runIf(hasShell)("starts the hook for quoted, escaped and multi-line spellings it cannot read in the shell", () => {
     const tricky = [
       "g''it push origin main", 'g""it merge feat', "g\\it push", '"git" push', "'gh' pr merge 12", "git\\\npush",
