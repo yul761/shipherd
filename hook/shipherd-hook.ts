@@ -160,12 +160,16 @@ export function readStdin(timeoutMs = 2000): Promise<string> {
   });
 }
 
-export async function main(): Promise<void> {
+/** 不带参数的模式（也是组合模式里的 ship 一步）：把这次事件包成信封写进收件箱，Bash 跑完的只写要用的。永不抛错。 */
+export function ship(raw: string, env: NodeJS.ProcessEnv, now: number): void {
   try {
-    const raw = await readStdin();
-    const envelope = buildEnvelope(raw, process.env, Date.now());
-    if (wanted(envelope)) writeEnvelope(inboxDir(process.env), envelope);
+    const envelope = buildEnvelope(raw, env, now);
+    if (wanted(envelope)) writeEnvelope(inboxDir(env), envelope);
   } catch {
     // 绝不阻塞 Claude Code：任何错误都静默吞掉。
   }
+}
+
+export async function main(): Promise<void> {
+  ship(await readStdin(), process.env, Date.now());
 }
