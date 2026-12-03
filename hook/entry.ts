@@ -6,11 +6,30 @@ import { writeSync } from "node:fs";
 import { runReadonly } from "./readonly";
 import { mailboxEnvelope, runMailbox } from "./mailbox";
 import { resetLessonDrip, runLessonDrip } from "./lessons";
+import { mergeHookOutputs, parseCombo, runCombo } from "./combo";
+
+const mode = process.argv[2];
+const combo = parseCombo(mode);
+/** 组合模式（BTL-292）里已经算出来的各步输出：进程中途出事时把它们写出去，前面那步的拒绝不能跟着丢。 */
+const comboOuts: string[] = [];
+/** 整份输出已经开始写了：退出时别再写一遍（两份 JSON 连在一起 Claude Code 就读不懂了）。 */
+let comboWritten = false;
+const flushCombo = () => {
+  if (!combo || comboWritten) return;
+  comboWritten = true;
+  try {
+    const out = mergeHookOutputs(comboOuts);
+    if (out) writeSync(1, out);
+  } catch {
+    // stdout 已不可写：无能为力。
+  }
+};
 
 // 设计文档 4.3：任何异常都以退出码 0 静默结束，绝不阻塞 Claude Code。
 // 例外：readonly 模式出错必须拒绝（见 readonlyAnswer），所以这里同步写出 deny 再退出。
 const bail = () => {
-  if (process.argv[2] === "readonly") {
+  flushCombo();
+  if (mode === "readonly") {
     try {
       writeSync(1, runReadonly("", process.argv[3]));
     } catch {
@@ -25,6 +44,7 @@ process.on("unhandledRejection", bail);
 for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"] as const) {
   process.on(sig, () => {
     killLiveCommands();
+    flushCombo();
     process.exit(0);
   });
 }
@@ -86,11 +106,18 @@ async function lessonsAnswer(): Promise<void> {
   }
 }
 
-const mode = process.argv[2];
+/** 组合模式：每一步和单独模式同一个函数；整份输出等写完再退出。 */
+async function comboAnswer(steps: NonNullable<typeof combo>): Promise<void> {
+  const out = await runCombo(steps, await readStdin(), process.env, { gate: realGateDeps, check: realCheckDeps, now: () => Date.now() }, opts, comboOuts);
+  comboWritten = true;
+  if (out) await new Promise<void>((resolve) => process.stdout.write(out, () => resolve()));
+}
+
 const opts = parseCheckArgs(process.argv.slice(3));
-// gate：合并闸门；check：编辑后的确定性检查；check-push：push 前的检查（契约 4.5）；其余照旧写收件箱。
-const job =
-  mode === "gate"
+// gate：合并闸门；check：编辑后的确定性检查；check-push：push 前的检查（契约 4.5）；a+b：组合模式，依次做几步（BTL-292）；其余照旧写收件箱。
+const job = combo
+  ? comboAnswer(combo)
+  : mode === "gate"
     ? answer((s) => runGate(s, process.env, realGateDeps))
     : mode === "readonly"
       ? readonlyAnswer()

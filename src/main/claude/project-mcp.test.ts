@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { tempDir } from "../test-utils";
 import { GIT_SAFE_ARGS, resetGitBinary, setGitBinary } from "../util/git-path";
 import { INCLUDE_LOCAL_SCOPE, projectMcpApprovalSettings, projectMcpConfigs } from "./project-mcp";
+import { prefilterBashHook } from "../../shared/hook-prefilter";
+import { mailboxHookCommand } from "../../shared/mailbox";
 
 const mocks = vi.hoisted(() => ({ spawnSync: undefined as undefined | ((...a: unknown[]) => unknown), randomBytes: undefined as undefined | ((n: number) => Buffer), randomResults: [] as string[] }));
 vi.mock("node:child_process", async (orig) => {
@@ -563,21 +565,35 @@ describe("projectMcpApprovalSettings: interactive sessions use the same approval
     const plain = projectMcpApprovalSettings([s.repo], s.p);
     expect(Object.keys(read(plain!))).not.toContain("hooks");
     const file = projectMcpApprovalSettings([s.repo], { ...s.p, gateCommand: '"/b/shipherd-hook"' });
-    const group = [{ matcher: "Bash", hooks: [{ type: "command", command: '"/b/shipherd-hook" gate', timeout: 10 }] }];
+    // BTL-292：Bash 前只有一条，先过 shell 预筛选；检查关着时只有合并闸门。
+    const pre = [{ matcher: "Bash", hooks: [{ type: "command", command: prefilterBashHook('"/b/shipherd-hook" gate'), timeout: 10 }] }];
+    // Bash 后（成功、失败）也只有一条：释放闸门的占位，加上记下推送、开 PR（工作流 W）。
+    const post = { matcher: "Bash", hooks: [{ type: "command", command: '"/b/shipherd-hook" gate+ship', timeout: 10 }] };
     // Skill 调用只记（PR 进度），走写信封的那条路：命令不带 gate，只在 PostToolUse。
     const skill = { matcher: "Skill", hooks: [{ type: "command", command: '"/b/shipherd-hook"', timeout: 10 }] };
     const agent = { matcher: "Agent|Task", hooks: [{ type: "command", command: '"/b/shipherd-hook"', timeout: 10 }] };
-    // 推送、开 PR 记下分支是谁的（工作流 W）：同样走写信封的那条路，hook 只为 git push / gh pr create 写。
-    const ship = { matcher: "Bash", hooks: [{ type: "command", command: '"/b/shipherd-hook"', timeout: 10 }] };
     expect(file).not.toBe(plain);
-    expect(JSON.parse(readFileSync(file!, "utf8"))).toEqual({ enabledMcpjsonServers: [], disabledMcpjsonServers: [], hooks: { PreToolUse: group, PostToolUse: [...group, skill, agent, ship], PostToolUseFailure: [...group, ship] } });
+    expect(JSON.parse(readFileSync(file!, "utf8"))).toEqual({ enabledMcpjsonServers: [], disabledMcpjsonServers: [], hooks: { PreToolUse: pre, PostToolUse: [post, skill, agent], PostToolUseFailure: [post] } });
+  });
+
+  it("runs the merge gate, the push check and ship in one shipherd-hook per Bash event, with or without checks (BTL-292)", () => {
+    const s = setup();
+    // 信箱的 hook 是另外一条：只有这个 session 有信箱目录时才起 shipherd-hook（mailbox 模式），这里不算它。
+    const mailboxCommand = mailboxHookCommand('"/b/h"', "/m", "darwin");
+    for (const checks of [undefined, { editTimeoutSec: 8, pushTimeoutSec: 600 }]) {
+      const hooks = JSON.parse(readFileSync(projectMcpApprovalSettings([s.repo], { ...s.p, gateCommand: '"/b/h"', mailboxCommand, checks })!, "utf8")).hooks as Record<string, { matcher: string; hooks: { command: string }[] }[]>;
+      for (const event of ["PreToolUse", "PostToolUse", "PostToolUseFailure"]) {
+        const bash = hooks[event].flatMap((g) => (new RegExp(`^(${g.matcher})$`).test("Bash") ? g.hooks : [])).filter((h) => h.command !== mailboxCommand);
+        expect(bash.map((h) => h.command.split('"/b/h"').length - 1), `${event} ${checks ? "checks" : "no checks"}`).toEqual([1]);
+      }
+    }
   });
 
   it("adds the Agent|Task matcher next to Skill only with a gate command", () => {
     const s = setup();
     expect(Object.keys(read(projectMcpApprovalSettings([s.repo], s.p)!))).not.toContain("hooks");
     const post = (JSON.parse(readFileSync(projectMcpApprovalSettings([s.repo], { ...s.p, gateCommand: "/b/h" })!, "utf8")).hooks.PostToolUse as { matcher: string }[]).map((g) => g.matcher);
-    expect(post).toEqual(["Bash", "Skill", "Agent|Task", "Bash"]);
+    expect(post).toEqual(["Bash", "Skill", "Agent|Task"]);
   });
 
   it("with a mailbox command, runs it after every tool (failed ones too) and records remember / forget of the three memory servers (BTL-245, BTL-280)", () => {
@@ -617,12 +633,10 @@ describe("projectMcpApprovalSettings: interactive sessions use the same approval
   it("with checks on, adds the edit check after Edit|Write|MultiEdit and the push check before Bash (contract 4.5)", () => {
     const s = setup();
     const hooks = JSON.parse(readFileSync(projectMcpApprovalSettings([s.repo], { ...s.p, gateCommand: "/b/h", checks: { editTimeoutSec: 8, pushTimeoutSec: 600 } })!, "utf8")).hooks;
-    expect(hooks.PreToolUse).toEqual([
-      { matcher: "Bash", hooks: [{ type: "command", command: "/b/h gate", timeout: 10 }] },
-      { matcher: "Bash", hooks: [{ type: "command", command: "/b/h check-push --budget-ms 600000", timeout: 630 }] },
-    ]);
+    // 合并闸门和 push 前检查合成一条（BTL-292）：预算照旧写在命令行上，超时照旧是检查的预算多留 30 秒。
+    expect(hooks.PreToolUse).toEqual([{ matcher: "Bash", hooks: [{ type: "command", command: prefilterBashHook("/b/h gate+check-push --budget-ms 600000"), timeout: 630 }] }]);
     expect(hooks.PostToolUse.at(-1)).toEqual({ matcher: "Edit|Write|MultiEdit", hooks: [{ type: "command", command: "/b/h check --budget-ms 8000", timeout: 11 }] });
-    expect(hooks.PostToolUseFailure).toEqual([{ matcher: "Bash", hooks: [{ type: "command", command: "/b/h gate", timeout: 10 }] }, { matcher: "Bash", hooks: [{ type: "command", command: "/b/h", timeout: 10 }] }]);
+    expect(hooks.PostToolUseFailure).toEqual([{ matcher: "Bash", hooks: [{ type: "command", command: "/b/h gate+ship", timeout: 10 }] }]);
     // 没有 hook 程序就没有检查。
     expect(Object.keys(read(projectMcpApprovalSettings([s.repo], { ...s.p, checks: { editTimeoutSec: 8, pushTimeoutSec: 600 } })!))).not.toContain("hooks");
   });

@@ -505,7 +505,8 @@ function presentAgain(d: CheckHookDeps, state: CheckState, session: string | nul
 
 /**
  * PreToolUse Bash 里的 push 前检查（addendum 第 6 节）：只在认出真正的 git push 时跑仓库的 stage=push 命令；
- * 强制 + 拦截的失败 → deny 并给出原因；其余只提示。和合并闸门并行，闸门的行为不变。
+ * 强制 + 拦截的失败 → deny 并给出原因；其余只提示。闸门的行为不变：组合模式（gate+check-push，BTL-292）里先跑闸门再跑它，
+ * 预算从它自己开始算起，和单独一个进程时一样。
  */
 export async function runPushCheck(stdin: string, env: NodeJS.ProcessEnv, d: CheckHookDeps, opts: CheckRunOptions = {}): Promise<string> {
   const started = d.now();

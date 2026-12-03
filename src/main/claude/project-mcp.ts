@@ -4,6 +4,8 @@ import { createHash, randomBytes } from "node:crypto";
 import { closeSync, fstatSync, lstatSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync, unlinkSync, writeSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { MEMORY_WRITE_MATCHER } from "../../shared/memory-write";
+import { prefilterBashHook } from "../../shared/hook-prefilter";
+import { POST_BASH_COMBO, PRE_BASH_COMBO } from "../../shared/hook-modes";
 import { renameWithRetrySync } from "../util/fs-retry";
 import { GIT_SAFE_ARGS, gitBinary } from "../util/git-path";
 
@@ -394,7 +396,7 @@ export function projectMcpConfigs(cwd: string, p: ProjectMcpPaths): string[] {
  */
 /**
  * allowTools：不用确认就能调用的工具（写进 permissions.allow），空的或者不给就不写。
- * checks：确定性检查打开时给（契约 4.5）：编辑后跑 `check`，Bash 前再跑 `check-push`；hook 的超时比检查的预算多留几秒，
+ * checks：确定性检查打开时给（契约 4.5）：编辑后跑 `check`，Bash 前跑 `check-push`（和合并闸门合成一条 `gate+check-push`，BTL-292）；hook 的超时比检查的预算多留几秒，
  * 检查自己到点就放行，不会被 Claude Code 当成 hook 超时。预算也写在命令行上（--budget-ms）：session 开着时把设置调大，
  * 快照里的预算变了，但这份 settings 里的超时不会变，hook 按两者里小的那个跑。
  */
@@ -426,16 +428,22 @@ export function projectMcpApprovalSettings(
     if (allow.length > 0) content.permissions = { allow };
     // 合并总控的 gate hook 只写进这份 session 专用的 settings，不碰用户全局的 settings.json
     if (p.gateCommand) {
-      const group = [{ matcher: "Bash", hooks: [{ type: "command", command: `${p.gateCommand} gate`, timeout: 10 }] }];
-      // 命令失败时只有 PostToolUseFailure，没有 PostToolUse：两个都要，不然失败的合并一直占着。
+      // BTL-292：一次 Bash 调用前后各只起一个 shipherd-hook（每个都是一整个 Node 运行时，Windows 上外面还套一层 Git Bash）。
+      // PreToolUse：合并闸门和 push 前检查合成一条（gate+check-push），检查关着时只有 gate；先过 shell 预筛选
+      // （prefilterBashHook），闸门和检查都不管的命令根本不起 shipherd-hook。超时取两者里大的那个（检查的预算多留 30 秒）。
+      const pre = p.checks
+        ? { command: `${p.gateCommand} ${PRE_BASH_COMBO} --budget-ms ${p.checks.pushTimeoutSec * 1000}`, timeout: p.checks.pushTimeoutSec + 30 }
+        : { command: `${p.gateCommand} gate`, timeout: 10 };
+      const group = [{ matcher: "Bash", hooks: [{ type: "command", command: prefilterBashHook(pre.command), timeout: pre.timeout }] }];
+      // PostToolUse：释放合并闸门的占位（gate）和记下推送、开 PR（ship，工作流 W）合成一条（gate+ship）。
+      // 命令失败时只有 PostToolUseFailure，没有 PostToolUse：两个都要，不然失败的合并一直占着；`git push && gh pr create`
+      // 里 gh 失败了只有 PostToolUseFailure，推送却成功了。
+      const post = { matcher: "Bash", hooks: [{ type: "command", command: `${p.gateCommand} ${POST_BASH_COMBO}`, timeout: 10 }] };
       // Skill 调用另记一组（PR 进度的设计 / 自我 review）：命令不带 gate，走写信封的那条路。
       const skill = { matcher: "Skill", hooks: [{ type: "command", command: p.gateCommand, timeout: 10 }] };
       // 子 agent 的派发另记一组（review agent 算自我 review）：同样不带 gate，信封里只留 description / subagent_type。
       const agent = { matcher: "Agent|Task", hooks: [{ type: "command", command: p.gateCommand, timeout: 10 }] };
-      // 推送和开 PR 另记一组（工作流 W：分支是谁的，CI 结论按它递）：不带 gate，hook 只为 git push / gh pr create 写信封。
-      const ship = { matcher: "Bash", hooks: [{ type: "command", command: p.gateCommand, timeout: 10 }] };
-      // 失败的也要：`git push && gh pr create` 里 gh 失败了只有 PostToolUseFailure，推送却成功了。
-      const hooks: Record<string, unknown[]> = { PreToolUse: group, PostToolUse: [...group, skill, agent, ship], PostToolUseFailure: [...group, ship] };
+      const hooks: Record<string, unknown[]> = { PreToolUse: group, PostToolUse: [post, skill, agent], PostToolUseFailure: [post] };
       // 信箱（BTL-245）：工具调用的间隙把排队的消息送进去（matcher 为空 = 所有工具，MCP 工具也算）；失败的工具调用之后也送。
       // 约定广播：存进 feature 记忆的 remember 写一个信封，主进程推给同一个 feature 里开着的其他 session。
       if (p.mailboxCommand) {
@@ -445,7 +453,6 @@ export function projectMcpApprovalSettings(
         hooks.PostToolUseFailure.push(mailbox);
       }
       if (p.checks) {
-        hooks.PreToolUse = [...group, { matcher: "Bash", hooks: [{ type: "command", command: `${p.gateCommand} check-push --budget-ms ${p.checks.pushTimeoutSec * 1000}`, timeout: p.checks.pushTimeoutSec + 30 }] }];
         hooks.PostToolUse.push({ matcher: "Edit|Write|MultiEdit", hooks: [{ type: "command", command: `${p.gateCommand} check --budget-ms ${p.checks.editTimeoutSec * 1000}`, timeout: p.checks.editTimeoutSec + 3 }] });
       }
       // 编辑时补送规矩（BTL-274）：改了文件以后送匹配的、说明里没写全文的规矩；清单不在时只是一次 test。

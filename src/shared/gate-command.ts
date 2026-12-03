@@ -12,6 +12,15 @@ export type GateAction =
   /** `gh pr create`（BTL-273 的工作流程闸门）：head 是 --head 写的分支（去掉 `owner:`），没写是 null（当前分支）；draft：带了 --draft / -d。 */
   | { kind: "pr_create"; dir: string | null; head: string | null; draft: boolean; repo: string | null };
 
+/**
+ * PreToolUse Bash 的 shell 预筛选（BTL-292，hook-prefilter.ts）：命令里没有这些字样、也没有引号和反斜杠时，不起 shipherd-hook。
+ * 没有引号和反斜杠时 splitSegments 切出来的每个词都是命令里原样的一段，所以下面每个分类函数（classifyGateCommand、gatePrCreate、
+ * classifyPush、classifyBypass，以及 PostToolUse 用的 classifyShip、classifyPrState）认得出的命令都含其中之一：
+ * 要认 `git`、`gh` 这两个词；绕过检查要看 HUSKY=0、LEFTHOOK=0、SKIP=…、SHIPHERD_*、.shipherd/checks、.claude/settings。
+ * 新加一种要认的写法、不含这些字样时，这里要一起加；hook-prefilter.test.ts 会把这些分类函数测试里的命令全部过一遍。
+ */
+export const HOOK_PREFILTER_WORDS: readonly string[] = ["git", "gh", "HUSKY", "LEFTHOOK", "SKIP", "SHIPHERD", ".shipherd", ".claude"];
+
 /** 分词并按 && || ; | & 换行切段。引号里的内容留在同一个词里，不当分隔符。 */
 function splitSegments(command: string): string[][] {
   const segments: string[][] = [];
