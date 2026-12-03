@@ -3,7 +3,7 @@ import { runGate, type GateDeps } from "./gate";
 import { ship } from "./shipherd-hook";
 
 /**
- * 组合模式（BTL-292）：一个 hook 进程里依次做几步，每次 Bash 调用少起几个 shipherd-hook（每个都是一整个 Node 运行时，
+ * 组合模式（BTL-292）：一个 hook 进程里同时做几步，每次 Bash 调用少起几个 shipherd-hook（每个都是一整个 Node 运行时，
  * Windows 上外面还套一层 Git Bash）。模式写成用 + 连起来的步骤：`gate+check-push`（PreToolUse）、`gate+ship`（PostToolUse、
  * PostToolUseFailure）。每一步和它的单独模式（`gate`、`check-push`、不带参数）是同一个函数、同样的参数和预算，
  * 单独模式照旧可用（已经开着的 session 用的还是旧的 approve-*.json）。
@@ -27,22 +27,28 @@ export interface ComboDeps {
 }
 
 /**
- * 按顺序跑每一步，每一步的输出（非空的）追加到 outs：进程中途出事（未捕获的异常、被 Claude Code 杀掉）时，
- * 调用方还能把已经算出来的结果（比如闸门的拒绝）写出去。一步出错只当它没说话，后面的照跑：
- * 和以前各自一个进程时一样，一步失败不影响别的步骤。
+ * 几步同时跑（BTL-292 后续）：和以前各自一个 hook 进程时一样（Claude Code 本来就并行跑同一事件的几个 hook），
+ * 一步卡住、等用户或者出了没接住的异常，都不会让别的步骤跳过或排在它后面；耗时是最慢的那一步，不是几步加起来，
+ * 不会把共用的 hook 超时吃光。每一步的输出一出来就放进 outs 里它自己的位置（按步骤顺序，不按完成顺序）：
+ * 进程中途出事（未捕获的异常、被 Claude Code 杀掉）时，调用方还能把已经算出来的结果（比如闸门的拒绝）写出去。
+ * 一步出错只当它没说话，别的照跑。
  */
 export async function runCombo(steps: readonly ComboStep[], raw: string, env: NodeJS.ProcessEnv, deps: ComboDeps, opts: CheckRunOptions, outs: string[]): Promise<string> {
-  for (const step of steps) {
-    let out = "";
-    try {
-      if (step === "gate") out = await runGate(raw, env, deps.gate);
-      else if (step === "check-push") out = await runPushCheck(raw, env, deps.check, opts);
-      else ship(raw, env, deps.now());
-    } catch {
-      out = "";
-    }
-    if (out) outs.push(out);
-  }
+  const base = outs.length;
+  for (let i = 0; i < steps.length; i++) outs.push("");
+  await Promise.allSettled(
+    steps.map(async (step, i) => {
+      let out = "";
+      try {
+        if (step === "gate") out = await runGate(raw, env, deps.gate);
+        else if (step === "check-push") out = await runPushCheck(raw, env, deps.check, opts);
+        else ship(raw, env, deps.now());
+      } catch {
+        out = "";
+      }
+      outs[base + i] = out;
+    }),
+  );
   return mergeHookOutputs(outs);
 }
 

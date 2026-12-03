@@ -38,7 +38,7 @@ describe("parseCombo (BTL-292)", () => {
 });
 
 describe("runCombo (BTL-292)", () => {
-  it("runs the steps in order with the same stdin and passes the budget to check-push", async () => {
+  it("runs every step with the same stdin and passes the budget to check-push", async () => {
     const outs: string[] = [];
     expect(await runCombo(["gate", "check-push"], "RAW", {}, deps, { budgetMs: 600_000 }, outs)).toBe("");
     expect(calls).toEqual(["gate", "check-push"]);
@@ -83,6 +83,19 @@ describe("runCombo (BTL-292)", () => {
     gate.mockResolvedValue(deny("wait for DMS-1"));
     pushCheck.mockRejectedValue(new Error("boom"));
     expect(parse(await runCombo(["gate", "check-push"], "RAW", {}, deps, {}, []))).toMatchObject({ permissionDecision: "deny", permissionDecisionReason: "wait for DMS-1" });
+  });
+
+  it("runs the steps at the same time: a gate that hangs does not hold back the push check, and reasons keep step order", async () => {
+    let releaseGate!: (v: string) => void;
+    gate.mockReturnValue(new Promise((r) => (releaseGate = r)));
+    pushCheck.mockResolvedValue(deny("PUSH BLOCKED"));
+    const outs: string[] = [];
+    const run = runCombo(["gate", "check-push"], "RAW", {}, deps, {}, outs);
+    // 闸门还没回答，push 前检查已经跑完、结果已经能写出去。
+    await vi.waitFor(() => expect(parse(mergeHookOutputs(outs))).toMatchObject({ permissionDecision: "deny", permissionDecisionReason: "PUSH BLOCKED" }));
+    releaseGate(deny("wait for DMS-1"));
+    // 后完成的闸门理由仍排在前面（按步骤顺序）。
+    expect(parse(await run)).toMatchObject({ permissionDecision: "deny", permissionDecisionReason: "wait for DMS-1\n\nPUSH BLOCKED" });
   });
 
   it("records the gate's deny before the push check finishes, so a crash or kill mid-check can still write it", async () => {

@@ -28,6 +28,8 @@ const flushCombo = () => {
 // 设计文档 4.3：任何异常都以退出码 0 静默结束，绝不阻塞 Claude Code。
 // 例外：readonly 模式出错必须拒绝（见 readonlyAnswer），所以这里同步写出 deny 再退出。
 const bail = () => {
+  // 组合模式里各步同时跑：一步出了没接住的异常时，别的步骤起的检查命令可能还在跑，别留下孤儿。
+  killLiveCommands();
   flushCombo();
   if (mode === "readonly") {
     try {
@@ -114,7 +116,7 @@ async function comboAnswer(steps: NonNullable<typeof combo>): Promise<void> {
 }
 
 const opts = parseCheckArgs(process.argv.slice(3));
-// gate：合并闸门；check：编辑后的确定性检查；check-push：push 前的检查（契约 4.5）；a+b：组合模式，依次做几步（BTL-292）；其余照旧写收件箱。
+// gate：合并闸门；check：编辑后的确定性检查；check-push：push 前的检查（契约 4.5）；a+b：组合模式，几步同时跑（BTL-292）；其余照旧写收件箱。
 const job = combo
   ? comboAnswer(combo)
   : mode === "gate"

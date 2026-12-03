@@ -1,11 +1,11 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { tempDir } from "../main/test-utils";
 import { classifyBypass, classifyGateCommand, classifyPrState, classifyPush, classifyShip, gatePrCreate, HOOK_PREFILTER_WORDS } from "./gate-command";
-import { PREFILTER_MAX_CHARS, prefilterBashHook } from "./hook-prefilter";
+import { PREFILTER_MAX_CHARS, PREFILTER_READ_TIMEOUT_SEC, prefilterBashHook } from "./hook-prefilter";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 /** 和 Claude Code 一样：macOS 用 /bin/sh，Windows 用 Git Bash（e2e 的假 claude 也是这么找的）。 */
@@ -49,6 +49,18 @@ function runsHook(inputs: string[], env: NodeJS.ProcessEnv = {}): boolean[] {
   const blocks = r.stdout.split(/^=/m).slice(1);
   expect(blocks).toHaveLength(inputs.length);
   return blocks.map((b) => b.includes("RAN"));
+}
+
+/** 起预筛选（hook 换成给定的命令），stdin 写完 input 后不关（keepOpen）或关掉。返回进程和它退出时的退出码、耗时。 */
+function startPrefilter(hook: string, input: string, keepOpen: boolean, dir: string) {
+  const child = spawn(SHELL, ["-c", `${prefilterBashHook(hook)}\n`], { cwd: dir, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+  const t0 = Date.now();
+  let stderr = "";
+  child.stderr.on("data", (d: Buffer) => (stderr += d.toString()));
+  const exited = new Promise<{ code: number | null; ms: number; stderr: string }>((resolve) => child.on("exit", (code) => resolve({ code, ms: Date.now() - t0, stderr })));
+  child.stdin.write(input);
+  if (!keepOpen) child.stdin.end();
+  return { child, exited };
 }
 
 /** 测试文件里的字符串字面量（单行的 ' 和 "，不带 ${} 的 `），按 JS 的规则去掉转义。 */
@@ -183,4 +195,49 @@ describe("prefilterBashHook (BTL-292)", () => {
     const r = spawnSync(SHELL, ["-c", `${script}\n`], { cwd: dir, input: payload("git push"), env: { ...process.env, x: "X", l: "L", c: "C" }, encoding: "utf8", timeout: 30_000, windowsHide: true });
     expect(r.stdout).toBe("<X|L|C>");
   });
+
+  it.runIf(hasShell)("stops waiting for a stdin that never closes and hands the hook what it read", async () => {
+    const dir = tempDir("prefilter-");
+    const line = payload("git push origin main");
+    // 整行读到了、stdin 不关：认得出的命令照常交给 hook，内容一字不差。
+    const whole = startPrefilter("cat >got-whole.json", `${line}\n`, true, dir);
+    // 读到一半、stdin 不关：拿不准，也交给 hook（bash 3.2 丢掉半行，bash 4+ 留着；都不能卡到 hook 超时）。
+    const half = startPrefilter("cat >got-half.json", line.slice(0, 40), true, dir);
+    try {
+      for (const r of [await whole.exited, await half.exited]) {
+        expect(r.code, r.stderr).toBe(0);
+        expect(r.ms).toBeLessThan((PREFILTER_READ_TIMEOUT_SEC * 2 + 4) * 1000);
+      }
+      expect(JSON.parse(readFileSync(join(dir, "got-whole.json"), "utf8"))).toEqual(JSON.parse(line));
+      expect(existsSync(join(dir, "got-half.json"))).toBe(true);
+    } finally {
+      whole.child.kill();
+      half.child.kill();
+    }
+  }, 30_000);
+
+  it("feeds the hook through a pipe, not a here-doc (no temp file to fail on, the command never touches the disk)", () => {
+    expect(prefilterBashHook('"C:/Program Files/Shipherd/shipherd-hook.exe" gate+check-push')).not.toContain("<<");
+  });
+
+  it.runIf(hasShell)("passes the hook's exit code through", () => {
+    const r = spawnSync(SHELL, ["-c", `${prefilterBashHook("(cat >/dev/null; exit 3)")}\n`], { input: payload("git push"), encoding: "utf8", timeout: 30_000, windowsHide: true });
+    expect(r.status, r.stderr).toBe(3);
+  });
+
+  // Claude Code 到点只杀它起的 shell：要转给 hook，hook 才会杀掉还在跑的检查命令。Windows 上没有 POSIX 信号，不测。
+  it.runIf(hasShell && process.platform !== "win32")("forwards TERM to the hook when the shell is killed, and waits for it", async () => {
+    const dir = tempDir("prefilter-");
+    writeFileSync(join(dir, "slow.sh"), "cat >/dev/null\ntrap 'echo TERM >term.txt; exit 0' TERM\necho up >up.txt\nwhile :; do sleep 0.05; done\n");
+    const run = startPrefilter("/bin/sh ./slow.sh", payload("git push"), false, dir);
+    try {
+      await vi.waitFor(() => expect(existsSync(join(dir, "up.txt"))).toBe(true), { timeout: 10_000 });
+      run.child.kill("SIGTERM");
+      const r = await run.exited;
+      expect(readFileSync(join(dir, "term.txt"), "utf8")).toBe("TERM\n");
+      expect(r.code, r.stderr).toBe(0);
+    } finally {
+      run.child.kill("SIGKILL");
+    }
+  }, 30_000);
 });
