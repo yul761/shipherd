@@ -91,6 +91,10 @@ export async function runGate(raw: string, env: NodeJS.ProcessEnv, deps: GateDep
         if (res && res.v === GATE_VERSION && res.decision === "deny" && typeof res.reason === "string") {
           return JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: res.reason } });
         }
+        // 放行但有话要说（BTL-296）：不写 permissionDecision，权限照常走，只把话交给 session。
+        if (res && res.v === GATE_VERSION && res.decision === "allow" && typeof res.note === "string" && res.note) {
+          return JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", additionalContext: res.note } });
+        }
         return "";
       }
       if (deps.now() >= deadline) break;

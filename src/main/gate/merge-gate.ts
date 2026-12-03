@@ -6,6 +6,7 @@ import type { GateAction } from "../../shared/gate-command";
 import type { MergeEvent, TicketRepo } from "../../shared/types";
 import type { MergeGateRepo } from "../db/merge-gate-repo";
 import type { TicketsRepo } from "../db/tickets-repo";
+import type { PreReviewGate, PreReviewVerdict } from "../prereview/gate";
 import { M } from "../strings";
 import type { prInfo } from "../tickets/gh";
 import type * as Git from "../tickets/git";
@@ -24,6 +25,11 @@ const PR_TIMEOUT_MS = 2000;
 
 const ALLOW: GateResult = { v: 1, decision: "allow" };
 const deny = (reason: string): GateResult => ({ v: 1, decision: "deny", reason });
+/** 放行时把前一步（同一条命令里的开 PR）附的话也带上。 */
+const withNote = (r: GateResult, prev: GateResult): GateResult => {
+  if (r.decision !== "allow" || prev.decision !== "allow" || !prev.note) return r;
+  return { ...r, note: r.note ? `${prev.note}\n${r.note}` : prev.note };
+};
 
 /** Windows 的路径不分大小写。 */
 const norm = (p: string) => (process.platform === "win32" ? resolve(p).toLowerCase() : resolve(p));
@@ -118,6 +124,8 @@ export interface MergeGateDeps {
   exists?: (path: string) => boolean;
   /** 工作流程（BTL-273）：开 PR、合并之前，流程里排在前面的步骤要做完。不给就不查。 */
   workflow?: WorkflowGate;
+  /** 预审的先后（BTL-296）：预审没出结果、没送到时标 ready、请 Copilot review 要等；开 PR 时建议项没答复拦一次。不给就不查。 */
+  preReview?: Pick<PreReviewGate, "watching" | "review" | "prOpen" | "shown">;
 }
 
 /** 工作流程对闸门的回答：返回拦下的原因，放行返回 null。 */
@@ -241,7 +249,8 @@ export class MergeGate {
     this.failedChecks.set(key, now);
     this.d.log(`merge gate: checking ${req.action.kind} failed, denying once (the same command within ${CHECK_RETRY_WINDOW_MS / 60_000} minutes is checked again and allowed if it fails again)`, e);
     const msg = (e instanceof Error ? e.message : String(e)).split("\n")[0].slice(0, 300);
-    return deny(req.action.kind === "switch" ? M().gateSwitchCheckFailed(msg) : M().gateCheckFailed(msg));
+    const k = req.action.kind;
+    return deny(k === "switch" ? M().gateSwitchCheckFailed(msg) : k === "pr_create" || k === "pr_ready" || k === "pr_review" ? M().gatePrCheckFailed(msg) : M().gateCheckFailed(msg));
   }
 
   /** 出错重试认的是同一个 session 在同一个目录跑同一条命令。 */
@@ -268,15 +277,21 @@ export class MergeGate {
   }
 
   private async before(req: GateRequest, clock: Clock): Promise<GateResult> {
-    const a = req.action;
-    // 同一条命令里还开 PR（`git push origin HEAD && gh pr create`）：先审开 PR，过了再照常审前面那个动作。
-    if (req.prCreate && a.kind !== "pr_create") {
-      const r = await this.checkPrCreate(req, req.prCreate, clock);
-      if (r.decision === "deny") return r;
+    // 同一条命令里还开 PR（`git push origin HEAD && gh pr create`）：先审开 PR，过了再照常审前面那个动作；放行时附的话一起带上。
+    if (req.prCreate && req.action.kind !== "pr_create") {
+      const first = await this.checkPrCreate(req, req.prCreate, clock);
+      if (first.decision === "deny") return first;
+      return withNote(await this.beforeAction(req, clock), first);
     }
+    return this.beforeAction(req, clock);
+  }
+
+  private async beforeAction(req: GateRequest, clock: Clock): Promise<GateResult> {
+    const a = req.action;
     // 推一个分支到同名的远端分支（git push -u origin feature/x）：推的是它自己，不是合并进别的分支，和目录无关。
     if (a.kind === "push" && a.source && a.source !== "HEAD" && a.source === a.target) return ALLOW;
     if (a.kind === "pr_create") return this.checkPrCreate(req, a, clock);
+    if (a.kind === "pr_ready" || a.kind === "pr_review") return this.checkReviewAct(req, a, clock);
     // 写了仓库和 PR 号的 gh pr merge 不看目录。没写 PR 号的合的是 cwd 当前分支的 PR，还得按目录找。
     if (a.kind === "pr_merge" && a.repo !== null && a.pr !== null) return this.checkPrIn(req, a, a.repo, clock);
     // `cd "$WT"`、`git -C $(…)`：hook 看到的是没展开的写法，不知道命令真正在哪个目录跑。
@@ -332,7 +347,7 @@ export class MergeGate {
    * 和没写 -R 时一样；目录也不是仓库、或者是别的仓库，才不查（NotChecked）。路径都过一遍 mainRepoRoot：占位按 repo_path
    * 严格相等比，大小写、斜杠、symlink 不同的同一个仓库不能变成两个。
    */
-  private async slugRepo(req: GateRequest, a: Extract<GateAction, { kind: "pr_merge" }>, slug: string): Promise<{ repo: string; remote: string }> {
+  private async slugRepo(req: GateRequest, a: { dir: string | null }, slug: string): Promise<{ repo: string; remote: string }> {
     const found = this.d.repoOfSlug?.(slug) ?? null;
     if (found !== null) return { repo: await this.repoAt(found.path, `the checkout of ${slug} is gone`), remote: found.remote };
     const unknown = `no ticket uses ${slug} on this machine either`;
@@ -347,7 +362,7 @@ export class MergeGate {
   /** 命令执行完：本地合并、直接 push 的占位立刻定下来；PR 的占位交给 HoldWatcher。 */
   private async after(req: GateRequest): Promise<GateResult> {
     const a = req.action;
-    if (a.kind === "switch" || a.kind === "pr_create") return ALLOW;
+    if (a.kind === "switch" || a.kind === "pr_create" || a.kind === "pr_ready" || a.kind === "pr_review") return ALLOW;
     if (a.kind !== "pr_merge") {
       const dir = commandDir(req.cwd, a.dir);
       const repo = await this.repoAt(dir, "nothing ran there");
@@ -365,7 +380,7 @@ export class MergeGate {
   }
 
   /** 这个动作要合并什么进哪里；不算合并进目标分支的（只推自己的 branch、把 main 合进自己的 branch）返回 null。 */
-  private async mergeOf(a: Exclude<GateAction, { kind: "switch" | "pr_create" }>, dir: string, repo: string): Promise<Merge | null> {
+  private async mergeOf(a: Exclude<GateAction, { kind: "switch" | "pr_create" | "pr_ready" | "pr_review" }>, dir: string, repo: string): Promise<Merge | null> {
     if (a.kind === "pr_merge") {
       if (a.pr !== null && /[$`]/.test(a.pr)) throw new Error(`the PR ${a.pr} in the command uses a shell variable or substitution`);
       const pr = await this.d.prInfo(dir, a.pr, PR_TIMEOUT_MS);
@@ -520,8 +535,9 @@ export class MergeGate {
    * 目录写成变量、不在仓库里时用 session 自己的 ticket。认不出 ticket 就不管。
    */
   private async checkPrCreate(req: GateRequest, a: Extract<GateAction, { kind: "pr_create" }>, clock: Clock): Promise<GateResult> {
-    const wf = this.d.workflow;
-    if (!wf || !wf.anyWorkflow()) return ALLOW;
+    const wf = this.d.workflow?.anyWorkflow() ? this.d.workflow : null;
+    const pre = this.d.preReview ?? null;
+    if (!wf && !pre) return ALLOW;
     let repo: string | null = null;
     let dir: string | null = null;
     let branch = a.head;
@@ -537,11 +553,51 @@ export class MergeGate {
     if (repo !== null && dir !== null && branch === null) branch = await this.d.git.currentBranch(dir);
     // `-R o/r`：PR 开在那个仓库，不是命令所在目录的仓库。同一个 ticket 的几个仓库可能用同名分支，按目录认会拿 A 的预审放行 B。
     if (a.repo !== null) ({ repo, dir } = await this.prCreateRepo(a.repo, repo, dir));
-    const ticketKey = repo !== null && branch !== null ? (this.ticketOf(repo, branch) ?? null) : req.ticket;
-    if (ticketKey === null) return ALLOW;
-    const reason = await wf.prCreate({ ticketKey, repoPath: repo, dir, branch, draft: a.draft, sessionId: req.session });
-    if (reason === null || this.late(clock)) return ALLOW;
-    return deny(reason);
+    // 流程先查；没有流程、或者没有 ticket 的，预审的建议项照样要查（提前 return 不能把它绕过去）。
+    if (wf) {
+      const ticketKey = repo !== null && branch !== null ? (this.ticketOf(repo, branch) ?? null) : req.ticket;
+      const reason = ticketKey === null ? null : await wf.prCreate({ ticketKey, repoPath: repo, dir, branch, draft: a.draft, sessionId: req.session });
+      if (reason !== null) return this.late(clock) ? ALLOW : deny(reason);
+    }
+    if (!pre || repo === null || branch === null) return ALLOW;
+    return this.preReviewResult(await pre.prOpen({ repoPath: repo, branch }, a.draft, req.session), clock);
+  }
+
+  /**
+   * `gh pr ready`、请 Copilot review（BTL-296）：这个提交的预审在排队、在跑，或者结果还没送到要处理它的 session，先拦。
+   * 仓库和 PR 的认法和 gh pr merge 一样（-R、PR 链接按 slug 找本机的 checkout）。这个仓库没有在等的预审就不调 gh。
+   */
+  private async checkReviewAct(req: GateRequest, a: Extract<GateAction, { kind: "pr_ready" | "pr_review" }>, clock: Clock): Promise<GateResult> {
+    const pre = this.d.preReview;
+    if (!pre) return ALLOW;
+    if ((a.repo !== null && /[$`]/.test(a.repo)) || (a.pr !== null && /[$`]/.test(a.pr))) throw new Error(`the repository or PR in the command uses a shell variable or substitution`);
+    let repo: string;
+    let dir: string | null = null;
+    if (a.repo !== null) repo = (await this.slugRepo(req, a, a.repo)).repo;
+    else {
+      if (a.dir !== null && /[$`]/.test(a.dir)) throw new Error(`the directory ${a.dir} in the command uses a shell variable or substitution`);
+      dir = commandDir(req.cwd, a.dir);
+      repo = await this.repoAt(dir, "gh can't find the PR from there either");
+    }
+    if (!(await pre.watching(repo))) return ALLOW;
+    const ref = a.repo !== null && a.pr !== null && /^\d+$/.test(a.pr) ? prLink(a.repo, a.pr) : a.pr;
+    const pr = await this.d.prInfo(dir ?? repo, ref, PR_TIMEOUT_MS);
+    let target: { repoPath: string; branch: string; headSha: string | null };
+    if (pr) target = { repoPath: repo, branch: pr.head, headSha: pr.headSha };
+    else if (req.prCreate && dir !== null && (a.pr === null || !/^\d+$|\/pull\//.test(a.pr))) {
+      // PR 在同一条命令里才开（`gh pr create -d && gh pr ready`）：gh 还读不到，按本地分支看。
+      target = { repoPath: repo, branch: a.pr ?? (await this.d.git.currentBranch(dir)), headSha: null };
+    } else throw new Error(`gh couldn't read the PR ${ref ?? "of the current branch"} in ${repo}`);
+    return this.preReviewResult(await pre.review(target, a.kind === "pr_ready" ? "ready" : "review", req.session), clock);
+  }
+
+  /** 预审门的回答变成闸门结果：拦下要真交出去（没超时）才记「建议项拦过一次」。 */
+  private preReviewResult(v: PreReviewVerdict, clock: Clock): GateResult {
+    if (v === null) return ALLOW;
+    if ("note" in v) return { v: 1, decision: "allow", note: v.note };
+    if (this.late(clock)) return ALLOW;
+    if (v.shownId !== undefined) this.d.preReview?.shown(v.shownId);
+    return deny(v.deny);
   }
 
   /**

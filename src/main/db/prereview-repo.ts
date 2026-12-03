@@ -157,6 +157,13 @@ const GROUP_SQL: Record<PreReviewGroup, { col: string; by: string }> = {
 };
 
 /** 预审和完成证据（工作流 G）。 */
+/**
+ * 出了要送给 session 的结果：跑完了，或者 session 交证据的那次失败了（要告诉它）。deliver、flush、门（BTL-296）同一个口径；
+ * DELIVERABLE_SQL 是同一个条件的 SQL 写法。
+ */
+export const isDeliverable = (r: Pick<PreReviewRow, "status" | "trigger">): boolean => r.status === "done" || (r.status === "failed" && r.trigger === "evidence");
+const DELIVERABLE_SQL = `(status = 'done' OR (status = 'failed' AND "trigger" = 'evidence'))`;
+
 export class PreReviewRepo {
   constructor(private readonly db: Db) {}
 
@@ -289,7 +296,7 @@ export class PreReviewRepo {
     return (
       this.db
         .prepare(
-          `SELECT * FROM pre_reviews WHERE (status = 'done' OR (status = 'failed' AND "trigger" = 'evidence')) AND delivered_at IS NULL AND session_id IS NOT NULL AND finished_at >= ? ORDER BY id`,
+          `SELECT * FROM pre_reviews WHERE ${DELIVERABLE_SQL} AND delivered_at IS NULL AND session_id IS NOT NULL AND finished_at >= ? ORDER BY id`,
         )
         .all(since) as Row[]
     ).map(toReview);
@@ -336,6 +343,31 @@ export class PreReviewRepo {
       )
       .get(t.repoSlug, t.branch, t.headSha) as { pre_review_id: number } | undefined;
     return last ? this.evidenceOf(last.pre_review_id) : [];
+  }
+
+  /**
+   * 这个仓库有没有门要看的预审（BTL-296）：还在排队、在跑，或者出了结果、有 session 要收、since 之后结束却还没送到。
+   * 门先用它挡掉绝大多数 `gh pr ready`，不用每次都调 gh。
+   */
+  hasOpenFor(repoSlug: string, since: number): boolean {
+    return (
+      this.db
+        .prepare(
+          `SELECT 1 FROM pre_reviews WHERE repo_slug = ? AND (status IN ('queued','running')
+             OR (delivered_at IS NULL AND session_id IS NOT NULL AND ${DELIVERABLE_SQL} AND finished_at >= ?)) LIMIT 1`,
+        )
+        .get(repoSlug, since) !== undefined
+    );
+  }
+
+  /** 开 PR 时因为建议项没答复拦过一次的时间（BTL-296）；没拦过为 null。 */
+  shouldGateShown(id: number): number | null {
+    const r = this.db.prepare(`SELECT should_gate_shown_at AS at FROM pre_reviews WHERE id = ?`).get(id) as { at: number | null } | undefined;
+    return r?.at ?? null;
+  }
+
+  markShouldGateShown(id: number, at: number): void {
+    this.db.prepare(`UPDATE pre_reviews SET should_gate_shown_at = ? WHERE id = ?`).run(at, id);
   }
 
   /** 记下建议项的答复（BTL-296）：同一条再答一次就换成新的。 */

@@ -72,6 +72,16 @@ describe("runGate", () => {
     expect(readdirSync(join(s.home, "gate", "results"))).toEqual([]);
   });
 
+  it("an allow with a note goes to the session as additional context, without a permission decision (BTL-296)", async () => {
+    const s = setup({
+      onSleep: (home) => {
+        for (const n of readdirSync(join(home, "gate", "requests"))) writeFileSync(join(home, "gate", "results", n), JSON.stringify({ v: 1, decision: "allow", note: "pre-review is paused" }));
+      },
+    });
+    const out = JSON.parse(await runGate(s.input("gh pr ready 12"), s.env, s.deps));
+    expect(out.hookSpecificOutput).toEqual({ hookEventName: "PreToolUse", additionalContext: "pre-review is paused" });
+  });
+
   it("times out after 5000ms, allows, and removes its request", async () => {
     const s = setup();
     const t0 = s.now();

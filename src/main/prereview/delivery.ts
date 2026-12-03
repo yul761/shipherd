@@ -9,7 +9,7 @@ const WHAT_CHARS = 300;
 
 const cut = (s: string, n: number): string => (s.length > n ? `${s.slice(0, n)}…` : s);
 const where = (v: Violation): string => `${v.file}${v.line !== null ? `:${v.line}` : ""}`;
-const violationLine = (v: Violation): string => `${where(v)}: ${cut(v.what, WHAT_CHARS)}${v.fix ? ` → ${cut(v.fix, WHAT_CHARS)}` : ""}`;
+export const violationLine = (v: Violation): string => `${where(v)}: ${cut(v.what, WHAT_CHARS)}${v.fix ? ` → ${cut(v.fix, WHAT_CHARS)}` : ""}`;
 
 
 export function gapLine(g: EvidenceGap, lang: Lang): string {

@@ -2228,6 +2228,8 @@ export const EN: UiStrings = {
     verdict: { clean: "clean", violations: "needs changes", error: "did not finish" } as Record<PreReviewVerdict, string>,
     trigger: { evidence: "the session handed in evidence", pr: "the PR was opened", manual: "you asked" } as Record<PreReviewTrigger, string>,
     severity: { must: "must fix", should: "should fix" } as Record<"must" | "should", string>,
+    shouldAnswer: { fixed: () => "fixed", declined: (r: string) => `not fixing: ${r}` } as Record<"fixed" | "declined", (reason: string) => string>,
+    shouldUnanswered: "not answered yet",
     files: (n: number, add: number, del: number) => `${n} file${n === 1 ? "" : "s"}, +${add} -${del}`,
     evidence: "Evidence",
     evidenceNone: "No evidence handed in.",

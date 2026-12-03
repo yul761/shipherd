@@ -22,10 +22,17 @@ function fakeGh(script: string): string {
 describe.skipIf(process.platform === "win32")("prInfo", () => {
   it("parses gh's JSON and passes the pr argument", async () => {
     const dir = fakeGh(
-      `echo "$@" > "$(dirname "$0")/args.txt"\ncat <<'JSON'\n{"number":7,"url":"https://x/pull/7","headRefName":"feat","baseRefName":"main","state":"OPEN","autoMergeRequest":{"enabledAt":"x"}}\nJSON`,
+      `echo "$@" > "$(dirname "$0")/args.txt"\ncat <<'JSON'\n{"number":7,"url":"https://x/pull/7","headRefName":"feat","baseRefName":"main","state":"OPEN","autoMergeRequest":{"enabledAt":"x"},"headRefOid":"${"a".repeat(40)}"}\nJSON`,
     );
-    expect(await prInfo(dir, "7", 5000)).toEqual({ number: 7, url: "https://x/pull/7", head: "feat", base: "main", state: "OPEN", autoMerge: true });
-    expect(readFileSync(join(dir, "args.txt"), "utf8").trim()).toBe("pr view 7 --json number,url,headRefName,baseRefName,state,autoMergeRequest");
+    expect(await prInfo(dir, "7", 5000)).toEqual({ number: 7, url: "https://x/pull/7", head: "feat", base: "main", state: "OPEN", autoMerge: true, headSha: "a".repeat(40) });
+    expect(readFileSync(join(dir, "args.txt"), "utf8").trim()).toBe("pr view 7 --json number,url,headRefName,baseRefName,state,autoMergeRequest,headRefOid");
+  });
+
+  it("an old gh without headRefOid: asks again without it, headSha null (BTL-296)", async () => {
+    const dir = fakeGh(
+      `case "$*" in *headRefOid*) echo 'Unknown JSON field: "headRefOid"' >&2; exit 1;; esac\necho '{"number":1,"url":"u","headRefName":"h","baseRefName":"b","state":"OPEN","autoMergeRequest":null}'`,
+    );
+    expect(await prInfo(dir, null, 5000)).toMatchObject({ number: 1, headSha: null });
   });
 
   it("autoMerge is false when autoMergeRequest is null", async () => {

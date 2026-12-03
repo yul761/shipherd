@@ -58,7 +58,15 @@ export function evidenceGuideLines(lang: Lang, repos: readonly GuideRepo[]): str
       ];
   const lines = repos.length ? repos.map((r) => repoLine(r, lang)) : [zh ? "- 测试、lint、类型检查" : "- tests, lint, typecheck"];
   const tail = zh
-    ? "交完结束这一轮，等预审结果送进来（没收到就调 `pre_review_result`）；在那之前不要改 worktree。Shipherd 会自己复跑档案里的命令核对你的输出。"
-    : "After submitting, end your turn and wait for the pre-review result (call `pre_review_result` if it does not arrive); do not change the worktree until then. Shipherd reruns the profile's commands itself to check your output.";
-  return [[...head, ...lines, "", tail].join("\n")];
+    ? [
+        "交完结束这一轮，等预审结果送进来（没收到就调 `pre_review_result`）；在那之前不要改 worktree。Shipherd 会自己复跑档案里的命令核对你的输出。",
+        "结果里的「建议改」（S1、S2…）不拦你，但开 PR 前要用 `pre_review_respond` 逐条答复：改了（fixed），或者不改（declined，写上原因）。",
+        "先等预审结果、处理完，再请 review（Copilot）、标 ready：预审还没出结果时 Shipherd 会拦下这两件事。",
+      ]
+    : [
+        "After submitting, end your turn and wait for the pre-review result (call `pre_review_result` if it does not arrive); do not change the worktree until then. Shipherd reruns the profile's commands itself to check your output.",
+        "The result's should items (S1, S2…) don't block you, but answer each one with `pre_review_respond` before opening the PR: fixed, or declined with a reason.",
+        "Wait for the pre-review result and deal with it before you request a review (Copilot) or mark the PR ready: Shipherd stops both while the pre-review is still out.",
+      ];
+  return [[...head, ...lines, "", ...tail].join("\n")];
 }

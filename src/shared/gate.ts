@@ -17,7 +17,8 @@ export type GateRequest =
   | { v: 1; phase: "pre"; action: GateAction; prCreate?: PrCreateAction; cwd: string; session: string | null; ticket: string | null }
   | { v: 1; phase: "post"; action: GateAction; prCreate?: PrCreateAction; cwd: string; session: string | null; ticket: string | null };
 
-export type GateResult = { v: 1; decision: "allow" } | { v: 1; decision: "deny"; reason: string };
+/** note：放行，但要让 session 知道的话（BTL-296：预审停着时请 review 只提醒）；hook 当作 additionalContext 交给它。旧 hook 不认，照样放行。 */
+export type GateResult = { v: 1; decision: "allow"; note?: string } | { v: 1; decision: "deny"; reason: string };
 
 const okStr = (x: unknown): x is string => typeof x === "string" && x.length > 0 && x.length <= STRING_LIMIT;
 const okNullable = (x: unknown): x is string | null => x === null || okStr(x);
@@ -46,6 +47,10 @@ function parseAction(raw: unknown): GateAction | null {
     case "pr_create":
       if (!okNullable(a.head) || typeof a.draft !== "boolean" || !okNullable(a.repo)) return null;
       return { kind: "pr_create", dir, head: a.head, draft: a.draft, repo: a.repo };
+    case "pr_ready":
+    case "pr_review":
+      if (!okNullable(a.pr) || !okNullable(a.repo)) return null;
+      return { kind: a.kind, dir, pr: a.pr, repo: a.repo };
     default:
       return null;
   }

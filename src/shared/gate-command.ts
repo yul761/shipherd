@@ -10,7 +10,14 @@ export type GateAction =
   | { kind: "push"; dir: string | null; target: string; source?: string }
   | { kind: "switch"; dir: string | null; branch: string; create: boolean }
   /** `gh pr create`（BTL-273 的工作流程闸门）：head 是 --head 写的分支（去掉 `owner:`），没写是 null（当前分支）；draft：带了 --draft / -d。 */
-  | { kind: "pr_create"; dir: string | null; head: string | null; draft: boolean; repo: string | null };
+  | { kind: "pr_create"; dir: string | null; head: string | null; draft: boolean; repo: string | null }
+  /** `gh pr ready`（BTL-296：这个提交的预审还没出结果、没送到时拦）：pr 是号、链接或分支，没写是当前分支；repo 同 pr_merge。 */
+  | { kind: "pr_ready"; dir: string | null; pr: string | null; repo: string | null }
+  /**
+   * 请 Copilot review（BTL-296，同上）：`gh pr edit [PR] --add-reviewer …copilot…`，或者 `gh api` 调 PR 的 copilot-code-review、
+   * 带 copilot 的 requested_reviewers。repo 是 -R 或接口路径里的 owner/repo（`{owner}/{repo}` 是 null，按目录的仓库）。
+   */
+  | { kind: "pr_review"; dir: string | null; pr: string | null; repo: string | null };
 
 /**
  * PreToolUse Bash 的 shell 预筛选（BTL-292，hook-prefilter.ts）：命令里没有这些字样、也没有引号和反斜杠时，不起 shipherd-hook。
@@ -150,6 +157,47 @@ function prCreate(args: string[], dir: string | null, env: string | null): GateA
   return { kind: "pr_create", dir, head: branch, draft, repo: prMergeRepo(args, null, env) };
 }
 
+/** reviewers 里有 Copilot（`@copilot`、`copilot-pull-request-reviewer[bot]`、`Copilot`）。 */
+const COPILOT = /copilot/i;
+
+/** `gh pr edit` 带值的选项：找 PR 参数时跳过它们的值。 */
+const GH_PR_EDIT_VALUE_OPTS = [
+  "-b", "--body", "-F", "--body-file", "-t", "--title", "-B", "--base", "-R", "--repo", "-m", "--milestone",
+  "--add-assignee", "--remove-assignee", "--add-label", "--remove-label", "--add-project", "--remove-project", "--add-reviewer", "--remove-reviewer",
+];
+
+/** `gh pr edit` 加的 reviewer（`--add-reviewer a,b`、`--add-reviewer=a`，可以写好几次）。 */
+function addedReviewers(args: string[]): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === "--add-reviewer" && args[i + 1] !== undefined) out.push(...args[++i].split(","));
+    else if (a.startsWith("--add-reviewer=")) out.push(...a.slice(15).split(","));
+  }
+  return out;
+}
+
+/** `gh api` 带值的选项。 */
+const GH_API_VALUE_OPTS = ["-X", "--method", "-f", "--raw-field", "-F", "--field", "-H", "--header", "--input", "-q", "--jq", "-t", "--template", "--hostname", "-p", "--preview", "--cache"];
+/** PR 的请 review 接口：`[/]repos/<owner>/<repo>/pulls/<N>/copilot-code-review|requested_reviewers`。 */
+const REVIEW_ENDPOINT = /^\/?repos\/([^/\s]+)\/([^/\s]+)\/pulls\/(\d+)\/(copilot-code-review|requested_reviewers)\/?$/;
+
+/** `gh api … <请 Copilot review 的接口>`；别的 gh api 返回 null。删除 reviewer（-X DELETE）不算。 */
+function ghApiReview(args: string[], dir: string | null): GateAction | null {
+  const endpoint = positionals(args, GH_API_VALUE_OPTS)[0];
+  const m = endpoint ? REVIEW_ENDPOINT.exec(endpoint) : null;
+  if (!m) return null;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    const method = a === "-X" || a === "--method" ? args[i + 1] : a.startsWith("--method=") ? a.slice(9) : /^-X./.test(a) ? a.slice(2) : null;
+    if (method && method.toUpperCase() !== "POST") return null;
+  }
+  // requested_reviewers 也用来请人：只有字段里写了 copilot 才算。
+  if (m[4] === "requested_reviewers" && !args.some((a) => COPILOT.test(a))) return null;
+  const placeholder = m[1] === "{owner}" || m[2] === "{repo}";
+  return { kind: "pr_review", dir, pr: m[3], repo: placeholder ? null : `${m[1]}/${m[2]}` };
+}
+
 function classifySegment(tokens: string[], dir: string | null): GateAction | null {
   let i = 0;
   let ghRepoEnv: string | null = null; // GH_REPO=o/r gh pr merge 12
@@ -159,8 +207,19 @@ function classifySegment(tokens: string[], dir: string | null): GateAction | nul
   }
   const cmd = tokens[i];
   if (cmd === "gh") {
+    if (tokens[i + 1] === "api") return ghApiReview(tokens.slice(i + 2), dir);
     const s = ghPrSub(tokens, i);
     if (s && (s.sub === "create" || s.sub === "new")) return prCreate(s.args, dir, ghRepoEnv);
+    if (s && s.sub === "ready") {
+      if (s.args.includes("--undo")) return null;
+      const pr = positionals(s.args, GH_PR_VALUE_OPTS)[0] ?? null;
+      return { kind: "pr_ready", dir, pr, repo: prMergeRepo(s.args, pr, ghRepoEnv) };
+    }
+    if (s && s.sub === "edit") {
+      if (!addedReviewers(s.args).some((r) => COPILOT.test(r))) return null;
+      const pr = positionals(s.args, GH_PR_EDIT_VALUE_OPTS)[0] ?? null;
+      return { kind: "pr_review", dir, pr, repo: prMergeRepo(s.args, pr, ghRepoEnv) };
+    }
     const c = ghPrCommand(tokens, i, ghRepoEnv);
     return c && c.action === "merge" ? { kind: "pr_merge", dir, pr: c.pr, repo: c.repo } : null;
   }

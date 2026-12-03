@@ -46,6 +46,7 @@ function setup(o: { tickets?: Ticket[]; level?: AutomationLevel } = {}) {
   let recipient: string | null = "sess-1";
   let coord: string | null = "coord-4";
   let level: AutomationLevel = o.level ?? "semi";
+  let held: string | null = null;
   const mk = () =>
     new WorkflowService({
       repo,
@@ -82,6 +83,7 @@ function setup(o: { tickets?: Ticket[]; level?: AutomationLevel } = {}) {
         return counts.result;
       },
       ghCwd: () => "/r/a-wt",
+      reviewHeld: async () => held,
       now: () => now,
       log: () => {},
       onChange: () => {},
@@ -94,6 +96,7 @@ function setup(o: { tickets?: Ticket[]; level?: AutomationLevel } = {}) {
     setRecipient: (r: string | null) => (recipient = r),
     setCoordinator: (c: string | null) => (coord = c),
     setLevel: (l: AutomationLevel) => (level = l),
+    setHeld: (h: string | null) => (held = h),
   };
 }
 
@@ -713,6 +716,21 @@ describe("WorkflowService: bot review", () => {
     expect(t.repo.botRequests("X-1")).toMatchObject([{ round: 1, status: "requested" }]);
     expect(t.svc.view("X-1").current).toBe("bot_review");
     expect(t.queued.get("workflow:X-1")?.body).toContain("已经请了 Copilot review");
+  });
+
+  it("waits for this commit's pre-review before asking, without using up the round (BTL-296)", async () => {
+    const t = setup();
+    t.svc.setLayer({ kind: "global" }, botFlow);
+    t.prs.push(pr({ id: 1, ticketKey: "X-1", repoId: 1 }));
+    t.setHeld("pre-review still running");
+    await t.svc.evaluate("X-1");
+    expect(t.bot.calls).toBe(0);
+    expect(t.repo.botRequests("X-1")).toEqual([]);
+    // 结果送到了：下一次判断接着请
+    t.setHeld(null);
+    await t.svc.evaluate("X-1");
+    expect(t.bot.calls).toBe(1);
+    expect(t.repo.botRequests("X-1")).toMatchObject([{ round: 1, status: "requested" }]);
   });
 
   it("a failed request is not done and hands the command to the session", async () => {

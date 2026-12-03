@@ -52,7 +52,7 @@ function ticket(key: string, repoPath: string, branch: string, workMode: WorkMod
  */
 const TEST_DEADLINE_MS = 60_000;
 
-function setup(o: { tickets?: (repo: string) => Ticket[]; repo?: string; pr?: (pr: string | null) => PrInfo | null; terminals?: Record<string, number>; git?: Partial<MergeGateDeps["git"]>; now?: () => number; deadlineMs?: number; repoOfSlug?: MergeGateDeps["repoOfSlug"]; workflow?: MergeGateDeps["workflow"] } = {}) {
+function setup(o: { tickets?: (repo: string) => Ticket[]; repo?: string; pr?: (pr: string | null) => (Omit<PrInfo, "headSha"> & { headSha?: string | null }) | null; terminals?: Record<string, number>; git?: Partial<MergeGateDeps["git"]>; now?: () => number; deadlineMs?: number; repoOfSlug?: MergeGateDeps["repoOfSlug"]; workflow?: MergeGateDeps["workflow"]; preReview?: MergeGateDeps["preReview"] } = {}) {
   const repoPath = o.repo ?? makeScenarioRepo();
   const tickets = o.tickets ? o.tickets(repoPath) : ["DMS-1", "DMS-2", "DMS-3"].map((k) => ticket(k, repoPath, k.toLowerCase()));
   const db = memDb();
@@ -62,7 +62,10 @@ function setup(o: { tickets?: (repo: string) => Ticket[]; repo?: string; pr?: (p
   const openTerminals = vi.fn((key: string) => o.terminals?.[key] ?? 0);
   const checkSoon = vi.fn();
   const onPrHold = vi.fn();
-  const prInfo = vi.fn(async (_cwd: string, pr: string | null) => (o.pr ? o.pr(pr) : null));
+  const prInfo = vi.fn(async (_cwd: string, pr: string | null): Promise<PrInfo | null> => {
+    const r = o.pr ? o.pr(pr) : null;
+    return r ? { headSha: null, ...r } : null;
+  });
   const gitDeps: MergeGateDeps["git"] = {
     mainRepoRoot: git.mainRepoRoot, mergeConflicts: vi.fn(git.mergeConflicts), isAncestor: git.isAncestor, fetchQuiet: git.fetchQuiet, upstreamRef: git.upstreamRef,
     currentBranch: vi.fn(git.currentBranch), branchExists: git.branchExists, defaultBranch: git.defaultBranch, mergeTreeSupported: git.mergeTreeSupported, ...o.git,
@@ -70,7 +73,7 @@ function setup(o: { tickets?: (repo: string) => Ticket[]; repo?: string; pr?: (p
   const gate = new MergeGate({
     tickets: { list: () => tickets, listRepos: (key: string) => tickets.find((t) => t.key === key)?.repos ?? [] },
     repo, openTerminals, git: gitDeps, prInfo, notify: (e) => events.push(e), now: o.now ?? (() => 1000), log: (m) => logs.push(m), deadlineMs: o.deadlineMs ?? TEST_DEADLINE_MS,
-    whoOf: (t, b) => (t ? `${t}（支付）` : b), checkSoon, onPrHold, repoOfSlug: o.repoOfSlug, workflow: o.workflow,
+    whoOf: (t, b) => (t ? `${t}（支付）` : b), checkSoon, onPrHold, repoOfSlug: o.repoOfSlug, workflow: o.workflow, preReview: o.preReview,
   });
   const ask = (action: GateAction, extra: Partial<Pick<GateRequest, "session" | "ticket" | "cwd" | "phase" | "prCreate">> = {}, meta?: { ageMs?: number }) =>
     gate.handle({ v: 1, phase: "pre", action, cwd: repoPath, session: "s-req", ticket: null, ...extra } as GateRequest, meta);
@@ -862,5 +865,93 @@ describe("MergeGate: workflow (BTL-273)", () => {
     const t = setup({ workflow: w.workflow });
     expect(await t.merge("dms-3")).toEqual({ v: 1, decision: "allow" });
     expect(t.repo.activeHold(t.repoPath, "dms-3")).not.toBeNull();
+  });
+});
+
+describe("MergeGate: pre-review before ready, Copilot review and opening a PR (BTL-296)", () => {
+  type Hooks = NonNullable<MergeGateDeps["preReview"]>;
+  function hooks(o: { watching?: boolean; review?: Awaited<ReturnType<Hooks["review"]>>; prOpen?: Awaited<ReturnType<Hooks["prOpen"]>> } = {}) {
+    const h = {
+      watching: vi.fn(async () => o.watching ?? true),
+      review: vi.fn(async () => o.review ?? null),
+      prOpen: vi.fn(async () => o.prOpen ?? null),
+      shown: vi.fn(),
+    } satisfies Hooks;
+    return h;
+  }
+  const SHA = "c".repeat(40);
+  const prOf = () => ({ number: 7, url: "https://github.com/o/r/pull/7", head: "dms-2", base: "main", state: "OPEN" as const, autoMerge: false, headSha: SHA });
+
+  it("gh pr ready checks the PR's head commit and denies while the pre-review isn't done", async () => {
+    const h = hooks({ review: { deny: "先别标 ready" } });
+    const t = setup({ preReview: h, pr: prOf });
+    expect(await t.ask({ kind: "pr_ready", dir: null, pr: null, repo: null }, { session: "s2" })).toEqual({ v: 1, decision: "deny", reason: "先别标 ready" });
+    expect(h.review).toHaveBeenCalledWith({ repoPath: t.repoPath, branch: "dms-2", headSha: SHA }, "ready", "s2");
+    expect(await t.ask({ kind: "pr_review", dir: null, pr: "7", repo: null })).toMatchObject({ decision: "deny" });
+    expect(h.review).toHaveBeenLastCalledWith(expect.anything(), "review", "s-req");
+    // 命令跑完（post）不管
+    expect(await t.ask({ kind: "pr_ready", dir: null, pr: null, repo: null }, { phase: "post" })).toEqual({ v: 1, decision: "allow" });
+  });
+
+  it("doesn't call gh when nothing is waiting in this repository", async () => {
+    const h = hooks({ watching: false, review: { deny: "x" } });
+    const t = setup({ preReview: h, pr: prOf });
+    expect(await t.ask({ kind: "pr_ready", dir: null, pr: "7", repo: null })).toEqual({ v: 1, decision: "allow" });
+    expect(t.prInfo).not.toHaveBeenCalled();
+    expect(h.review).not.toHaveBeenCalled();
+  });
+
+  it("a paused pre-review: allow with a note for the session", async () => {
+    const t = setup({ preReview: hooks({ review: { note: "预审停着" } }), pr: prOf });
+    expect(await t.ask({ kind: "pr_review", dir: null, pr: null, repo: null })).toEqual({ v: 1, decision: "allow", note: "预审停着" });
+  });
+
+  it("gh can't read the PR: denies once with a pre-review wording, then lets the retry through", async () => {
+    const t = setup({ preReview: hooks({ review: { deny: "x" } }) });
+    const r = await t.ask({ kind: "pr_ready", dir: null, pr: "7", repo: null });
+    expect(r).toMatchObject({ decision: "deny" });
+    expect((r as { reason: string }).reason).toBe(M().gatePrCheckFailed("gh couldn't read the PR 7 in " + t.repoPath));
+    expect(await t.ask({ kind: "pr_ready", dir: null, pr: "7", repo: null })).toEqual({ v: 1, decision: "allow" });
+  });
+
+  it("gh pr create -d && gh pr ready: the PR isn't there yet, so ready is checked on the local branch", async () => {
+    const h = hooks({ review: { deny: "先别标 ready" } });
+    const t = setup({ preReview: h });
+    const prCreate = { kind: "pr_create" as const, dir: null, head: null, draft: true, repo: null };
+    expect(await t.ask({ kind: "pr_ready", dir: null, pr: null, repo: null }, { prCreate })).toMatchObject({ decision: "deny", reason: "先别标 ready" });
+    expect(h.prOpen).toHaveBeenCalledWith({ repoPath: t.repoPath, branch: "main" }, true, "s-req");
+    expect(h.review).toHaveBeenCalledWith({ repoPath: t.repoPath, branch: "main", headSha: null }, "ready", "s-req");
+  });
+
+  it("gh pr create without any workflow still checks the should items, and records the deny it really gave", async () => {
+    const h = hooks({ prOpen: { deny: "S1 没答复", shownId: 42 } });
+    const t = setup({ preReview: h });
+    expect(await t.ask({ kind: "pr_create", dir: null, head: "dms-2", draft: false, repo: null }, { session: "s2" })).toEqual({ v: 1, decision: "deny", reason: "S1 没答复" });
+    expect(h.prOpen).toHaveBeenCalledWith({ repoPath: t.repoPath, branch: "dms-2" }, false, "s2");
+    expect(h.shown).toHaveBeenCalledWith(42);
+  });
+
+  it("a workflow that denies first: the should items aren't asked (or marked shown)", async () => {
+    const h = hooks({ prOpen: { deny: "S1", shownId: 42 } });
+    const workflow: NonNullable<MergeGateDeps["workflow"]> = { anyWorkflow: () => true, prCreate: async () => "先别开 PR", merge: () => null };
+    const t = setup({ preReview: h, workflow });
+    expect(await t.ask({ kind: "pr_create", dir: null, head: "dms-2", draft: true, repo: null })).toMatchObject({ reason: "先别开 PR" });
+    expect(h.prOpen).not.toHaveBeenCalled();
+    expect(h.shown).not.toHaveBeenCalled();
+  });
+
+  it("decided after the deadline: allowed, and the should deny is not marked as shown", async () => {
+    let clock = 0;
+    const h = hooks({ prOpen: { deny: "S1", shownId: 42 } });
+    const t = setup({ preReview: h, now: () => (clock += 70_000) });
+    expect(await t.ask({ kind: "pr_create", dir: null, head: "dms-2", draft: true, repo: null })).toEqual({ v: 1, decision: "allow" });
+    expect(h.shown).not.toHaveBeenCalled();
+  });
+
+  it("a note from the gh pr create in the same command is kept when the main action is allowed", async () => {
+    const h = hooks({ prOpen: { note: "建议项还没答复" } });
+    const t = setup({ preReview: h });
+    const prCreate = { kind: "pr_create" as const, dir: null, head: "dms-3", draft: true, repo: null };
+    expect(await t.ask({ kind: "push", dir: null, target: "dms-3", source: "dms-3" }, { prCreate })).toEqual({ v: 1, decision: "allow", note: "建议项还没答复" });
   });
 });

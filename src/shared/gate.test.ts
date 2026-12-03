@@ -19,7 +19,10 @@ describe("parseGateRequest", () => {
       { kind: "switch", dir: null, branch: "b", create: true },
       { kind: "pr_create", dir: null, head: null, draft: false, repo: null },
       { kind: "pr_create", dir: "/x", head: "feat", draft: true, repo: "o/r" },
+      { kind: "pr_ready", dir: null, pr: null, repo: null },
+      { kind: "pr_review", dir: "/x", pr: "3", repo: "o/r" },
     ]) expect(parseGateRequest({ ...base, action })).toMatchObject({ action });
+    expect(parseGateRequest({ ...base, action: { kind: "pr_review", dir: null, pr: 3, repo: null } })).toBeNull();
   });
 
   it("accepts a pr_merge repo, and reads an old hook's request without one as null (BTL-267)", () => {

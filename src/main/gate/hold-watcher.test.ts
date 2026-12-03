@@ -13,7 +13,7 @@ import { HOLD_MAX_MS } from "./merge-gate";
 
 const REPO = "/r/app";
 const PR_URL = "https://github.com/o/app/pull/12";
-const pr = (state: PrInfo["state"], autoMerge = false): PrInfo => ({ number: 12, url: PR_URL, head: "dms-1", base: "main", state, autoMerge });
+const pr = (state: PrInfo["state"], autoMerge = false): PrInfo => ({ number: 12, url: PR_URL, head: "dms-1", base: "main", state, autoMerge, headSha: null });
 const who = (t: string | null, b: string) => (t ? `${t}（支付）` : b);
 
 /** DMS-1 的 PR 占着 main（t = 0 拿到许可），DMS-2 的 session s-wait 在等它。 */

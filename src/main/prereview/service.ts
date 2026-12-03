@@ -1,6 +1,6 @@
 // 预审的入口（设计 §3.1、§4.1、§4.5）：session 交证据、Shipherd 看到 PR 的新提交、手动重跑；结果送回 session。
 import type { Mailbox } from "../mailbox/mailbox";
-import type { PreReviewRepo, PreReviewRow } from "../db/prereview-repo";
+import { isDeliverable, type PreReviewRepo, type PreReviewRow } from "../db/prereview-repo";
 import type { TicketPr } from "../db/ticket-prs-repo";
 import type { RepoProfile } from "../../shared/baselines";
 import type { ResolvedPrPolicy } from "../../shared/pr-policy";
@@ -77,7 +77,7 @@ const MSG = {
     unknown: "Shipherd does not know this session's worktree.",
     noGit: "Could not read HEAD and branch in the worktree.",
     dirty: "The worktree has uncommitted changes. Commit first: evidence has to match a specific commit.",
-    queued: (sha: string, place: string) => `Evidence received for ${sha}. ${place}The result will be sent here. Until then, do not change the worktree. End this turn now.`,
+    queued: (sha: string, place: string) => `Evidence received for ${sha}. ${place}The result will be sent here. Until then, do not change the worktree, and don't mark the PR ready or request a review (Copilot). End this turn now.`,
     place: (p: QueuePlace | null): string => {
       if (!p || p.position === null) return "Shipherd is pre-reviewing it. ";
       const at = p.position === 1 ? "It is next in the pre-review queue" : `It is number ${p.position} in the pre-review queue (${p.ahead} ahead)`;
@@ -106,7 +106,7 @@ const MSG = {
     unknown: "Shipherd 不认识这个 session 的 worktree。",
     noGit: "读不到 worktree 里的 HEAD 和分支。",
     dirty: "worktree 里有没提交的改动。先提交：证据要对应一个确定的提交。",
-    queued: (sha: string, place: string) => `已收到 ${sha} 的证据。${place}结果会送进来。在那之前不要改 worktree。现在结束这一轮。`,
+    queued: (sha: string, place: string) => `已收到 ${sha} 的证据。${place}结果会送进来。在那之前不要改 worktree，也先别标 ready、请 review（Copilot）。现在结束这一轮。`,
     place: (p: QueuePlace | null): string => {
       if (!p || p.position === null) return "Shipherd 正在预审。";
       const at = p.position === 1 ? "排在预审队列第 1 个" : `排在预审队列第 ${p.position} 个（前面还有 ${p.ahead} 个）`;
@@ -328,7 +328,7 @@ export class PreReviewService {
   latestForSession(sessionId: string): PreReviewView | null {
     const row = this.d.repo.latestForSession(sessionId);
     if (!row) return null;
-    if (row.deliveredAt === null && row.sessionId === sessionId && (row.status === "done" || row.status === "failed")) {
+    if (row.deliveredAt === null && row.sessionId === sessionId && isDeliverable(row)) {
       this.d.mailbox.withdraw(`prereview:${row.id}`);
       this.d.repo.update(row.id, { deliveredAt: this.d.now() });
       this.d.log(`pre-review ${row.id}: ${sessionId} fetched the result itself`);
@@ -368,7 +368,7 @@ export class PreReviewService {
     const row = this.d.repo.get(given.id) ?? given;
     if (row.deliveredAt !== null) return Promise.resolve("already");
     if (!row.sessionId) return Promise.resolve("no_session");
-    if (row.status !== "done" && !(row.status === "failed" && row.trigger === "evidence")) return Promise.resolve("not_done");
+    if (!isDeliverable(row)) return Promise.resolve("not_done");
     if (row.finishedAt !== null && this.d.now() - row.finishedAt > PRE_REVIEW_DELIVERY_MS) return Promise.resolve("expired");
     const ref = `prereview:${row.id}`;
     if (this.d.mailbox.queuedByRef(ref)) return Promise.resolve("queued");

@@ -111,6 +111,27 @@ describe("classifyGateCommand", () => {
     expect(gatePrCreate("git push origin HEAD:feat")).toBeNull();
   });
 
+  it("recognises gh pr ready and asking Copilot for a review (BTL-296)", () => {
+    expect(classifyGateCommand("gh pr ready")).toEqual({ kind: "pr_ready", dir: null, pr: null, repo: null });
+    expect(classifyGateCommand("cd wt && gh pr ready 12 -R o/r")).toEqual({ kind: "pr_ready", dir: "wt", pr: "12", repo: "o/r" });
+    expect(classifyGateCommand("gh pr ready https://github.com/o/r/pull/7")).toEqual({ kind: "pr_ready", dir: null, pr: "https://github.com/o/r/pull/7", repo: "o/r" });
+    expect(classifyGateCommand("gh pr ready 12 --undo")).toBeNull();
+    expect(classifyGateCommand("gh pr edit 12 --add-reviewer @copilot")).toEqual({ kind: "pr_review", dir: null, pr: "12", repo: null });
+    expect(classifyGateCommand("gh pr edit --title x --add-reviewer=alice,Copilot -R o/r")).toEqual({ kind: "pr_review", dir: null, pr: null, repo: "o/r" });
+    expect(classifyGateCommand("gh pr edit 12 --add-reviewer alice")).toBeNull();
+    expect(classifyGateCommand("gh pr edit 12 --remove-reviewer copilot")).toBeNull();
+    expect(classifyGateCommand("gh api -X POST repos/o/r/pulls/12/copilot-code-review")).toEqual({ kind: "pr_review", dir: null, pr: "12", repo: "o/r" });
+    expect(classifyGateCommand(`gh api --method POST /repos/{owner}/{repo}/pulls/3/requested_reviewers -f "reviewers[]=copilot-pull-request-reviewer[bot]"`))
+      .toEqual({ kind: "pr_review", dir: null, pr: "3", repo: null });
+    // 请人、撤掉 reviewer、别的接口：不管。
+    expect(classifyGateCommand(`gh api -X POST repos/o/r/pulls/3/requested_reviewers -f "reviewers[]=alice"`)).toBeNull();
+    expect(classifyGateCommand(`gh api -X DELETE repos/o/r/pulls/3/requested_reviewers -f "reviewers[]=copilot-pull-request-reviewer[bot]"`)).toBeNull();
+    expect(classifyGateCommand("gh api repos/o/r/pulls/3/comments")).toBeNull();
+    // 先开 PR 再标 ready：审 ready，开 PR 由 gatePrCreate 带上。
+    expect(classifyGateCommand("gh pr create -d --fill && gh pr ready")).toMatchObject({ kind: "pr_ready" });
+    expect(gatePrCreate("gh pr create -d --fill && gh pr ready")).toMatchObject({ kind: "pr_create", draft: true });
+  });
+
   it("ignores everything else", () => {
     for (const c of [
       "git status", "git push", "git merge --abort", "git merge --continue",
