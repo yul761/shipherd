@@ -45,7 +45,7 @@ describe("PreReviewRepo", () => {
     expect(repo.undelivered(0)).toEqual([]);
   });
 
-  it("latestForSession looks across the session's whole chain and can pick a commit by hash prefix (BTL-296)", () => {
+  it("latestForSession looks across the session's whole chain; atSha picks a commit by hash prefix in the chain or the ticket (BTL-296)", () => {
     const { repo } = setup();
     const x1 = repo.insert({ ticketKey: "T-1", sessionId: "old", target: { ...T, branch: "x-1", headSha: "aaaa1111" + "0".repeat(32) }, cwd: "/w", base: "main", prId: null, trigger: "evidence", createdAt: 1 });
     const x2 = repo.insert({ ticketKey: "T-1", sessionId: "old", target: { ...T, branch: "x-2", headSha: "bbbb2222" + "0".repeat(32) }, cwd: "/w", base: "x-1", prId: null, trigger: "evidence", createdAt: 2 });
@@ -53,9 +53,49 @@ describe("PreReviewRepo", () => {
     // /clear 以后 session 换成了 new：行上记的还是 old。
     expect(repo.latestForSession(["new"])).toBeNull();
     expect(repo.latestForSession(["new", "old"])?.id).toBe(x2);
-    expect(repo.latestForSession(["new", "old"], "aaaa111")?.id).toBe(x1);
-    expect(repo.latestForSession(["new", "old"], "cccc333")).toBeNull();
+    expect(repo.atSha(["new", "old"], null, "aaaa111", true)?.id).toBe(x1);
+    expect(repo.atSha(["new", "old"], null, "cccc333", true)).toBeNull();
     expect(repo.latestForSession([])).toBeNull();
+    expect(repo.atSha([], null, "aaaa111", true)).toBeNull();
+  });
+
+  it("atSha (BTL-296 follow-up): another session of the same ticket counts, another ticket doesn't; a finished one beats a newer queued or failed resubmission", () => {
+    const { repo } = setup();
+    const sha = "aaaa1111" + "0".repeat(32);
+    const boss = repo.insert({ ticketKey: "T-1", sessionId: "boss", target: { ...T, headSha: sha }, cwd: "/w", base: "main", prId: null, trigger: "evidence", createdAt: 1 });
+    repo.update(boss, { status: "done", finishedAt: 5 });
+    repo.insert({ ticketKey: "T-9", sessionId: "x", target: { ...T, headSha: sha }, cwd: "/w", base: "main", prId: null, trigger: "evidence", createdAt: 2 });
+    expect(repo.atSha(["me"], "T-1", "aaaa111", true)?.id).toBe(boss);
+    expect(repo.atSha(["me"], "T-2", "aaaa111", true)).toBeNull();
+    const again = repo.insert({ ticketKey: "T-1", sessionId: "me", target: { ...T, headSha: sha }, cwd: "/w", base: "main", prId: null, trigger: "evidence", createdAt: 3 });
+    expect(repo.atSha(["me"], "T-1", "aaaa111", true)?.id).toBe(boss);
+    repo.update(again, { status: "failed", finishedAt: 6 });
+    expect(repo.atSha(["me"], "T-1", "aaaa111", true)?.id).toBe(boss);
+    // 只有排队中的（没有跑完的）：给出这一次，答复会说还在排队
+    expect(repo.atSha(["me"], null, "aaaa111", true)?.id).toBe(again);
+    // 看结果（finishedFirst=false）取最新的：闸门「结果没送到」看的是这一次失败的重交
+    expect(repo.atSha(["me"], "T-1", "aaaa111", false)?.id).toBe(again);
+  });
+
+  it("latestDoneOnBranch only looks at the given ticket's pre-reviews (an old ticket that used the same branch name doesn't count)", () => {
+    const { repo } = setup();
+    const old = repo.insert({ ticketKey: "OLD-1", sessionId: "s", target: { ...T, headSha: "a".repeat(40) }, cwd: "/w", base: "main", prId: null, trigger: "evidence", createdAt: 1 });
+    repo.update(old, { status: "done", finishedAt: 5 });
+    expect(repo.latestDoneOnBranch({ ...T, ticketKey: "T-1", sessionIds: ["s"] })).toBeNull();
+    expect(repo.latestDoneOnBranch({ ...T, ticketKey: "OLD-1", sessionIds: [] })?.id).toBe(old);
+    expect(repo.latestDoneOnBranch({ ...T, ticketKey: null, sessionIds: ["s"] })).toBeNull();
+  });
+
+  it("latestDoneOnBranch without a ticket only looks at the asking session's own chain; nobody asking means no fallback (BTL-296 follow-up)", () => {
+    const { repo } = setup();
+    const mine = repo.insert({ ticketKey: null, sessionId: "a-old", target: { ...T, headSha: "a".repeat(40) }, cwd: "/w", base: "main", prId: null, trigger: "evidence", createdAt: 1 });
+    repo.update(mine, { status: "done", finishedAt: 5 });
+    // 很久以前别的 session（也没有 ticket）在同名分支上留下的、更新的一次
+    const theirs = repo.insert({ ticketKey: null, sessionId: "b", target: { ...T, headSha: "b".repeat(40) }, cwd: "/w", base: "main", prId: null, trigger: "evidence", createdAt: 2 });
+    repo.update(theirs, { status: "done", finishedAt: 6 });
+    expect(repo.latestDoneOnBranch({ ...T, ticketKey: null, sessionIds: ["a", "a-old"] })?.id).toBe(mine);
+    expect(repo.latestDoneOnBranch({ ...T, ticketKey: null, sessionIds: ["c"] })).toBeNull();
+    expect(repo.latestDoneOnBranch({ ...T, ticketKey: null, sessionIds: [] })).toBeNull();
   });
 
   it("keeps one answer per should item, a later answer replacing the earlier one, and drops them with the pre-review (BTL-296)", () => {

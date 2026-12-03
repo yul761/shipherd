@@ -198,9 +198,13 @@ describe("Hibernator.wake", () => {
     const t = setup();
     await t.h.hibernate("h", "ci");
     expect(t.h.isHibernated("h")).toBe(true);
+    expect(t.h.isWaking("h")).toBe(false);
     const [a, b] = [t.h.wake("h", "delivery"), t.h.wake("h", "delivery")];
     expect(a).toBe(b);
+    // 正在叫醒（BTL-296 follow-up：预审闸门算它送得到）
+    expect(t.h.isWaking("h")).toBe(true);
     expect(await a).toBe("woken");
+    expect(t.h.isWaking("h")).toBe(false);
     expect(t.opens).toEqual(["h"]);
     expect(t.rows.get("h")?.hibernatedAt).toBeNull();
     expect(t.released).toEqual(["h"]);
@@ -580,6 +584,8 @@ describe("delivery wakes wait their turn and ask memory (BTL-290)", () => {
     hibernate(t, ["p"], "pressure", t.now() - 2 * MIN);
     expect(await t.h.wake("p", "delivery")).toBe("held");
     expect(t.h.holdOf("p")).toBe("pressure_recent");
+    // 压着不叫：不算在叫醒（预审闸门按送不到算）
+    expect(t.h.isWaking("p")).toBe(false);
     expect(t.logs.filter((l) => /wake p not woken: hibernated for memory pressure/.test(l))).toHaveLength(1);
     // 每个 tick 再来要：不重复写日志。
     expect(await t.h.wake("p", "delivery")).toBe("held");

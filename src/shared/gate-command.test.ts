@@ -170,6 +170,36 @@ describe("classifyGateCommand", () => {
     expect(classifyGateCommand("gh api --hostname github.com -X POST repos/o/r/pulls/12/copilot-code-review")).toMatchObject({ repo: "o/r" });
   });
 
+  it("only Copilot's own names count as Copilot; a person or team with copilot in the name doesn't (BTL-296 follow-up)", () => {
+    for (const r of ["copilot-fan", "org/copilot-team", "mycopilot"]) {
+      expect(classifyGateCommand(`gh pr edit 12 --add-reviewer ${r}`), r).toBeNull();
+      expect(classifyGateCommand(`gh pr create -d -r ${r}`), r).not.toHaveProperty("copilot");
+      expect(classifyGateCommand(`gh api -X POST repos/o/r/pulls/3/requested_reviewers -f "reviewers[]=${r}"`), r).toBeNull();
+      expect(classifyGateCommand(`gh api graphql -f query='mutation { requestReviews(input: {pullRequestId: "PR_x", userLogins: ["${r}"]}) { clientMutationId } }'`), r).toBeNull();
+    }
+    for (const r of ["copilot", "@Copilot", "copilot-pull-request-reviewer[bot]", "Copilot-Pull-Request-Reviewer"]) {
+      expect(classifyGateCommand(`gh pr edit 12 --add-reviewer alice,${r}`), r).toMatchObject({ kind: "pr_review" });
+      expect(classifyGateCommand(`gh api -X POST repos/o/r/pulls/3/requested_reviewers -f "reviewers[]=${r}"`), r).toMatchObject({ kind: "pr_review" });
+    }
+    expect(classifyGateCommand(`gh api graphql -f query='mutation { requestReviews(input: {pullRequestId: "PR_x", userLogins: ["copilot"]}) { clientMutationId } }'`)).toMatchObject({ kind: "pr_review" });
+  });
+
+  it("GraphQL review requests naming Copilot through variables or botLogins are still caught; a person through variables isn't (BTL-296 follow-up)", () => {
+    const m = `mutation($l:[String!]!){requestReviewsByLogin(input:{pullRequestId:"PR_x",userLogins:$l}){clientMutationId}}`;
+    expect(classifyGateCommand(`gh api graphql -f query='${m}' -f 'l[]=copilot-pull-request-reviewer'`)).toMatchObject({ kind: "pr_review" });
+    expect(classifyGateCommand(`gh api graphql -f query='${m}' -f 'l[]=alice' -f 'l[]=@copilot'`)).toMatchObject({ kind: "pr_review" });
+    expect(classifyGateCommand(`gh api graphql -f query='${m}' -f 'l[]=copilot-fan'`)).toBeNull();
+    const bots = `mutation($b:[String!]!){requestReviewsByLogin(input:{pullRequestId:"PR_x",botLogins:$b}){clientMutationId}}`;
+    expect(classifyGateCommand(`gh api graphql -f query='${bots}' -f 'b[]=some-bot'`)).toMatchObject({ kind: "pr_review" });
+  });
+
+  it("gh api graphql markPullRequestReadyForReview is marking ready (BTL-296 follow-up)", () => {
+    const q = `gh api graphql -f query='mutation { markPullRequestReadyForReview(input: {pullRequestId: "PR_x"}) { clientMutationId } }'`;
+    expect(classifyGateCommand(q)).toEqual({ kind: "pr_ready", dir: null, pr: null, repo: null });
+    expect(gateReviewAct(`${q} && gh pr merge --auto`)).toMatchObject({ kind: "pr_ready" });
+    expect(classifyGateCommand(`gh api graphql -f query='mutation { convertPullRequestToDraft(input: {pullRequestId: "PR_x"}) { clientMutationId } }'`)).toBeNull();
+  });
+
   it("gh pr create --reviewer copilot is marked, other reviewers aren't (BTL-296)", () => {
     expect(classifyGateCommand("gh pr create -d --reviewer @copilot")).toEqual({ kind: "pr_create", dir: null, head: null, draft: true, repo: null, copilot: true });
     expect(classifyGateCommand("gh pr create --fill -r alice,Copilot")).toMatchObject({ copilot: true });

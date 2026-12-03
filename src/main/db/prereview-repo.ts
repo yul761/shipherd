@@ -164,6 +164,13 @@ const GROUP_SQL: Record<PreReviewGroup, { col: string; by: string }> = {
 export const isDeliverable = (r: Pick<PreReviewRow, "status" | "trigger">): boolean => r.status === "done" || (r.status === "failed" && r.trigger === "evidence");
 const DELIVERABLE_SQL = `(status = 'done' OR (status = 'failed' AND "trigger" = 'evidence'))`;
 
+/**
+ * 一个 session 能看、能答复哪些预审（BTL-296）：自己 session 链上的，或者同一个 ticket 的（比如总控交的证据）。
+ * atSha 的 SQL、按编号取（PreReviewService.rowFor）、闸门判断「要开 PR 的这个 session 答得了吗」都用这一个口径。
+ */
+export const inAnswerScope = (row: Pick<PreReviewRow, "sessionId" | "ticketKey">, sessionIds: readonly string[], ticketKey: string | null): boolean =>
+  (row.sessionId !== null && sessionIds.includes(row.sessionId)) || (ticketKey !== null && row.ticketKey === ticketKey);
+
 export class PreReviewRepo {
   constructor(private readonly db: Db) {}
 
@@ -203,11 +210,32 @@ export class PreReviewRepo {
     return r ? toReview(r) : null;
   }
 
-  /** 这个分支最近一次跑完的预审（BTL-296）：当前提交没预审过时，开 PR 前沿用它没答复的建议项，换个提交不交证据绕不过去。 */
-  latestDoneOnBranch(t: { repoSlug: string; branch: string }): PreReviewRow | null {
+  /**
+   * 这个 ticket 在这个分支上最近一次跑完的预审（BTL-296）：当前提交的预审还没跑完时，开 PR 前沿用它没答复的建议项。
+   * 按 ticket 收窄：以前用过同名分支的旧 ticket 的不算。没有 ticket 时只认 sessionIds（要开 PR 的那个 session 的链）交的：
+   * 别的 session 以前在同名分支上留下的它答不了（inAnswerScope），不拿来拦它；sessionIds 为空（Shipherd 自己、认不出谁）就不回退。
+   */
+  latestDoneOnBranch(t: { repoSlug: string; branch: string; ticketKey: string | null; sessionIds: string[] }): PreReviewRow | null {
+    if (t.ticketKey === null && t.sessionIds.length === 0) return null;
+    const who = t.ticketKey !== null ? "ticket_key = ?" : `ticket_key IS NULL AND session_id IN (${t.sessionIds.map(() => "?").join(",")})`;
     const r = this.db
-      .prepare(`SELECT * FROM pre_reviews WHERE repo_slug = ? AND branch = ? AND status = 'done' ORDER BY id DESC LIMIT 1`)
-      .get(t.repoSlug, t.branch) as Row | undefined;
+      .prepare(`SELECT * FROM pre_reviews WHERE repo_slug = ? AND branch = ? AND ${who} AND status = 'done' ORDER BY id DESC LIMIT 1`)
+      .get(t.repoSlug, t.branch, ...(t.ticketKey !== null ? [t.ticketKey] : t.sessionIds)) as Row | undefined;
+    return r ? toReview(r) : null;
+  }
+
+  /**
+   * session 按提交（sha 前缀）找它能看、能答复的预审（BTL-296），范围同 inAnswerScope。
+   * finishedFirst（答复用）：跑完的优先，同一个提交重交了一次、还在排队或失败了，答的还是闸门拿来拦的那次跑完的；
+   * 看结果时按最新的（和闸门「结果没送到」看的同一次）。
+   */
+  atSha(sessionIds: string[], ticketKey: string | null, sha: string, finishedFirst: boolean): PreReviewRow | null {
+    const marks = sessionIds.map(() => "?").join(",");
+    const who = [...(sessionIds.length ? [`session_id IN (${marks})`] : []), ...(ticketKey !== null ? ["ticket_key = ?"] : [])];
+    if (who.length === 0) return null;
+    const r = this.db
+      .prepare(`SELECT * FROM pre_reviews WHERE (${who.join(" OR ")}) AND head_sha LIKE ? ORDER BY ${finishedFirst ? "(status = 'done') DESC, " : ""}id DESC LIMIT 1`)
+      .get(...sessionIds, ...(ticketKey !== null ? [ticketKey] : []), `${sha}%`) as Row | undefined;
     return r ? toReview(r) : null;
   }
 
@@ -287,12 +315,12 @@ export class PreReviewRepo {
   /**
    * 这些 session id（一个 session 的整条 /clear、compact 链）最近一次预审；sha 给了时只看这个提交（前缀，已按十六进制验过，没有 LIKE 的通配符）的（BTL-296）。
    */
-  latestForSession(sessionIds: string[], sha?: string): PreReviewRow | null {
+  latestForSession(sessionIds: string[]): PreReviewRow | null {
     if (sessionIds.length === 0) return null;
     const marks = sessionIds.map(() => "?").join(",");
     const r = this.db
-      .prepare(`SELECT * FROM pre_reviews WHERE session_id IN (${marks})${sha ? " AND head_sha LIKE ?" : ""} ORDER BY id DESC LIMIT 1`)
-      .get(...sessionIds, ...(sha ? [`${sha}%`] : [])) as Row | undefined;
+      .prepare(`SELECT * FROM pre_reviews WHERE session_id IN (${marks}) ORDER BY id DESC LIMIT 1`)
+      .get(...sessionIds) as Row | undefined;
     return r ? toReview(r) : null;
   }
 
@@ -388,6 +416,16 @@ export class PreReviewRepo {
 
   markShouldGateShown(id: number, at: number): void {
     this.db.prepare(`UPDATE pre_reviews SET should_gate_shown_at = ? WHERE id = ?`).run(at, id);
+  }
+
+  /** 栈被这次预审的建议项卡住、告诉过它的 session 的时间（BTL-296 follow-up）；没说过、或者提醒撤回了为 null。 */
+  heldNotified(id: number): number | null {
+    const r = this.db.prepare(`SELECT held_notified_at AS at FROM pre_reviews WHERE id = ?`).get(id) as { at: number | null } | undefined;
+    return r?.at ?? null;
+  }
+
+  setHeldNotified(id: number, at: number | null): void {
+    this.db.prepare(`UPDATE pre_reviews SET held_notified_at = ? WHERE id = ?`).run(at, id);
   }
 
   /** 记下建议项的答复（BTL-296）：同一条再答一次就换成新的。 */

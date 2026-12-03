@@ -20,6 +20,7 @@ const VIEW: PreReviewView = {
 
 function setup(heads: Record<string, Session>, withPreReview = true) {
   const submitted: [string, unknown][] = [];
+  const ats: [string, unknown][] = [];
   const handle = controlHandler({
     tickets: { get: (key: string) => ({ key, archivedAt: key === "OLD-1" ? 5 : null }) } as unknown as ControlHandlerDeps["tickets"],
     ticketService: {} as never, sessionService: {} as never,
@@ -28,12 +29,12 @@ function setup(heads: Record<string, Session>, withPreReview = true) {
     ...(withPreReview && {
       preReview: {
         submit: async (sid, raw) => (submitted.push([sid, raw]), sid === "dirty" ? { ok: false, message: "commit first" } : { ok: true, message: "queued aaaaaaa" }),
-        latest: (sid) => (sid === "new" ? VIEW : null),
-        respond: (sid, raw) => (submitted.push([sid, raw]), sid === "new" ? { ok: true, message: "recorded" } : { ok: false, message: "no pre-review" }),
+        latest: (sid, at) => (ats.push(["latest", at]), sid === "new" ? VIEW : null),
+        respond: (sid, raw, at) => (submitted.push([sid, raw]), ats.push(["respond", at]), sid === "new" ? { ok: true, message: "recorded" } : { ok: false, message: "no pre-review" }),
       },
     }),
   });
-  return { handle, submitted };
+  return { handle, submitted, ats };
 }
 
 describe("submit_evidence and pre_review_result (ws-g)", () => {
@@ -92,6 +93,14 @@ describe("submit_evidence and pre_review_result (ws-g)", () => {
     expect(await handle({ v: 1, ticketKey: "BTL-1", from: "old", op: "pre_review_respond", answers })).toEqual({ v: 1, ok: true, value: { note: "recorded" } });
     expect(await handle({ v: 1, ticketKey: "BTL-1", from: "x", op: "pre_review_respond", answers })).toMatchObject({ ok: false });
     expect(submitted).toEqual([["new", { answers }]]);
+  });
+
+  it("passes the pre-review number and sha on to result and respond (BTL-296 follow-up)", async () => {
+    const child = session("new", { ticketKey: "BTL-1" });
+    const { handle, ats } = setup({ new: child });
+    await handle({ v: 1, ticketKey: "BTL-1", from: "new", op: "pre_review_result", id: 9 });
+    await handle({ v: 1, ticketKey: "BTL-1", from: "new", op: "pre_review_respond", answers: [], id: 9, sha: "abcdef1" });
+    expect(ats).toEqual([["latest", { sha: undefined, id: 9 }], ["respond", { sha: "abcdef1", id: 9 }]]);
   });
 
   it("lists should items with their number and answer, apart from must violations (BTL-296)", () => {

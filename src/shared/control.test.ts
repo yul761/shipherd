@@ -23,6 +23,17 @@ describe("parseControlRequest", () => {
     expect(parseControlRequest({ ...base, op: "pre_review_result", sha: "" })).toEqual({ ...base, op: "pre_review_result" });
   });
 
+  it("pre_review_result / pre_review_respond take an optional pre-review number (id): a positive integer, as a number or digits (BTL-296 follow-up)", () => {
+    const base = { v: 1, ticketKey: "P-1", from: "s1" };
+    expect(parseControlRequest({ ...base, op: "pre_review_result", id: 12 })).toEqual({ ...base, op: "pre_review_result", id: 12 });
+    const answers = [{ item: "S1", status: "fixed", reason: "" }];
+    expect(parseControlRequest({ ...base, op: "pre_review_respond", answers, id: " 7 ", sha: "ABCDEF1" })).toEqual({ ...base, op: "pre_review_respond", answers, id: 7, sha: "abcdef1" });
+    for (const id of [0, -1, 1.5, "x", "1e3", Number.MAX_SAFE_INTEGER + 2, "9".repeat(16), {}]) {
+      expect(parseControlRequest({ ...base, op: "pre_review_result", id }), String(id)).toBeNull();
+    }
+    expect(parseControlRequest({ ...base, op: "pre_review_result", id: null })).toEqual({ ...base, op: "pre_review_result" });
+  });
+
   it("accepts a ticket session's lessons lookup and refuses malformed paths or query (BTL-274)", () => {
     const base = { v: 1, ticketKey: "P-1", from: "s1", op: "lessons" };
     expect(parseControlRequest({ ...base, paths: ["a.ts"], query: "x" })).toEqual({ ...base, paths: ["a.ts"], query: "x" });
