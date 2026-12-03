@@ -11,6 +11,11 @@ export interface RepoRule {
   /** 来自哪个文件（相对仓库根）。 */
   source: string;
   text: string;
+  /**
+   * 只管这些路径（相对仓库根的 glob）；空 = 整个仓库。.claude/rules 的 frontmatter paths、子目录 CLAUDE.md 的「目录/**」。
+   * 给模型时写在条目后面，filterViolations 也按它丢掉报在范围外文件上的。
+   */
+  paths: string[];
 }
 
 export interface RepoRules {
@@ -39,7 +44,7 @@ const RULE_LINE = /^\s*([-*_])(\s*\1){2,}\s*$/;
  * Markdown 里的列表条目：顶层的编号或圆点条目算一条，缩进的子条目和续行（包括紧跟着、没缩进的折行）并进它；
  * 标题、分隔线、代码块、空行之后没缩进的正文结束它。HTML 注释里的不算。
  */
-export function parseRuleItems(source: string, text: string): RepoRule[] {
+export function parseRuleItems(source: string, text: string, paths: readonly string[] = []): RepoRule[] {
   const out: RepoRule[] = [];
   const used = new Set<string>();
   let cur: { id: string; parts: string[]; indent: number } | null = null;
@@ -47,7 +52,7 @@ export function parseRuleItems(source: string, text: string): RepoRule[] {
   const flush = () => {
     if (!cur) return;
     const t = cur.parts.join(" ").replace(/\s+/g, " ").trim();
-    if (t) out.push({ id: cur.id, source, text: t.length > RULE_CHARS ? `${t.slice(0, RULE_CHARS)}…` : t });
+    if (t) out.push({ id: cur.id, source, text: t.length > RULE_CHARS ? `${t.slice(0, RULE_CHARS)}…` : t, paths: [...paths] });
     cur = null;
   };
   // 注释换成空行：行号（条目 id）不变。
@@ -199,11 +204,12 @@ export async function readRepoRules(root: string, files: readonly string[], budg
   } catch {
     return { rules: [], omitted: 0 };
   }
-  const docs: { source: string; path: string }[] = [{ source: "CLAUDE.md", path: join(root, "CLAUDE.md") }];
-  for (const d of ancestorDirs(files)) docs.push({ source: `${d}/CLAUDE.md`, path: join(root, ...d.split("/"), "CLAUDE.md") });
+  // scope：这份文件只管哪些路径（子目录的 CLAUDE.md 只管它那个目录）；.claude/rules 的在读到 frontmatter 后再定。
+  const docs: { source: string; path: string; scope: string[] }[] = [{ source: "CLAUDE.md", path: join(root, "CLAUDE.md"), scope: [] }];
+  for (const d of ancestorDirs(files)) docs.push({ source: `${d}/CLAUDE.md`, path: join(root, ...d.split("/"), "CLAUDE.md"), scope: [`${d}/**`] });
   const ruleFiles: string[] = [];
   await rulesDirFiles(rootReal, join(root, ".claude", "rules"), 0, ruleFiles);
-  for (const p of ruleFiles) docs.push({ source: normalizePath(relative(root, p)), path: p });
+  for (const p of ruleFiles) docs.push({ source: normalizePath(relative(root, p)), path: p, scope: [] });
 
   const rules: RepoRule[] = [];
   let omitted = 0;
@@ -211,11 +217,12 @@ export async function readRepoRules(root: string, files: readonly string[], budg
   for (const doc of docs) {
     const text = await readInside(rootReal, doc.path);
     if (text === null) continue;
-    const paths = doc.source.startsWith(".claude/") ? frontmatterPaths(text) : null;
-    if (paths && paths.length > 0 && !files.some((f) => inScope(f, paths))) continue;
+    const fm = doc.source.startsWith(".claude/") ? frontmatterPaths(text) : null;
+    const scope = fm && fm.length > 0 ? fm : doc.scope;
+    if (scope.length > 0 && !files.some((f) => inScope(f, scope))) continue;
     // frontmatter 换成空行：行号（条目 id）和文件里的对得上。
     const body = text.replace(/^---\r?\n[\s\S]*?\r?\n---/, (m) => m.replace(/[^\n]/g, ""));
-    for (const r of parseRuleItems(doc.source, body)) {
+    for (const r of parseRuleItems(doc.source, body, scope)) {
       if (used + r.text.length > budget) {
         omitted++;
         continue;

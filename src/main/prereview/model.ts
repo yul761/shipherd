@@ -6,7 +6,7 @@ import { toCliJsonSchema, validate } from "../handoff/schema";
 import type { Candidate } from "../routing/router";
 import type { RepoRule } from "./repo-rules";
 import { stripModelTags } from "../util/judge-text";
-import { normalizePath } from "../../shared/glob";
+import { inScope, normalizePath } from "../../shared/glob";
 import type { CheckSummary, DiffFile, EvidenceItem, EvidenceVerified, Violation } from "../../shared/prereview";
 
 export type ExecRun = (o: ExecOptions) => Promise<HeadlessExecResult>;
@@ -122,7 +122,7 @@ export function preReviewPrompt(i: PreReviewModelInput): string {
       : `\n（这是第 ${b.index} 批，共 ${b.count} 批：按相关度排序后的第 ${b.first}～${b.last} 条，一共 ${b.total} 条。其余的规矩另外审；这次对照这里列出的规矩看。）`
     : "";
   const repoRules = i.repoRules.length
-    ? i.repoRules.map((r) => `- repoRule=${r.id}: ${r.text}`).join("\n") +
+    ? i.repoRules.map((r) => `- repoRule=${r.id}${r.paths.length ? ` (${en ? "only" : "只管"} ${r.paths.join(", ")})` : ""}: ${r.text}`).join("\n") +
       (i.repoRulesOmitted > 0 ? (en ? `\n(${i.repoRulesOmitted} more items did not fit.)` : `\n（另有 ${i.repoRulesOmitted} 条放不下，没给。）`) : "")
     : null;
   const head = en
@@ -198,6 +198,8 @@ export function filterViolations(
     // 编了个不存在的规矩 id：除非同时引了一条认得的仓库规矩，否则丢掉。
     if (v.lessonId !== null && !lesson && !rule) continue;
     if (!lesson && !check && !rule) continue;
+    // 仓库规矩只管它自己的路径（frontmatter paths、子目录 CLAUDE.md）：报在范围外文件上的不算。
+    if (rule && !inScope(file, rule.paths)) continue;
     let severity = v.severity;
     if (lesson?.strength === "should") severity = "should";
     if (!lesson && check?.severity === "warn") severity = "should";

@@ -457,7 +457,7 @@ describe("pre-review input quality (BTL-297)", () => {
     const h = makePreReviewHandler({
       ...s.rd, exec, lessons: () => many(170),
       checks: () => ({ absent: null, hits: [] }),
-      repoRules: async () => ({ rules: [{ id: "CLAUDE.md#3", source: "CLAUDE.md", text: "Sort imports" }], omitted: 0 }),
+      repoRules: async () => ({ rules: [{ id: "CLAUDE.md#3", source: "CLAUDE.md", text: "Sort imports", paths: [] }], omitted: 0 }),
       ticketDescription: (k) => (k === "T-1" ? "AC: the export button works offline" : null),
     });
     expect(await h(s.ctx(id).c)).toEqual({ done: true });
@@ -556,7 +556,7 @@ describe("pre-review input quality (BTL-297)", () => {
       x.task !== "pre_review"
         ? ok({ items: [] })
         : { ...answer([{ lessonId: null, checkKey: null, repoRule: "CLAUDE.md#3", file: "src/a.ts", line: 1, severity: "must", what: "imports unsorted", fix: "sort" }]), result: { model: "claude-opus-5-5" } as never };
-    const h = makePreReviewHandler({ ...s.rd, exec, repoRules: async () => ({ rules: [{ id: "CLAUDE.md#3", source: "CLAUDE.md", text: "Sort imports" }], omitted: 0 }) });
+    const h = makePreReviewHandler({ ...s.rd, exec, repoRules: async () => ({ rules: [{ id: "CLAUDE.md#3", source: "CLAUDE.md", text: "Sort imports", paths: [] }], omitted: 0 }) });
     await h(s.ctx(id).c);
     const row = s.repo.get(id)!;
     expect(row.model).toBe("claude-opus-5-5");

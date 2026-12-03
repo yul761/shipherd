@@ -39,11 +39,11 @@ describe("parseRuleItems", () => {
       "* another",
     ].join("\n");
     expect(parseRuleItems("CLAUDE.md", md)).toEqual([
-      { id: "CLAUDE.md#1", source: "CLAUDE.md", text: "No `patch()` in unit tests. Use fakes instead. - even for time" },
-      { id: "CLAUDE.md#2", source: "CLAUDE.md", text: "Imports sorted." },
-      { id: "CLAUDE.md#16", source: "CLAUDE.md", text: "Deploy order is N/N-1 safe." },
-      { id: "CLAUDE.md:15", source: "CLAUDE.md", text: "A bullet rule" },
-      { id: "CLAUDE.md:16", source: "CLAUDE.md", text: "another" },
+      { id: "CLAUDE.md#1", source: "CLAUDE.md", text: "No `patch()` in unit tests. Use fakes instead. - even for time", paths: [] },
+      { id: "CLAUDE.md#2", source: "CLAUDE.md", text: "Imports sorted.", paths: [] },
+      { id: "CLAUDE.md#16", source: "CLAUDE.md", text: "Deploy order is N/N-1 safe.", paths: [] },
+      { id: "CLAUDE.md:15", source: "CLAUDE.md", text: "A bullet rule", paths: [] },
+      { id: "CLAUDE.md:16", source: "CLAUDE.md", text: "another", paths: [] },
     ]);
   });
   it("a second numbered list that restarts at 1 falls back to line ids, and long items are cut", () => {
@@ -90,6 +90,8 @@ describe("readRepoRules", () => {
       [".claude/rules/style.md:1", "Style rule"],
       [".claude/rules/ts.md:4", "Svc ts rule"],
     ]);
+    // 范围带下去：子目录的 CLAUDE.md 只管它那个目录，frontmatter 写了 paths 的只管那些路径。
+    expect(r.rules.map((x) => x.paths)).toEqual([[], ["svc/**"], [], ["svc/**"]]);
     expect(r.omitted).toBe(0);
   });
   it("stops at the budget and counts what did not fit", async () => {
@@ -114,7 +116,7 @@ describe("readRepoRules", () => {
   it("a rule file scoped with a brace glob applies to a matching change", async () => {
     const root = tmp();
     write(root, ".claude/rules/ts.md", "---\npaths: [\"src/**/*.{ts,tsx}\"]\n---\n- TS rule");
-    expect((await readRepoRules(root, ["src/a.tsx"])).rules.map((r) => r.text)).toEqual(["TS rule"]);
+    expect((await readRepoRules(root, ["src/a.tsx", "web/b.ts"])).rules.map((r) => [r.text, r.paths])).toEqual([["TS rule", ["src/**/*.{ts,tsx}"]]]);
     expect((await readRepoRules(root, ["src/a.py"])).rules).toEqual([]);
   });
   it.skipIf(process.platform === "win32")("follows a symlink that stays inside the repo (CLAUDE.md -> AGENTS.md)", async () => {

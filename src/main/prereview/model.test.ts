@@ -26,7 +26,8 @@ const input = (p: Partial<PreReviewModelInput> = {}): PreReviewModelInput => ({
   cwd: "/w", ticketKey: "BTL-1", ticketTitle: "Do it", producer: { model: "dev-model", tier: "high" }, files, diffText: "### src/a.ts", lessons, batch: null,
   repoRules: [], repoRulesOmitted: 0, ticketDescription: null, checks, evidence: [], lang: "en", ...p,
 });
-const repoRules: RepoRule[] = [{ id: "CLAUDE.md#16", source: "CLAUDE.md", text: "Deploy order is N/N-1 safe" }];
+const repoRules: RepoRule[] = [{ id: "CLAUDE.md#16", source: "CLAUDE.md", text: "Deploy order is N/N-1 safe", paths: [] }];
+const scoped: RepoRule = { id: ".claude/rules/b.md:4", source: ".claude/rules/b.md", text: "Use snake_case", paths: ["backend/**", "src/b.*"] };
 const v = (p: Record<string, unknown>) => ({ lessonId: null, checkKey: null, repoRule: null, file: "src/a.ts", line: 3, severity: "must", what: "bad", fix: "do better", ...p });
 
 describe("routing for G's tasks", () => {
@@ -61,6 +62,13 @@ describe("filterViolations", () => {
     );
     expect(out.map((x) => [x.repoRule, x.lessonId, x.checkKey, x.line, x.severity])).toEqual([["CLAUDE.md#16", null, null, 3, "should"], ["CLAUDE.md#16", null, null, 9, "should"]]);
     expect(out[0]!.lessonText).toBe("Deploy order is N/N-1 safe");
+  });
+  it("a path-scoped repo rule is only accepted on files inside its paths", () => {
+    const out = filterViolations(
+      [v({ repoRule: scoped.id, file: "src/a.ts" }), v({ repoRule: scoped.id, file: "src/b.ts" })] as never,
+      lessons, checks, files, [...repoRules, scoped],
+    );
+    expect(out.map((x) => [x.repoRule, x.file])).toEqual([[scoped.id, "src/b.ts"]]);
   });
   it("a repo rule is not accepted when none were given, and a lesson wins over a repo rule on the same finding", () => {
     expect(filterViolations([v({ repoRule: "CLAUDE.md#16" })] as never, lessons, checks, files)).toEqual([]);
@@ -126,6 +134,8 @@ describe("preReviewByModel", () => {
     expect(p).toContain("## Repo rules");
     expect(p).toContain("- repoRule=CLAUDE.md#16: Deploy order is N/N-1 safe");
     expect(p).toContain("(4 more items did not fit.)");
+    expect(preReviewPrompt(input({ repoRules: [scoped] }))).toContain("- repoRule=.claude/rules/b.md:4 (only backend/**, src/b.*): Use snake_case");
+    expect(preReviewPrompt(input({ repoRules: [scoped], lang: "zh" }))).toContain("- repoRule=.claude/rules/b.md:4 (只管 backend/**, src/b.*): Use snake_case");
     expect(p).toContain("Acceptance: export works offline.");
     expect(p).not.toContain("x".repeat(TICKET_CONTEXT_CHARS));
     const zh = preReviewPrompt(input({ repoRules, lang: "zh" }));
