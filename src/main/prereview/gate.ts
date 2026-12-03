@@ -19,7 +19,7 @@ export type Requester = string | "shipherd" | null;
 const WARN_ONLY: ReadonlySet<PreReviewPauseReason> = new Set(["manual", "cost", "quota", "outside_hours"]);
 
 export interface PreReviewGateDeps {
-  repo: Pick<PreReviewRepo, "latestFor" | "shouldAnswers" | "shouldGateShown" | "markShouldGateShown" | "hasOpenFor" | "hasAny">;
+  repo: Pick<PreReviewRepo, "latestFor" | "shouldAnswers" | "shouldGateShown" | "markShouldGateShown" | "hasOpenFor" | "hasAny" | "latestDoneOnBranch">;
   slugOf(repoPath: string): Promise<string | null>;
   /** 分支在这个仓库里的提交；读不到 null。 */
   headSha(repoPath: string, branch: string): Promise<string | null>;
@@ -48,9 +48,11 @@ const MSG = {
     undelivered: (act: string, sha: string) => `先别${act}：这个提交（${sha}）的预审出结果了，但还没送到你这里。先调 pre_review_result（sha 填 ${sha}）看结果、处理完，再${act}。`,
     undeliveredOther: (act: string, sha: string) => `提醒：这个提交（${sha}）的预审结果还没送到负责它的 session。这次不拦你${act}，但最好等它处理完结果。`,
     paused: (act: string, sha: string, why: string) => `提醒：这个提交（${sha}）的预审停着（${why}），这次不拦你${act}。预审恢复后结果还会送来，到时再处理。`,
-    should: (sha: string, lines: string[], more: number, blocks: boolean) =>
+    should: (sha: string, lines: string[], more: number, blocks: boolean, earlier: boolean) =>
       [
-        `先别开 PR：这个提交（${sha}）的预审还有 ${lines.length + more} 条建议项没答复：`,
+        earlier
+          ? `先别开 PR：当前提交还没预审过，这个分支上一次预审（提交 ${sha}）还有 ${lines.length + more} 条建议项没答复：`
+          : `先别开 PR：这个提交（${sha}）的预审还有 ${lines.length + more} 条建议项没答复：`,
         ...lines,
         ...(more > 0 ? [`- 还有 ${more} 条，pre_review_result（sha 填 ${sha}）里看全部`] : []),
         `用 pre_review_respond（sha 填 ${sha}）逐条答复（fixed，或者 declined 写上为什么不改），再开 PR。`,
@@ -64,9 +66,11 @@ const MSG = {
     undelivered: (act: string, sha: string) => `Don't ${act} yet: the pre-review of this commit (${sha}) has a result that hasn't reached you. Call pre_review_result (sha: ${sha}), deal with it, then ${act}.`,
     undeliveredOther: (act: string, sha: string) => `Heads-up: the pre-review result of this commit (${sha}) hasn't reached the session it's for. Not stopping you from trying to ${act}, but it's better to wait until that session has dealt with it.`,
     paused: (act: string, sha: string, why: string) => `Heads-up: the pre-review of this commit (${sha}) is paused (${why}), so this time you can ${act}. The result still comes once it resumes; deal with it then.`,
-    should: (sha: string, lines: string[], more: number, blocks: boolean) =>
+    should: (sha: string, lines: string[], more: number, blocks: boolean, earlier: boolean) =>
       [
-        `Don't open the PR yet: the pre-review of this commit (${sha}) has ${lines.length + more} should items you haven't answered:`,
+        earlier
+          ? `Don't open the PR yet: this commit hasn't been pre-reviewed, and the branch's last pre-review (commit ${sha}) has ${lines.length + more} should items you haven't answered:`
+          : `Don't open the PR yet: the pre-review of this commit (${sha}) has ${lines.length + more} should items you haven't answered:`,
         ...lines,
         ...(more > 0 ? [`- ${more} more; see them all with pre_review_result (sha: ${sha})`] : []),
         `Answer each one with pre_review_respond (sha: ${sha}; fixed, or declined with why), then open the PR.`,
@@ -153,18 +157,22 @@ export class PreReviewGate {
   }
 
   private shouldAt(target: ReviewTarget, who: Requester): PreReviewVerdict {
-    const row = this.d.repo.latestFor(target);
+    // 当前提交没预审过：沿用这个分支上一次跑完的预审，换个提交、不交证据绕不过没答复的建议项。
+    // 当前提交有预审（排队、在跑也算）时只看它：新结果会取代旧的。
+    const exact = this.d.repo.latestFor(target);
+    const row = exact ?? this.d.repo.latestDoneOnBranch(target);
     if (!row || row.status !== "done" || !this.d.enabled(row.ticketKey)) return null;
     const open = unansweredShould(row.violations, this.d.repo.shouldAnswers(row.id));
     if (open.length === 0) return null;
     const { msg } = this.m();
-    const sha = target.headSha.slice(0, 7);
+    // 答复要按那次预审的提交来（pre_review_respond 的 sha）。
+    const sha = row.target.headSha.slice(0, 7);
     const blocks = this.d.shouldBlocks(target.repoSlug);
     // 不真拦（shouldBlocks 关着）时「拦一次」是给负责的 session 看的：别的 session、Shipherd 自己的路径（栈开 PR）只提醒。
     if (!blocks && (who === "shipherd" || !this.isRecipient(row, who))) return { note: msg.shouldOther(sha, open.length) };
     if (!blocks && this.d.repo.shouldGateShown(row.id) !== null) return null;
     const lines = open.slice(0, DELIVERY_MAX_VIOLATIONS).map((s) => `- ${shouldLabel(s.item)} ${violationLine(s.violation)}`);
-    const deny = msg.should(sha, lines, open.length - lines.length, blocks);
+    const deny = msg.should(sha, lines, open.length - lines.length, blocks, exact === null);
     return blocks ? { deny } : { deny, shownId: row.id };
   }
 }

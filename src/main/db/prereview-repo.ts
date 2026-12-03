@@ -203,6 +203,14 @@ export class PreReviewRepo {
     return r ? toReview(r) : null;
   }
 
+  /** 这个分支最近一次跑完的预审（BTL-296）：当前提交没预审过时，开 PR 前沿用它没答复的建议项，换个提交不交证据绕不过去。 */
+  latestDoneOnBranch(t: { repoSlug: string; branch: string }): PreReviewRow | null {
+    const r = this.db
+      .prepare(`SELECT * FROM pre_reviews WHERE repo_slug = ? AND branch = ? AND status = 'done' ORDER BY id DESC LIMIT 1`)
+      .get(t.repoSlug, t.branch) as Row | undefined;
+    return r ? toReview(r) : null;
+  }
+
   /** 这个 ticket 对这份代码最近的一次预审（ticketKey 为 null 时找没有 ticket 的）。重跑沿用 session、证据时用：别的 ticket 的不算。 */
   latestForTicket(ticketKey: string | null, t: ReviewTarget): PreReviewRow | null {
     const r = this.db

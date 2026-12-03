@@ -15,10 +15,11 @@ function setup(o: { blocks?: boolean; paused?: PreReviewPauseReason | null; enab
   new TicketsRepo(db).insert({ key: "T-1", title: null, status: "active", statusManual: null, createdAt: 1, archivedAt: null });
   const repo = new PreReviewRepo(db);
   let now = o.now ?? 10_000;
+  let head = SHA;
   const gate = new PreReviewGate({
     repo,
     slugOf: async () => "o/r",
-    headSha: async () => SHA,
+    headSha: async () => head,
     enabled: () => o.enabled ?? true,
     shouldBlocks: () => o.blocks ?? false,
     pausedWhy: () => o.paused ?? null,
@@ -33,7 +34,7 @@ function setup(o: { blocks?: boolean; paused?: PreReviewPauseReason | null; enab
     return id;
   };
   const target = { repoPath: "/r", branch: "feat", headSha: SHA };
-  return { repo, gate, add, target, tick: (ms: number) => (now += ms) };
+  return { repo, gate, add, target, tick: (ms: number) => (now += ms), commit: (sha: string) => (head = sha) };
 }
 
 describe("PreReviewGate: ready / Copilot review wait for the pre-review (BTL-296)", () => {
@@ -163,6 +164,26 @@ describe("PreReviewGate: should items when opening a PR (BTL-296)", () => {
     const t = setup();
     t.add("queued");
     expect(await t.gate.prOpen(t.target, "review", "s")).toMatchObject({ deny: expect.stringContaining("请 Copilot review") });
+  });
+
+  it("a newer commit without a pre-review can't skip the branch's unanswered should items; a pre-review of the new commit takes over (BTL-296)", async () => {
+    const t = setup({ blocks: true });
+    t.add("done", { violations: [v("should", 1)], ...delivered });
+    const b = { ...t.target, headSha: "b".repeat(40) };
+    t.commit(b.headSha);
+    const r = await t.gate.prOpen(b, null, "s");
+    expect(r).toMatchObject({ deny: expect.stringContaining(`上一次预审（提交 ${SHA.slice(0, 7)}）`) });
+    expect((r as { deny: string }).deny).toContain(`pre_review_respond（sha 填 ${SHA.slice(0, 7)}）`);
+    const once = setup();
+    const oid = once.add("done", { violations: [v("should", 1)], ...delivered });
+    once.commit(b.headSha);
+    expect(await once.gate.prOpen(b, null, "s")).toMatchObject({ shownId: oid });
+    // B 自己有预审了：只看 B 的（排队中不拦建议项，跑完没有建议项就放行）
+    const bid = t.repo.insert({ ticketKey: "T-1", sessionId: "s", target: { ...T, headSha: b.headSha }, cwd: null, base: null, prId: null, trigger: "evidence", createdAt: 2 });
+    expect(await t.gate.prOpen(b, null, "s")).toBeNull();
+    t.repo.update(bid, { status: "done", violations: [], deliveredAt: 9_600, finishedAt: 9_500, verdict: "clean" });
+    expect(await t.gate.prOpen(b, null, "s")).toBeNull();
+    expect(t.repo.latestDoneOnBranch(T)?.id).toBe(bid);
   });
 
   it("the shown mark survives a new gate (restart)", async () => {
