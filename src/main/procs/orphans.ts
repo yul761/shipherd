@@ -1,7 +1,7 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { MonitorSample } from "./memory-monitor";
-import { childrenIndex, compareStart, treeOf, type ProcInfo, type ProcTable } from "./proc-table";
+import { childrenIndex, compareStart, treeOf, type ProcInfo, type ProcReadOptions, type ProcTable } from "./proc-table";
 
 /**
  * 孤儿清理（WS-M F，设计 §7）。
@@ -21,7 +21,8 @@ export interface OwnedProc {
 
 export interface OrphanDeps {
   enabled(): boolean;
-  readTable(): Promise<ProcTable | null>;
+  /** 读进程表；read.extraPids 是要命令行的 pid（Windows 原生读法只读 Shipherd 底下和这些，BTL-293）。 */
+  readTable(read?: ProcReadOptions): Promise<ProcTable | null>;
   /** 开着的终端里那个进程的 pid。 */
   liveRoots(): number[];
   /** 发信号；进程已经不在时抛错也没关系。force：SIGKILL / taskkill /F。 */
@@ -77,6 +78,13 @@ export class OrphanSweeper {
   private saved = "";
 
   constructor(private readonly d: OrphanDeps) {}
+
+  /** 记着的所有进程的 pid（包括休眠时留下的）：进程表要读它们的命令行才认得回来（BTL-293）。 */
+  watchedPids(): number[] {
+    const out = new Set<number>(this.spared.keys());
+    for (const m of this.owned.values()) for (const pid of m.keys()) out.add(pid);
+    return [...out];
+  }
 
   /** 每次采样：把每个开着的终端底下现在的进程加进记录，认回被收养走的，再去掉已经退出的。 */
   async onSample(s: MonitorSample): Promise<void> {
@@ -148,7 +156,8 @@ export class OrphanSweeper {
 
   private async sweep(candidates: OwnedProc[], why: string): Promise<number> {
     if (candidates.length === 0) return 0;
-    const table = await this.d.readTable();
+    const extraPids = candidates.map((c) => c.pid);
+    const table = await this.d.readTable({ extraPids });
     if (!table) return 0;
     // 上次采样之后才被收养走的（比如终端结束时父进程跟着退出）也认回来。
     const all = new Map(candidates.map((c) => [c.pid, c]));
@@ -166,7 +175,8 @@ export class OrphanSweeper {
       }
     }
     await this.d.sleep(KILL_WAIT_MS);
-    const after = await this.d.readTable();
+    // adopt 新认回来的也在 victims 里：它们的父进程杀掉后退出，也要读到命令行才核对得上（BTL-293）。
+    const after = await this.d.readTable({ extraPids: victims.map((v) => v.pid) });
     for (const v of victims) {
       if (!after || !same(v, after.get(v.pid))) continue;
       this.d.log(`orphan cleanup: pid ${v.pid} still running, forcing it`);

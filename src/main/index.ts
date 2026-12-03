@@ -790,7 +790,7 @@ async function bootstrap(): Promise<void> {
     paths, platform: process.platform, env: process.env, settings, bundledHookBin: bundledHookPath(), memoryMcpScript: bundledMemoryMcpPath(), log: logger, onHookBinCurrent: seedSkillTracking,
     // 清以前装的 hook 副本前看进程表：上次留下来的 claude 还指着它就留着（总控复核 5）。
     liveCommandLines: async () => {
-      const t = await procTableReader(process.platform, (m) => logger(m))();
+      const t = await procTableReader(process.platform, (m) => logger(m))({ full: true });
       return t ? [...t.values()].map((p) => p.args) : null;
     },
     // 先用登录 shell 的 PATH 重新找 gh，再看它登没登录（向导第 1 步、环境检查，BTL-249）。
@@ -4772,7 +4772,7 @@ if (process.argv.includes("--smoke")) {
   // BTL-260：老用户的锁和旧版 Butler 共用，Butler 开着时这里也会退出，看上去像「打不开」：先说一声再退出。
   if (!usingLegacyUserData) app.quit();
   else
-    void readProcTable(process.platform)
+    void readProcTable(process.platform, undefined, undefined, { read: { full: true } })
       .then((t) => legacyButlerHolder(t))
       .catch(() => "unknown" as const)
       .then(async (holder) => {

@@ -53,11 +53,22 @@ export function openDatabase(file: string, o: OpenDatabaseOptions = {}): Db {
     // WAL 下 NORMAL 是安全的（BTL-275）：断电最多丢最后几次提交，库不会坏；FULL 每次自动提交都在主线程 fsync 一次。
     // 迁移完才改：迁移和它前面的备份照旧在 FULL 下跑，备份自己还另外 fsync（backup.ts）。
     db.exec("PRAGMA synchronous = NORMAL;");
+    tuneReads(db, file);
   } catch (e) {
     db.close();
     throw e;
   }
   return db;
+}
+
+/**
+ * 读缓存（BTL-293）：默认页缓存只有约 2MB，库有几十到一百多 MB 时，turn:board、now:view 这些热点读页每次都走系统调用（Windows 上更贵）。
+ * 页缓存 32MB（负数是 KiB）、内存映射最多 256MB（读页变成内存拷贝；只是上限，不会一次占满）、临时表和排序放内存。
+ * 迁移和备份之后才设：它们照旧在默认设置下跑（备份走 VACUUM INTO / 复制，不受影响）；内存库没有文件可映射，只设页缓存。
+ */
+export function tuneReads(db: Db, file: string): void {
+  db.exec("PRAGMA cache_size = -32768; PRAGMA temp_store = MEMORY;");
+  if (file !== ":memory:") db.exec("PRAGMA mmap_size = 268435456;");
 }
 
 /**

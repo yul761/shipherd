@@ -29,17 +29,21 @@ function setup(tables: ProcTable[], roots: number[] = []) {
   const file = join(dir, "procs", "owned.json");
   const kills: [number, boolean][] = [];
   const logs: string[] = [];
+  const reads: number[][] = [];
   let i = 0;
   const s = new OrphanSweeper({
     enabled: () => true,
-    readTable: async () => tables[Math.min(i++, tables.length - 1)],
+    readTable: async (read) => {
+      reads.push(read?.extraPids ? [...read.extraPids] : []);
+      return tables[Math.min(i++, tables.length - 1)];
+    },
     liveRoots: () => roots,
     kill: (pid, force) => void kills.push([pid, force]),
     file,
     sleep: async () => {},
     log: (m) => void logs.push(m),
   });
-  return { s, file, kills, logs };
+  return { s, file, kills, logs, reads };
 }
 
 describe("OrphanSweeper (WS-M F)", () => {
@@ -139,5 +143,30 @@ describe("OrphanSweeper (WS-M F)", () => {
     k(7, false);
     k(7, true);
     expect(runs).toEqual([["taskkill", "/PID", "7"], ["taskkill", "/PID", "7", "/F"]]);
+  });
+
+  // BTL-293：Windows 原生读法只给 Shipherd 底下的进程读命令行；记着的进程不在它底下时，要靠这些 pid 才认得回来。
+  it("lists every pid it keeps (open terminals and spared watchers) and asks for their command lines when it sweeps", async () => {
+    const before = table(L.claude, L.shell, L.vite, L.other);
+    const left = table(L.vite.replace("  112   111", "  112     1"), L.other);
+    const { s, reads } = setup([left, left]);
+    await s.onSample(sample(before, [{ termId: "t1", pid: 110 }]));
+    s.spare("h1", [{ pid: 999, start: "x", args: "node watcher" }]);
+    expect(s.watchedPids().sort((a, b) => a - b)).toEqual([110, 111, 112, 999]);
+    await s.termExited("t1");
+    expect(reads.length).toBe(2);
+    expect(reads[0].sort((a, b) => a - b)).toEqual([110, 111, 112]);
+    expect(reads[1]).toEqual([112]); // 杀完再读：只核对还活着、被结束的那个
+  });
+
+  it("asks for the command lines of every victim on the post-kill read, including descendants adopted during the sweep", async () => {
+    const before = table(L.claude, L.shell);
+    // 扫的时候才发现 vite（112）是记着的 shell（111）的子进程；它不在原来的候选里。
+    const now = table(L.shell, L.vite);
+    const { s, reads } = setup([now, now]);
+    await s.onSample(sample(before, [{ termId: "t1", pid: 110 }]));
+    await s.termExited("t1");
+    expect(reads.length).toBe(2);
+    expect(reads[1].sort((a, b) => a - b)).toEqual([111, 112]);
   });
 });

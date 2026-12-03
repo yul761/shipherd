@@ -5,8 +5,10 @@ import type { ProcInfo, ProcTable } from "./proc-table";
  * 用 koffi（N-API 的 FFI，预编译好的二进制，和 Electron 的 ABI 无关，不用编译）在 Shipherd 进程里调：
  * - NtQuerySystemInformation(SystemProcessInformation)：一次拿到所有进程的 pid、父 pid、创建时间、工作集、映像名，
  *   不用打开进程，没权限的进程也有（Win32_Process 读的也是这份数据）；
- * - 每个进程 OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION) + NtQueryInformationProcess(ProcessCommandLineInformation) 读命令行，
- *   打不开的留空，和 Win32_Process 的 CommandLine 为空一样退回进程名。
+ * - 命令行：OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION) + NtQueryInformationProcess(ProcessCommandLineInformation)，
+ *   打不开的留空，和 Win32_Process 的 CommandLine 为空一样退回进程名。只读「用得到」的那些（BTL-293）：
+ *   Shipherd 主进程的子孙，加上孤儿清理、休眠登记过的 pid 和它们的子孙；系统里别的 300–500 个进程只给进程名。
+ *   要整张表的命令行（找旧版留下的进程）时传 full。
  * 只在 win32 上加载；加载不了或者调用出错时抛错，由调用方退回 PowerShell。
  */
 
@@ -33,6 +35,59 @@ export interface RawWinProc {
   workingSet: bigint;
   /** 映像名（Shipherd.exe）；pid 0 是空的。 */
   name: string;
+}
+
+/** 读进程表的选项。 */
+export interface ProcReadOptions {
+  /** 每个进程都读命令行（找不在 Shipherd 底下的进程时要，比如旧版 Butler 的锁）。 */
+  full?: boolean;
+  /** 除了 Shipherd 主进程和 setCmdlineScope 登记的，这次还要命令行的 pid（连它们的子孙）。 */
+  extraPids?: Iterable<number>;
+}
+
+let scopeProvider: (() => Iterable<number>) | null = null;
+/** 登记「一直要命令行」的 pid 的来源（孤儿清理记下的进程、开着的终端）；每次读表时问一次。 */
+export function setCmdlineScope(provider: (() => Iterable<number>) | null): void {
+  scopeProvider = provider;
+}
+
+/**
+ * 要读命令行的 pid：roots 和它们的子孙（按 ppid）。和 proc-table 的 childrenIndex 一样，比父进程还早启动的不算子进程
+ * （Windows 重用 pid，老进程的 ppid 会指着后来的同号进程）。roots 里不在表里的忽略。
+ */
+export function cmdlineScope(raws: readonly RawWinProc[], roots: Iterable<number>): Set<number> {
+  const byPid = new Map<number, RawWinProc>();
+  const kids = new Map<number, number[]>();
+  for (const r of raws) byPid.set(r.pid, r);
+  for (const r of raws) {
+    const parent = byPid.get(r.ppid);
+    if (!parent || parent.pid === r.pid) continue;
+    if (r.createTime > 0n && parent.createTime > 0n && r.createTime < parent.createTime) continue;
+    const list = kids.get(r.ppid);
+    if (list) list.push(r.pid);
+    else kids.set(r.ppid, [r.pid]);
+  }
+  const out = new Set<number>();
+  const queue: number[] = [];
+  for (const root of roots) if (byPid.has(root) && !out.has(root)) {
+      out.add(root);
+      queue.push(root);
+    }
+  for (let i = 0; i < queue.length; i++) {
+    for (const c of kids.get(queue[i]) ?? []) {
+      if (out.has(c)) continue;
+      out.add(c);
+      queue.push(c);
+    }
+  }
+  return out;
+}
+
+/** 整张表：wanted 里的（null 是全部）读命令行，别的只给进程名。readCmd 读不到返回 null。 */
+export function buildProcTable(raws: readonly RawWinProc[], wanted: ReadonlySet<number> | null, readCmd: (pid: number) => string | null): ProcTable {
+  const t: ProcTable = new Map();
+  for (const raw of raws) t.set(raw.pid, winProcInfo(raw, wanted === null || wanted.has(raw.pid) ? readCmd(raw.pid) : null));
+  return t;
 }
 
 /** UNICODE_STRING 的内容：指针 ptr 指向 buf（地址 base、有效长度 len）里面；不在里面返回 null（不去读别处的内存）。 */
@@ -94,8 +149,8 @@ export function winProcInfo(raw: RawWinProc, commandLine: string | null): ProcIn
 
 /** 加载好的原生接口。每个方法出错都抛（调用方退回 PowerShell）。 */
 export interface WinNative {
-  /** 整张进程表。 */
-  procTable(): ProcTable;
+  /** 整张进程表（命令行只读 o 说的那些，见 ProcReadOptions）。 */
+  procTable(o?: ProcReadOptions): ProcTable;
   /** 开 / 关 EcoQoS（ProcessPowerThrottling）。关的时候 ControlMask 也清掉，回到系统自己管。返回改成了没有（进程没了、没权限是 false）。 */
   setEcoQos(pid: number, on: boolean): boolean;
 }
@@ -125,14 +180,16 @@ function bind(koffi: Koffi): WinNative {
   const CloseHandle = kernel32.func("__stdcall", "CloseHandle", "int", [HANDLE]);
   const SetProcessInformation = kernel32.func("__stdcall", "SetProcessInformation", "int", [HANDLE, "int32", "void *", "uint32"]);
 
-  // 上次够用的大小：进程数变化不大，一般一次就够。
+  // 上次够用的大小：进程数变化不大，一般一次就够；缓冲留着重用（每分钟读一次，不再每次新分配 512KB）。
   let spiSize = 512 * 1024;
+  let spiBuf = Buffer.alloc(spiSize);
   const cmdBuf = Buffer.alloc(CMDLINE_BUF);
   const cmdBase = koffi.address(cmdBuf);
 
   const systemProcesses = (): RawWinProc[] => {
     for (let attempt = 0; attempt < 6; attempt++) {
-      const buf = Buffer.alloc(spiSize);
+      if (spiBuf.length !== spiSize) spiBuf = Buffer.alloc(spiSize);
+      const buf = spiBuf;
       const ret = [0];
       const status = (NtQuerySystemInformation(SYSTEM_PROCESS_INFORMATION, buf, spiSize, ret) as number) >>> 0;
       if (status === 0) return walkSystemProcesses(buf, koffi.address(buf), ret[0]);
@@ -157,10 +214,10 @@ function bind(koffi: Koffi): WinNative {
   };
 
   return {
-    procTable() {
-      const t: ProcTable = new Map();
-      for (const raw of systemProcesses()) t.set(raw.pid, winProcInfo(raw, commandLine(raw.pid)));
-      return t;
+    procTable(o = {}) {
+      const raws = systemProcesses();
+      const wanted = o.full ? null : cmdlineScope(raws, [process.pid, ...(scopeProvider?.() ?? []), ...(o.extraPids ?? [])]);
+      return buildProcTable(raws, wanted, commandLine);
     },
     setEcoQos(pid, on) {
       const h = OpenProcess(PROCESS_SET_INFORMATION, 0, pid);

@@ -355,14 +355,20 @@ describe("readProcTable with the native Windows reader (BTL-284)", () => {
 describe.runIf(process.platform === "win32")("the native Windows reader on this machine (BTL-284)", () => {
   it("reads this process and its parent the same as PowerShell does, far faster", async () => {
     const native = winNative();
-    native.procTable(); // 第一次带着加载 koffi、绑定函数，不算在耗时里。
+    // 默认只读 Shipherd（这个进程）底下的命令行（BTL-293）：父进程要读就列出来。
+    const scope = { extraPids: [process.ppid] };
+    native.procTable(scope); // 第一次带着加载 koffi、绑定函数，不算在耗时里。
     const times: number[] = [];
     let t: ProcTable = new Map();
     for (let i = 0; i < 5; i++) {
       const t0 = performance.now();
-      t = native.procTable();
+      t = native.procTable(scope);
       times.push(performance.now() - t0);
     }
+    const f0 = performance.now();
+    const full = native.procTable({ full: true });
+    const fullMs = performance.now() - f0;
+    console.log(`[BTL-293] full read of all command lines: ${fullMs.toFixed(1)} ms, ${full.size} processes`);
     const p0 = performance.now();
     const ps = await readProcTable("win32", runCommand, undefined, { native: null });
     const psMs = performance.now() - p0;
@@ -396,5 +402,17 @@ describe("pre-rename process names", () => {
     expect(Object.fromEntries(classifyTree(10, t).map((p) => [p.pid, p.cls]))).toEqual({ 10: "claude", 11: "mcp_shipherd" });
     // Windows 上没有 .app 名字，按解释器跑的脚本起名：旧的 Butler.exe 也是解释器。
     expect(shortName("\"C:\\Users\\me\\AppData\\Local\\Programs\\Butler\\Butler.exe\" C:\\x\\memory-mcp\\butler-sessions-mcp.cjs")).toBe("butler-sessions-mcp");
+  });
+});
+
+// BTL-293：哪些进程要命令行只告诉 Windows 原生读法；PowerShell 退回时照旧读全部。
+describe("readProcTable read options (BTL-293)", () => {
+  it("hands the read options to the native reader only", async () => {
+    const seen: unknown[] = [];
+    const t = new Map([[1, { pid: 1, ppid: 0, rssKb: 1, start: "1", args: "a" }]]);
+    const native = (o?: unknown) => (seen.push(o), t);
+    const read = { full: true, extraPids: [7] };
+    expect(await readProcTable("win32", async () => "", () => {}, { native, read })).toBe(t);
+    expect(seen).toEqual([read]);
   });
 });

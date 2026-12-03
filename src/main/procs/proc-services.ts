@@ -4,7 +4,7 @@ import type { MemorySamplesRepo } from "../db/memory-samples-repo";
 import type { SessionsRepo } from "../db/sessions-repo";
 import type { SettingsRepo } from "../db/settings-repo";
 import { backgroundPriorityOn, memoryMonitorOn, orphanCleanupOn, refreshMemoryMb } from "../settings/settings-values";
-import { winNativeReady } from "./win-native";
+import { setCmdlineScope, winNativeReady } from "./win-native";
 import { MemoryMonitor, sampleIntervalMs, type AppMetric, type MonitorSample } from "./memory-monitor";
 import { MemoryRefresh } from "./memory-refresh";
 import { OrphanSweeper, platformKill } from "./orphans";
@@ -108,6 +108,8 @@ export function createProcServices(d: ProcServicesDeps): ProcServices {
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
     log: (m) => d.log(m),
   });
+  // Windows 原生读法只给 Shipherd 底下的进程读命令行（BTL-293）；孤儿清理记着的进程和开着的终端也要（被收养走的靠命令行认回来）。
+  setCmdlineScope(() => [...orphans.watchedPids(), ...d.pty.openIds().flatMap((t) => d.pty.pid(t) ?? [])]);
   const priority = new PriorityManager({
     enabled: () => backgroundPriorityOn(d.settings),
     visible: (termId) => visible.has(termId) && d.windowShown(),
@@ -163,6 +165,7 @@ export function createProcServices(d: ProcServicesDeps): ProcServices {
     },
     stop: async () => {
       monitor.stop();
+      setCmdlineScope(null);
       priority.close();
       await priority.restoreAll().catch((e: unknown) => d.log("restoring priority failed", e));
     },

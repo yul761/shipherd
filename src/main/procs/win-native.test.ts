@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { commandLineFrom, fallbackLog, SPI, walkSystemProcesses, winNative, winNativeReady, winProcInfo, type RawWinProc } from "./win-native";
+import { buildProcTable, cmdlineScope, commandLineFrom, fallbackLog, SPI, walkSystemProcesses, winNative, winNativeReady, winProcInfo, type RawWinProc } from "./win-native";
 
 /** 照 NtQuerySystemInformation(SystemProcessInformation) 的样子拼一块缓冲区：每条后面跟着它的名字（UTF-16）。base 是假的地址，只做加减，不解引用。 */
 function spiBuffer(base: bigint, procs: { pid: number; ppid: number; create: bigint; ws: bigint; name: string | null }[]): { buf: Buffer; len: number } {
@@ -120,5 +120,47 @@ describe.runIf(process.platform === "win32")("winNative on this machine (BTL-284
 
   it("counts as ready, so Windows samples every minute like macOS", () => {
     expect(winNativeReady()).toBe(true);
+  });
+});
+
+// BTL-293：只给 Shipherd 底下的进程读命令行。
+describe("cmdlineScope / buildProcTable (BTL-293)", () => {
+  const raw = (pid: number, ppid: number, createTime = 100n, name = `p${pid}.exe`): RawWinProc => ({ pid, ppid, createTime, workingSet: 4096n * BigInt(pid), name });
+  // 1 System → 10 Shipherd → (11 → 12), (13)；20 explorer 和它的一堆无关进程；30 是孤儿（父进程 99 已退出），31 是 30 的子进程。
+  const procs = [raw(0, 0, 0n), raw(1, 0), raw(10, 1), raw(11, 10), raw(12, 11), raw(13, 10), raw(20, 1), raw(21, 20), raw(22, 20), raw(30, 99), raw(31, 30)];
+
+  it("selects the main process and all its descendants, nothing else", () => {
+    expect([...cmdlineScope(procs, [10])].sort((a, b) => a - b)).toEqual([10, 11, 12, 13]);
+  });
+
+  it("adds extra roots (orphan records, open terminals) with their descendants, ignores roots that are gone", () => {
+    expect([...cmdlineScope(procs, [10, 30, 4242])].sort((a, b) => a - b)).toEqual([10, 11, 12, 13, 30, 31]);
+  });
+
+  it("does not follow a ppid that points at a reused pid (child older than its parent) nor loop on cycles", () => {
+    const reused = [raw(10, 1, 500n), raw(40, 10, 100n), raw(41, 10, 600n), raw(50, 51, 100n), raw(51, 50, 100n)];
+    expect([...cmdlineScope(reused, [10])].sort((a, b) => a - b)).toEqual([10, 41]);
+    expect([...cmdlineScope(reused, [50])].sort((a, b) => a - b)).toEqual([50, 51]);
+  });
+
+  it("reads command lines only for wanted pids: 400 processes, a 40-process tree → 40 reads instead of 400; the rest fall back to the image name", () => {
+    const many: RawWinProc[] = [raw(1, 0), raw(10, 1)];
+    for (let i = 0; i < 39; i++) many.push(raw(100 + i, i === 0 ? 10 : 100));
+    for (let i = 0; i < 360; i++) many.push(raw(1000 + i, 1));
+    expect(many.length).toBe(401);
+    const reads: number[] = [];
+    const read = (pid: number): string | null => (reads.push(pid), `cmd ${pid} --flag`);
+    const scoped = buildProcTable(many, cmdlineScope(many, [10]), read);
+    expect(reads.length).toBe(40);
+    expect(scoped.get(10)?.args).toBe("cmd 10 --flag");
+    expect(scoped.get(138)?.args).toBe("cmd 138 --flag");
+    expect(scoped.get(1000)?.args).toBe("p1000.exe");
+    expect(scoped.size).toBe(many.length);
+    // 其余字段（内存、启动时间、父进程）不受影响。
+    expect(scoped.get(1000)).toMatchObject({ pid: 1000, ppid: 1, rssKb: 4000, start: "100" });
+    reads.length = 0;
+    const full = buildProcTable(many, null, read);
+    expect(reads.length).toBe(401);
+    expect(full.get(1000)?.args).toBe("cmd 1000 --flag");
   });
 });
