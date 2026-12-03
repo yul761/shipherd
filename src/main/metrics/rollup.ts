@@ -1,6 +1,7 @@
 import { prUrlKey } from "../../shared/pr-url";
 import { withTransaction, type Db } from "../db/database";
-import type { MergeGateRepo } from "../db/merge-gate-repo";
+import { LEGACY_ORIGIN } from "../db/sessions-repo";
+import type { MergeGateRepo, MergeHold } from "../db/merge-gate-repo";
 import type { DailyRow, GroupKind, MetricEvent, MetricsRepo } from "../db/metrics-repo";
 import { registryModelFor } from "../routing/spend";
 import { USAGE_WEIGHTS } from "../usage/usage-summary";
@@ -42,13 +43,46 @@ export function usdOf(u: UsageFact, registry: readonly RegistryModel[]): { usd: 
   return { usd: (inTokens * m.priceIn + u.output * m.priceOut) / 1e6, partial: false };
 }
 
+/** 判断一个 PR 是不是 Shipherd 做的，只用到这几个字段。 */
+export type ShipherdPrKey = Pick<PrFact, "ticketKey" | "url" | "repoId" | "headBranch">;
+
+/** 一个 session 是不是 Shipherd 开的（origin 判，不是 Session.shipherd：那个是「全局总控」）。 */
+export const isShipherdOrigin = (origin: string): boolean => origin === "shipherd" || origin === LEGACY_ORIGIN;
+
+/**
+ * 实时版（预审排队用）：只取这一个 PR 要用到的几行（分支的主人、PR 链接的占位、这个 ticket 的 session），
+ * 再交给 shipherdMadeOf，和度量同一套规则、同一个「Shipherd 开的」口径。
+ */
+export function shipherdMadeLive(
+  pr: ShipherdPrKey,
+  live: {
+    owner: (ticketKey: string, repoId: number, branch: string) => { sessionId: string } | null;
+    session: (id: string) => { id: string; ticketKey: string | null; gitBranch: string | null; origin: string } | null;
+    ticketSessions: (ticketKey: string) => { id: string; ticketKey: string | null; gitBranch: string | null; origin: string }[];
+    prHolds: () => MergeHold[];
+  },
+): boolean {
+  const o = pr.repoId !== null && pr.headBranch ? live.owner(pr.ticketKey, pr.repoId, pr.headBranch) : null;
+  const key = prUrlKey(pr.url);
+  const holds = live.prHolds().filter((h) => h.prUrl !== null && prUrlKey(h.prUrl) === key);
+  const ids = new Set([...(o ? [o.sessionId] : []), ...holds.flatMap((h) => (h.sessionId ? [h.sessionId] : []))]);
+  const rows = new Map(live.ticketSessions(pr.ticketKey).map((s) => [s.id, s]));
+  for (const id of ids) {
+    const s = live.session(id);
+    if (s) rows.set(s.id, s);
+  }
+  const sessions: SessionFact[] = [...rows.values()].map((s) => ({ id: s.id, ticketKey: s.ticketKey, gitBranch: s.gitBranch, shipherd: isShipherdOrigin(s.origin), createdAt: 0 }));
+  const owners = o && pr.repoId !== null && pr.headBranch ? [{ ticketKey: pr.ticketKey, repoId: pr.repoId, branch: pr.headBranch, sessionId: o.sessionId }] : [];
+  return shipherdMadeOf({ owners, holds, sessions })(pr);
+}
+
 /** 这个 PR 是不是 Shipherd 做的（设计第 6 节）。 */
-export function isShipherdMade(pr: PrFact, f: Pick<Facts, "owners" | "holds" | "sessions">): boolean {
+export function isShipherdMade(pr: ShipherdPrKey, f: Pick<Facts, "owners" | "holds" | "sessions">): boolean {
   return shipherdMadeOf(f)(pr);
 }
 
 /** 先把 owners、占位、session 按 PR 能对上的键建好索引，再逐个 PR 判断（每小时整窗重算，PR 和 session 都可能上千）。 */
-export function shipherdMadeOf(f: Pick<Facts, "owners" | "holds" | "sessions">): (pr: PrFact) => boolean {
+export function shipherdMadeOf(f: Pick<Facts, "owners" | "holds" | "sessions">): (pr: ShipherdPrKey) => boolean {
   const byId = new Map(f.sessions.map((s) => [s.id, s]));
   const shipherd = (id: string | null) => (id ? byId.get(id)?.shipherd === true : false);
   const k = (...parts: (string | number | null)[]) => parts.join("\u0000");
