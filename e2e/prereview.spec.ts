@@ -61,7 +61,8 @@ test("evidence goes through pre-review into readiness, risk and a review brief",
   git("add", ".");
   git("commit", "-q", "-m", "greet the user");
   const sha = git("rev-parse", "HEAD").trim();
-  s.setGh(fixture(sha));
+  // PR 先不给：按真实顺序，先交证据、再开 PR。PR 先被读到的话，BTL-295 的「读到 PR 就排预审」会抢先排一次 trigger=pr，
+  // 卡在下面的 gate 里，队列页上在跑的就不是交证据这次了（时序决定，CI 上时好时坏）。
   // 第一次预审先卡在假 claude 里：看「预审中」的徽标、侧栏指示和队列页（BTL-271）。
   const gate = join(s.dir, "prereview-gate");
   writeFileSync(gate, "");
@@ -92,6 +93,8 @@ test("evidence goes through pre-review into readiness, risk and a review brief",
   // 1. 只交验收条件：预审做完，证据缺测试输出 → 没就绪。
   const first = await callTool(page, s, "submit_evidence", { acceptance: [{ criterion: "greets the user", how: "src/greet.ts returns Hello, <name>" }] });
   expect(first.error, first.text).toBe(false);
+  // 证据已经排上了：现在才让 PR 出现。PrWatcher 读到它时只把 pr_id 补到这次预审上，不再另排。
+  s.setGh(fixture(sha));
   // 预审卡着（BTL-271）：ticket 页头和 session 条上都是「预审中」（和「等 CI」分得开），侧栏有「预审 1 个进行中」。
   await expect.poll(() => fakeLog(s), { timeout: 90_000 }).toContain("pre-review held");
   await expect(page.locator(".ticket-header [data-testid=prereview-chip]")).toHaveAttribute("data-state", "running", { timeout: 30_000 });

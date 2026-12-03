@@ -38,3 +38,20 @@ describe("intake migration and repo (workstream N)", () => {
     expect(repo.get("nope")).toBeNull();
   });
 });
+
+describe("IntakeRepo.forTicket (BTL-297)", () => {
+  it("finds the intake a ticket started from: the recorded ticket key first, else the tracker key itself, never one recorded for another ticket", () => {
+    const db = new DatabaseSync(":memory:");
+    migrate(db);
+    const repo = new IntakeRepo(db);
+    repo.insert(rec("PROJ-1", { payload: { ...rec("PROJ-1").payload, description: "tracker copy" }, updatedAt: 9 }));
+    repo.insert(rec("file-abc", { ticketKey: "PROJ-1", payload: { ...rec("file-abc").payload, description: "started from here" }, updatedAt: 1 }));
+    repo.insert(rec("PROJ-2", { ticketKey: "PROJ-7", updatedAt: 5 }));
+    repo.insert(rec("PROJ-3", { updatedAt: 5 }));
+    expect(repo.forTicket("PROJ-1")?.payload.description).toBe("started from here");
+    expect(repo.forTicket("PROJ-3")?.key).toBe("PROJ-3");
+    expect(repo.forTicket("PROJ-2")).toBeNull();
+    expect(repo.forTicket("PROJ-7")?.key).toBe("PROJ-2");
+    expect(repo.forTicket("NOPE-1")).toBeNull();
+  });
+});

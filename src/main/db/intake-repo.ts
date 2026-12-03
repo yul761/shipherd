@@ -106,6 +106,17 @@ export class IntakeRepo {
     return r ? toRecord(r) : null;
   }
 
+  /**
+   * 这个 ticket 是从哪条 intake 来的：先认开工时记下的 ticket_key；没记的、tracker 的 key 就是 ticket key 的也算
+   * （但不认已经记成别的 ticket 的那条）。几条都对得上取最近更新的。
+   */
+  forTicket(ticketKey: string): IntakeRecord | null {
+    const r = this.db
+      .prepare(`SELECT * FROM intake_items WHERE ticket_key = ? OR (key = ? AND ticket_key IS NULL) ORDER BY (ticket_key = ?) DESC, updated_at DESC LIMIT 1`)
+      .get(ticketKey, ticketKey, ticketKey) as Row | undefined;
+    return r ? toRecord(r) : null;
+  }
+
   /** 最近更新的在前。 */
   list(limit = 500): IntakeRecord[] {
     return (this.db.prepare(`SELECT * FROM intake_items ORDER BY updated_at DESC, key LIMIT ?`).all(limit) as unknown as Row[]).map(toRecord);
