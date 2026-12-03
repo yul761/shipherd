@@ -183,6 +183,7 @@ macOS 上的可用内存按 Activity Monitor 的算法从 `vm_stat` 算：总量
 | 内存紧张时休眠闲得最久的 session | `memoryPressureEnabled` | `0`（关） | `1` 或 `0`。系统可用内存低于 `memoryPressureFreePercent` 时，每次采样（每分钟一次）休眠一个 session：闲得最久、至少闲了 5 分钟、上面的规则都通过的那个。可用内存回到线以上 5 个百分点就停。`hibernateEnabled` 关着也照样生效。 |
 | 可用内存低于百分之多少算紧张 | `memoryPressureFreePercent` | `10` | `1` 到 `50` 的整数。 |
 | 共享 MCP | `sharedMcp` | `0`（关） | `1` 或 `0`。开着时，一个后台进程（MCP hub）经本机回环 HTTP（只监听 `127.0.0.1`，每个 session、每个 server 一个随机 token）给所有 session 提供 Shipherd 的记忆 server 和 `shipherd-sessions`，不再每个 session 各起一组进程。开着的 session 越多省的内存越多；关着时「轮到你」页「运行情况」里的内存卡片会估算能省多少。只影响之后打开的 session。hub 还在启动或者起不来的时候，新开的 session 照旧用各自的进程；一直起不来时「轮到你」页「运行情况」的「Shipherd 的其他提醒」里有提示。关掉以后，已经接上 hub 的 session 照常用到它退出。你自己 Claude 配置里的 MCP server 不受影响。 |
+| Windows：用自带的 ConPTY | `winBundledConpty` | `0`（关） | `1` 或 `0`。实验性，只在 Windows 上有用（其他系统不起作用）。开着时，终端用 Shipherd 包里自带的 `conpty.dll` 和 `OpenConsole.exe`（node-pty 的 `useConptyDll`），不用 Windows 自带的 ConPTY；后者渲染 TUI 可能偏慢，输入回显会卡。自带的 `conpty.dll` 找不到或加载失败时，自动退回系统的 ConPTY，并写一条日志。只影响之后打开的终端。 |
 
 ### Shipherd 管不了、但很有用的建议
 

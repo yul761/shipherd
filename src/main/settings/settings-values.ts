@@ -261,6 +261,7 @@ export function normalizeSetting(key: EditableSettingKey, value: string): string
     case "hibernateEndWatchers":
     case "memoryPressureEnabled":
     case "sharedMcp":
+    case "winBundledConpty":
     case "externalCommentReply":
     case "externalCommentResolve":
     case "externalPrDescriptionEdit":
@@ -539,7 +540,7 @@ export const configExportReminderDays = (s: Pick<SettingsRepo, "get">) => config
 /** 开关读法：存成 "1" 才算开，其余（包括损坏的值）都按默认值。 */
 function flagOn(
   s: Pick<SettingsRepo, "get">,
-  key: "memoryMonitor" | "backgroundPriority" | "orphanCleanup" | "hibernateEnabled" | "hibernateEndWatchers" | "memoryPressureEnabled" | "sharedMcp",
+  key: "memoryMonitor" | "backgroundPriority" | "orphanCleanup" | "hibernateEnabled" | "hibernateEndWatchers" | "memoryPressureEnabled" | "sharedMcp" | "winBundledConpty",
 ): boolean {
   const v = s.get(key).trim();
   return v === "0" || v === "1" ? v === "1" : SETTING_DEFAULTS[key] === "1";
@@ -560,6 +561,8 @@ export const hibernateEndWatchersOn = (s: Pick<SettingsRepo, "get">): boolean =>
 export const memoryPressureOn = (s: Pick<SettingsRepo, "get">): boolean => flagOn(s, "memoryPressureEnabled");
 /** 共享 MCP（WS-M H）开着没有。 */
 export const sharedMcpOn = (s: Pick<SettingsRepo, "get">): boolean => flagOn(s, "sharedMcp");
+/** Windows 终端用 node-pty 自带的 ConPTY（BTL-294）开着没有。只在 win32 上生效。 */
+export const winBundledConptyOn = (s: Pick<SettingsRepo, "get">): boolean => flagOn(s, "winBundledConpty");
 
 /** 休眠的分钟数：0 或者最多 5 位的整数。 */
 const HIBERNATE_MINUTES_RE = /^\d{1,5}$/;

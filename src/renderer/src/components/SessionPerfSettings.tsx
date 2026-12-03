@@ -76,6 +76,7 @@ export function SessionPerfSettings() {
       {numberField("memoryPressureFreePercent", S.hib.settings.pressureFree, undefined, { min: 1, max: 50 })}
       {/* 共享 MCP（WS-M H）。 */}
       {flagField("sharedMcp", S.perf.sharedMcp, S.perf.sharedMcpHelp)}
+      {platform() === "win32" && flagField("winBundledConpty", S.perf.winBundledConpty, S.perf.winBundledConptyHelp)}
       <h3>{S.perf.tipsTitle}</h3>
       <ul className="perf-tips">
         {perfTips().map((t) => <li key={t}>{t}</li>)}

@@ -110,6 +110,19 @@ describe("packaging config (design 2.1, 12)", () => {
     expect(byFrom("build/memory-mcp")).toEqual({ from: "build/memory-mcp", to: "memory-mcp", filter: ["statecore-mcp.cjs", "shipherd-sessions-mcp.cjs", "mcp-hub.cjs"] });
   });
 
+  it("keeps the bundled ConPTY (conpty.dll + OpenConsole.exe) unpacked next to conpty.node and verified by verify-package (BTL-294)", () => {
+    // node-pty 的 useConptyDll 在 conpty.node 旁边的 conpty/ 里找 conpty.dll；整个 node-pty 解包了，且 files 没有排除它们。
+    expect(cfg.asarUnpack).toContain("**/node_modules/node-pty/**");
+    for (const f of cfg.files) expect(f, f).not.toMatch(/conpty|OpenConsole|\.dll|\.exe/i);
+    const verify = read("scripts/verify-package.mjs");
+    expect(verify).toContain('join(pre, "conpty.node")');
+    expect(verify).toContain('join(pre, "conpty", "conpty.dll")');
+    expect(verify).toContain('join(pre, "conpty", "OpenConsole.exe")');
+    // 依赖里真有这两个文件（node-pty 升级后挪了位置会在这里挂）。
+    const pre = `${root}node_modules/node-pty/prebuilds/win32-x64`;
+    for (const f of ["conpty.node", "conpty/conpty.dll", "conpty/OpenConsole.exe"]) expect(existsSync(`${pre}/${f}`), f).toBe(true);
+  });
+
   it("ships the built app but not source maps", () => {
     expect(cfg.files).toEqual(expect.arrayContaining(["out/**/*", "package.json", "!**/*.map"]));
   });
