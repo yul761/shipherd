@@ -1,7 +1,7 @@
-import type { Db } from "./database";
+import { withTransaction, type Db } from "./database";
 import type {
   CheckSummary, DiffFile, EvidenceCategory, EvidenceItem, EvidenceKind, EvidenceVerified, PreReviewStatus, PreReviewTrigger,
-  PreReviewVerdict, ReviewTarget, Violation,
+  PreReviewVerdict, ReviewTarget, ShouldAnswer, ShouldAnswerInput, Violation,
 } from "../../shared/prereview";
 
 /** pre_reviews 的一行（工作流 G，设计 §2）。 */
@@ -336,6 +336,24 @@ export class PreReviewRepo {
       )
       .get(t.repoSlug, t.branch, t.headSha) as { pre_review_id: number } | undefined;
     return last ? this.evidenceOf(last.pre_review_id) : [];
+  }
+
+  /** 记下建议项的答复（BTL-296）：同一条再答一次就换成新的。 */
+  answerShould(preReviewId: number, answers: readonly ShouldAnswerInput[], sessionId: string | null, at: number): void {
+    const stmt = this.db.prepare(
+      `INSERT INTO pre_review_should_answers (pre_review_id, item, status, reason, session_id, answered_at) VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT (pre_review_id, item) DO UPDATE SET status = excluded.status, reason = excluded.reason, session_id = excluded.session_id, answered_at = excluded.answered_at`,
+    );
+    withTransaction(this.db, () => {
+      for (const a of answers) stmt.run(preReviewId, a.item, a.status, a.reason, sessionId, at);
+    });
+  }
+
+  shouldAnswers(preReviewId: number): ShouldAnswer[] {
+    const rows = this.db
+      .prepare(`SELECT item, status, reason, answered_at FROM pre_review_should_answers WHERE pre_review_id = ? ORDER BY item`)
+      .all(preReviewId) as { item: number; status: ShouldAnswer["status"]; reason: string; answered_at: number }[];
+    return rows.map((r) => ({ item: r.item, status: r.status, reason: r.reason, answeredAt: r.answered_at }));
   }
 
   setVerified(id: number, verified: EvidenceVerified, detail: string | null, rerunOutput: string | null, at: number): void {

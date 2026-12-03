@@ -34,6 +34,9 @@ describe("computeReadiness", () => {
     expect(state(computeReadiness(should, P), "pre_review")).toBe("pass");
     const strict = expandPrPolicy({ ...PR_POLICY_DEFAULTS, "readiness.shouldBlocks": true } as typeof PR_POLICY_DEFAULTS).readiness;
     expect(state(computeReadiness(should, strict), "pre_review")).toBe("fail");
+    // BTL-296：shouldBlocks 时逐条答复了（改了或者写了为什么不改）就算过；还有一条没答就不过。
+    expect(state(computeReadiness(base({ preReview: { headSha: "s1", status: "done", verdict: "clean", should: 2, shouldOpen: 0 } }), strict), "pre_review")).toBe("pass");
+    expect(state(computeReadiness(base({ preReview: { headSha: "s1", status: "done", verdict: "clean", should: 2, shouldOpen: 1 } }), strict), "pre_review")).toBe("fail");
   });
 
   it("acceptance: missing evidence → not ready and names what is missing", () => {

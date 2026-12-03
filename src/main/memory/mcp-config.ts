@@ -11,7 +11,7 @@ import type { HubRouteSpec } from "./mcp-hub";
 export { FEATURE_SERVER, MEMORY_SERVER, WORKSPACE_SERVER };
 /**
  * 总控 session：开子 session、列出仓库和 session（设计文档 2026-10-23 第二步）。
- * 普通 ticket session 也挂，但作用域是 member，只有 ask_user、report（BTL-190 第 2+3 点）和 submit_evidence、pre_review_result（工作流 G）。
+ * 普通 ticket session 也挂，但作用域是 member，只有 ask_user、report（BTL-190 第 2+3 点）和 submit_evidence、pre_review_result（工作流 G）、pre_review_respond（BTL-296）等。
  */
 export const SESSIONS_SERVER = "shipherd-sessions";
 /**
@@ -36,6 +36,8 @@ export const SESSIONS_AUTO_ALLOW: readonly string[] = [
   "workflow_step_done", "get_workflow", "list_workflow_presets",
   // BTL-280：查大脑账本（只读）、记一条进账本（只写 Shipherd 自己的账本，能写到哪一层 Shipherd 按身份判断）。
   "brain_search", "brain_why", "brain_remember", "brain_changes",
+  // BTL-296：session 答复自己预审的建议项（只记在 Shipherd 里）。
+  "pre_review_respond",
 ].map((tool) => `mcp__${SESSIONS_SERVER}__${tool}`);
 
 /** 怎么启动打包好的 StateCore MCP：command 是 Shipherd 自己的 Electron（process.execPath），script 是 bundle。 */

@@ -1926,4 +1926,16 @@ export const MIGRATIONS: string[] = [
   CREATE INDEX session_messages_queued_at ON session_messages (queued_at);
   CREATE UNIQUE INDEX session_messages_queued_ref ON session_messages (ref) WHERE ref IS NOT NULL AND status = 'queued';
   `,
+  // 68（BTL-296）：预审「建议」项的答复（pre_review_respond）。编号是 should 项在 violations 里的先后（S1、S2……）。
+  `
+  CREATE TABLE pre_review_should_answers (
+    pre_review_id INTEGER NOT NULL REFERENCES pre_reviews(id) ON DELETE CASCADE,
+    item INTEGER NOT NULL CHECK (item >= 1),
+    status TEXT NOT NULL CHECK (status IN ('fixed','declined')),
+    reason TEXT NOT NULL DEFAULT '',
+    session_id TEXT,
+    answered_at INTEGER NOT NULL,
+    PRIMARY KEY (pre_review_id, item)
+  );
+  `,
 ];

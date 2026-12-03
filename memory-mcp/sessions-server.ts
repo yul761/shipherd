@@ -8,7 +8,7 @@ import {
 } from "../src/shared/control";
 import type { Lang } from "../src/shared/i18n";
 import { MANUAL_TICKET_STATUSES } from "../src/shared/types";
-import { EVIDENCE_CATEGORIES, EVIDENCE_LIMITS, parseSubmitEvidence } from "../src/shared/prereview";
+import { EVIDENCE_CATEGORIES, EVIDENCE_LIMITS, parseSubmitEvidence, SHOULD_ANSWER_LIMITS, SHOULD_ANSWER_STATUSES } from "../src/shared/prereview";
 import { isModelName, isTier } from "../src/shared/model-routing";
 import { WORKFLOW_STEPS } from "../src/shared/workflow";
 import { WORKFLOW_STEP_NOTE_LIMIT, isWorkflowCoordinatorOp, parseWorkflowCoordinatorOp, parseWorkflowTicketOp } from "../src/shared/workflow-control";
@@ -358,8 +358,64 @@ export const WORKFLOW_STEP_TOOL_EN = {
   },
 } as const;
 
-export const MEMBER_TOOLS = [SUBMIT_EVIDENCE_TOOL, PRE_REVIEW_RESULT_TOOL, LESSONS_TOOL, WORKFLOW_STEP_TOOL] as const;
-export const MEMBER_TOOLS_EN = [SUBMIT_EVIDENCE_TOOL_EN, PRE_REVIEW_RESULT_TOOL_EN, LESSONS_TOOL_EN, WORKFLOW_STEP_TOOL_EN] as const;
+/** 答复预审的建议项（BTL-296）：开 PR 前每一条都要答，改了还是为什么不改。 */
+export const PRE_REVIEW_RESPOND_TOOL = {
+  name: "pre_review_respond",
+  description:
+    "逐条答复最近一次预审的建议项（S1、S2……，见预审结果）：改了写 fixed，不改写 declined 和理由。开 PR 前要答完，没答完开 PR 会被拦一次。" +
+    "要在代码里改的，改完提交后重新调 submit_evidence，等新的结果出来再答（编号可能会变）。同一条再答一次就换成新的答复。",
+  inputSchema: {
+    type: "object",
+    properties: {
+      answers: {
+        type: "array",
+        minItems: 1,
+        maxItems: SHOULD_ANSWER_LIMITS.answers,
+        description: `每条建议项一条答复，最多 ${SHOULD_ANSWER_LIMITS.answers} 条`,
+        items: {
+          type: "object",
+          properties: {
+            item: { type: "string", description: "建议项编号，比如 S1" },
+            status: { type: "string", enum: [...SHOULD_ANSWER_STATUSES], description: "fixed：改了；declined：不改" },
+            reason: { type: "string", maxLength: SHOULD_ANSWER_LIMITS.reason, description: `declined 必填：为什么不改；fixed 可以写怎么改的。最多 ${SHOULD_ANSWER_LIMITS.reason} 字，超了会被拒，不会截断` },
+          },
+          required: ["item", "status"],
+          additionalProperties: false,
+        },
+      },
+    },
+    required: ["answers"],
+    additionalProperties: false,
+  },
+} as const;
+
+export const PRE_REVIEW_RESPOND_TOOL_EN = {
+  ...PRE_REVIEW_RESPOND_TOOL,
+  description:
+    "Answer each should-fix item of your latest pre-review (S1, S2…, as listed in the result): fixed if you changed it, declined with the reason if you won't. " +
+    "Answer them all before opening the PR; opening it with items unanswered is stopped once. If you fix one in code, commit, call submit_evidence again and answer the new result (numbers can change). " +
+    "Answering an item again replaces the earlier answer.",
+  inputSchema: {
+    ...PRE_REVIEW_RESPOND_TOOL.inputSchema,
+    properties: {
+      answers: {
+        ...PRE_REVIEW_RESPOND_TOOL.inputSchema.properties.answers,
+        description: `one answer per should-fix item, at most ${SHOULD_ANSWER_LIMITS.answers}`,
+        items: {
+          ...PRE_REVIEW_RESPOND_TOOL.inputSchema.properties.answers.items,
+          properties: {
+            item: { type: "string", description: "the should-fix number, like S1" },
+            status: { type: "string", enum: [...SHOULD_ANSWER_STATUSES], description: "fixed: you changed it; declined: you won't" },
+            reason: { type: "string", maxLength: SHOULD_ANSWER_LIMITS.reason, description: `required for declined: why not; for fixed, optionally how. At most ${SHOULD_ANSWER_LIMITS.reason} characters; longer is refused, not cut` },
+          },
+        },
+      },
+    },
+  },
+} as const;
+
+export const MEMBER_TOOLS = [SUBMIT_EVIDENCE_TOOL, PRE_REVIEW_RESULT_TOOL, LESSONS_TOOL, WORKFLOW_STEP_TOOL, PRE_REVIEW_RESPOND_TOOL] as const;
+export const MEMBER_TOOLS_EN = [SUBMIT_EVIDENCE_TOOL_EN, PRE_REVIEW_RESULT_TOOL_EN, LESSONS_TOOL_EN, WORKFLOW_STEP_TOOL_EN, PRE_REVIEW_RESPOND_TOOL_EN] as const;
 
 /**
  * 大脑账本（BTL-280 第 2 步）：三种作用域都有。brain_search、brain_why 在这个进程里只读查 brain.db（不经 Shipherd、不在主进程），
@@ -1593,6 +1649,7 @@ const TEXT = {
     needQuestion: `ask_user 需要字符串参数 question（不能为空，最多 ${QUESTION_LIMIT} 字符）；options 最多 ${OPTIONS_MAX} 个非空字符串、每个最多 ${OPTION_LIMIT} 字符；context 最多 ${CONTEXT_LIMIT} 字符`,
     needReport: `report 需要字符串参数 text（不能为空，最多 ${REPORT_LIMIT} 字符）；kind 只能是 progress、done 或 blocked`,
     needEvidence: "submit_evidence 至少要一条成形的检查（name 或 command、result 是 pass 或 fail）、验收条件或没跑的说明",
+    needShouldAnswers: "pre_review_respond 要给 answers：每条是 { item（S1、S2……）, status（fixed 或 declined）, reason }",
     needPr: "pr_assessment 需要参数 pr：list_prs 里的 prId，或者 PR 的链接",
     needPreReviewRef: (tool: string): string => `${tool} 要给 ticket（list_tickets 里的 key）或 pr（list_prs 里的 prId 或 PR 链接），只给一个`,
     badQueueArgs: "pre_review_queue 只看队列，不带参数；取消、插队用 pre_review_queue_act",
@@ -1650,6 +1707,7 @@ const TEXT = {
     needQuestion: `ask_user needs a string argument, question (not empty, at most ${QUESTION_LIMIT} characters); options is at most ${OPTIONS_MAX} non-empty strings of at most ${OPTION_LIMIT} characters; context is at most ${CONTEXT_LIMIT} characters`,
     needReport: `report needs a string argument, text (not empty, at most ${REPORT_LIMIT} characters); kind must be progress, done or blocked`,
     needEvidence: "submit_evidence needs at least one well-formed check (name or command, result pass or fail), acceptance criterion or not-run note",
+    needShouldAnswers: "pre_review_respond needs answers: a list of { item (S1, S2…), status (fixed or declined), reason }",
     needPr: "pr_assessment needs a pr argument: a prId from list_prs or the PR's URL",
     needPreReviewRef: (tool: string): string => `${tool} needs ticket (a key from list_tickets) or pr (a prId from list_prs or a PR URL), exactly one of them`,
     badQueueArgs: "pre_review_queue only looks at the queue and takes no arguments; to cancel or move one forward, use pre_review_queue_act",
@@ -1874,7 +1932,7 @@ export class SessionsServer {
     return w ? ({ ...base, ...w } as ControlRequest) : toolError(this.text.badWorkflowArgs(tool));
   }
 
-  /** 普通 ticket session：submit_evidence、pre_review_result（工作流 G）。参数在这里先验一遍，Shipherd 再验一遍。 */
+  /** 普通 ticket session：submit_evidence、pre_review_result（工作流 G）、pre_review_respond（BTL-296）。参数在这里先验一遍，Shipherd 再验一遍。 */
   private memberRequest(ticketKey: string, tool: unknown, args: Record<string, unknown>): ControlRequest | ToolError {
     const base = { v: CONTROL_VERSION, ticketKey, from: this.o.from } as const;
     switch (tool) {
@@ -1897,6 +1955,9 @@ export class SessionsServer {
         const evidence = parseSubmitEvidence(args);
         return evidence ? { ...base, op: "submit_evidence", evidence: { ...evidence } } : toolError(this.text.needEvidence);
       }
+      case "pre_review_respond":
+        // 逐条的规则（编号、理由、长度）只在 Shipherd 那边按 parseShouldAnswers 验一遍，错了原样回给 session。
+        return Array.isArray(args.answers) ? { ...base, op: "pre_review_respond", answers: args.answers as unknown[] } : toolError(this.text.needShouldAnswers);
       default:
         return toolError(this.text.noTool(String(tool)));
     }

@@ -80,10 +80,11 @@ export interface ControlHandlerDeps {
   inbox?: Pick<InboxService, "ask" | "report">;
   /** Shipherd 总控的请求（BTL-190 第 5 点）；不给就拒绝。 */
   shipherd?: ShipherdControlDeps;
-  /** 开发 session 的 submit_evidence、pre_review_result（工作流 G）；不给就拒绝。 */
+  /** 开发 session 的 submit_evidence、pre_review_result（工作流 G）、pre_review_respond（BTL-296）；不给就拒绝。 */
   preReview?: {
     submit(sessionId: string, raw: unknown): Promise<{ ok: boolean; message: string }>;
     latest(sessionId: string): PreReviewView | null;
+    respond(sessionId: string, raw: unknown): { ok: boolean; message: string };
   };
   /** lessons 工具（BTL-274）：这个 ticket 的仓库的规矩全文。不给就拒绝。 */
   lessons?: (t: Ticket, q: { paths?: string[]; query?: string; cwd?: string }) => unknown;
@@ -609,7 +610,7 @@ export function controlHandler(d: ControlHandlerDeps): (req: ControlRequest, met
   };
 
   /** 证据和预审结果（工作流 G）：调用的必须是这个 ticket 的 session（和 ask_user 一样核对 from），按它自己的 head 记。 */
-  const preReviewRequest = async (req: Extract<ControlRequest, { op: "submit_evidence" | "pre_review_result" }>, t: Ticket): Promise<ControlResult> => {
+  const preReviewRequest = async (req: Extract<ControlRequest, { op: "submit_evidence" | "pre_review_result" | "pre_review_respond" }>, t: Ticket): Promise<ControlResult> => {
     if (!d.preReview) return fail(M().ctlPreReviewUnavailable);
     const h = req.from ? d.sessions.head(req.from) : null;
     if (!h) return fail(M().ctlInboxNoSession);
@@ -617,6 +618,10 @@ export function controlHandler(d: ControlHandlerDeps): (req: ControlRequest, met
     if (req.op === "pre_review_result") {
       const v = d.preReview.latest(h.id);
       return v ? ok(resultForSession(v, currentLang())) : fail(M().ctlNoPreReview);
+    }
+    if (req.op === "pre_review_respond") {
+      const r = d.preReview.respond(h.id, { answers: req.answers });
+      return r.ok ? ok({ note: r.message }) : fail(r.message);
     }
     const r = await d.preReview.submit(h.id, req.evidence);
     return r.ok ? ok({ note: r.message }) : fail(r.message);

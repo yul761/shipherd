@@ -2952,6 +2952,9 @@ async function bootstrap(): Promise<void> {
     policy: prPolicyFor,
     mailbox,
     lang: () => currentLang(),
+    answered: (_row, pr) => {
+      if (pr) void assessment.assess(pr.id).catch((e: unknown) => logger(`assess: PR ${pr.id} after should answers failed`, e));
+    },
     changed: () => {
       notify();
       workflowSweep();
@@ -4445,6 +4448,7 @@ async function bootstrap(): Promise<void> {
       preReview: {
         submit: (id, raw) => preReview.submitEvidence(id, raw),
         latest: (id) => preReview.latestForSession(id),
+        respond: (id, raw) => preReview.respondShould(id, raw),
       },
       // lessons 工具（BTL-274）：这个 ticket 的仓库的规矩全文；路径按 worktree 和主仓库目录对到仓库（同名分支也分得开）。
       lessons: (t, q) => lookupLessons(

@@ -45,6 +45,21 @@ describe("PreReviewRepo", () => {
     expect(repo.undelivered(0)).toEqual([]);
   });
 
+  it("keeps one answer per should item, a later answer replacing the earlier one, and drops them with the pre-review (BTL-296)", () => {
+    const { db, repo } = setup();
+    const a = repo.insert({ ticketKey: "T-1", sessionId: "s", target: T, cwd: null, base: null, prId: null, trigger: "evidence", createdAt: 1 });
+    const b = repo.insert({ ticketKey: "T-1", sessionId: "s", target: { ...T, headSha: "s2" }, cwd: null, base: null, prId: null, trigger: "evidence", createdAt: 2 });
+    repo.answerShould(a, [{ item: 1, status: "declined", reason: "out of scope" }, { item: 2, status: "fixed", reason: "" }], "s", 5);
+    repo.answerShould(a, [{ item: 1, status: "fixed", reason: "did it after all" }], "s", 6);
+    expect(repo.shouldAnswers(a)).toEqual([
+      { item: 1, status: "fixed", reason: "did it after all", answeredAt: 6 },
+      { item: 2, status: "fixed", reason: "", answeredAt: 5 },
+    ]);
+    expect(repo.shouldAnswers(b)).toEqual([]);
+    db.prepare(`DELETE FROM pre_reviews WHERE id = ?`).run(a);
+    expect(repo.shouldAnswers(a)).toEqual([]);
+  });
+
   it("attachPr fills pr_id on the review, its evidence and briefs for the same sha only", () => {
     const { repo, assess, prId } = setup();
     const a = repo.insert({ ticketKey: "T-1", sessionId: "s", target: T, cwd: null, base: null, prId: null, trigger: "evidence", createdAt: 1 });

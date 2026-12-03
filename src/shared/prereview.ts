@@ -102,6 +102,8 @@ export interface PreReviewView {
   evidence: EvidenceItem[];
   /** 要的证据里还缺、或不实的（一句话一条）。 */
   missingEvidence: EvidenceGap[];
+  /** 建议项的答复（BTL-296，pre_review_respond），按编号排。 */
+  shouldAnswers: ShouldAnswer[];
   model: string | null;
   deliveredAt: number | null;
   createdAt: number;
@@ -293,6 +295,76 @@ export function parseSubmitEvidence(raw: unknown): SubmitEvidenceArgs | null {
   if (checks.length === 0 && acceptance.length === 0 && notRun.length === 0) return null;
   const notes = cut(r.notes, L.notes).trim();
   return { checks, acceptance, ...(ui.length ? { ui } : {}), ...(notRun.length ? { notRun } : {}), ...(notes ? { notes } : {}) };
+}
+
+// ---------------------------------------------------------------- 建议项的答复（BTL-296）
+
+/**
+ * 预审的「建议」（should）项不拦 PR，但开 PR 前 session 要逐条答复：改了（fixed），或者为什么不改（declined）。
+ * 编号是 S1、S2……：按 violations 里 should 项的先后，递送、pre_review_result、pre_review_respond 和开 PR 的闸门都用这一套。
+ */
+export interface ShouldItem {
+  item: number;
+  violation: Violation;
+}
+
+export function shouldItems(violations: readonly Violation[]): ShouldItem[] {
+  const out: ShouldItem[] = [];
+  for (const v of violations) if (v.severity === "should") out.push({ item: out.length + 1, violation: v });
+  return out;
+}
+
+export const shouldLabel = (item: number): string => `S${item}`;
+
+export const SHOULD_ANSWER_STATUSES = ["fixed", "declined"] as const;
+export type ShouldAnswerStatus = (typeof SHOULD_ANSWER_STATUSES)[number];
+
+export interface ShouldAnswer {
+  item: number;
+  status: ShouldAnswerStatus;
+  /** declined 必须写为什么不改；fixed 可以写怎么改的。 */
+  reason: string;
+  answeredAt: number;
+}
+
+/** 一次最多答这么多条；理由最长这么多字（超长直接拒收，不截断：截掉的半句理由会被当成完整的答复）。 */
+export const SHOULD_ANSWER_LIMITS = { answers: 50, reason: 1000 } as const;
+
+export type ShouldAnswerInput = Omit<ShouldAnswer, "answeredAt">;
+
+/** 「S3」「s3」「3」、3 都认；别的返回 null。 */
+function itemOf(x: unknown): number | null {
+  const n = typeof x === "number" ? x : typeof x === "string" ? Number(/^\s*[sS]?(\d{1,4})\s*$/.exec(x)?.[1] ?? NaN) : NaN;
+  return Number.isInteger(n) && n >= 1 && n <= 9999 ? n : null;
+}
+
+/**
+ * pre_review_respond 的参数（MCP 服务、控制通道、主进程用同一个）：{ answers: [{ item, status, reason }] }。
+ * 有一条不成形就整个拒收，带上原因（bad_item、bad_status、need_reason、too_long、too_many、empty）。同一条写了两次，后面的算。
+ */
+export type ShouldAnswerParseError = "bad_item" | "bad_status" | "need_reason" | "too_long" | "too_many" | "empty";
+export function parseShouldAnswers(raw: unknown): { ok: true; answers: ShouldAnswerInput[] } | { ok: false; why: ShouldAnswerParseError } {
+  const list = obj(raw).answers;
+  if (!Array.isArray(list) || list.length === 0) return { ok: false, why: "empty" };
+  if (list.length > SHOULD_ANSWER_LIMITS.answers) return { ok: false, why: "too_many" };
+  const byItem = new Map<number, ShouldAnswerInput>();
+  for (const x of list.map(obj)) {
+    const item = itemOf(x.item);
+    if (item === null) return { ok: false, why: "bad_item" };
+    const status = x.status;
+    if (status !== "fixed" && status !== "declined") return { ok: false, why: "bad_status" };
+    const reason = typeof x.reason === "string" ? x.reason.trim() : "";
+    if (reason.length > SHOULD_ANSWER_LIMITS.reason) return { ok: false, why: "too_long" };
+    if (status === "declined" && reason === "") return { ok: false, why: "need_reason" };
+    byItem.set(item, { item, status, reason });
+  }
+  return { ok: true, answers: [...byItem.values()].sort((a, b) => a.item - b.item) };
+}
+
+/** 还没答复的建议项。 */
+export function unansweredShould(violations: readonly Violation[], answers: readonly Pick<ShouldAnswer, "item">[]): ShouldItem[] {
+  const done = new Set(answers.map((a) => a.item));
+  return shouldItems(violations).filter((s) => !done.has(s.item));
 }
 
 // ---------------------------------------------------------------- 预审状态和队列（BTL-271）：徽标、队列页、总控工具共用

@@ -9,7 +9,7 @@ export interface ReadinessInput {
   /** 预审开着吗（关着时 pre_review 和 evidence 两条为 off）。 */
   preReviewEnabled: boolean;
   /** 最新一次预审：对应哪个 sha、状态和结论、违规级别统计。 */
-  preReview: { headSha: string; status: "queued" | "running" | "done" | "failed" | "skipped"; verdict: "clean" | "violations" | "error" | null; should: number } | null;
+  preReview: { headSha: string; status: "queued" | "running" | "done" | "failed" | "skipped"; verdict: "clean" | "violations" | "error" | null; should: number; /** 还没答复的建议项（BTL-296）；不给就按 should 算。 */ shouldOpen?: number } | null;
   headSha: string | null;
   /** 证据缺口（没有预审时为 null = 还不知道）。 */
   evidenceGaps: EvidenceGap[] | null;
@@ -98,7 +98,8 @@ export function computeReadiness(input: ReadinessInput, policy: ResolvedPrPolicy
   else if (input.headSha && pr.headSha !== input.headSha) conditions.push(cond("pre_review", "fail", t.prOld));
   else if (pr.status === "queued" || pr.status === "running") conditions.push(cond("pre_review", "unknown", t.prRunning));
   else if (pr.status !== "done" || pr.verdict === "error") conditions.push(cond("pre_review", "fail", t.prError));
-  else if (pr.verdict === "clean" && pr.should > 0 && policy.shouldBlocks) conditions.push(cond("pre_review", "fail", t.prViolations));
+  // shouldBlocks：建议项也要处理，逐条答复了（改了，或者写了为什么不改）才算过（BTL-296）。
+  else if (pr.verdict === "clean" && (pr.shouldOpen ?? pr.should) > 0 && policy.shouldBlocks) conditions.push(cond("pre_review", "fail", t.prViolations));
   else if (pr.verdict === "clean") conditions.push(cond("pre_review", "pass", pr.should > 0 ? t.prShould(pr.should) : t.prClean));
   else conditions.push(cond("pre_review", "fail", t.prViolations));
 

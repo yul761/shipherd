@@ -129,6 +129,8 @@ export type TicketControlRequest =
   | { v: 1; ticketKey: string; from: string | null; op: "submit_evidence"; evidence: Record<string, unknown> }
   /** 开发 session 取自己最近一次预审的结果（工作流 G）。只读。 */
   | { v: 1; ticketKey: string; from: string | null; op: "pre_review_result" }
+  /** 开发 session 答复预审的建议项（BTL-296）：原样带过来，主进程按 parseShouldAnswers 验。 */
+  | { v: 1; ticketKey: string; from: string | null; op: "pre_review_respond"; answers: unknown[] }
   /** 开发 session 查这个 ticket 的仓库的规矩全文（BTL-274）：按要改的文件（适用范围）、关键词或 #编号。只读。 */
   | { v: 1; ticketKey: string; from: string | null; op: "lessons"; paths?: string[]; query?: string }
   /** 开发 session 标做完流程里的一步（BTL-273）。 */
@@ -472,6 +474,7 @@ export function parseControlRequest(raw: unknown): ControlRequest | null {
   if (isInboxOp(o.op)) return inboxOp(base, o);
   if (o.op === "brain_remember") return brainOp(base, o);
   if (o.op === "pre_review_result") return { ...base, op: "pre_review_result" };
+  if (o.op === "pre_review_respond") return Array.isArray(o.answers) ? { ...base, op: "pre_review_respond", answers: o.answers } : null;
   if (o.op === "lessons") {
     const paths = o.paths;
     if (paths !== undefined && (!Array.isArray(paths) || paths.length > LESSONS_TOOL_MAX_PATHS || !paths.every((x) => typeof x === "string" && x.length > 0 && x.length <= 4096))) return null;

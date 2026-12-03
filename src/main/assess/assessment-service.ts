@@ -7,7 +7,7 @@ import type { RecordEvent } from "../metrics/events";
 import type { PrReview, PrStatus } from "../tickets/gh";
 import type { CheckHitView } from "../../shared/checks";
 import type { ResolvedPrPolicy } from "../../shared/pr-policy";
-import { RISK_RULES_VERSION, type BriefView, type CheckSummary, type DiffFile, type EvidenceGap, type PrAssessmentView, type PreReviewView, type Readiness, type ReviewQueueItem, type Risk, type TicketAssessmentView, reviewQueueOrder } from "../../shared/prereview";
+import { RISK_RULES_VERSION, unansweredShould, type BriefView, type CheckSummary, type DiffFile, type EvidenceGap, type PrAssessmentView, type PreReviewView, type Readiness, type ReviewQueueItem, type Risk, type TicketAssessmentView, reviewQueueOrder } from "../../shared/prereview";
 import { hasVerifiedTest } from "../prereview/evidence";
 import { summarizeHits } from "../prereview/runner";
 import { computeReadiness, type Lang, type ReadinessInput } from "./readiness";
@@ -24,7 +24,7 @@ interface Seen {
 
 export interface AssessmentDeps {
   prs: { get(id: number): TicketPr | null; byTicket(key: string): TicketPr[]; all(): TicketPr[] };
-  preReviews: Pick<PreReviewRepo, "latestFor" | "latestForPr" | "evidenceOf" | "latestWithoutPr">;
+  preReviews: Pick<PreReviewRepo, "latestFor" | "latestForPr" | "evidenceOf" | "latestWithoutPr" | "shouldAnswers">;
   repo: AssessRepo;
   /** 预审的证据缺口（PreReviewService.gaps）。 */
   gaps(row: PreReviewRow): EvidenceGap[];
@@ -230,7 +230,10 @@ export class AssessmentService {
       blockFailures: failing.filter((f) => f.severity === "block" && f.mode === "enforce").reduce((a, f) => a + f.count, 0),
       preReviewEnabled: enabled,
       preReview: row
-        ? { headSha: row.target.headSha, status: row.status, verdict: row.verdict, should: row.violations.filter((v) => v.severity === "should").length }
+        ? {
+          headSha: row.target.headSha, status: row.status, verdict: row.verdict, should: row.violations.filter((v) => v.severity === "should").length,
+          shouldOpen: unansweredShould(row.violations, this.d.preReviews.shouldAnswers(row.id)).length,
+        }
         : null,
       headSha: pr.headSha,
       evidenceGaps: gaps,
