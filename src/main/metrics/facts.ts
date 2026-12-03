@@ -1,5 +1,6 @@
 import type { RegistryModel } from "../../shared/model-routing";
 import { LEGACY_ORIGIN } from "../db/sessions-repo";
+import { sessionRepoId, type RepoPlace } from "./session-repo";
 import type { Db } from "../db/database";
 import type { MergeHold } from "../db/merge-gate-repo";
 import type { MetricEvent, WaitSpan } from "../db/metrics-repo";
@@ -26,6 +27,8 @@ export interface SessionFact {
   id: string;
   ticketKey: string | null;
   gitBranch: string | null;
+  /** 这个 session 在哪个仓库干活（null：不知道，对分支时不挑仓库）。 */
+  repoId?: number | null;
   shipherd: boolean;
   createdAt: number;
 }
@@ -161,9 +164,15 @@ export function readFacts(db: Db, since: number, extra: { events: MetricEvent[];
       source: String(r.source),
     }),
   );
-  const sessions = (db.prepare(`SELECT id, ticket_key, git_branch, origin, created_at FROM sessions`).all() as unknown as Record<string, unknown>[]).map(
+  const reposByTicket = new Map<string, RepoPlace[]>();
+  for (const r of db.prepare(`SELECT id, ticket_key, repo_path, worktree_path FROM ticket_repos`).all() as unknown as Record<string, unknown>[]) {
+    const list = reposByTicket.get(String(r.ticket_key)) ?? [];
+    list.push({ id: num(r.id), repoPath: String(r.repo_path), worktreePath: (r.worktree_path as string | null) ?? null });
+    reposByTicket.set(String(r.ticket_key), list);
+  }
+  const sessions = (db.prepare(`SELECT id, ticket_key, cwd, git_branch, repo_id, origin, created_at FROM sessions`).all() as unknown as Record<string, unknown>[]).map(
     (r): SessionFact => ({
-      id: String(r.id), ticketKey: (r.ticket_key as string | null) ?? null, gitBranch: (r.git_branch as string | null) ?? null,
+      id: String(r.id), ticketKey: (r.ticket_key as string | null) ?? null, gitBranch: (r.git_branch as string | null) ?? null, repoId: r.ticket_key === null ? numOrNull(r.repo_id) : sessionRepoId({ repoId: numOrNull(r.repo_id), cwd: String(r.cwd ?? "") }, reposByTicket.get(String(r.ticket_key)) ?? []),
       // 直接读的库：origin 存的是改名前的值（见 sessions-repo 的 LEGACY_ORIGIN）。
       shipherd: r.origin === LEGACY_ORIGIN, createdAt: num(r.created_at),
     }),

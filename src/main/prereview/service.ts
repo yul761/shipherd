@@ -106,7 +106,13 @@ export const REASON: Record<"zh" | "en", Record<PreReviewPauseReason, string>> =
   en: { manual: "paused by hand", cost: "the cost breaker tripped", quota: "quota is tight", user_active: "waiting for you to be idle", outside_hours: "outside the allowed hours", memory: "memory is short" },
 };
 
+/** 读到 PR 就自动排预审：10 分钟内最多排这么多次（升级后第一次读到所有开着的 PR 时，不一下子全排）。 */
+export const PR_TRIGGER_BURST = 3;
+export const PR_TRIGGER_WINDOW_MS = 10 * 60_000;
+
 export class PreReviewService {
+  private prTriggered: number[] = [];
+
   constructor(private readonly d: PreReviewServiceDeps) {
     d.mailbox.on("prereview", (m) => {
       const id = Number(m.ref?.slice("prereview:".length));
@@ -220,6 +226,11 @@ export class PreReviewService {
     if (this.d.repo.attachPr(pr.id, target) > 0) this.d.changed();
     if (!this.d.enabled(pr.ticketKey) || pr.state !== "open" || pr.isDraft || !this.d.isShipherdPr(pr)) return null;
     if (this.d.repo.latestFor(target)) return null;
+    // 超出的这次不记账：这个提交还没预审过，下一轮读到时再试，等于把积压的 PR 摊开排。
+    const now = this.d.now();
+    this.prTriggered = this.prTriggered.filter((t) => now - t < PR_TRIGGER_WINDOW_MS);
+    if (this.prTriggered.length >= PR_TRIGGER_BURST) return null;
+    this.prTriggered.push(now);
     const sessionId = this.d.recipient(pr);
     const cwd = this.d.cwdOf(pr, sessionId);
     return this.enqueue(this.blank({ ticketKey: pr.ticketKey, sessionId, target, cwd, base: pr.baseBranch, prId: pr.id, trigger: "pr" }), `pr:${pr.slug}:${pr.headBranch}:${pr.headSha}`);

@@ -150,7 +150,7 @@ import { classifyQuestion, InterruptRecorder } from "./metrics/interrupts";
 import { isDialogKey, promptOnTerminalChain, questionToolShowing, recordInvoke, TerminalInputMeter } from "./metrics/interventions";
 import { MetricsGhJob } from "./metrics/gh-job";
 import { buildOverview, clampDays, compareFromDay, overviewFromDay } from "./metrics/overview";
-import { MetricsRollup } from "./metrics/rollup";
+import { MetricsRollup, shipherdMadeLive } from "./metrics/rollup";
 import { baselineCutoffOf, ensureMetricsSince, metricsSince } from "./metrics/since";
 import { TOUCH_MS as WAIT_TOUCH_MS, WaitTracker, type WaitHead } from "./metrics/wait-tracker";
 import { registerIpc } from "./ipc/register";
@@ -2938,11 +2938,14 @@ async function bootstrap(): Promise<void> {
     recipient: prRecipient,
     cwdOf: (pr, sessionId) => (sessionId ? (sessions.head(sessionId)?.cwd ?? null) : null) ?? (pr.repoId !== null ? (tickets.getRepo(pr.repoId)?.repoPath ?? null) : null),
     // 和度量的 shipherd_made 同一个口径（分支的主人、合并占位、在这个分支上干活的 session 是 Shipherd 开的）；度量还没算到的现场看。
-    isShipherdPr: (pr) => {
-      const o = pr.repoId !== null && pr.headBranch ? branchOwners.get(pr.ticketKey, pr.repoId, pr.headBranch) : null;
-      if (o && sessions.get(o.sessionId)?.shipherd) return true;
-      return pr.headBranch !== null && sessions.listByTicket(pr.ticketKey).some((s) => s.shipherd && s.gitBranch === pr.headBranch);
-    },
+    isShipherdPr: (pr) =>
+      shipherdMadeLive(pr, {
+        owner: (t, r, b) => branchOwners.get(t, r, b),
+        session: (id) => sessions.get(id),
+        ticketSessions: (t) => sessions.listByTicket(t),
+        ticketRepos: (t) => tickets.listRepos(t),
+        prHolds: () => gateRepo.prHolds(),
+      }),
     openPrFor,
     profile: prProfile,
     policy: prPolicyFor,

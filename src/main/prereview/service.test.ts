@@ -20,7 +20,7 @@ const ok = (value: unknown): HeadlessExecResult => ({ ok: true, value, rawText: 
 const proj: ProfileProject = { dir: "", langs: [], install: null, build: null, testAll: "pnpm test", testOne: null, fastest: null, lint: null, typecheck: null, inferred: [] };
 const lesson = (id: number, text: string): Lesson => ({ id, text, strength: "must", scopeGlobs: [], scopeLang: null } as unknown as Lesson);
 
-function setup(o: { enabled?: boolean | ((ticketKey?: string | null) => boolean); dirty?: string; guardOk?: boolean; review?: unknown; verify?: unknown; placeOf?: PreReviewServiceDeps["placeOf"]; lang?: "zh" | "en" } = {}) {
+function setup(o: { enabled?: boolean | ((ticketKey?: string | null) => boolean); dirty?: string; guardOk?: boolean; review?: unknown; verify?: unknown; placeOf?: PreReviewServiceDeps["placeOf"]; shipherdPr?: boolean; lang?: "zh" | "en" } = {}) {
   const db = memDb();
   const repo = new PreReviewRepo(db);
   const tickets = new TicketsRepo(db);
@@ -44,7 +44,7 @@ function setup(o: { enabled?: boolean | ((ticketKey?: string | null) => boolean)
     git,
     recipient: () => "s1",
     cwdOf: () => "/w",
-    isShipherdPr: () => true,
+    isShipherdPr: () => o.shipherdPr ?? true,
     openPrFor: (k, t) => prs.byTicket(k ?? "").find((p) => p.state === "open" && p.slug === t.repoSlug && p.headBranch === t.branch) ?? null,
     profile: () => ({ projects: [proj], dirs: [], ci: [], pitfalls: [] }),
     policy: () => defaultPrPolicy(),
@@ -259,6 +259,18 @@ describe("PreReviewService.onPrSeen", () => {
     expect(id).not.toBeNull();
     expect(s.repo.get(id!)).toMatchObject({ trigger: "pr", prId: p.id, sessionId: "s1" });
     expect(s.service.onPrSeen(p2)).toBeNull();
+  });
+  it("queues a pr-triggered review per new sha, skips non-Shipherd PRs, and spreads a backlog (at most a few per window)", () => {
+    const s = setup();
+    const p = pr(s);
+    const shas = ["c", "d", "e", "f"].map((c) => c.repeat(40));
+    const ids = shas.map((headSha) => s.service.onPrSeen({ ...p, headSha }));
+    expect(ids.slice(0, 3).every((i) => i !== null)).toBe(true);
+    expect(ids[3]).toBeNull();
+    expect(s.service.onPrSeen({ ...p, headSha: shas[0] })).toBeNull();
+    expect(s.repo.get(ids[0]!)).toMatchObject({ trigger: "pr" });
+    const other = setup({ shipherdPr: false });
+    expect(other.service.onPrSeen({ ...pr(other), headSha: shas[0] })).toBeNull();
   });
   it("skips drafts, closed PRs and everything when pre-review is off; manual runs anyway", () => {
     const s = setup();
