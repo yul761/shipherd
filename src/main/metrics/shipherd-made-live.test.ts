@@ -5,6 +5,7 @@ import { SessionsRepo } from "../db/sessions-repo";
 import { TicketsRepo } from "../db/tickets-repo";
 import { memDb } from "../test-utils";
 import { shipherdMadeLive } from "./rollup";
+import { sessionRepoId } from "./session-repo";
 
 function setup() {
   const db = memDb();
@@ -50,6 +51,16 @@ describe("shipherdMadeLive (the PR pre-review gate, same rule as the metrics)", 
     expect(t.live({ ticketKey: "T-1", url: "https://github.com/o/other/pull/2", repoId: repoB, headBranch: "feat/a" })).toBe(false);
     t.sessions.insertIfAbsent({ id: "s2", ticketKey: "T-1", cwd: "/elsewhere", origin: "shipherd", gitBranch: "feat/z", createdAt: 1 });
     expect(t.live({ ticketKey: "T-1", url: URL, repoId: t.repoId, headBranch: "feat/z" })).toBe(false);
+  });
+  it("places a cwd after collapsing ../ and never falls back to a lone repo when it is outside every root", () => {
+    const t = setup();
+    const repoB = t.tickets.addRepo({ ticketKey: "T-1", repoPath: "/r/other", workMode: "branch", worktreePath: null, branch: "feat/a", createdAt: 1 });
+    t.sessions.insertIfAbsent({ id: "s1", ticketKey: "T-1", cwd: "/r/app/../other", origin: "shipherd", gitBranch: "feat/a", createdAt: 1 });
+    expect(t.live({ ticketKey: "T-1", url: URL, repoId: t.repoId, headBranch: "feat/a" })).toBe(false);
+    expect(t.live({ ticketKey: "T-1", url: "https://github.com/o/other/pull/2", repoId: repoB, headBranch: "feat/a" })).toBe(true);
+    expect(sessionRepoId({ repoId: null, cwd: "/r/app/../../elsewhere" }, [{ id: 1, repoPath: "/r/app", worktreePath: null }])).toBeNull();
+    expect(sessionRepoId({ repoId: null, cwd: "/R/APP/sub" }, [{ id: 1, repoPath: "/r/app", worktreePath: null }], "darwin")).toBe(1);
+    expect(sessionRepoId({ repoId: null, cwd: "/R/APP" }, [{ id: 1, repoPath: "/r/app", worktreePath: null }], "linux")).toBeNull();
   });
   it("does not count sessions the user started, other branches, or no session at all", () => {
     const t = setup();
