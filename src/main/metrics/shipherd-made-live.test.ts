@@ -15,7 +15,7 @@ function setup() {
   const owners = new BranchOwnersRepo(db);
   const gate = new MergeGateRepo(db);
   const live = (pr: { ticketKey: string; url: string; repoId: number | null; headBranch: string | null }) =>
-    shipherdMadeLive(pr, { owner: (t, r, b) => owners.get(t, r, b), session: (id) => sessions.get(id), ticketSessions: (t) => sessions.listByTicket(t), prHolds: () => gate.prHolds() });
+    shipherdMadeLive(pr, { owner: (t, r, b) => owners.get(t, r, b), session: (id) => sessions.get(id), ticketSessions: (t) => sessions.listByTicket(t), ticketRepos: (t) => tickets.listRepos(t), prHolds: () => gate.prHolds() });
   return { tickets, repoId, sessions, owners, gate, live };
 }
 const URL = "https://github.com/o/app/pull/7";
@@ -41,6 +41,15 @@ describe("shipherdMadeLive (the PR pre-review gate, same rule as the metrics)", 
     t.sessions.insertIfAbsent({ id: "s1", ticketKey: "T-1", cwd: "/r/app", origin: "shipherd", gitBranch: "feat/a", repoId: t.repoId, createdAt: 1 });
     expect(t.live({ ticketKey: "T-1", url: URL, repoId: t.repoId, headBranch: "feat/a" })).toBe(true);
     expect(t.live({ ticketKey: "T-1", url: "https://github.com/o/other/pull/2", repoId: repoB, headBranch: "feat/a" })).toBe(false);
+  });
+  it("a session with no repo id is placed by its cwd; unplaceable ones match nothing", () => {
+    const t = setup();
+    const repoB = t.tickets.addRepo({ ticketKey: "T-1", repoPath: "/r/other", workMode: "branch", worktreePath: null, branch: "feat/a", createdAt: 1 });
+    t.sessions.insertIfAbsent({ id: "s1", ticketKey: "T-1", cwd: "/r/app/sub", origin: "shipherd", gitBranch: "feat/a", createdAt: 1 });
+    expect(t.live({ ticketKey: "T-1", url: URL, repoId: t.repoId, headBranch: "feat/a" })).toBe(true);
+    expect(t.live({ ticketKey: "T-1", url: "https://github.com/o/other/pull/2", repoId: repoB, headBranch: "feat/a" })).toBe(false);
+    t.sessions.insertIfAbsent({ id: "s2", ticketKey: "T-1", cwd: "/elsewhere", origin: "shipherd", gitBranch: "feat/z", createdAt: 1 });
+    expect(t.live({ ticketKey: "T-1", url: URL, repoId: t.repoId, headBranch: "feat/z" })).toBe(false);
   });
   it("does not count sessions the user started, other branches, or no session at all", () => {
     const t = setup();

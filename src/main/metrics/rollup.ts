@@ -7,6 +7,7 @@ import { registryModelFor } from "../routing/spend";
 import { USAGE_WEIGHTS } from "../usage/usage-summary";
 import type { RegistryModel } from "../../shared/model-routing";
 import { INTERVENTION_KINDS, type RecordEvent } from "./events";
+import { sessionRepoId, type RepoPlace } from "./session-repo";
 import { readFacts, type Facts, type PrFact, type SessionFact, type UsageFact } from "./facts";
 import { recordMerges } from "./interventions";
 
@@ -57,8 +58,9 @@ export function shipherdMadeLive(
   pr: ShipherdPrKey,
   live: {
     owner: (ticketKey: string, repoId: number, branch: string) => { sessionId: string } | null;
-    session: (id: string) => { id: string; ticketKey: string | null; gitBranch: string | null; repoId?: number | null; origin: string } | null;
-    ticketSessions: (ticketKey: string) => { id: string; ticketKey: string | null; gitBranch: string | null; repoId?: number | null; origin: string }[];
+    session: (id: string) => { id: string; ticketKey: string | null; cwd: string; gitBranch: string | null; repoId?: number | null; origin: string } | null;
+    ticketRepos: (ticketKey: string) => RepoPlace[];
+    ticketSessions: (ticketKey: string) => { id: string; ticketKey: string | null; cwd: string; gitBranch: string | null; repoId?: number | null; origin: string }[];
     prHolds: () => MergeHold[];
   },
 ): boolean {
@@ -71,7 +73,8 @@ export function shipherdMadeLive(
     const s = live.session(id);
     if (s) rows.set(s.id, s);
   }
-  const sessions: SessionFact[] = [...rows.values()].map((s) => ({ id: s.id, ticketKey: s.ticketKey, gitBranch: s.gitBranch, repoId: s.repoId ?? null, shipherd: isShipherdOrigin(s.origin), createdAt: 0 }));
+  const repos = live.ticketRepos(pr.ticketKey);
+  const sessions: SessionFact[] = [...rows.values()].map((s) => ({ id: s.id, ticketKey: s.ticketKey, gitBranch: s.gitBranch, repoId: s.ticketKey ? sessionRepoId({ repoId: s.repoId ?? null, cwd: s.cwd }, repos) : (s.repoId ?? null), shipherd: isShipherdOrigin(s.origin), createdAt: 0 }));
   const owners = o && pr.repoId !== null && pr.headBranch ? [{ ticketKey: pr.ticketKey, repoId: pr.repoId, branch: pr.headBranch, sessionId: o.sessionId }] : [];
   return shipherdMadeOf({ owners, holds, sessions })(pr);
 }
@@ -88,12 +91,12 @@ export function shipherdMadeOf(f: Pick<Facts, "owners" | "holds" | "sessions">):
   const k = (...parts: (string | number | null)[]) => parts.join("\u0000");
   const owned = new Set(f.owners.filter((o) => shipherd(o.sessionId)).map((o) => k(o.ticketKey, o.repoId, o.branch)));
   const held = new Set(f.holds.filter((h) => h.kind === "pr" && h.prUrl !== null && shipherd(h.sessionId)).map((h) => prUrlKey(h.prUrl as string)));
-  // 同一个 ticket 的两个仓库可以有同名分支：session 知道自己的仓库时，只对得上那个仓库的 PR。
-  const worked = new Set(f.sessions.filter((s) => s.shipherd && s.ticketKey && s.gitBranch).map((s) => k(s.ticketKey, s.gitBranch, s.repoId ?? null)));
+  // 同一个 ticket 的两个仓库可以有同名分支：session 的仓库不知道（facts 里已按 cwd 推过）就不算对上。
+  const worked = new Set(f.sessions.filter((s) => s.shipherd && s.ticketKey && s.gitBranch && s.repoId != null).map((s) => k(s.ticketKey, s.gitBranch, s.repoId ?? null)));
   return (pr) =>
     (pr.headBranch !== null && owned.has(k(pr.ticketKey, pr.repoId, pr.headBranch))) ||
     held.has(prUrlKey(pr.url)) ||
-    (pr.headBranch !== null && (worked.has(k(pr.ticketKey, pr.headBranch, pr.repoId)) || worked.has(k(pr.ticketKey, pr.headBranch, null))));
+    (pr.headBranch !== null && worked.has(k(pr.ticketKey, pr.headBranch, pr.repoId)));
 }
 
 function pushTo<K, V>(m: Map<K, V[]>, k: K, v: V): void {

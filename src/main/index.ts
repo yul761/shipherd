@@ -2943,6 +2943,7 @@ async function bootstrap(): Promise<void> {
         owner: (t, r, b) => branchOwners.get(t, r, b),
         session: (id) => sessions.get(id),
         ticketSessions: (t) => sessions.listByTicket(t),
+        ticketRepos: (t) => tickets.listRepos(t),
         prHolds: () => gateRepo.prHolds(),
       }),
     openPrFor,

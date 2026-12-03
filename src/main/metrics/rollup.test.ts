@@ -19,7 +19,7 @@ const pr = (o: Partial<PrFact> = {}): PrFact => ({
   id: 1, ticketKey: "T-1", url: "https://github.com/o/app/pull/7", slug: "o/app", number: 7, repoId: 1, repoPath: "/r", headBranch: "feat/a",
   state: "merged", openedAt: T0 + 2 * H, mergedAt: T0 + 10 * H, closedAt: null, source: "branch", ...o,
 });
-const session = (o: Partial<SessionFact> = {}): SessionFact => ({ id: "s1", ticketKey: "T-1", gitBranch: "feat/a", shipherd: true, createdAt: T0, ...o });
+const session = (o: Partial<SessionFact> = {}): SessionFact => ({ id: "s1", ticketKey: "T-1", gitBranch: "feat/a", repoId: 1, shipherd: true, createdAt: T0, ...o });
 const use = (o: Partial<UsageFact> = {}): UsageFact => ({
   sessionId: "s1", at: T0 + H, model: "claude-opus-5-5", task: null, source: "session", input: 100, cacheWrite5m: 0, cacheWrite1h: 0, cacheRead: 0, output: 10, costUsd: 0.5, ...o,
 });
