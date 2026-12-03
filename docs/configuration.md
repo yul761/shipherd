@@ -214,8 +214,10 @@ Handoffs and refreshes start `claude` with these flags:
 - `--permission-mode dontAsk`: any tool that is not allowed is refused, so there is never a prompt.
 - `--disallowedTools Edit Write NotebookEdit`: these are always denied.
 - `--setting-sources user`: your user-level Claude Code settings apply, and so do managed (policy) settings, which Claude Code always loads. Allow rules and hooks in the repository's own settings do not.
+- `--settings '{"disableAllHooks":true}'`: your user-level and plugin hooks don't run. Shipherd ignores what they report from these runs anyway, and on Windows each hook starts Git Bash. Managed (policy) hooks still run. This also means a user-level PreToolUse hook you use as a guard (say, one that blocks `npm publish`) does not protect these runs: only your allow rules and managed settings decide what they can do.
+- `--strict-mcp-config`, when the run has no tracker MCP tools: only the MCP servers Shipherd passes with `--mcp-config` start, not your user-level ones. With tracker tools set, handoffs, refreshes, epic summaries and the tracker intake load your MCP servers as before. Every other background run (pre-review, needs-you and stuck checks, interrupt sorting, lessons, and so on) always uses `--strict-mcp-config`.
 
-The allowed tools are the list above plus the allow rules in your user-level `settings.json` and in any managed settings. These runs are not strictly read-only. If those settings allow, say, `Bash(npm:*)` or a write-capable MCP tool, unattended runs can use it too. Only `Edit`, `Write` and `NotebookEdit` are always blocked.
+The allowed tools are the list above plus the allow rules in your user-level `settings.json` and in any managed settings. These runs are not strictly read-only. If those settings allow, say, `Bash(npm:*)`, or a write-capable MCP tool of a server the run loads, unattended runs can use it too. Only `Edit`, `Write` and `NotebookEdit` are always blocked.
 
 ### Plugging in your tracker
 

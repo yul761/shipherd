@@ -174,7 +174,8 @@ Shipherd 会读你已合并 PR 上的 review 评论（经 `gh` 和你自己的 `
 - `Edit`、`Write` 和 `NotebookEdit` 一律禁止。
 - Shipherd 允许读文件、`gh pr view`、`gh pr checks`、`git log`、`git status`，以及你选定的 tracker MCP 工具。
 - 其他权限都来自你自己的 Claude Code 设置：用户级的 allow 规则（这些运行使用 `--setting-sources user`）和托管的策略设置。
-- 这些运行并不是严格只读的。如果你的设置允许了比如 `Bash(npm:*)` 或一个能写的 MCP 工具，它们也能用。
+- 这些运行里你用户级和插件的 hook 不跑，把关用的 hook 也一样；只有配了 tracker MCP 工具时，才会启动你用户级的 MCP server。
+- 这些运行并不是严格只读的。如果你的设置允许了比如 `Bash(npm:*)`，或者这次运行加载了的 server 里能写入的 MCP 工具，它们也能用。
 
 在 session 里你也可以输入 `/handoff`。在 epic 的总控里，`/handoff` 写的是 epic 的汇总而不是 ticket handoff，之后 Shipherd 会在后台为这个 epic 里自上次 handoff 以来有动静的 ticket 补写 handoff。
 

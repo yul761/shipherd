@@ -16,6 +16,7 @@ const HELP = `
   --setting-sources <sources>           Comma-separated list of setting sources to load (user, project, local)
   --add-dir <directories...>            Additional directories to allow tool access to
   --settings <file-or-json>             Path to a settings JSON file or a JSON string to load additional settings from
+  --strict-mcp-config                   Only use MCP servers from --mcp-config, ignoring all other MCP configurations
 `;
 
 describe("capabilities", () => {
@@ -24,6 +25,13 @@ describe("capabilities", () => {
     const run = async (_f: string, args: string[]) => (args[0] === "--version" ? "2.0.0" : old);
     const h = await probeClaude("/bin/claude", {}, run);
     expect(h.missingFlags).toEqual(["--setting-sources"]);
+  });
+
+  it("warns when claude is too old to know --strict-mcp-config (every background run passes it, BTL-291)", async () => {
+    const old = HELP.split("\n").filter((l) => !l.includes("--strict-mcp-config")).join("\n");
+    const run = async (_f: string, args: string[]) => (args[0] === "--version" ? "2.0.0" : old);
+    const h = await probeClaude("/bin/claude", {}, run);
+    expect(h.missingFlags).toEqual(["--strict-mcp-config"]);
   });
 
   it("parses the version", () => {

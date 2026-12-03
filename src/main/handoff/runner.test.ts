@@ -127,8 +127,10 @@ describe("HandoffRunner", () => {
     const [req] = calls;
     expect(req.claudePath).toBe("/bin/claude");
     expect(req.cwd).toBe("/w/A-1");
-    expect(req.args.slice(0, 13)).toEqual([
+    // 配了 tracker 工具：hook 照样关掉，用户级 MCP 留着（tracker 工具在那里，BTL-291）。
+    expect(req.args.slice(0, 15)).toEqual([
       "-p", "--output-format", "json", "--json-schema", HANDOFF_JSON_SCHEMA, "--no-session-persistence", "--permission-mode", "dontAsk", "--setting-sources", "user",
+      "--settings", '{"disableAllHooks":true}',
       "--resume", "s-A-1", "--fork-session",
     ]);
     expect(req.args.slice(req.args.indexOf("--allowedTools") + 1)).toContain("mcp__jira__get_issue");

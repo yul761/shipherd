@@ -1,12 +1,15 @@
 import type { ChildProcess } from "node:child_process";
 import type { McpProbe } from "../../shared/types";
 import { pathKey } from "../util/env";
-import { killTree, SETTING_SOURCES_ARGS, unsafeCmdArg } from "./headless";
+import { HOOKS_OFF_ARGS, killTree, SETTING_SOURCES_ARGS, unsafeCmdArg } from "./headless";
 import { childLaunch, spawnClaude } from "./launch";
 import { M } from "../strings";
 
-/** 读到 init 就结束，模型还没开始回答。不落盘，权限全拒。 */
-export const PROBE_ARGS = ["-p", "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--permission-mode", "dontAsk", ...SETTING_SOURCES_ARGS];
+/**
+ * 读到 init 就结束，模型还没开始回答。不落盘，权限全拒。
+ * hook 关掉（HOOKS_OFF_ARGS）；不加 --strict-mcp-config：探测要列的就是用户级 MCP 的工具。
+ */
+export const PROBE_ARGS = ["-p", "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--permission-mode", "dontAsk", ...SETTING_SOURCES_ARGS, ...HOOKS_OFF_ARGS];
 
 const READ_WORDS = new Set(["get", "list", "search", "read", "view", "fetch", "query", "find", "lookup", "describe", "show", "retrieve", "browse", "count", "check", "status"]);
 /** 任何一个词在这里，整个工具就不建议（get_or_create、search_and_replace、execute_query……）。 */
