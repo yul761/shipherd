@@ -398,3 +398,15 @@ describe("pre-rename process names", () => {
     expect(shortName("\"C:\\Users\\me\\AppData\\Local\\Programs\\Butler\\Butler.exe\" C:\\x\\memory-mcp\\butler-sessions-mcp.cjs")).toBe("butler-sessions-mcp");
   });
 });
+
+// BTL-293：哪些进程要命令行只告诉 Windows 原生读法；PowerShell 退回时照旧读全部。
+describe("readProcTable read options (BTL-293)", () => {
+  it("hands the read options to the native reader only", async () => {
+    const seen: unknown[] = [];
+    const t = new Map([[1, { pid: 1, ppid: 0, rssKb: 1, start: "1", args: "a" }]]);
+    const native = (o?: unknown) => (seen.push(o), t);
+    const read = { full: true, extraPids: [7] };
+    expect(await readProcTable("win32", async () => "", () => {}, { native, read })).toBe(t);
+    expect(seen).toEqual([read]);
+  });
+});

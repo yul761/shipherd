@@ -1,6 +1,8 @@
 import { execFile } from "node:child_process";
 import { PROC_CLASSES, type ProcClass, type TopProc, type TreeSummary } from "../../shared/mem-usage";
-import { fallbackLog, winNative } from "./win-native";
+import { fallbackLog, winNative, type ProcReadOptions } from "./win-native";
+
+export type { ProcReadOptions };
 
 export type { ProcClass, TopProc, TreeSummary };
 
@@ -108,15 +110,17 @@ function describeRunError(e: unknown): string {
 }
 
 /** Windows 的原生读法（BTL-284）：读不了就抛错。默认是 win-native.ts 的那个，第一次用时才加载。 */
-export type NativeProcTable = () => ProcTable;
+export type NativeProcTable = (o?: ProcReadOptions) => ProcTable;
 
-const defaultNative: NativeProcTable = () => winNative().procTable();
+const defaultNative: NativeProcTable = (o) => winNative().procTable(o);
 
 export interface ReadProcTableOptions {
   /** Windows 上先用的原生读法；null 只用 PowerShell。 */
   native?: NativeProcTable | null;
   /** 原生读法出错（或者一行都没读到）、这次退回 PowerShell 时的原因。 */
   fallback?: (reason: string) => void;
+  /** Windows 原生读法：哪些进程要命令行（BTL-293）；PowerShell 和 ps 本来就都读。 */
+  read?: ProcReadOptions;
 }
 
 /**
@@ -134,7 +138,7 @@ export async function readProcTable(
   const native = o.native === undefined ? defaultNative : o.native;
   if (win && native) {
     try {
-      const t = native();
+      const t = native(o.read);
       if (t.size > 0) return t;
       o.fallback?.("the native reader returned no processes");
     } catch (e) {
@@ -162,13 +166,13 @@ export async function readProcTable(
  * readProcTable 加上日志：同一个原因只记一次（每分钟采一次，坏着的话不刷屏），恢复了记一条。
  * Windows 上原生读法退回 PowerShell 的原因也这样记（BTL-284）。
  */
-export function procTableReader(platform: NodeJS.Platform, log: (msg: string) => void, run: RunCommand = runCommand, native?: NativeProcTable | null): () => Promise<ProcTable | null> {
+export function procTableReader(platform: NodeJS.Platform, log: (msg: string) => void, run: RunCommand = runCommand, native?: NativeProcTable | null): (read?: ProcReadOptions) => Promise<ProcTable | null> {
   let last: string | null = null;
   const nativeLog = fallbackLog(log, "process table: the native reader");
-  return async () => {
+  return async (read) => {
     let reason: string | null = null;
     let fellBack: string | null = null;
-    const t = await readProcTable(platform, run, (r) => void (reason = r), { native, fallback: (r) => void (fellBack = r) });
+    const t = await readProcTable(platform, run, (r) => void (reason = r), { native, fallback: (r) => void (fellBack = r), read });
     if (fellBack !== null) nativeLog.failed(fellBack);
     // 没退回、又读到了表：是原生读法读的。
     else if (t) nativeLog.ok();

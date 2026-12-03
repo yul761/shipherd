@@ -78,7 +78,8 @@ export interface HibernatorDeps {
     clearHibernated(id: string): void;
     setWakeError(id: string, error: string | null, at: number | null): void;
   };
-  readTable(): Promise<ProcTable | null>;
+  /** read.extraPids：要命令行的 pid（休眠后杀不掉要再认一遍的，Windows 原生读法只读 Shipherd 底下的，BTL-293）。 */
+  readTable(read?: { extraPids?: number[] }): Promise<ProcTable | null>;
   pid(termId: string): number | null;
   isOpen(termId: string): boolean;
   /** claude 的 SessionStart 到了没有。 */
@@ -243,7 +244,7 @@ export class Hibernator {
       for (const v of victims) this.signal(v.pid, false);
       this.d.notify();
       await this.d.sleep(this.d.killWaitMs ?? HIBERNATE_KILL_WAIT_MS);
-      const after = await this.d.readTable();
+      const after = await this.d.readTable({ extraPids: [root, ...victims.map((v) => v.pid)] });
       const rootRec = tree.find((p) => p.pid === root);
       for (const v of rootRec ? [record(rootRec), ...victims] : victims) {
         if (!after || !same(v, after.get(v.pid))) continue;
