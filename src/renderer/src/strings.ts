@@ -1767,6 +1767,8 @@ const ZH = {
     memFree: "系统可用",
     memShipherdMcp: "Shipherd 的 MCP",
     sharedMcpSave: (size: string) => `开启共享 MCP 约可省 ${size}`,
+    winBundledConpty: "Windows：用自带的 ConPTY",
+    winBundledConptyHelp: "实验性，只在 Windows 上有用。默认用系统自带的 ConPTY；打开后改用 Shipherd 包里自带的 conpty.dll 和 OpenConsole.exe。系统自带的在渲染 Claude 这类界面时可能偏慢，输入回显会卡，换成自带的也许更顺。只影响之后打开的终端；找不到 conpty.dll 或加载失败时会自动退回系统的，并写一条日志。",
     sharedMcp: "共享 MCP",
     sharedMcpHelp: "所有 session 的 Shipherd 记忆和 shipherd-sessions 由一个进程经本机回环 HTTP 提供，不再每个 session 各起一组，开的 session 越多省得越多。只影响之后打开的 session；关掉后，已经接上的 session 照常用到它退出。你自己装的 MCP 不受影响。",
     memHistory: "最近 24 小时",

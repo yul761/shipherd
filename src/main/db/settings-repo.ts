@@ -113,6 +113,8 @@ export const SETTING_DEFAULTS = {
   memoryPressureFreePercent: "10",
   /** 共享 MCP（WS-M H）：所有 session 的 Shipherd 记忆和 shipherd-sessions 由一个 hub 进程经本机回环 HTTP 提供，不再每个 session 各起一组。1 开 0 关（默认关）。 */
   sharedMcp: "0",
+  /** Windows 终端用 node-pty 自带的 ConPTY（BTL-294，实验性）：1 开 0 关（默认关）。只在 win32 上生效；conpty.dll 不在或加载失败时退回系统 ConPTY。 */
+  winBundledConpty: "0",
   /** 对外动作（契约 4.8，ws-b）：每种一个开关，1 开 0 关，默认全关。见 src/main/external/actions.ts。 */
   externalCommentReply: "0",
   externalCommentResolve: "0",

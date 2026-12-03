@@ -207,7 +207,7 @@ import { defaultReadDeps, memorySnapshotLine, readAvailableMemory } from "./sess
 import { measuredOpenSessionsKb, MemoryAdmission } from "./sessions/memory-admission";
 import { PtyManager } from "./sessions/pty-manager";
 import { execText } from "./util/exec";
-import { nodePtyFactory } from "./sessions/pty-node";
+import { createNodePtyFactory } from "./sessions/pty-node";
 import { SessionService } from "./sessions/session-service";
 import { judgeStuck } from "./sessions/stuck-judge";
 import { markTurnEndedWithoutStop, onTurnEndedWithoutStop } from "./sessions/turn-end";
@@ -220,7 +220,7 @@ import { turnCoordinators as turnCoordinatorsOf } from "./turn/coordinators";
 import { ReviewRequestsRepo } from "./db/review-requests-repo";
 import { REVIEW_AWAY_IDLE_SECONDS, ReviewRequestPoller, bindFocusCatchUp } from "./prwatch/review-requests";
 import {
-  baselinesConfig, checksConfig, configBackupIntervalDays, configBackupKeep, configExportReminderDays, hibernateEndWatchersOn, hibernateMinutes, hibernateOn, idleCloseMinutes, sharedMcpOn, auditRetentionDays, memoryOn,
+  baselinesConfig, checksConfig, configBackupIntervalDays, configBackupKeep, configExportReminderDays, hibernateEndWatchersOn, hibernateMinutes, hibernateOn, idleCloseMinutes, sharedMcpOn, winBundledConptyOn, auditRetentionDays, memoryOn,
   flowDailyAsks, memoryPressureFreePercent, memoryPressureOn, refreshThreshold, scheduleConfig, sessionAdmission, SettingError, trackerTools,
 } from "./settings/settings-values";
 import { evidenceGuideLines, type GuideRepo } from "./prereview/guide-lines";
@@ -913,7 +913,7 @@ async function bootstrap(): Promise<void> {
   const isHibernated = (id: string): boolean => hibernator?.isHibernated(id) ?? false;
   /** 自动接活建好以后才接上（session 结束时让它再试排着的）。 */
   let intakeEnded: (() => void) | null = null;
-  const pty = new PtyManager(nodePtyFactory, {
+  const pty = new PtyManager(createNodePtyFactory({ bundledConpty: () => winBundledConptyOn(settings), log: (m, e) => logger(m, e) }), {
     // 攒 OUTPUT_BATCH_MS 再发（BTL-277）：只攒挂着的终端；发的时候已经摘下也照发，渲染进程那边不在 ready 状态会丢掉。
     data: (id, data) => {
       if (ptySubs.has(id)) ptyOutput.push(id, data);

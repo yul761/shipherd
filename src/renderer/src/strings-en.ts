@@ -1752,6 +1752,8 @@ export const EN: UiStrings = {
     memFree: "System free",
     memShipherdMcp: "Shipherd's MCP",
     sharedMcpSave: (size: string) => `Turning on the shared MCP would save about ${size}`,
+    winBundledConpty: "Windows: use the bundled ConPTY",
+    winBundledConptyHelp: "Experimental, Windows only. By default terminals use the ConPTY that ships with Windows; turn this on to use the conpty.dll and OpenConsole.exe bundled with Shipherd instead. The system one can be slow at drawing TUIs like Claude's, which shows up as laggy typing echo; the bundled one may feel smoother. It affects terminals opened afterwards. If conpty.dll is missing or fails to load, Shipherd falls back to the system ConPTY and writes a log line.",
     sharedMcp: "Shared MCP",
     sharedMcpHelp: "One process serves Shipherd's memory and shipherd-sessions to every session over local loopback HTTP, instead of one set per session; the more sessions you have open, the more it saves. It affects sessions opened afterwards; after you turn it off, sessions already using it keep it until they exit. MCP servers you installed yourself are not affected.",
     memHistory: "Last 24 hours",

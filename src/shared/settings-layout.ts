@@ -81,6 +81,7 @@ export const SETTING_PLACEMENT: Record<EditableSettingKey, Placement> = {
   memoryPressureEnabled: adv("sessions"),
   memoryPressureFreePercent: adv("sessions"),
   sharedMcp: adv("sessions"),
+  winBundledConpty: adv("sessions"),
   // 高级 › 模型路由
   routingQuotas: adv("routing"),
   routingThresholds: adv("routing"),
