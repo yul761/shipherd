@@ -1,11 +1,11 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { tempDir } from "../main/test-utils";
 import { classifyBypass, classifyGateCommand, classifyPrState, classifyPush, classifyShip, gatePrCreate, HOOK_PREFILTER_WORDS } from "./gate-command";
-import { PREFILTER_MAX_CHARS, prefilterBashHook } from "./hook-prefilter";
+import { PREFILTER_MAX_CHARS, PREFILTER_READ_CHUNK, PREFILTER_READ_TIMEOUT_SEC, prefilterBashHook } from "./hook-prefilter";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 /** 和 Claude Code 一样：macOS 用 /bin/sh，Windows 用 Git Bash（e2e 的假 claude 也是这么找的）。 */
@@ -49,6 +49,18 @@ function runsHook(inputs: string[], env: NodeJS.ProcessEnv = {}): boolean[] {
   const blocks = r.stdout.split(/^=/m).slice(1);
   expect(blocks).toHaveLength(inputs.length);
   return blocks.map((b) => b.includes("RAN"));
+}
+
+/** 起预筛选（hook 换成给定的命令），stdin 写完 input 后不关（keepOpen）或关掉。返回进程和它退出时的退出码、耗时。 */
+function startPrefilter(hook: string, input: string, keepOpen: boolean, dir: string) {
+  const child = spawn(SHELL, ["-c", `${prefilterBashHook(hook)}\n`], { cwd: dir, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+  const t0 = Date.now();
+  let stderr = "";
+  child.stderr.on("data", (d: Buffer) => (stderr += d.toString()));
+  const exited = new Promise<{ code: number | null; ms: number; stderr: string }>((resolve) => child.on("exit", (code) => resolve({ code, ms: Date.now() - t0, stderr })));
+  child.stdin.write(input);
+  if (!keepOpen) child.stdin.end();
+  return { child, exited };
 }
 
 /** 测试文件里的字符串字面量（单行的 ' 和 "，不带 ${} 的 `），按 JS 的规则去掉转义。 */
@@ -183,4 +195,106 @@ describe("prefilterBashHook (BTL-292)", () => {
     const r = spawnSync(SHELL, ["-c", `${script}\n`], { cwd: dir, input: payload("git push"), env: { ...process.env, x: "X", l: "L", c: "C" }, encoding: "utf8", timeout: 30_000, windowsHide: true });
     expect(r.stdout).toBe("<X|L|C>");
   });
+
+  it.runIf(hasShell)("stops waiting for a stdin that never closes and hands the hook what it read", async () => {
+    const dir = tempDir("prefilter-");
+    // 假 hook 和 shipherd-hook 的 readStdin 一样，自己也只等一会儿：stdin 不关时它记下收到的就退出。
+    // 后台命令的 stdin 默认是 /dev/null（非交互的 sh 都这样），先复制到 fd 3 再给 cat 读。
+    writeFileSync(join(dir, "h.sh"), 'exec 3<&0\ncat <&3 >"$1" & p=$!\nsleep 4\nkill $p 2>/dev/null\nexit 0\n');
+    const line = payload("git push origin main");
+    const whole = startPrefilter("/bin/sh ./h.sh got-whole.json", `${line}\n`, true, dir);
+    const half = startPrefilter("/bin/sh ./h.sh got-half.json", line.slice(0, 40), true, dir);
+    try {
+      for (const r of [await whole.exited, await half.exited]) {
+        expect(r.code, r.stderr).toBe(0);
+        // 不会卡到 hook 超时：读一块的超时加假 hook 自己的 4 秒。
+        expect(r.ms).toBeLessThan((PREFILTER_READ_TIMEOUT_SEC + 4 + 4) * 1000);
+      }
+      // 起了 hook（没有当成读完了去筛）。bash 4 起超时把读到一半的那块留着，hook 拿到的一字不差；
+      // macOS 的 bash 3.2 把它丢掉，hook 只能拿到 stdin 后面再来的（stdin 不关本来就不该发生，这里只保证不卡住）。
+      const got = [readFileSync(join(dir, "got-whole.json"), "utf8"), readFileSync(join(dir, "got-half.json"), "utf8")];
+      const sent = [`${line}\n`, line.slice(0, 40)];
+      for (const [i, g] of got.entries()) expect(sent[i].startsWith(g), g).toBe(true);
+      if (process.platform === "win32") expect(got).toEqual(sent);
+    } finally {
+      for (const r of [whole, half]) {
+        r.child.stdin.destroy();
+        r.child.kill();
+      }
+    }
+  }, 30_000);
+
+  it.runIf(hasShell)("hands a large input that comes through a pipe to the hook whole, quickly (the read timeout is per chunk)", () => {
+    // 文件是可寻址的，bash 会整块读；管道只能一个字节一个字节读，以前整行 2 秒的超时在大输入上会到点，hook 只拿到半截。
+    const input = payload(`cat > f <<'EOF'\n${"x".repeat(3_000_000)}\nEOF\ngit push origin main`);
+    const t0 = Date.now();
+    const r = spawnSync(SHELL, ["-c", `${prefilterBashHook("cat")}\n`], { input, encoding: "utf8", maxBuffer: 16_000_000, timeout: 60_000, windowsHide: true });
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout.length).toBe(input.length);
+    expect(r.stdout === input).toBe(true);
+    expect(Date.now() - t0).toBeLessThan(15_000);
+  });
+
+  it.runIf(hasShell)("keeps reading a slow but steady input, and hands what arrives after a timeout to the hook too", async () => {
+    const dir = tempDir("prefilter-");
+    const line = payload(`git push origin main # ${"y".repeat(4000)}`);
+    // 慢但不停：每 600 毫秒来 500 个字符，整份超过 2 秒，但每一块都等不到 2 秒。读完照常筛、一字不差。
+    const slow = startPrefilter("cat >got-slow.json", "", true, dir);
+    for (let i = 0; i < line.length; i += 500) {
+      slow.child.stdin.write(line.slice(i, i + 500));
+      await new Promise((r) => setTimeout(r, 600));
+    }
+    slow.child.stdin.end();
+    // 中途停了 3 秒（超过一块的超时）：不筛，读到的加上后面再来的都交给 hook。bash 3.2 丢掉的是等超时的那一块，
+    // 前面读满的块和后面再来的都在。
+    const head = line.slice(0, 2 * PREFILTER_READ_CHUNK);
+    const gap = startPrefilter("cat >got-gap.json", head, true, dir);
+    await new Promise((r) => setTimeout(r, (PREFILTER_READ_TIMEOUT_SEC + 1) * 1000));
+    gap.child.stdin.end("TAIL");
+    for (const r of [await slow.exited, await gap.exited]) expect(r.code, r.stderr).toBe(0);
+    expect(readFileSync(join(dir, "got-slow.json"), "utf8")).toBe(line);
+    const got = readFileSync(join(dir, "got-gap.json"), "utf8");
+    expect(got.startsWith(line.slice(0, PREFILTER_READ_CHUNK))).toBe(true);
+    expect(got.endsWith("TAIL")).toBe(true);
+  }, 30_000);
+
+  it.runIf(hasShell)("hands the hook everything when it cannot tell it read to the end (input a whole number of chunks long)", () => {
+    const base = payload("pnpm lint");
+    const input = base.replace('"Run git push"', `"${"z".repeat(2 * PREFILTER_READ_CHUNK - base.length + '"Run git push"'.length - 2)}"`);
+    expect(input).toHaveLength(2 * PREFILTER_READ_CHUNK);
+    expect(runsHook([input, `${input} `])).toEqual([true, false]);
+  });
+
+  // macOS 的 /bin/sh 可以换成 dash（/private/var/select/sh）：dash 不认 read 的 -t、-d、-n，读不了就把整份 stdin 交给 hook。
+  it.runIf(existsSync("/bin/dash"))("falls back to handing the hook all of stdin when the shell's read does not take -t (dash)", () => {
+    const input = payload("gh pr merge 12");
+    const r = spawnSync("/bin/dash", ["-c", `${prefilterBashHook("cat")}\n`], { input, encoding: "utf8", timeout: 30_000 });
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toBe(input);
+  });
+
+  it("feeds the hook through a pipe, not a here-doc (no temp file to fail on, the command never touches the disk)", () => {
+    expect(prefilterBashHook('"C:/Program Files/Shipherd/shipherd-hook.exe" gate+check-push')).not.toContain("<<");
+  });
+
+  it.runIf(hasShell)("passes the hook's exit code through", () => {
+    const r = spawnSync(SHELL, ["-c", `${prefilterBashHook("(cat >/dev/null; exit 3)")}\n`], { input: payload("git push"), encoding: "utf8", timeout: 30_000, windowsHide: true });
+    expect(r.status, r.stderr).toBe(3);
+  });
+
+  // Claude Code 到点只杀它起的 shell：要转给 hook，hook 才会杀掉还在跑的检查命令。Windows 上没有 POSIX 信号，不测。
+  it.runIf(hasShell && process.platform !== "win32")("forwards TERM to the hook when the shell is killed, and waits for it", async () => {
+    const dir = tempDir("prefilter-");
+    writeFileSync(join(dir, "slow.sh"), "cat >/dev/null\ntrap 'echo TERM >term.txt; exit 0' TERM\necho up >up.txt\nwhile :; do sleep 0.05; done\n");
+    const run = startPrefilter("/bin/sh ./slow.sh", payload("git push"), false, dir);
+    try {
+      await vi.waitFor(() => expect(existsSync(join(dir, "up.txt"))).toBe(true), { timeout: 10_000 });
+      run.child.kill("SIGTERM");
+      const r = await run.exited;
+      expect(readFileSync(join(dir, "term.txt"), "utf8")).toBe("TERM\n");
+      expect(r.code, r.stderr).toBe(0);
+    } finally {
+      run.child.kill("SIGKILL");
+    }
+  }, 30_000);
 });
