@@ -358,14 +358,13 @@ export class PreReviewService {
 
   /**
    * shouldBlocks 下栈被没答复的建议项卡住（PreReviewGate 的 held）：告诉那次预审的 session。信箱里已经排着这条的不再排；
-   * 进程内每次预审只记一次日志、只发一次（重启后还卡着的会再说一次）。答复完（respondShould）、过了送达期限、
-   * 被同一分支后来跑完的预审取代（闸门不再拿它拦）时撤回（flush，以及这里发新的之前）。
+   * 每次预审只记一次日志、只发一次：说过的记在库里（held_notified_at），重启后也认。答复完（respondShould）、过了送达期限、
+   * 被同一分支后来跑完的预审取代（闸门不再拿它拦）时撤回（flush、deliver，以及这里发新的之前），记号一起清掉。
    */
-  private readonly heldTold = new Set<number>();
   heldBy(row: PreReviewRow, text: string): void {
     this.dropStaleHeld();
-    if (this.heldTold.has(row.id)) return;
-    this.heldTold.add(row.id);
+    if (this.d.repo.heldNotified(row.id) !== null) return;
+    this.d.repo.setHeldNotified(row.id, this.d.now());
     this.d.log(`pre-review ${row.id}: a stack layer on ${row.target.branch} is held by unanswered should items`);
     const ref = `${PRE_REVIEW_HELD_REF}${row.id}`;
     if (!row.sessionId || this.d.mailbox.queuedByRef(ref)) return;
@@ -439,10 +438,10 @@ export class PreReviewService {
     return Promise.resolve("queued");
   }
 
-  /** 撤回栈卡住的提醒，进程内的「说过了」也清掉：之后再被这一次卡住会重新说。 */
+  /** 撤回栈卡住的提醒，库里「说过了」的记号也清掉：之后再被这一次卡住会重新说。 */
   private dropHeld(id: number): void {
     this.d.mailbox.withdraw(`${PRE_REVIEW_HELD_REF}${id}`);
-    this.heldTold.delete(id);
+    this.d.repo.setHeldNotified(id, null);
   }
 
   /**

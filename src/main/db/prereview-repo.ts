@@ -418,6 +418,16 @@ export class PreReviewRepo {
     this.db.prepare(`UPDATE pre_reviews SET should_gate_shown_at = ? WHERE id = ?`).run(at, id);
   }
 
+  /** 栈被这次预审的建议项卡住、告诉过它的 session 的时间（BTL-296 follow-up）；没说过、或者提醒撤回了为 null。 */
+  heldNotified(id: number): number | null {
+    const r = this.db.prepare(`SELECT held_notified_at AS at FROM pre_reviews WHERE id = ?`).get(id) as { at: number | null } | undefined;
+    return r?.at ?? null;
+  }
+
+  setHeldNotified(id: number, at: number | null): void {
+    this.db.prepare(`UPDATE pre_reviews SET held_notified_at = ? WHERE id = ?`).run(at, id);
+  }
+
   /** 记下建议项的答复（BTL-296）：同一条再答一次就换成新的。 */
   answerShould(preReviewId: number, answers: readonly ShouldAnswerInput[], sessionId: string | null, at: number): void {
     const stmt = this.db.prepare(

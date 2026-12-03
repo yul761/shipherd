@@ -31,6 +31,7 @@ function setup(o: { enabled?: boolean | ((ticketKey?: string | null) => boolean)
   const fronted: number[] = [];
   let changes = 0;
   const sent: string[] = [];
+  const logs: string[] = [];
   let guardOk = o.guardOk ?? true;
   const git = async (_cwd: string, args: string[]) => (args[0] === "rev-parse" ? (args[1] === "HEAD" ? SHA : "feat/x") : (o.dirty ?? ""));
   const mailbox = fakeMailbox({ canDeliver: () => guardOk, deliver: (_to, body) => void sent.push(body) });
@@ -55,7 +56,7 @@ function setup(o: { enabled?: boolean | ((ticketKey?: string | null) => boolean)
     lang: () => o.lang ?? "en",
     changed: () => void changes++,
     now: () => 1000,
-    log: () => undefined,
+    log: (m) => void logs.push(String(m)),
   };
   const service = new PreReviewService(sd);
   const run: ExecRun = async (x) => (x.task === "pre_review" ? ok(o.review ?? { violations: [], summary: "fine" }) : ok(o.verify ?? { items: [] }));
@@ -85,7 +86,9 @@ function setup(o: { enabled?: boolean | ((ticketKey?: string | null) => boolean)
     const c = { id: 1, kind: "pre_review", payload: { preReviewId: id }, checkpoint, ticketKey: "T-1", attempts: 1, signal, save: (x: unknown) => saved.push(x), sessionAwake: () => true, admitSession: async () => ({ ok: false, reason: "x" }) } as BgJobContext;
     return { c, saved };
   };
-  return { db, repo, prs, service, handler, ctx, jobs, cancelled, fronted, sent, after, setGuard: (v: boolean) => (guardOk = v), deliverQueued, mailbox, changes: () => changes, rd };
+  // 重启：同一个库、同一个信箱，新的 service（进程内的状态全没了）
+  const restart = () => new PreReviewService(sd);
+  return { db, repo, prs, service, handler, ctx, jobs, cancelled, fronted, sent, logs, restart, after, setGuard: (v: boolean) => (guardOk = v), deliverQueued, mailbox, changes: () => changes, rd };
 }
 
 const evidence = { checks: [{ name: "unit tests", category: "test", command: "echo ok", result: "pass", output: "12 passed" }], acceptance: [{ criterion: "AC1", how: "added X" }] };
@@ -339,7 +342,7 @@ describe("pre-review runner and delivery", () => {
     const next = mk({ sha: "c".repeat(40) });
     await s.service.flush();
     expect(s.mailbox.queuedByRef(`prereview-held:${old}`)).toBeFalsy();
-    // 新的那次又卡住：照发；旧的那次若再拿来说也会重新说（heldTold 清了）
+    // 新的那次又卡住：照发；旧的那次若再拿来说也会重新说（撤回时「说过了」的记号清了）
     s.service.heldBy(s.repo.get(next)!, "held next");
     expect(s.mailbox.queuedRefs("prereview-held")).toEqual([`prereview-held:${next}`]);
 
@@ -384,6 +387,34 @@ describe("pre-review runner and delivery", () => {
     s.repo.update(last, { status: "done", violations: [], finishedAt: 990, verdict: "clean" });
     expect(await s.service.deliver(s.repo.get(last)!)).toBe("no_session");
     expect(s.mailbox.queuedByRef(`prereview-held:${r.preReviewId}`)).toBeFalsy();
+  });
+
+  it("the held notice is said once per pre-review across a restart, and again after it was withdrawn (BTL-296 follow-up)", async () => {
+    // session 在线：提醒当场送到，信箱里不再排着
+    const s = setup();
+    const should = { lessonId: 7, checkKey: null, file: "src/a.ts", line: 3, severity: "should" as const, what: "w", fix: "" };
+    const id = s.repo.insert({ ticketKey: "T-1", sessionId: "s1", target: { repoSlug: "o/app", branch: "feat", headSha: SHA }, cwd: "/w", base: null, prId: null, trigger: "evidence", createdAt: 1 });
+    s.repo.update(id, { status: "done", violations: [should], finishedAt: 950, deliveredAt: 950, verdict: "clean" });
+    const heldLogs = () => s.logs.filter((l) => l.startsWith(`pre-review ${id}: a stack layer`)).length;
+    s.service.heldBy(s.repo.get(id)!, "held");
+    await Promise.resolve();
+    expect(s.sent.filter((b) => b === "held")).toHaveLength(1);
+    expect(s.mailbox.queuedByRef(`prereview-held:${id}`)).toBeFalsy();
+    expect(s.repo.heldNotified(id)).toBe(1000);
+    // 重启后还被同一次卡住：不再发、不再记日志
+    const after = s.restart();
+    after.heldBy(s.repo.get(id)!, "held");
+    await Promise.resolve();
+    expect(s.sent.filter((b) => b === "held")).toHaveLength(1);
+    expect(s.mailbox.queuedRefs("prereview-held")).toEqual([]);
+    expect(heldLogs()).toBe(1);
+    // 答复完撤回、记号清掉；之后（比如改答复以后）再被这一次卡住会重新说
+    expect(after.respondShould("s1", { answers: [{ item: "S1", status: "fixed" }] }, { id })).toMatchObject({ ok: true });
+    expect(s.repo.heldNotified(id)).toBeNull();
+    s.restart().heldBy(s.repo.get(id)!, "held");
+    await Promise.resolve();
+    expect(s.sent.filter((b) => b === "held")).toHaveLength(2);
+    expect(heldLogs()).toBe(2);
   });
 
   it("a stack held by should items tells the pre-review's session once (BTL-296 follow-up)", () => {

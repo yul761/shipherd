@@ -1940,4 +1940,8 @@ export const MIGRATIONS: string[] = [
   -- 开 PR 时因为建议项没答复拦过一次的时间（拦一次，再跑放行；重启后也认）。
   ALTER TABLE pre_reviews ADD COLUMN should_gate_shown_at INTEGER;
   `,
+  // 69（BTL-296 follow-up）：栈被这次预审没答复的建议项卡住时，告诉过它的 session 的时间（只说一次；重启后也认）。撤回提醒时清掉。
+  `
+  ALTER TABLE pre_reviews ADD COLUMN held_notified_at INTEGER;
+  `,
 ];
