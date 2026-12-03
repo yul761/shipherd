@@ -190,6 +190,20 @@ describe("pre-review runner and delivery", () => {
     expect(s.service.respondShould("s1", { answers: [{ item: "s2", status: "declined", reason: "belongs to another ticket" }] }).message).toContain("All should-fix items are answered");
     expect(s.service.latestForSession("s1")!.shouldAnswers.map((a) => [a.item, a.status])).toEqual([[1, "fixed"], [2, "declined"]]);
   });
+  it("a repo rule's should item (lessonId and checkKey null, repoRule set) is numbered, delivered and answered like any other (BTL-296 × BTL-297)", async () => {
+    const lesson = { lessonId: 7, checkKey: null, file: "src/a.ts", line: 3, severity: "should", what: "name it better", fix: "" };
+    const rule = { lessonId: null, checkKey: null, repoRule: "CLAUDE.md#2", file: "src/a.ts", line: 5, severity: "should", what: "use the repo logger", fix: "" };
+    const s = setup({ review: { violations: [lesson, rule], summary: "2 notes" } });
+    const r = await s.service.submitEvidence("s1", evidence);
+    if (!r.ok) throw new Error(r.message);
+    const h = makePreReviewHandler({ ...s.rd, repoRules: async () => ({ rules: [{ id: "CLAUDE.md#2", source: "CLAUDE.md", text: "Use the repo logger", paths: [] }], omitted: 0 }) });
+    await h(s.ctx(r.preReviewId).c);
+    expect(s.repo.get(r.preReviewId)!.violations[1]).toMatchObject({ repoRule: "CLAUDE.md#2", lessonId: null });
+    const text = s.sent[0]!;
+    expect(text).toContain("- S2 src/a.ts:5: use the repo logger");
+    expect(s.service.respondShould("s1", { answers: [{ item: "S2", status: "declined", reason: "logger lands in BTL-300" }] })).toMatchObject({ ok: true });
+    expect(s.repo.shouldAnswers(r.preReviewId)).toEqual([expect.objectContaining({ item: 2, status: "declined" })]);
+  });
   it("after /clear the session's new id still fetches and answers the pre-review it asked for (BTL-296)", async () => {
     const should = (what: string, line = 3) => ({ lessonId: 7, checkKey: null, file: "src/a.ts", line, severity: "should", what, fix: "" });
     const s = setup({ guardOk: false, review: { violations: [should("a")], summary: "1 note" } });

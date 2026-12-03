@@ -191,6 +191,15 @@ describe("PreReviewGate: should items when opening a PR (BTL-296)", () => {
     expect(t.repo.latestDoneOnBranch(T)?.id).toBe(bid);
   });
 
+  it("a repo rule's should item (repoRule, no lessonId) holds the PR like any other until answered (BTL-297)", async () => {
+    const t = setup({ blocks: true });
+    const rule: Violation = { lessonId: null, checkKey: null, repoRule: "CLAUDE.md#2", file: "b.ts", line: 5, severity: "should", what: "use the repo logger", fix: "" };
+    const id = t.add("done", { violations: [v("must", 1), rule], ...delivered });
+    expect(await t.gate.prOpen(t.target, null, "s")).toMatchObject({ deny: expect.stringContaining("S1 b.ts:5: use the repo logger") });
+    t.repo.answerShould(id, [{ item: 1, status: "fixed", reason: "" }], "s", 9_600);
+    expect(await t.gate.prOpen(t.target, null, "s")).toBeNull();
+  });
+
   it("the shown mark survives a new gate (restart)", async () => {
     const t = setup();
     const id = t.add("done", { violations: [v("should", 1)], ...delivered });
