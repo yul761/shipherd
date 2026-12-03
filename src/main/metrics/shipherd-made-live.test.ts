@@ -16,7 +16,7 @@ function setup() {
   const gate = new MergeGateRepo(db);
   const live = (pr: { ticketKey: string; url: string; repoId: number | null; headBranch: string | null }) =>
     shipherdMadeLive(pr, { owner: (t, r, b) => owners.get(t, r, b), session: (id) => sessions.get(id), ticketSessions: (t) => sessions.listByTicket(t), prHolds: () => gate.prHolds() });
-  return { repoId, sessions, owners, gate, live };
+  return { tickets, repoId, sessions, owners, gate, live };
 }
 const URL = "https://github.com/o/app/pull/7";
 
@@ -34,6 +34,13 @@ describe("shipherdMadeLive (the PR pre-review gate, same rule as the metrics)", 
     expect(t.live({ ticketKey: "T-1", url: URL, repoId: t.repoId, headBranch: "feat/b" })).toBe(true);
     t.gate.addHold({ repoPath: "/r/app", branch: "feat/c", target: "main", kind: "pr", prUrl: URL, sessionId: "s1", ticketKey: "T-1", createdAt: 1 });
     expect(t.live({ ticketKey: "T-1", url: URL, repoId: t.repoId, headBranch: "feat/c" })).toBe(true);
+  });
+  it("does not count a same-named branch in another repo of the same ticket", () => {
+    const t = setup();
+    const repoB = t.tickets.addRepo({ ticketKey: "T-1", repoPath: "/r/other", workMode: "branch", worktreePath: null, branch: "feat/a", createdAt: 1 });
+    t.sessions.insertIfAbsent({ id: "s1", ticketKey: "T-1", cwd: "/r/app", origin: "shipherd", gitBranch: "feat/a", repoId: t.repoId, createdAt: 1 });
+    expect(t.live({ ticketKey: "T-1", url: URL, repoId: t.repoId, headBranch: "feat/a" })).toBe(true);
+    expect(t.live({ ticketKey: "T-1", url: "https://github.com/o/other/pull/2", repoId: repoB, headBranch: "feat/a" })).toBe(false);
   });
   it("does not count sessions the user started, other branches, or no session at all", () => {
     const t = setup();

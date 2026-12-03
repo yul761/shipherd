@@ -57,8 +57,8 @@ export function shipherdMadeLive(
   pr: ShipherdPrKey,
   live: {
     owner: (ticketKey: string, repoId: number, branch: string) => { sessionId: string } | null;
-    session: (id: string) => { id: string; ticketKey: string | null; gitBranch: string | null; origin: string } | null;
-    ticketSessions: (ticketKey: string) => { id: string; ticketKey: string | null; gitBranch: string | null; origin: string }[];
+    session: (id: string) => { id: string; ticketKey: string | null; gitBranch: string | null; repoId?: number | null; origin: string } | null;
+    ticketSessions: (ticketKey: string) => { id: string; ticketKey: string | null; gitBranch: string | null; repoId?: number | null; origin: string }[];
     prHolds: () => MergeHold[];
   },
 ): boolean {
@@ -71,7 +71,7 @@ export function shipherdMadeLive(
     const s = live.session(id);
     if (s) rows.set(s.id, s);
   }
-  const sessions: SessionFact[] = [...rows.values()].map((s) => ({ id: s.id, ticketKey: s.ticketKey, gitBranch: s.gitBranch, shipherd: isShipherdOrigin(s.origin), createdAt: 0 }));
+  const sessions: SessionFact[] = [...rows.values()].map((s) => ({ id: s.id, ticketKey: s.ticketKey, gitBranch: s.gitBranch, repoId: s.repoId ?? null, shipherd: isShipherdOrigin(s.origin), createdAt: 0 }));
   const owners = o && pr.repoId !== null && pr.headBranch ? [{ ticketKey: pr.ticketKey, repoId: pr.repoId, branch: pr.headBranch, sessionId: o.sessionId }] : [];
   return shipherdMadeOf({ owners, holds, sessions })(pr);
 }
@@ -88,11 +88,12 @@ export function shipherdMadeOf(f: Pick<Facts, "owners" | "holds" | "sessions">):
   const k = (...parts: (string | number | null)[]) => parts.join("\u0000");
   const owned = new Set(f.owners.filter((o) => shipherd(o.sessionId)).map((o) => k(o.ticketKey, o.repoId, o.branch)));
   const held = new Set(f.holds.filter((h) => h.kind === "pr" && h.prUrl !== null && shipherd(h.sessionId)).map((h) => prUrlKey(h.prUrl as string)));
-  const worked = new Set(f.sessions.filter((s) => s.shipherd && s.ticketKey && s.gitBranch).map((s) => k(s.ticketKey, s.gitBranch)));
+  // 同一个 ticket 的两个仓库可以有同名分支：session 知道自己的仓库时，只对得上那个仓库的 PR。
+  const worked = new Set(f.sessions.filter((s) => s.shipherd && s.ticketKey && s.gitBranch).map((s) => k(s.ticketKey, s.gitBranch, s.repoId ?? null)));
   return (pr) =>
     (pr.headBranch !== null && owned.has(k(pr.ticketKey, pr.repoId, pr.headBranch))) ||
     held.has(prUrlKey(pr.url)) ||
-    (pr.headBranch !== null && worked.has(k(pr.ticketKey, pr.headBranch)));
+    (pr.headBranch !== null && (worked.has(k(pr.ticketKey, pr.headBranch, pr.repoId)) || worked.has(k(pr.ticketKey, pr.headBranch, null))));
 }
 
 function pushTo<K, V>(m: Map<K, V[]>, k: K, v: V): void {
