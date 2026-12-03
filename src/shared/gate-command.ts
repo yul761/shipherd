@@ -158,16 +158,22 @@ function prCreate(args: string[], dir: string | null, env: string | null): GateA
     if ((a === "--head" || a === "-H") && args[i + 1]) head = args[++i];
     else if (a.startsWith("--head=")) head = a.slice(7);
     else if (a === "--draft" || a === "-d") draft = true;
-    else if ((a === "-r" || a === "--reviewer") && args[i + 1] !== undefined) copilot ||= args[++i].split(",").some((r) => COPILOT.test(r));
-    else if (a.startsWith("--reviewer=")) copilot ||= a.slice(11).split(",").some((r) => COPILOT.test(r));
+    else if ((a === "-r" || a === "--reviewer") && args[i + 1] !== undefined) copilot ||= args[++i].split(",").some(isCopilot);
+    else if (a.startsWith("--reviewer=")) copilot ||= a.slice(11).split(",").some(isCopilot);
     else if (["-t", "--title", "-b", "--body", "-F", "--body-file", "-B", "--base", "-a", "--assignee", "-l", "--label", "-m", "--milestone", "-p", "--project", "-r", "--reviewer", "-T", "--template", "-R", "--repo"].includes(a)) i++;
   }
   const branch = head ? head.slice(head.indexOf(":") + 1) || null : null;
   return { kind: "pr_create", dir, head: branch, draft, repo: prMergeRepo(args, null, env), ...(copilot && { copilot: true as const }) };
 }
 
-/** reviewers 里有 Copilot（`@copilot`、`copilot-pull-request-reviewer[bot]`、`Copilot`）。 */
-const COPILOT = /copilot/i;
+/**
+ * 一个 reviewer 是不是 Copilot：只认 Copilot 的写法（`copilot`、`@copilot`、`Copilot`、`copilot-pull-request-reviewer[bot]`），
+ * 名字里带 copilot 的人、团队（`copilot-fan`、`org/copilot-team`）不算。
+ */
+const COPILOT_NAME = /^@?copilot(?:-pull-request-reviewer)?(?:\[bot\])?$/i;
+const isCopilot = (r: string): boolean => COPILOT_NAME.test(r.trim());
+/** GraphQL 正文里用引号写出来的 Copilot 登录名。 */
+const COPILOT_QUOTED = /(["'])@?copilot(?:-pull-request-reviewer)?(?:\[bot\])?\1/i;
 
 /** `gh pr edit` 带值的选项：找 PR 参数时跳过它们的值。 */
 const GH_PR_EDIT_VALUE_OPTS = [
@@ -227,15 +233,17 @@ function ghApiReview(args: string[], dir: string | null): GateAction | null {
   }
   method ??= fields.values.length > 0 || fields.input ? "POST" : "GET";
   if (method !== "POST") return null;
-  // GraphQL 请 review：PR 用的是节点 id，认不出是哪个，按目录当前分支的 PR 看（读不到时闸门照常先拦一次）。
+  // GraphQL 标 ready、请 review：PR 用的是节点 id，认不出是哪个，按目录当前分支的 PR 看（读不到时闸门照常先拦一次）。
   if (endpoint === "graphql") {
     const q = fields.values.join("\n");
-    return /requestReviews/.test(q) && (/botIds/.test(q) || COPILOT.test(q)) ? { kind: "pr_review", dir, pr: null, repo: null } : null;
+    if (/markPullRequestReadyForReview/.test(q)) return { kind: "pr_ready", dir, pr: null, repo: null };
+    return /requestReviews/.test(q) && (/botIds/.test(q) || COPILOT_QUOTED.test(q)) ? { kind: "pr_review", dir, pr: null, repo: null } : null;
   }
   const m = endpoint ? REVIEW_ENDPOINT.exec(endpoint) : null;
   if (!m) return null;
   // requested_reviewers 也用来请人：只有字段值里写了 copilot 才算（仓库名里带 copilot 不算）。请求体在 --input 文件里时看不到，当作可能请了。
-  if (m[5] === "requested_reviewers" && !fields.input && !fields.values.some((v) => COPILOT.test(v))) return null;
+  // 字段写成 `reviewers[]=X`：只看等号后面的值。
+  if (m[5] === "requested_reviewers" && !fields.input && !fields.values.some((v) => v.slice(v.indexOf("=") + 1).split(",").some(isCopilot))) return null;
   const placeholder = m[2] === "{owner}" || m[3] === "{repo}";
   // GHE：链接里的主机或 --hostname 写进仓库（HOST/owner/repo，和 -R 的写法一样），闸门才按那台主机读 PR。github.com 的不带。
   const hostArg = args.findIndex((a) => a === "--hostname");
@@ -262,7 +270,7 @@ function classifySegment(tokens: string[], dir: string | null): GateAction | nul
       return { kind: "pr_ready", dir, pr, repo: prMergeRepo(s.args, pr, ghRepoEnv) };
     }
     if (s && s.sub === "edit") {
-      if (!addedReviewers(s.args).some((r) => COPILOT.test(r))) return null;
+      if (!addedReviewers(s.args).some(isCopilot)) return null;
       const pr = positionals(s.args, GH_PR_EDIT_VALUE_OPTS)[0] ?? null;
       return { kind: "pr_review", dir, pr, repo: prMergeRepo(s.args, pr, ghRepoEnv) };
     }

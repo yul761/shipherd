@@ -39,6 +39,8 @@ export interface PreReviewServiceDeps {
   place(sessionId: string): SessionPlace | null;
   /** 这个 session 的整条链（/clear、compact 前后的 id，BTL-296）：预审行记的是交证据时的 id，之后换了 id 也要认。 */
   sessionChain(sessionId: string): string[];
+  /** session 所属的 ticket（不碰 git）；没有是 null。 */
+  sessionTicket(sessionId: string): string | null;
   git: GitRun;
   /** 这个 PR 该送给哪个 session（和 CI 递送同一套挑法）；没有为 null。 */
   recipient(pr: TicketPr): string | null;
@@ -144,6 +146,9 @@ export const REASON: Record<"zh" | "en", Record<PreReviewPauseReason, string>> =
 
 /** 读到 PR 就自动排预审：10 分钟内最多排这么多次（升级后第一次读到所有开着的 PR 时，不一下子全排）。 */
 export const PR_TRIGGER_BURST = 3;
+
+/** 栈被建议项卡住时告诉 session 的消息 ref（不是预审结果：不算送达，不走 on("prereview")）。 */
+export const PRE_REVIEW_HELD_REF = "prereview-held:";
 export const PR_TRIGGER_WINDOW_MS = 10 * 60_000;
 
 export class PreReviewService {
@@ -330,8 +335,27 @@ export class PreReviewService {
    * MCP pre_review_result：这个 session（整条链）最近一次预审，sha 给了时是这个提交的。已经出结果、还在信箱里排着的，
    * session 自己取到了就算送到（BTL-296）：撤回排着的那条，门不再因为「结果没送到」拦它。
    */
+  /**
+   * pre_review_result、pre_review_respond 定哪一次预审（同一个函数）：给了 sha 时按开 PR 闸门的范围找（自己 session 链上的、或同一个 ticket 的，
+   * 跑完的优先），闸门拦下时报的 sha 一定答得上；没给 sha 时是自己最近的一次。
+   */
+  private rowFor(sessionId: string, sha?: string): PreReviewRow | null {
+    const chain = this.d.sessionChain(sessionId);
+    return sha ? this.d.repo.answerableFor(chain, this.d.sessionTicket(sessionId), sha) : this.d.repo.latestForSession(chain);
+  }
+
+  /** shouldBlocks 下栈被没答复的建议项卡住（PreReviewGate 的 held）：告诉那次预审的 session，每次预审只说一次。 */
+  private readonly heldTold = new Set<number>();
+  heldBy(row: PreReviewRow, text: string): void {
+    if (this.heldTold.has(row.id)) return;
+    this.heldTold.add(row.id);
+    this.d.log(`pre-review ${row.id}: a stack layer on ${row.target.branch} is held by unanswered should items`);
+    if (!row.sessionId) return;
+    this.d.mailbox.send({ kind: "review", from: null, to: row.sessionId, featureId: null, body: sanitizeTask(text), ref: `${PRE_REVIEW_HELD_REF}${row.id}` });
+  }
+
   latestForSession(sessionId: string, sha?: string): PreReviewView | null {
-    const row = this.d.repo.latestForSession(this.d.sessionChain(sessionId), sha);
+    const row = this.rowFor(sessionId, sha);
     if (!row) return null;
     if (row.deliveredAt === null && isDeliverable(row)) {
       this.d.mailbox.withdraw(`${PRE_REVIEW_REF}${row.id}`);
@@ -350,7 +374,7 @@ export class PreReviewService {
     const m = this.m();
     const parsed = parseShouldAnswers(raw);
     if (!parsed.ok) return { ok: false, message: m.respondBad[parsed.why] };
-    const row = this.d.repo.latestForSession(this.d.sessionChain(sessionId), sha);
+    const row = this.rowFor(sessionId, sha);
     if (!row) return { ok: false, message: sha ? m.respondNoSha(sha) : m.respondNone };
     if (row.status === "queued" || row.status === "running") return { ok: false, message: m.respondPending };
     const items = shouldItems(row.violations);

@@ -2848,7 +2848,7 @@ async function bootstrap(): Promise<void> {
     workflowGate: async (i) => {
       const g = (await workflowHooks.service?.prOpenMode(i)) ?? { mode: "open" as const };
       if (g.mode !== "open") return g;
-      const v = await preReviewGateHook.gate?.prOpen({ repoPath: i.repoPath, branch: i.branch }, "ready", "shipherd");
+      const v = await preReviewGateHook.gate?.prOpen({ repoPath: i.repoPath, branch: i.branch, ticketKey: i.ticketKey }, "ready", "shipherd");
       return v && "deny" in v ? { mode: "blocked" as const, reason: v.deny } : g;
     },
     workRoot: join(paths.home, "stack-work"),
@@ -2944,6 +2944,7 @@ async function bootstrap(): Promise<void> {
   const preReview = new PreReviewService({
     repo: preReviewRepo,
     sessionChain: (id) => sessions.chainOf(sessions.head(id)?.id ?? id),
+    sessionTicket: (id) => sessions.head(id)?.ticketKey ?? sessions.get(id)?.ticketKey ?? null,
     queue: bgQueue,
     placeOf: (id) => preReviewStatus.placeOf(id),
     enabled: preReviewActive,
@@ -2990,6 +2991,11 @@ async function bootstrap(): Promise<void> {
     pausedWhy: (id) => preReviewStatus.placeOf(id)?.reason ?? null,
     // resume 会换 id：按链头比。
     sameSession: (a, b) => (sessions.head(a)?.id ?? a) === (sessions.head(b)?.id ?? b),
+    // 全局开关、哪个 ticket 的档位或流程开着预审（不碰 git）。
+    anyEnabled: () => preReviewActive(null) || tickets.list().some((t) => preReviewActive(t.key)),
+    // 送得到：有开着的终端，且没在休眠（休眠的不急着叫醒，内存紧时也叫不醒）。
+    reachable: (id) => gateTerm(id) !== null && !isHibernated(sessions.head(id)?.id ?? id),
+    held: (row, text) => preReview.heldBy(row, text),
     now: Date.now,
     lang: () => currentLang(),
   });

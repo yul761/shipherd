@@ -10,12 +10,13 @@ const SHA = "a".repeat(40);
 const T = { repoSlug: "o/r", branch: "feat", headSha: SHA };
 const v = (severity: "must" | "should", line: number): Violation => ({ lessonId: null, checkKey: null, file: "a.ts", line, severity, what: `w${line}`, fix: "" });
 
-function setup(o: { blocks?: boolean; paused?: PreReviewPauseReason | null; enabled?: boolean; now?: number } = {}) {
+function setup(o: { blocks?: boolean; paused?: PreReviewPauseReason | null; enabled?: boolean; now?: number; reachable?: boolean; anyEnabled?: boolean } = {}) {
   const db = memDb();
   new TicketsRepo(db).insert({ key: "T-1", title: null, status: "active", statusManual: null, createdAt: 1, archivedAt: null });
   const repo = new PreReviewRepo(db);
   let now = o.now ?? 10_000;
   let head = SHA;
+  const held: { id: number; text: string }[] = [];
   const gate = new PreReviewGate({
     repo,
     slugOf: async () => "o/r",
@@ -25,6 +26,9 @@ function setup(o: { blocks?: boolean; paused?: PreReviewPauseReason | null; enab
     pausedWhy: () => o.paused ?? null,
     // resume 换了 id：s 和 s2 是同一个 session。
     sameSession: (a, b) => a.replace(/2$/, "") === b.replace(/2$/, ""),
+    anyEnabled: () => o.anyEnabled ?? true,
+    reachable: () => o.reachable ?? true,
+    held: (row, text) => void held.push({ id: row.id, text }),
     now: () => now,
     lang: () => "zh",
   });
@@ -33,8 +37,8 @@ function setup(o: { blocks?: boolean; paused?: PreReviewPauseReason | null; enab
     repo.update(id, { status, violations: x.violations ?? [], deliveredAt: x.deliveredAt ?? null, finishedAt: status === "done" || status === "failed" ? (x.finishedAt ?? 9_000) : null, verdict: status === "done" ? "violations" : null });
     return id;
   };
-  const target = { repoPath: "/r", branch: "feat", headSha: SHA };
-  return { repo, gate, add, target, tick: (ms: number) => (now += ms), commit: (sha: string) => (head = sha) };
+  const target = { repoPath: "/r", branch: "feat", headSha: SHA, ticketKey: "T-1" };
+  return { repo, gate, add, target, held, tick: (ms: number) => (now += ms), commit: (sha: string) => (head = sha) };
 }
 
 describe("PreReviewGate: ready / Copilot review wait for the pre-review (BTL-296)", () => {
@@ -188,7 +192,7 @@ describe("PreReviewGate: should items when opening a PR (BTL-296)", () => {
     // B 跑完、没有建议项：换成 B 的结果，放行
     t.repo.update(bid, { status: "done", violations: [], deliveredAt: 9_600, finishedAt: 9_500, verdict: "clean" });
     expect(await t.gate.prOpen(b, null, "s")).toBeNull();
-    expect(t.repo.latestDoneOnBranch(T)?.id).toBe(bid);
+    expect(t.repo.latestDoneOnBranch({ ...T, ticketKey: "T-1" })?.id).toBe(bid);
   });
 
   it("a repo rule's should item (repoRule, no lessonId) holds the PR like any other until answered (BTL-297)", async () => {
@@ -198,6 +202,55 @@ describe("PreReviewGate: should items when opening a PR (BTL-296)", () => {
     expect(await t.gate.prOpen(t.target, null, "s")).toMatchObject({ deny: expect.stringContaining("S1 b.ts:5: use the repo logger") });
     t.repo.answerShould(id, [{ item: 1, status: "fixed", reason: "" }], "s", 9_600);
     expect(await t.gate.prOpen(t.target, null, "s")).toBeNull();
+  });
+
+  it("the fallback to the branch's last finished pre-review stays within the ticket: an old ticket that used the same branch name doesn't hold the PR (BTL-296 follow-up)", async () => {
+    const t = setup({ blocks: true });
+    const old = t.repo.insert({ ticketKey: "OLD-1", sessionId: "s", target: T, cwd: null, base: null, prId: null, trigger: "evidence", createdAt: 1 });
+    t.repo.update(old, { status: "done", violations: [v("should", 1)], deliveredAt: 9_500, finishedAt: 9_000, verdict: "clean" });
+    t.commit("b".repeat(40));
+    expect(await t.gate.prOpen(t.target, null, "s")).toBeNull();
+    expect(await t.gate.prOpen({ ...t.target, ticketKey: "OLD-1" }, null, "s")).toHaveProperty("deny");
+  });
+
+  it("Shipherd's own path doesn't wait for a result its session can't get now (closed or hibernating); a session still does (BTL-296 follow-up)", async () => {
+    const away = setup({ reachable: false });
+    away.add("done", { violations: [v("must", 1)] });
+    expect(await away.gate.review(away.target, "review", "shipherd")).toMatchObject({ note: expect.stringContaining("休眠") });
+    expect(await away.gate.prOpen(away.target, "ready", "shipherd")).not.toHaveProperty("deny");
+    expect(await away.gate.review(away.target, "ready", "s")).toHaveProperty("deny");
+    const here = setup({ reachable: true });
+    here.add("done", { violations: [v("must", 1)] });
+    expect(await here.gate.review(here.target, "review", "shipherd")).toHaveProperty("deny");
+  });
+
+  it("a session opening a non-draft PR while the pre-review is pending is told it can open a draft first; Shipherd's stack isn't (BTL-296 follow-up)", async () => {
+    const t = setup();
+    t.add("queued");
+    const r = await t.gate.prOpen(t.target, "ready", "s");
+    expect(r).toMatchObject({ deny: expect.stringContaining("先别开 PR：这个提交") });
+    expect((r as { deny: string }).deny).toContain("gh pr create --draft");
+    expect(await t.gate.prOpen(t.target, "review", "s")).toMatchObject({ deny: expect.not.stringContaining("--draft") });
+    expect(await t.gate.prOpen(t.target, "ready", "shipherd")).toMatchObject({ deny: expect.not.stringContaining("--draft") });
+  });
+
+  it("shouldBlocks holding Shipherd's stack tells the responsible session (held); a session's own deny doesn't (BTL-296 follow-up)", async () => {
+    const t = setup({ blocks: true });
+    const id = t.add("done", { violations: [v("should", 1)], ...delivered });
+    await t.gate.prOpen(t.target, "ready", "s");
+    expect(t.held).toEqual([]);
+    await t.gate.prOpen(t.target, "ready", "shipherd");
+    expect(t.held).toEqual([{ id, text: expect.stringMatching(/栈里的 feat[\s\S]*S1 a\.ts:1/) }]);
+  });
+
+  it("inUse: only when pre-review is on somewhere and has ever run (BTL-296 follow-up)", () => {
+    expect(setup().gate.inUse()).toBe(false);
+    const t = setup();
+    t.add("done");
+    expect(t.gate.inUse()).toBe(true);
+    const off = setup({ anyEnabled: false });
+    off.add("done");
+    expect(off.gate.inUse()).toBe(false);
   });
 
   it("the shown mark survives a new gate (restart)", async () => {

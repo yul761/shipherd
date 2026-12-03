@@ -920,7 +920,7 @@ describe("MergeGate: pre-review before ready, Copilot review and opening a PR (B
     const t = setup({ preReview: h });
     const prCreate = { kind: "pr_create" as const, dir: null, head: null, draft: true, repo: null };
     expect(await t.ask({ kind: "pr_ready", dir: null, pr: null, repo: null }, { prCreate })).toMatchObject({ decision: "deny", reason: "先别标 ready" });
-    expect(h.prOpen).toHaveBeenCalledWith({ repoPath: t.repoPath, branch: "main" }, null, "s-req");
+    expect(h.prOpen).toHaveBeenCalledWith({ repoPath: t.repoPath, branch: "main", ticketKey: null }, null, "s-req");
     expect(h.review).toHaveBeenCalledWith({ repoPath: t.repoPath, branch: "main", headSha: null }, "ready", "s-req");
   });
 
@@ -936,7 +936,7 @@ describe("MergeGate: pre-review before ready, Copilot review and opening a PR (B
     const h = hooks({ prOpen: { deny: "S1 没答复", shownId: 42 } });
     const t = setup({ preReview: h });
     expect(await t.ask({ kind: "pr_create", dir: null, head: "dms-2", draft: false, repo: null }, { session: "s2" })).toEqual({ v: 1, decision: "deny", reason: "S1 没答复" });
-    expect(h.prOpen).toHaveBeenCalledWith({ repoPath: t.repoPath, branch: "dms-2" }, "ready", "s2");
+    expect(h.prOpen).toHaveBeenCalledWith({ repoPath: t.repoPath, branch: "dms-2", ticketKey: expect.anything() }, "ready", "s2");
     expect(h.shown).toHaveBeenCalledWith(42);
   });
 
@@ -992,7 +992,7 @@ describe("MergeGate: pre-review before ready, Copilot review and opening a PR (B
     const h = hooks({ prOpen: { deny: "先别请 review" } });
     const t = setup({ preReview: h });
     expect(await t.ask({ kind: "pr_create", dir: null, head: "dms-2", draft: true, repo: null, copilot: true })).toMatchObject({ reason: "先别请 review" });
-    expect(h.prOpen).toHaveBeenCalledWith({ repoPath: t.repoPath, branch: "dms-2" }, "review", "s-req");
+    expect(h.prOpen).toHaveBeenCalledWith({ repoPath: t.repoPath, branch: "dms-2", ticketKey: expect.anything() }, "review", "s-req");
   });
 
   it("a note from the gh pr create in the same command is kept when the main action is allowed", async () => {

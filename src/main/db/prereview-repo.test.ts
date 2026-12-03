@@ -45,7 +45,7 @@ describe("PreReviewRepo", () => {
     expect(repo.undelivered(0)).toEqual([]);
   });
 
-  it("latestForSession looks across the session's whole chain and can pick a commit by hash prefix (BTL-296)", () => {
+  it("latestForSession looks across the session's whole chain; answerableFor picks a commit by hash prefix in the chain or the ticket (BTL-296)", () => {
     const { repo } = setup();
     const x1 = repo.insert({ ticketKey: "T-1", sessionId: "old", target: { ...T, branch: "x-1", headSha: "aaaa1111" + "0".repeat(32) }, cwd: "/w", base: "main", prId: null, trigger: "evidence", createdAt: 1 });
     const x2 = repo.insert({ ticketKey: "T-1", sessionId: "old", target: { ...T, branch: "x-2", headSha: "bbbb2222" + "0".repeat(32) }, cwd: "/w", base: "x-1", prId: null, trigger: "evidence", createdAt: 2 });
@@ -53,9 +53,35 @@ describe("PreReviewRepo", () => {
     // /clear 以后 session 换成了 new：行上记的还是 old。
     expect(repo.latestForSession(["new"])).toBeNull();
     expect(repo.latestForSession(["new", "old"])?.id).toBe(x2);
-    expect(repo.latestForSession(["new", "old"], "aaaa111")?.id).toBe(x1);
-    expect(repo.latestForSession(["new", "old"], "cccc333")).toBeNull();
+    expect(repo.answerableFor(["new", "old"], null, "aaaa111")?.id).toBe(x1);
+    expect(repo.answerableFor(["new", "old"], null, "cccc333")).toBeNull();
     expect(repo.latestForSession([])).toBeNull();
+    expect(repo.answerableFor([], null, "aaaa111")).toBeNull();
+  });
+
+  it("answerableFor (BTL-296 follow-up): another session of the same ticket counts, another ticket doesn't; a finished one beats a newer queued or failed resubmission", () => {
+    const { repo } = setup();
+    const sha = "aaaa1111" + "0".repeat(32);
+    const boss = repo.insert({ ticketKey: "T-1", sessionId: "boss", target: { ...T, headSha: sha }, cwd: "/w", base: "main", prId: null, trigger: "evidence", createdAt: 1 });
+    repo.update(boss, { status: "done", finishedAt: 5 });
+    repo.insert({ ticketKey: "T-9", sessionId: "x", target: { ...T, headSha: sha }, cwd: "/w", base: "main", prId: null, trigger: "evidence", createdAt: 2 });
+    expect(repo.answerableFor(["me"], "T-1", "aaaa111")?.id).toBe(boss);
+    expect(repo.answerableFor(["me"], "T-2", "aaaa111")).toBeNull();
+    const again = repo.insert({ ticketKey: "T-1", sessionId: "me", target: { ...T, headSha: sha }, cwd: "/w", base: "main", prId: null, trigger: "evidence", createdAt: 3 });
+    expect(repo.answerableFor(["me"], "T-1", "aaaa111")?.id).toBe(boss);
+    repo.update(again, { status: "failed", finishedAt: 6 });
+    expect(repo.answerableFor(["me"], "T-1", "aaaa111")?.id).toBe(boss);
+    // 只有排队中的（没有跑完的）：给出这一次，答复会说还在排队
+    expect(repo.answerableFor(["me"], null, "aaaa111")?.id).toBe(again);
+  });
+
+  it("latestDoneOnBranch only looks at the given ticket's pre-reviews (an old ticket that used the same branch name doesn't count)", () => {
+    const { repo } = setup();
+    const old = repo.insert({ ticketKey: "OLD-1", sessionId: "s", target: { ...T, headSha: "a".repeat(40) }, cwd: "/w", base: "main", prId: null, trigger: "evidence", createdAt: 1 });
+    repo.update(old, { status: "done", finishedAt: 5 });
+    expect(repo.latestDoneOnBranch({ ...T, ticketKey: "T-1" })).toBeNull();
+    expect(repo.latestDoneOnBranch({ ...T, ticketKey: "OLD-1" })?.id).toBe(old);
+    expect(repo.latestDoneOnBranch({ ...T, ticketKey: null })).toBeNull();
   });
 
   it("keeps one answer per should item, a later answer replacing the earlier one, and drops them with the pre-review (BTL-296)", () => {

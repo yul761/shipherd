@@ -565,14 +565,16 @@ export class MergeGate {
     if (repo !== null && dir !== null && branch === null) branch = await this.d.git.currentBranch(dir);
     // `-R o/r`：PR 开在那个仓库，不是命令所在目录的仓库。同一个 ticket 的几个仓库可能用同名分支，按目录认会拿 A 的预审放行 B。
     if (a.repo !== null) ({ repo, dir } = await this.prCreateRepo(a.repo, repo, dir));
+    // 这个分支所属的 ticket（仓库、分支认不出时按发命令的 session 的）。流程照旧：分支认得出、却不属于任何 ticket 时不查流程；
+    // 预审找这个分支上一次跑完的那次时，这种情况按 session 的 ticket 找。
+    const ticketKey = repo !== null && branch !== null ? (this.ticketOf(repo, branch) ?? null) : req.ticket;
     // 流程先查；没有流程、或者没有 ticket 的，预审的建议项照样要查（提前 return 不能把它绕过去）。
     if (wf) {
-      const ticketKey = repo !== null && branch !== null ? (this.ticketOf(repo, branch) ?? null) : req.ticket;
       const reason = ticketKey === null ? null : await wf.prCreate({ ticketKey, repoPath: repo, dir, branch, draft: a.draft, sessionId: req.session });
       if (reason !== null) return this.late(clock) ? ALLOW : deny(reason);
     }
     if (!pre || repo === null || branch === null) return ALLOW;
-    return this.preReviewResult(await pre.prOpen({ repoPath: repo, branch }, !a.draft ? "ready" : a.copilot ? "review" : null, req.session), clock);
+    return this.preReviewResult(await pre.prOpen({ repoPath: repo, branch, ticketKey: ticketKey ?? req.ticket }, !a.draft ? "ready" : a.copilot ? "review" : null, req.session), clock);
   }
 
   /**

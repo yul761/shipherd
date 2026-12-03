@@ -203,11 +203,28 @@ export class PreReviewRepo {
     return r ? toReview(r) : null;
   }
 
-  /** 这个分支最近一次跑完的预审（BTL-296）：当前提交没预审过时，开 PR 前沿用它没答复的建议项，换个提交不交证据绕不过去。 */
-  latestDoneOnBranch(t: { repoSlug: string; branch: string }): PreReviewRow | null {
+  /**
+   * 这个 ticket 在这个分支上最近一次跑完的预审（BTL-296）：当前提交的预审还没跑完时，开 PR 前沿用它没答复的建议项。
+   * 按 ticket 收窄：以前用过同名分支的旧 ticket 的不算（ticketKey 为 null 时找没有 ticket 的）。
+   */
+  latestDoneOnBranch(t: { repoSlug: string; branch: string; ticketKey: string | null }): PreReviewRow | null {
     const r = this.db
-      .prepare(`SELECT * FROM pre_reviews WHERE repo_slug = ? AND branch = ? AND status = 'done' ORDER BY id DESC LIMIT 1`)
-      .get(t.repoSlug, t.branch) as Row | undefined;
+      .prepare(`SELECT * FROM pre_reviews WHERE repo_slug = ? AND branch = ? AND ticket_key IS ? AND status = 'done' ORDER BY id DESC LIMIT 1`)
+      .get(t.repoSlug, t.branch, t.ticketKey) as Row | undefined;
+    return r ? toReview(r) : null;
+  }
+
+  /**
+   * session 按提交（sha 前缀）找它能看、能答复的预审（BTL-296）：自己 session 链上的，或者同一个 ticket 的（比如总控交的证据）。
+   * 跑完的优先：同一个提交重交了一次、还在排队或失败了，闸门拦下时用的还是跑完的那次。
+   */
+  answerableFor(sessionIds: string[], ticketKey: string | null, sha: string): PreReviewRow | null {
+    const marks = sessionIds.map(() => "?").join(",");
+    const who = [...(sessionIds.length ? [`session_id IN (${marks})`] : []), ...(ticketKey !== null ? ["ticket_key = ?"] : [])];
+    if (who.length === 0) return null;
+    const r = this.db
+      .prepare(`SELECT * FROM pre_reviews WHERE (${who.join(" OR ")}) AND head_sha LIKE ? ORDER BY (status = 'done') DESC, id DESC LIMIT 1`)
+      .get(...sessionIds, ...(ticketKey !== null ? [ticketKey] : []), `${sha}%`) as Row | undefined;
     return r ? toReview(r) : null;
   }
 
@@ -287,12 +304,12 @@ export class PreReviewRepo {
   /**
    * 这些 session id（一个 session 的整条 /clear、compact 链）最近一次预审；sha 给了时只看这个提交（前缀，已按十六进制验过，没有 LIKE 的通配符）的（BTL-296）。
    */
-  latestForSession(sessionIds: string[], sha?: string): PreReviewRow | null {
+  latestForSession(sessionIds: string[]): PreReviewRow | null {
     if (sessionIds.length === 0) return null;
     const marks = sessionIds.map(() => "?").join(",");
     const r = this.db
-      .prepare(`SELECT * FROM pre_reviews WHERE session_id IN (${marks})${sha ? " AND head_sha LIKE ?" : ""} ORDER BY id DESC LIMIT 1`)
-      .get(...sessionIds, ...(sha ? [`${sha}%`] : [])) as Row | undefined;
+      .prepare(`SELECT * FROM pre_reviews WHERE session_id IN (${marks}) ORDER BY id DESC LIMIT 1`)
+      .get(...sessionIds) as Row | undefined;
     return r ? toReview(r) : null;
   }
 
