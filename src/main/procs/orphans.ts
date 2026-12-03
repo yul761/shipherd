@@ -175,7 +175,8 @@ export class OrphanSweeper {
       }
     }
     await this.d.sleep(KILL_WAIT_MS);
-    const after = await this.d.readTable({ extraPids });
+    // adopt 新认回来的也在 victims 里：它们的父进程杀掉后退出，也要读到命令行才核对得上（BTL-293）。
+    const after = await this.d.readTable({ extraPids: victims.map((v) => v.pid) });
     for (const v of victims) {
       if (!after || !same(v, after.get(v.pid))) continue;
       this.d.log(`orphan cleanup: pid ${v.pid} still running, forcing it`);

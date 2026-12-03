@@ -155,6 +155,18 @@ describe("OrphanSweeper (WS-M F)", () => {
     expect(s.watchedPids().sort((a, b) => a - b)).toEqual([110, 111, 112, 999]);
     await s.termExited("t1");
     expect(reads.length).toBe(2);
-    for (const r of reads) expect(r.sort((a, b) => a - b)).toEqual([110, 111, 112]);
+    expect(reads[0].sort((a, b) => a - b)).toEqual([110, 111, 112]);
+    expect(reads[1]).toEqual([112]); // 杀完再读：只核对还活着、被结束的那个
+  });
+
+  it("asks for the command lines of every victim on the post-kill read, including descendants adopted during the sweep", async () => {
+    const before = table(L.claude, L.shell);
+    // 扫的时候才发现 vite（112）是记着的 shell（111）的子进程；它不在原来的候选里。
+    const now = table(L.shell, L.vite);
+    const { s, reads } = setup([now, now]);
+    await s.onSample(sample(before, [{ termId: "t1", pid: 110 }]));
+    await s.termExited("t1");
+    expect(reads.length).toBe(2);
+    expect(reads[1].sort((a, b) => a - b)).toEqual([111, 112]);
   });
 });
