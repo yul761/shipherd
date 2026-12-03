@@ -18,8 +18,10 @@ export const REQUIRED_FLAGS = [
   "--setting-sources",
   // 总控 session：每个仓库一个 --add-dir（多仓库 ticket）。
   "--add-dir",
-  // 交互 session：自动启用仓库 .mcp.json 里的 server（projectMcpApprovalSettings）。
+  // 交互 session：自动启用仓库 .mcp.json 里的 server（projectMcpApprovalSettings）；后台运行也靠它关 hook。
   "--settings",
+  /** 后台运行只加载 Shipherd 传的 MCP（headlessArgs，BTL-291）。老版本没有它，不需要 tracker 的后台运行都会失败。 */
+  "--strict-mcp-config",
 ] as const;
 
 /** 有就用、没有也能跑的参数：模型路由传 --model / --effort；老版本没有时不传（用 CLI 默认模型）。 */

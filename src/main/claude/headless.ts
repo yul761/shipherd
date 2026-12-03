@@ -27,6 +27,25 @@ export const DENIED_TOOLS = ["Edit", "Write", "NotebookEdit"];
  */
 export const SETTING_SOURCES_ARGS = ["--setting-sources", "user"];
 
+/**
+ * 后台运行关掉用户级和插件 hook（BTL-291）：主进程收到 headless 的 hook 信封本来就丢掉（isHeadlessEnvelope），
+ * 而 Windows 上每个 hook 都要起一次 Git Bash，一次 claude -p 光 SessionStart 就有十几个。managed hook 关不掉，也不需要关。
+ * 是 --settings 这一层（--setting-sources 管不到它），所以和 SETTING_SOURCES_ARGS 分开：分叉讨论也用后者，但分叉要留着只读 hook。
+ * 写成 JSON 串而不是临时文件：--json-schema 本来就把 JSON 串经同一条启动路径传给 claude，Windows 上没有新的转义问题。
+ */
+export const HOOKS_OFF_ARGS = ["--settings", JSON.stringify({ disableAllHooks: true })];
+
+/** 只加载 --mcp-config 传进去的 MCP server（BTL-291）。 */
+export const STRICT_MCP_ARG = "--strict-mcp-config";
+
+/**
+ * 这次后台运行要不要用户级 MCP：白名单里有 mcp__ 工具（设置里的 tracker 工具）才要。
+ * 后台任务只能通过白名单拿到 MCP 工具，白名单里没有就用不上，没必要把用户的 stdio MCP 全部起一遍。
+ */
+export function needsUserMcp(allowedTools: readonly string[]): boolean {
+  return allowedTools.some((t) => t.startsWith("mcp__"));
+}
+
 export interface HeadlessRequest {
   claudePath: string;
   args: string[];
@@ -84,11 +103,15 @@ export type HeadlessRun = (req: HeadlessRequest) => Promise<HeadlessOutcome>;
  * `--no-session-persistence`：fork 不写 transcript，“未认领”永远看不到它（验证记录 V2）。
  * `--permission-mode dontAsk`：白名单以外的工具一律拒绝，不受用户默认权限模式影响。
  * `--setting-sources user`：不继承仓库里的 allow 规则。
+ * `--settings {"disableAllHooks":true}`：不跑用户级和插件 hook（HOOKS_OFF_ARGS）。
+ * `--strict-mcp-config`：白名单里没有 MCP 工具时只加载 --mcp-config 的 server（needsUserMcp）。
  * `--allowedTools` 放最后：它是可变参数，会吃掉后面的所有值。
  * `--model`：不传就用用户的默认模型；小判断传 haiku。
  */
 export function headlessArgs(o: { schema: string; resumeSessionId?: string; allowedTools: string[]; mcpConfigs?: string[]; addDirs?: string[]; model?: string }): string[] {
-  const args = ["-p", ...(o.model ? ["--model", o.model] : []), "--output-format", "json", "--json-schema", o.schema, "--no-session-persistence", "--permission-mode", "dontAsk", ...SETTING_SOURCES_ARGS];
+  const args = ["-p", ...(o.model ? ["--model", o.model] : []), "--output-format", "json", "--json-schema", o.schema, "--no-session-persistence", "--permission-mode", "dontAsk", ...SETTING_SOURCES_ARGS, ...HOOKS_OFF_ARGS];
+  // 布尔参数：放在可变参数 --mcp-config 之前，不会被当成配置文件。
+  if (!needsUserMcp(o.allowedTools)) args.push(STRICT_MCP_ARG);
   if (o.resumeSessionId) args.push("--resume", o.resumeSessionId, "--fork-session");
   // 多仓库 ticket：每个仓库一个 --add-dir（只读工具也要能看到它们）。
   for (const dir of o.addDirs ?? []) args.push("--add-dir", dir);

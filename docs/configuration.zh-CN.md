@@ -213,8 +213,10 @@ handoff 和刷新用这些参数启动 `claude`：
 - `--permission-mode dontAsk`：没被允许的工具一律拒绝，所以永远不会弹确认。
 - `--disallowedTools Edit Write NotebookEdit`：这几个工具总是被禁止。
 - `--setting-sources user`：你用户级的 Claude Code 设置生效，托管（policy）设置也生效，Claude Code 总会加载它们。仓库自己设置里的 allow 规则和 hook 不生效。
+- `--settings '{"disableAllHooks":true}'`：你用户级和插件的 hook 都不跑。这些运行里 hook 报上来的东西 Shipherd 本来就不用，而 Windows 上每个 hook 都要起一次 Git Bash。托管（policy）的 hook 照常跑。
+- `--strict-mcp-config`（这次运行没有 tracker MCP 工具时）：只启动 Shipherd 用 `--mcp-config` 传进去的 MCP server，不启动你用户级的。配了 tracker 工具时，handoff、刷新、epic 汇总和从 tracker 拉 ticket 照旧加载你的 MCP server。其他后台运行（预审、要不要你出面和卡住的判断、打断分类、规矩等）一律带 `--strict-mcp-config`。
 
-允许的工具是上面那张清单，加上你用户级 `settings.json` 和任何托管设置里的 allow 规则。这些运行并不是严格只读的。如果这些设置允许了比如 `Bash(npm:*)` 或者能写入的 MCP 工具，无人值守的运行也能用。只有 `Edit`、`Write` 和 `NotebookEdit` 总是被禁止。
+允许的工具是上面那张清单，加上你用户级 `settings.json` 和任何托管设置里的 allow 规则。这些运行并不是严格只读的。如果这些设置允许了比如 `Bash(npm:*)`，或者这次运行加载了的 server 里能写入的 MCP 工具，无人值守的运行也能用。只有 `Edit`、`Write` 和 `NotebookEdit` 总是被禁止。
 
 ### 接入你的 tracker
 

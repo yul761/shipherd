@@ -3,7 +3,8 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { tempDir, waitForFile, waitUntilDead, writeFakeClaude } from "../test-utils";
 import { PROBE_ARGS } from "./mcp-probe";
-import { headlessArgs, isRateLimited, killTree, parseClaudeJson, runHeadless, unsafeCmdArg } from "./headless";
+import { forkedFrom, runStart } from "../../shared/run-cost";
+import { headlessArgs, isRateLimited, killTree, needsUserMcp, parseClaudeJson, runHeadless, SETTING_SOURCES_ARGS, unsafeCmdArg } from "./headless";
 
 const env = () => ({ ...process.env }) as Record<string, string>;
 
@@ -32,7 +33,7 @@ describe("headlessArgs", () => {
   it("resumes as a non-persistent, read-only fork and never carries the prompt", () => {
     expect(headlessArgs({ schema: '{"type":"object"}', resumeSessionId: "s-1", allowedTools: ["Read", "Bash(git status)"] })).toEqual([
       "-p", "--output-format", "json", "--json-schema", '{"type":"object"}', "--no-session-persistence", "--permission-mode", "dontAsk",
-      "--setting-sources", "user",
+      "--setting-sources", "user", "--settings", '{"disableAllHooks":true}', "--strict-mcp-config",
       "--resume", "s-1", "--fork-session",
       "--disallowedTools", "Edit", "Write", "NotebookEdit",
       "--allowedTools", "Read", "Bash(git status)",
@@ -45,6 +46,53 @@ describe("headlessArgs", () => {
     expect(args.slice(i, i + 2)).toEqual(["--setting-sources", "user"]);
     expect(i).toBeLessThan(args.indexOf("--allowedTools"));
     expect(PROBE_ARGS.slice(PROBE_ARGS.indexOf("--setting-sources"), PROBE_ARGS.indexOf("--setting-sources") + 2)).toEqual(["--setting-sources", "user"]);
+  });
+
+  it("turns off user and plugin hooks: the main process drops headless hook envelopes anyway (BTL-291)", () => {
+    for (const o of [{ schema: "{}", allowedTools: [] }, { schema: "{}", allowedTools: ["mcp__jira__get_issue"], resumeSessionId: "s-1" }]) {
+      const args = headlessArgs(o);
+      const i = args.indexOf("--settings");
+      expect(args.slice(i, i + 2)).toEqual(["--settings", '{"disableAllHooks":true}']);
+      expect(JSON.parse(args[i + 1]!)).toEqual({ disableAllHooks: true });
+      // --settings 只能出现一次，而且得在可变参数之前。
+      expect(args.filter((a) => a === "--settings")).toHaveLength(1);
+      expect(i).toBeLessThan(args.indexOf("--disallowedTools"));
+    }
+    // 不改 SETTING_SOURCES_ARGS：分叉也用它，分叉要留着只读 hook。
+    expect(SETTING_SOURCES_ARGS).toEqual(["--setting-sources", "user"]);
+  });
+
+  it("loads only Shipherd's own --mcp-config servers unless a tracker MCP tool is allowed (BTL-291)", () => {
+    const plain = headlessArgs({ schema: "{}", allowedTools: ["Read", "Grep"], mcpConfigs: ["/r/.mcp.json"] });
+    expect(plain).toContain("--strict-mcp-config");
+    // 布尔参数放在可变的 --mcp-config 之前，不会被当成配置文件。
+    expect(plain.indexOf("--strict-mcp-config")).toBeLessThan(plain.indexOf("--mcp-config"));
+    expect(headlessArgs({ schema: "{}", allowedTools: [] })).toContain("--strict-mcp-config");
+    // tracker 工具（mcp__<server>__…）来自用户级 MCP：这类运行照旧加载它们。
+    const tracker = headlessArgs({ schema: "{}", allowedTools: ["Read", "mcp__jira__get_issue"], resumeSessionId: "s-1", mcpConfigs: ["/r/.mcp.json"] });
+    expect(tracker).not.toContain("--strict-mcp-config");
+    expect(tracker).toContain("--settings");
+    expect(needsUserMcp(["Read", "Bash(gh pr view:*)"])).toBe(false);
+    expect(needsUserMcp(["mcp__claude_ai_Linear__list_issues"])).toBe(true);
+  });
+
+  it("keeps a valid --resume --fork-session combination with the new flags", () => {
+    const args = headlessArgs({ schema: "{}", resumeSessionId: "s-9", allowedTools: ["Read"], addDirs: ["/r/b"], mcpConfigs: ["/m.json"], model: "haiku" });
+    const r = args.indexOf("--resume");
+    expect(args.slice(r, r + 3)).toEqual(["--resume", "s-9", "--fork-session"]);
+    // 每个带值的 flag 后面都跟着自己的值，没有被新参数插断。
+    for (const [flag, value] of [["--settings", '{"disableAllHooks":true}'], ["--add-dir", "/r/b"], ["--mcp-config", "/m.json"], ["--model", "haiku"]]) {
+      expect(args[args.indexOf(flag!) + 1]).toBe(value);
+    }
+    expect(args.slice(-2)).toEqual(["--allowedTools", "Read"]);
+    expect(forkedFrom(args)).toBe("s-9");
+    expect(runStart(args)).toBe("forked");
+  });
+
+  it("probes MCP tools with hooks off but with the user's MCP servers (that is what it lists)", () => {
+    expect(PROBE_ARGS).toContain("--settings");
+    expect(PROBE_ARGS[PROBE_ARGS.indexOf("--settings") + 1]).toBe('{"disableAllHooks":true}');
+    expect(PROBE_ARGS).not.toContain("--strict-mcp-config");
   });
 
   it("passes --model to headless args", () => {

@@ -174,6 +174,7 @@ At a time you choose, on the working days you pick (Monday to Friday by default)
 - `Edit`, `Write` and `NotebookEdit` are always denied.
 - Shipherd allows file reads, `gh pr view`, `gh pr checks`, `git log`, `git status` and the tracker MCP tools you picked.
 - Any other permission comes from your own Claude Code settings: the user-level allow rules (the runs use `--setting-sources user`) and any managed policy settings.
+- Your user-level and plugin hooks don't run in them, and your user-level MCP servers start only when tracker MCP tools are set.
 - These runs are not strictly read-only. If your settings allow, say, `Bash(npm:*)` or a write-capable MCP tool, the runs can use it too.
 
 Inside a session you can also type `/handoff`. In an epic's coordinator, `/handoff` writes the epic's summary instead of a ticket handoff, and Shipherd then runs handoffs in the background for the epic's tickets that had activity since their last one.

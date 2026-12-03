@@ -78,6 +78,17 @@ describe("strictForkArgs", () => {
   });
 });
 
+describe("fork vs headless hooks (BTL-291)", () => {
+  it("never picks up the headless hooks-off settings: the fork keeps its read-only hook", () => {
+    for (const a of [strictForkArgs({ resumeSessionId: "X", model: null, addDirs: [], forkSettingsPath: "/fs.json" }), devForkArgs(dev, o)]) {
+      expect(a.filter((x) => x === "--settings")).toEqual(["--settings"]);
+      expect(a[a.indexOf("--settings") + 1]).toBe("/fs.json");
+      expect(a.join(" ")).not.toContain("disableAllHooks");
+    }
+    expect(forkSettings({ disableAllHooks: true }, "/hook")).toMatchObject({ disableAllHooks: false });
+  });
+});
+
 describe("continueArgs", () => {
   it("replaces the dev resume and fork flag of a full fork", () => {
     const first = devForkArgs(dev, o);

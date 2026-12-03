@@ -252,8 +252,10 @@ describe("FeatureSummaryRunner generation", () => {
     expect(batch).toMatchObject({ status: "ok", outcomes: [{ featureId, status: "stored", degraded: false }] });
     const [req] = calls;
     expect(req.cwd).toBe(WS);
-    expect(req.args.slice(0, 13)).toEqual([
+    // 没配 tracker 工具：hook 关掉，只加载 Shipherd 传的 MCP（BTL-291）。
+    expect(req.args.slice(0, 16)).toEqual([
       "-p", "--output-format", "json", "--json-schema", FEATURE_HANDOFF_JSON_SCHEMA, "--no-session-persistence", "--permission-mode", "dontAsk", "--setting-sources", "user",
+      "--settings", '{"disableAllHooks":true}', "--strict-mcp-config",
       "--resume", "c-new", "--fork-session",
     ]);
     expect(req.args.filter((a, i) => req.args[i - 1] === "--add-dir")).toEqual(["/r/api"]);
