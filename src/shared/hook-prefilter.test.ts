@@ -199,7 +199,8 @@ describe("prefilterBashHook (BTL-292)", () => {
   it.runIf(hasShell)("stops waiting for a stdin that never closes and hands the hook what it read", async () => {
     const dir = tempDir("prefilter-");
     // 假 hook 和 shipherd-hook 的 readStdin 一样，自己也只等一会儿：stdin 不关时它记下收到的就退出。
-    writeFileSync(join(dir, "h.sh"), 'cat >"$1" & p=$!\nsleep 4\nkill $p 2>/dev/null\nexit 0\n');
+    // 后台命令的 stdin 默认是 /dev/null（非交互的 sh 都这样），先复制到 fd 3 再给 cat 读。
+    writeFileSync(join(dir, "h.sh"), 'exec 3<&0\ncat <&3 >"$1" & p=$!\nsleep 4\nkill $p 2>/dev/null\nexit 0\n');
     const line = payload("git push origin main");
     const whole = startPrefilter("/bin/sh ./h.sh got-whole.json", `${line}\n`, true, dir);
     const half = startPrefilter("/bin/sh ./h.sh got-half.json", line.slice(0, 40), true, dir);
@@ -212,7 +213,9 @@ describe("prefilterBashHook (BTL-292)", () => {
       // 起了 hook（没有当成读完了去筛）。bash 4 起超时把读到一半的那块留着，hook 拿到的一字不差；
       // macOS 的 bash 3.2 把它丢掉，hook 只能拿到 stdin 后面再来的（stdin 不关本来就不该发生，这里只保证不卡住）。
       const got = [readFileSync(join(dir, "got-whole.json"), "utf8"), readFileSync(join(dir, "got-half.json"), "utf8")];
-      if (process.platform === "win32") expect(got).toEqual([`${line}\n`, line.slice(0, 40)]);
+      const sent = [`${line}\n`, line.slice(0, 40)];
+      for (const [i, g] of got.entries()) expect(sent[i].startsWith(g), g).toBe(true);
+      if (process.platform === "win32") expect(got).toEqual(sent);
     } finally {
       for (const r of [whole, half]) {
         r.child.stdin.destroy();
