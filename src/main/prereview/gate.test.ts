@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { PreReviewPauseReason, Violation } from "../../shared/prereview";
-import { PreReviewRepo } from "../db/prereview-repo";
+import { inAnswerScope, PreReviewRepo } from "../db/prereview-repo";
 import { TicketsRepo } from "../db/tickets-repo";
 import { memDb } from "../test-utils";
 import { PreReviewGate } from "./gate";
@@ -9,6 +9,10 @@ import { PRE_REVIEW_DELIVERY_MS } from "./service";
 const SHA = "a".repeat(40);
 const T = { repoSlug: "o/r", branch: "feat", headSha: SHA };
 const v = (severity: "must" | "should", line: number): Violation => ({ lessonId: null, checkKey: null, file: "a.ts", line, severity, what: `w${line}`, fix: "" });
+
+// session s（resume 后是 s2）在 T-1 上；other、boss 没有 ticket；peer 也在 T-1 上。
+const ticketOf = (id: string): string | null => (id.startsWith("s") || id === "peer" ? "T-1" : null);
+const chainOf = (id: string): string[] => [id.replace(/2$/, ""), `${id.replace(/2$/, "")}2`];
 
 function setup(o: { blocks?: boolean; paused?: PreReviewPauseReason | null; enabled?: boolean; now?: number; reachable?: boolean; anyEnabled?: boolean } = {}) {
   const db = memDb();
@@ -26,6 +30,8 @@ function setup(o: { blocks?: boolean; paused?: PreReviewPauseReason | null; enab
     pausedWhy: () => o.paused ?? null,
     // resume 换了 id：s 和 s2 是同一个 session。
     sameSession: (a, b) => a.replace(/2$/, "") === b.replace(/2$/, ""),
+    chainOf,
+    canAnswer: (id, row) => inAnswerScope(row, chainOf(id), ticketOf(id)),
     anyEnabled: () => o.anyEnabled ?? true,
     reachable: () => o.reachable ?? true,
     held: (row, text) => void held.push({ id: row.id, text }),
@@ -155,13 +161,13 @@ describe("PreReviewGate: should items when opening a PR (BTL-296)", () => {
     expect(await t.gate.prOpen(t.target, null, "s")).toBeNull();
   });
 
-  it("Shipherd opening a stack's PR itself: should items only warn, unless shouldBlocks; the deny names the sha to answer with", async () => {
+  it("Shipherd opening a stack's PR itself: should items only warn, unless shouldBlocks; the deny names the pre-review to answer", async () => {
     const t = setup();
     t.add("done", { violations: [v("should", 1)], ...delivered });
     expect(await t.gate.prOpen(t.target, "ready", "shipherd")).toMatchObject({ note: expect.stringContaining("1 条建议项") });
     const b = setup({ blocks: true });
-    b.add("done", { violations: [v("should", 1)], ...delivered });
-    expect(await b.gate.prOpen(b.target, "ready", "shipherd")).toMatchObject({ deny: expect.stringContaining(`pre_review_respond（sha 填 ${SHA.slice(0, 7)}）`) });
+    const id = b.add("done", { violations: [v("should", 1)], ...delivered });
+    expect(await b.gate.prOpen(b.target, "ready", "shipherd")).toMatchObject({ deny: expect.stringContaining(`pre_review_respond（id 填 ${id}）`) });
   });
 
   it("a draft that asks Copilot for a review waits like a review request", async () => {
@@ -176,15 +182,15 @@ describe("PreReviewGate: should items when opening a PR (BTL-296)", () => {
     const b = { ...t.target, headSha: "b".repeat(40) };
     t.commit(b.headSha);
     const r = await t.gate.prOpen(b, null, "s");
-    expect(r).toMatchObject({ deny: expect.stringContaining(`上一次预审（提交 ${SHA.slice(0, 7)}）`) });
-    expect((r as { deny: string }).deny).toContain(`pre_review_respond（sha 填 ${SHA.slice(0, 7)}）`);
+    expect(r).toMatchObject({ deny: expect.stringContaining(`上一次预审（#1，提交 ${SHA.slice(0, 7)}）`) });
+    expect((r as { deny: string }).deny).toContain("pre_review_respond（id 填 1）");
     const once = setup();
     const oid = once.add("done", { violations: [v("should", 1)], ...delivered });
     once.commit(b.headSha);
     expect(await once.gate.prOpen(b, null, "s")).toMatchObject({ shownId: oid });
     // B 交了证据、预审在排队、在跑或失败：仍按 A 拦（draft，不走 ready 的检查）
     const bid = t.repo.insert({ ticketKey: "T-1", sessionId: "s", target: { ...T, headSha: b.headSha }, cwd: null, base: null, prId: null, trigger: "evidence", createdAt: 2 });
-    expect(await t.gate.prOpen(b, null, "s")).toMatchObject({ deny: expect.stringContaining(`上一次预审（提交 ${SHA.slice(0, 7)}）`) });
+    expect(await t.gate.prOpen(b, null, "s")).toMatchObject({ deny: expect.stringContaining(`上一次预审（#1，提交 ${SHA.slice(0, 7)}）`) });
     t.repo.update(bid, { status: "running" });
     expect(await t.gate.prOpen(b, null, "s")).toHaveProperty("deny");
     t.repo.update(bid, { status: "failed", finishedAt: 9_500 });
@@ -192,7 +198,7 @@ describe("PreReviewGate: should items when opening a PR (BTL-296)", () => {
     // B 跑完、没有建议项：换成 B 的结果，放行
     t.repo.update(bid, { status: "done", violations: [], deliveredAt: 9_600, finishedAt: 9_500, verdict: "clean" });
     expect(await t.gate.prOpen(b, null, "s")).toBeNull();
-    expect(t.repo.latestDoneOnBranch({ ...T, ticketKey: "T-1" })?.id).toBe(bid);
+    expect(t.repo.latestDoneOnBranch({ ...T, ticketKey: "T-1", sessionIds: [] })?.id).toBe(bid);
   });
 
   it("a repo rule's should item (repoRule, no lessonId) holds the PR like any other until answered (BTL-297)", async () => {
@@ -202,6 +208,59 @@ describe("PreReviewGate: should items when opening a PR (BTL-296)", () => {
     expect(await t.gate.prOpen(t.target, null, "s")).toMatchObject({ deny: expect.stringContaining("S1 b.ts:5: use the repo logger") });
     t.repo.answerShould(id, [{ item: 1, status: "fixed", reason: "" }], "s", 9_600);
     expect(await t.gate.prOpen(t.target, null, "s")).toBeNull();
+  });
+
+  it("without a ticket the fallback only uses the opening session's own pre-reviews: another session's old one on the same branch name doesn't hold it for good (BTL-296 follow-up)", async () => {
+    const t = setup({ blocks: true });
+    const insert = (sessionId: string, headSha: string, ticketKey: string | null = null) => {
+      const id = t.repo.insert({ ticketKey, sessionId, target: { ...T, headSha }, cwd: null, base: null, prId: null, trigger: "evidence", createdAt: 1 });
+      t.repo.update(id, { status: "done", violations: [v("should", 1)], deliveredAt: 9_500, finishedAt: 9_000, verdict: "clean" });
+      return id;
+    };
+    insert("boss", SHA);
+    t.commit("b".repeat(40));
+    const b = { ...t.target, ticketKey: null };
+    // boss 很久以前（没有 ticket）在 feat 上留下的：other 答不了，不拿它拦 other
+    expect(await t.gate.prOpen(b, null, "other")).toBeNull();
+    // boss 自己再开：照样拦，按编号答
+    expect(await t.gate.prOpen(b, null, "boss")).toMatchObject({ deny: expect.stringContaining("pre_review_respond（id 填 1）") });
+    // 当前提交的预审记的是没有 ticket（还在排队）：回退也按没有 ticket 找，不换成分支所属的 T-1
+    const queued = t.repo.insert({ ticketKey: null, sessionId: "boss", target: { ...T, headSha: "b".repeat(40) }, cwd: null, base: null, prId: null, trigger: "evidence", createdAt: 2 });
+    expect(t.repo.get(queued)!.status).toBe("queued");
+    expect(await t.gate.prOpen({ ...t.target, ticketKey: "T-1" }, null, "boss")).toMatchObject({ deny: expect.stringContaining("#1") });
+  });
+
+  it("under shouldBlocks a session that can't answer the pre-review is still held but told who can; a ticketless one it can't answer only warns (BTL-296 follow-up)", async () => {
+    const t = setup({ blocks: true });
+    const id = t.add("done", { violations: [v("should", 1)], ...delivered });
+    // other 没有 ticket、不在 s 的链上：答不了，拦下时告诉它请 T-1 的 session 按编号答
+    const r = await t.gate.prOpen(t.target, null, "other");
+    expect(r).toMatchObject({ deny: expect.stringContaining(`请 T-1 的 session 用 pre_review_respond（id 填 ${id}）答复`) });
+    // peer 在 T-1 上：答得了，拿到的是逐条列出的那段
+    expect(await t.gate.prOpen(t.target, null, "peer")).toMatchObject({ deny: expect.stringContaining("S1 a.ts:1: w1") });
+    // 没有 ticket 的预审（交证据的是 boss）：别人答不了，只提醒
+    const n = setup({ blocks: true });
+    const nid = n.repo.insert({ ticketKey: null, sessionId: "boss", target: T, cwd: null, base: null, prId: null, trigger: "evidence", createdAt: 1 });
+    n.repo.update(nid, { status: "done", violations: [v("should", 1)], deliveredAt: 9_500, finishedAt: 9_000, verdict: "clean" });
+    expect(await n.gate.prOpen({ ...n.target, ticketKey: null }, null, "other")).toMatchObject({ note: expect.stringContaining("1 条建议项") });
+    expect(await n.gate.prOpen({ ...n.target, ticketKey: null }, null, "boss")).toHaveProperty("deny");
+  });
+
+  it("a pending pre-review names the result to fetch by number; the --draft hint is left out when should items would block the draft too (BTL-296 follow-up)", async () => {
+    const t = setup();
+    const id = t.add("done", { violations: [v("must", 1)] });
+    expect(await t.gate.review(t.target, "ready", "s")).toMatchObject({ deny: expect.stringContaining(`pre_review_result（id 填 ${id}）`) });
+    const b = setup({ blocks: true });
+    b.add("done", { violations: [v("should", 1)], ...delivered });
+    b.commit("b".repeat(40));
+    b.repo.insert({ ticketKey: "T-1", sessionId: "s", target: { ...T, headSha: "b".repeat(40) }, cwd: null, base: null, prId: null, trigger: "evidence", createdAt: 2 });
+    const r = await b.gate.prOpen(b.target, "ready", "s");
+    expect(r).toMatchObject({ deny: expect.stringContaining("pre_review_respond（id 填 1）") });
+    expect((r as { deny: string }).deny).not.toContain("--draft");
+    // 不真拦（shouldBlocks 关着）：照样提 draft
+    const c = setup();
+    c.add("queued");
+    expect(await c.gate.prOpen(c.target, "ready", "s")).toMatchObject({ deny: expect.stringContaining("--draft") });
   });
 
   it("the fallback to the branch's last finished pre-review stays within the ticket: an old ticket that used the same branch name doesn't hold the PR (BTL-296 follow-up)", async () => {

@@ -164,6 +164,13 @@ const GROUP_SQL: Record<PreReviewGroup, { col: string; by: string }> = {
 export const isDeliverable = (r: Pick<PreReviewRow, "status" | "trigger">): boolean => r.status === "done" || (r.status === "failed" && r.trigger === "evidence");
 const DELIVERABLE_SQL = `(status = 'done' OR (status = 'failed' AND "trigger" = 'evidence'))`;
 
+/**
+ * 一个 session 能看、能答复哪些预审（BTL-296）：自己 session 链上的，或者同一个 ticket 的（比如总控交的证据）。
+ * atSha 的 SQL、按编号取（PreReviewService.rowFor）、闸门判断「要开 PR 的这个 session 答得了吗」都用这一个口径。
+ */
+export const inAnswerScope = (row: Pick<PreReviewRow, "sessionId" | "ticketKey">, sessionIds: readonly string[], ticketKey: string | null): boolean =>
+  (row.sessionId !== null && sessionIds.includes(row.sessionId)) || (ticketKey !== null && row.ticketKey === ticketKey);
+
 export class PreReviewRepo {
   constructor(private readonly db: Db) {}
 
@@ -205,25 +212,29 @@ export class PreReviewRepo {
 
   /**
    * 这个 ticket 在这个分支上最近一次跑完的预审（BTL-296）：当前提交的预审还没跑完时，开 PR 前沿用它没答复的建议项。
-   * 按 ticket 收窄：以前用过同名分支的旧 ticket 的不算（ticketKey 为 null 时找没有 ticket 的）。
+   * 按 ticket 收窄：以前用过同名分支的旧 ticket 的不算。没有 ticket 时只认 sessionIds（要开 PR 的那个 session 的链）交的：
+   * 别的 session 以前在同名分支上留下的它答不了（inAnswerScope），不拿来拦它；sessionIds 为空（Shipherd 自己、认不出谁）就不回退。
    */
-  latestDoneOnBranch(t: { repoSlug: string; branch: string; ticketKey: string | null }): PreReviewRow | null {
+  latestDoneOnBranch(t: { repoSlug: string; branch: string; ticketKey: string | null; sessionIds: string[] }): PreReviewRow | null {
+    if (t.ticketKey === null && t.sessionIds.length === 0) return null;
+    const who = t.ticketKey !== null ? "ticket_key = ?" : `ticket_key IS NULL AND session_id IN (${t.sessionIds.map(() => "?").join(",")})`;
     const r = this.db
-      .prepare(`SELECT * FROM pre_reviews WHERE repo_slug = ? AND branch = ? AND ticket_key IS ? AND status = 'done' ORDER BY id DESC LIMIT 1`)
-      .get(t.repoSlug, t.branch, t.ticketKey) as Row | undefined;
+      .prepare(`SELECT * FROM pre_reviews WHERE repo_slug = ? AND branch = ? AND ${who} AND status = 'done' ORDER BY id DESC LIMIT 1`)
+      .get(t.repoSlug, t.branch, ...(t.ticketKey !== null ? [t.ticketKey] : t.sessionIds)) as Row | undefined;
     return r ? toReview(r) : null;
   }
 
   /**
-   * session 按提交（sha 前缀）找它能看、能答复的预审（BTL-296）：自己 session 链上的，或者同一个 ticket 的（比如总控交的证据）。
-   * 跑完的优先：同一个提交重交了一次、还在排队或失败了，闸门拦下时用的还是跑完的那次。
+   * session 按提交（sha 前缀）找它能看、能答复的预审（BTL-296），范围同 inAnswerScope。
+   * finishedFirst（答复用）：跑完的优先，同一个提交重交了一次、还在排队或失败了，答的还是闸门拿来拦的那次跑完的；
+   * 看结果时按最新的（和闸门「结果没送到」看的同一次）。
    */
-  answerableFor(sessionIds: string[], ticketKey: string | null, sha: string): PreReviewRow | null {
+  atSha(sessionIds: string[], ticketKey: string | null, sha: string, finishedFirst: boolean): PreReviewRow | null {
     const marks = sessionIds.map(() => "?").join(",");
     const who = [...(sessionIds.length ? [`session_id IN (${marks})`] : []), ...(ticketKey !== null ? ["ticket_key = ?"] : [])];
     if (who.length === 0) return null;
     const r = this.db
-      .prepare(`SELECT * FROM pre_reviews WHERE (${who.join(" OR ")}) AND head_sha LIKE ? ORDER BY (status = 'done') DESC, id DESC LIMIT 1`)
+      .prepare(`SELECT * FROM pre_reviews WHERE (${who.join(" OR ")}) AND head_sha LIKE ? ORDER BY ${finishedFirst ? "(status = 'done') DESC, " : ""}id DESC LIMIT 1`)
       .get(...sessionIds, ...(ticketKey !== null ? [ticketKey] : []), `${sha}%`) as Row | undefined;
     return r ? toReview(r) : null;
   }

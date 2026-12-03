@@ -2941,10 +2941,13 @@ async function bootstrap(): Promise<void> {
     ],
     now: Date.now,
   });
+  // 预审按 session 记链、记 ticket（交证据时写进行里、按 sha 或编号找行、闸门判断答不答得了）都用这两个，口径一致。
+  const preReviewSessionChain = (id: string): string[] => sessions.chainOf(sessions.head(id)?.id ?? id);
+  const preReviewSessionTicket = (id: string): string | null => sessions.head(id)?.ticketKey ?? sessions.get(id)?.ticketKey ?? null;
   const preReview = new PreReviewService({
     repo: preReviewRepo,
-    sessionChain: (id) => sessions.chainOf(sessions.head(id)?.id ?? id),
-    sessionTicket: (id) => sessions.head(id)?.ticketKey ?? sessions.get(id)?.ticketKey ?? null,
+    sessionChain: (id) => preReviewSessionChain(id),
+    sessionTicket: (id) => preReviewSessionTicket(id),
     queue: bgQueue,
     placeOf: (id) => preReviewStatus.placeOf(id),
     enabled: preReviewActive,
@@ -2953,7 +2956,7 @@ async function bootstrap(): Promise<void> {
       const cwd = sessions.head(id)?.cwd ?? null;
       if (!s || !cwd) return null;
       const repo = s.repoId !== null ? tickets.getRepo(s.repoId) : null;
-      return { cwd, ticketKey: s.ticketKey ?? null, slug: repoIdentity.slugOf(repo?.repoPath ?? cwd) };
+      return { cwd, ticketKey: preReviewSessionTicket(id), slug: repoIdentity.slugOf(repo?.repoPath ?? cwd) };
     },
     git: git.git,
     recipient: prRecipient,
@@ -2991,10 +2994,17 @@ async function bootstrap(): Promise<void> {
     pausedWhy: (id) => preReviewStatus.placeOf(id)?.reason ?? null,
     // resume 会换 id：按链头比。
     sameSession: (a, b) => (sessions.head(a)?.id ?? a) === (sessions.head(b)?.id ?? b),
+    chainOf: (id) => preReviewSessionChain(id),
+    canAnswer: (id, row) => preReview.canAnswer(id, row),
     // 全局开关、哪个 ticket 的档位或流程开着预审（不碰 git）。
     anyEnabled: () => preReviewActive(null) || tickets.list().some((t) => preReviewActive(t.key)),
-    // 送得到：有开着的终端，且没在休眠（休眠的不急着叫醒，内存紧时也叫不醒）。
-    reachable: (id) => gateTerm(id) !== null && !isHibernated(sessions.head(id)?.id ?? id),
+    // 送得到：有开着的终端、没在休眠；或者正在为送信叫醒它（排着名额、在打开）——结果马上就到。
+    // 休眠着又没在叫（内存紧被压着、叫醒失败冷却中）、真关了的都送不到。每次现读。
+    reachable: (id) => {
+      const head = sessions.head(id)?.id ?? id;
+      if (hibernator?.isWaking(head)) return true;
+      return gateTerm(id) !== null && !isHibernated(head);
+    },
     held: (row, text) => preReview.heldBy(row, text),
     now: Date.now,
     lang: () => currentLang(),
@@ -4489,8 +4499,8 @@ async function bootstrap(): Promise<void> {
       brain,
       preReview: {
         submit: (id, raw) => preReview.submitEvidence(id, raw),
-        latest: (id, sha) => preReview.latestForSession(id, sha),
-        respond: (id, raw, sha) => preReview.respondShould(id, raw, sha),
+        latest: (id, at) => preReview.latestForSession(id, at),
+        respond: (id, raw, at) => preReview.respondShould(id, raw, at),
       },
       // lessons 工具（BTL-274）：这个 ticket 的仓库的规矩全文；路径按 worktree 和主仓库目录对到仓库（同名分支也分得开）。
       lessons: (t, q) => lookupLessons(

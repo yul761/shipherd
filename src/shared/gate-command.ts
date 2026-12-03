@@ -237,7 +237,12 @@ function ghApiReview(args: string[], dir: string | null): GateAction | null {
   if (endpoint === "graphql") {
     const q = fields.values.join("\n");
     if (/markPullRequestReadyForReview/.test(q)) return { kind: "pr_ready", dir, pr: null, repo: null };
-    return /requestReviews/.test(q) && (/botIds/.test(q) || COPILOT_QUOTED.test(q)) ? { kind: "pr_review", dir, pr: null, repo: null } : null;
+    // Copilot 可以写在正文里（带引号的登录名、botIds/botLogins），也可以经变量传（-f 'l[]=copilot-pull-request-reviewer'）：变量的值逐个按 isCopilot 认。
+    const viaVars = fields.values.some((v) => {
+      const eq = v.indexOf("=");
+      return eq > 0 && v.slice(0, eq) !== "query" && v.slice(eq + 1).split(",").some(isCopilot);
+    });
+    return /requestReviews/.test(q) && (/botIds|botLogins/.test(q) || COPILOT_QUOTED.test(q) || viaVars) ? { kind: "pr_review", dir, pr: null, repo: null } : null;
   }
   const m = endpoint ? REVIEW_ENDPOINT.exec(endpoint) : null;
   if (!m) return null;

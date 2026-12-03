@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { renameWithRetrySync } from "../src/main/util/fs-retry";
 import {
   BLOCK_DESCRIPTION_LIMIT, BLOCK_NAME_LIMIT, CONTEXT_LIMIT, CONTROL_VERSION, LESSONS_TOOL_MAX_PATHS, LESSONS_TOOL_MAX_QUERY, MAX_CREATE_REPOS, parseControlRequest, OPTION_LIMIT, OPTIONS_MAX,
-  CLOSE_TICKET_MAX_PR_URLS, CLOSE_TICKET_PR_URL_MAX, MAX_STACK_LAYERS, MESSAGE_LIMIT, okAnswers, preReviewOp, preReviewShaArg, QUESTION_LIMIT, REASON_LIMIT, REPORT_KINDS, REPORT_LIMIT, SUMMARY_LIMIT, TASK_LIMIT, type ControlRequest, type ControlResult, type ReportKind, type SessionCapacity,
+  CLOSE_TICKET_MAX_PR_URLS, CLOSE_TICKET_PR_URL_MAX, MAX_STACK_LAYERS, MESSAGE_LIMIT, okAnswers, preReviewAtArg, preReviewOp, QUESTION_LIMIT, REASON_LIMIT, REPORT_KINDS, REPORT_LIMIT, SUMMARY_LIMIT, TASK_LIMIT, type ControlRequest, type ControlResult, type ReportKind, type SessionCapacity,
 } from "../src/shared/control";
 import type { Lang } from "../src/shared/i18n";
 import { MANUAL_TICKET_STATUSES } from "../src/shared/types";
@@ -288,7 +288,10 @@ export const PRE_REVIEW_RESULT_TOOL = {
     "结果通常会自动送进来；没收到、或者想看全部违规时用它。只读。",
   inputSchema: {
     type: "object",
-    properties: { sha: { type: "string", description: "可选：看哪个提交的预审（7 位以上的提交哈希前缀）。没给是最近一次；一个 session 管栈里几个分支时用" } },
+    properties: {
+      sha: { type: "string", description: "可选：看哪个提交的预审（7 位以上的提交哈希前缀）。没给是最近一次；一个 session 管栈里几个分支时用" },
+      id: { type: "integer", minimum: 1, description: "可选：看哪一次预审（编号，闸门拦下时的提示里写着）。给了就按它找，不看 sha" },
+    },
     additionalProperties: false,
   },
 } as const;
@@ -300,7 +303,10 @@ export const PRE_REVIEW_RESULT_TOOL_EN = {
     "The result is usually sent to you; use this when it did not arrive or you want every violation. Read-only.",
   inputSchema: {
     ...PRE_REVIEW_RESULT_TOOL.inputSchema,
-    properties: { sha: { type: "string", description: "optional: which commit's pre-review (a hash prefix, 7+ characters). Defaults to the latest; use it when one session handles several stacked branches" } },
+    properties: {
+      sha: { type: "string", description: "optional: which commit's pre-review (a hash prefix, 7+ characters). Defaults to the latest; use it when one session handles several stacked branches" },
+      id: { type: "integer", minimum: 1, description: "optional: which pre-review (its number, as the message that stopped you names it). Takes precedence over sha" },
+    },
   },
 } as const;
 
@@ -391,7 +397,8 @@ export const PRE_REVIEW_RESPOND_TOOL = {
           additionalProperties: false,
         },
       },
-      sha: { type: "string", description: "可选：答哪个提交的预审（7 位以上的提交哈希前缀，开 PR 被拦时的提示里有）。没给是最近一次" },
+      sha: { type: "string", description: "可选：答哪个提交的预审（7 位以上的提交哈希前缀）。没给是最近一次" },
+      id: { type: "integer", minimum: 1, description: "可选：答哪一次预审（编号，开 PR 被拦时的提示里写着）。给了就按它找，不看 sha" },
     },
     required: ["answers"],
     additionalProperties: false,
@@ -419,7 +426,8 @@ export const PRE_REVIEW_RESPOND_TOOL_EN = {
           },
         },
       },
-      sha: { type: "string", description: "optional: which commit's pre-review to answer (a hash prefix, 7+ characters; the message that stopped gh pr create names it). Defaults to the latest" },
+      sha: { type: "string", description: "optional: which commit's pre-review to answer (a hash prefix, 7+ characters). Defaults to the latest" },
+      id: { type: "integer", minimum: 1, description: "optional: which pre-review to answer (its number; the message that stopped gh pr create names it). Takes precedence over sha" },
     },
   },
 } as const;
@@ -1660,7 +1668,7 @@ const TEXT = {
     needReport: `report 需要字符串参数 text（不能为空，最多 ${REPORT_LIMIT} 字符）；kind 只能是 progress、done 或 blocked`,
     needEvidence: "submit_evidence 至少要一条成形的检查（name 或 command、result 是 pass 或 fail）、验收条件或没跑的说明",
     needShouldAnswers: "pre_review_respond 要给 answers：每条是 { item（S1、S2……）, status（fixed 或 declined）, reason }",
-    badPreReviewSha: "sha 要写提交哈希的前缀：7 到 40 位十六进制",
+    badPreReviewSha: "sha 要写提交哈希的前缀（7 到 40 位十六进制），id 要写预审编号（正整数）",
     needPr: "pr_assessment 需要参数 pr：list_prs 里的 prId，或者 PR 的链接",
     needPreReviewRef: (tool: string): string => `${tool} 要给 ticket（list_tickets 里的 key）或 pr（list_prs 里的 prId 或 PR 链接），只给一个`,
     badQueueArgs: "pre_review_queue 只看队列，不带参数；取消、插队用 pre_review_queue_act",
@@ -1719,7 +1727,7 @@ const TEXT = {
     needReport: `report needs a string argument, text (not empty, at most ${REPORT_LIMIT} characters); kind must be progress, done or blocked`,
     needEvidence: "submit_evidence needs at least one well-formed check (name or command, result pass or fail), acceptance criterion or not-run note",
     needShouldAnswers: "pre_review_respond needs answers: a list of { item (S1, S2…), status (fixed or declined), reason }",
-    badPreReviewSha: "sha must be a commit hash prefix: 7 to 40 hex characters",
+    badPreReviewSha: "sha must be a commit hash prefix (7 to 40 hex characters) and id a pre-review number (a positive integer)",
     needPr: "pr_assessment needs a pr argument: a prId from list_prs or the PR's URL",
     needPreReviewRef: (tool: string): string => `${tool} needs ticket (a key from list_tickets) or pr (a prId from list_prs or a PR URL), exactly one of them`,
     badQueueArgs: "pre_review_queue only looks at the queue and takes no arguments; to cancel or move one forward, use pre_review_queue_act",
@@ -1949,8 +1957,8 @@ export class SessionsServer {
     const base = { v: CONTROL_VERSION, ticketKey, from: this.o.from } as const;
     switch (tool) {
       case "pre_review_result": {
-        const sha = preReviewShaArg(args.sha);
-        return sha === false ? toolError(this.text.badPreReviewSha) : { ...base, op: "pre_review_result", ...(sha && { sha }) };
+        const at = preReviewAtArg(args);
+        return at === false ? toolError(this.text.badPreReviewSha) : { ...base, op: "pre_review_result", ...at };
       }
       case "lessons": {
         const paths = args.paths;
@@ -1973,8 +1981,8 @@ export class SessionsServer {
         // 逐条的规则（编号、理由、长度）只在 Shipherd 那边按 parseShouldAnswers 验一遍，错了原样回给 session。
         if (!Array.isArray(args.answers)) return toolError(this.text.needShouldAnswers);
         {
-          const sha = preReviewShaArg(args.sha);
-          return sha === false ? toolError(this.text.badPreReviewSha) : { ...base, op: "pre_review_respond", answers: args.answers as unknown[], ...(sha && { sha }) };
+          const at = preReviewAtArg(args);
+          return at === false ? toolError(this.text.badPreReviewSha) : { ...base, op: "pre_review_respond", answers: args.answers as unknown[], ...at };
         }
       default:
         return toolError(this.text.noTool(String(tool)));

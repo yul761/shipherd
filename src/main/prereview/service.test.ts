@@ -213,9 +213,9 @@ describe("pre-review runner and delivery", () => {
     await s.handler(s.ctx(r.preReviewId).c);
     expect(s.service.latestForSession("s1b")!.deliveredAt).toBe(1000);
     expect(s.mailbox.queuedByRef(`prereview:${r.preReviewId}`)).toBeFalsy();
-    expect(s.service.respondShould("s1b", { answers: [{ item: "S1", status: "fixed" }] }, SHA.slice(0, 7))).toMatchObject({ ok: true });
+    expect(s.service.respondShould("s1b", { answers: [{ item: "S1", status: "fixed" }] }, { sha: SHA.slice(0, 7) })).toMatchObject({ ok: true });
     expect(s.repo.shouldAnswers(r.preReviewId)).toHaveLength(1);
-    expect(s.service.respondShould("s1b", { answers: [{ item: "S1", status: "fixed" }] }, "deadbee")).toEqual({ ok: false, message: expect.stringContaining("deadbee") });
+    expect(s.service.respondShould("s1b", { answers: [{ item: "S1", status: "fixed" }] }, { sha: "deadbee" })).toEqual({ ok: false, message: expect.stringContaining("deadbee") });
     // 别的 session 拿不到
     expect(s.service.latestForSession("s9")).toBeNull();
   });
@@ -227,18 +227,92 @@ describe("pre-review runner and delivery", () => {
     // 总控（boss）给 T-1 的分支交的证据
     const boss = s.repo.insert({ ticketKey: "T-1", sessionId: "boss", target: t, cwd: "/w", base: null, prId: null, trigger: "evidence", createdAt: 1 });
     s.repo.update(boss, { status: "done", violations: [should], finishedAt: 5, verdict: "clean" });
-    expect(s.service.respondShould("s1", { answers: [{ item: "S1", status: "fixed" }] }, sha.slice(0, 7))).toMatchObject({ ok: true });
+    expect(s.service.respondShould("s1", { answers: [{ item: "S1", status: "fixed" }] }, { sha: sha.slice(0, 7) })).toMatchObject({ ok: true });
     expect(s.repo.shouldAnswers(boss)).toHaveLength(1);
     // 别的 ticket 的 session 答不了
-    expect(s.service.respondShould("s9", { answers: [{ item: "S1", status: "fixed" }] }, sha.slice(0, 7))).toMatchObject({ ok: false });
-    // 同一个提交又交了一次、还在排队：按 sha 取、答的还是跑完的那次
+    expect(s.service.respondShould("s9", { answers: [{ item: "S1", status: "fixed" }] }, { sha: sha.slice(0, 7) })).toMatchObject({ ok: false });
+    // 同一个提交又交了一次、还在排队：按 sha 答的还是跑完的那次；看结果取最新的（闸门「结果没送到」看的那次）
     const again = s.repo.insert({ ticketKey: "T-1", sessionId: "s1", target: t, cwd: "/w", base: null, prId: null, trigger: "evidence", createdAt: 2 });
-    expect(s.service.latestForSession("s1", sha.slice(0, 7))!.id).toBe(boss);
-    expect(s.service.respondShould("s1", { answers: [{ item: "S1", status: "declined", reason: "no" }] }, sha.slice(0, 7))).toMatchObject({ ok: true });
+    expect(s.service.respondShould("s1", { answers: [{ item: "S1", status: "declined", reason: "no" }] }, { sha: sha.slice(0, 7) })).toMatchObject({ ok: true });
+    expect(s.repo.shouldAnswers(boss)[0]).toMatchObject({ status: "declined" });
+    expect(s.service.latestForSession("s1", { sha: sha.slice(0, 7) })!.id).toBe(again);
     s.repo.update(again, { status: "failed", finishedAt: 6 });
-    expect(s.service.latestForSession("s1", sha.slice(0, 7))!.id).toBe(boss);
+    expect(s.service.respondShould("s1", { answers: [{ item: "S1", status: "fixed" }] }, { sha: sha.slice(0, 7) })).toMatchObject({ ok: true });
+    expect(s.repo.shouldAnswers(boss)[0]).toMatchObject({ status: "fixed" });
     // 不给 sha：还是自己最近的一次
     expect(s.service.latestForSession("s1")!.id).toBe(again);
+  });
+
+  it("pre_review_result by sha takes the failed resubmission the gate waits on and counts it delivered (BTL-296 follow-up)", () => {
+    const s = setup();
+    const t = { repoSlug: "o/app", branch: "feat", headSha: SHA };
+    const done = s.repo.insert({ ticketKey: "T-1", sessionId: "s1", target: t, cwd: "/w", base: null, prId: null, trigger: "evidence", createdAt: 1 });
+    s.repo.update(done, { status: "done", violations: [], finishedAt: 5, deliveredAt: 6, verdict: "clean" });
+    const failed = s.repo.insert({ ticketKey: "T-1", sessionId: "s1", target: t, cwd: "/w", base: null, prId: null, trigger: "evidence", createdAt: 2 });
+    s.repo.update(failed, { status: "failed", finishedAt: 7 });
+    s.mailbox.send({ kind: "review", from: null, to: "s1", featureId: null, body: "failed", ref: `prereview:${failed}` });
+    expect(s.service.latestForSession("s1", { sha: SHA.slice(0, 7) })!.id).toBe(failed);
+    expect(s.repo.get(failed)!.deliveredAt).toBe(1000);
+    expect(s.mailbox.queuedByRef(`prereview:${failed}`)).toBeFalsy();
+  });
+
+  it("by number (id), result and respond take exactly that pre-review: the same commit on another branch doesn't get the answers; out of scope is refused (BTL-296 follow-up)", () => {
+    const s = setup();
+    const should = { lessonId: 7, checkKey: null, file: "src/a.ts", line: 3, severity: "should" as const, what: "w", fix: "" };
+    const mk = (branch: string, createdAt: number, ticketKey = "T-1", sessionId = "s1") => {
+      const id = s.repo.insert({ ticketKey, sessionId, target: { repoSlug: "o/app", branch, headSha: SHA }, cwd: "/w", base: null, prId: null, trigger: "evidence", createdAt });
+      s.repo.update(id, { status: "done", violations: [should], finishedAt: createdAt, deliveredAt: createdAt, verdict: "clean" });
+      return id;
+    };
+    const held = mk("layer-1", 1);
+    const newer = mk("layer-2", 2);
+    expect(s.service.respondShould("s1", { answers: [{ item: "S1", status: "fixed" }] }, { id: held })).toMatchObject({ ok: true });
+    expect(s.repo.shouldAnswers(held)).toHaveLength(1);
+    expect(s.repo.shouldAnswers(newer)).toHaveLength(0);
+    expect(s.service.latestForSession("s1", { id: held })!.id).toBe(held);
+    // sha 和编号对不上、别的 ticket 的、没有的：都找不到
+    expect(s.service.latestForSession("s1", { id: held, sha: "bbbbbbb" })).toBeNull();
+    const foreign = mk("x", 3, "T-9", "s9");
+    expect(s.service.respondShould("s1", { answers: [{ item: "S1", status: "fixed" }] }, { id: foreign })).toEqual({ ok: false, message: expect.stringContaining(`#${foreign}`) });
+    expect(s.service.respondShould("s1", { answers: [{ item: "S1", status: "fixed" }] }, { id: 999 })).toMatchObject({ ok: false });
+    expect(s.service.canAnswer("s1b", s.repo.get(held)!)).toBe(true);
+    expect(s.service.canAnswer("s1", s.repo.get(foreign)!)).toBe(false);
+  });
+
+  it("another session of the same ticket can read a result but doesn't take its delivery away from the recipient (BTL-296 follow-up)", () => {
+    const s = setup();
+    const id = s.repo.insert({ ticketKey: "T-1", sessionId: "boss", target: { repoSlug: "o/app", branch: "feat", headSha: SHA }, cwd: "/w", base: null, prId: null, trigger: "evidence", createdAt: 1 });
+    s.repo.update(id, { status: "done", violations: [], finishedAt: 5, verdict: "clean" });
+    s.mailbox.send({ kind: "review", from: null, to: "boss", featureId: null, body: "result", ref: `prereview:${id}` });
+    expect(s.service.latestForSession("s1", { sha: SHA.slice(0, 7) })!.id).toBe(id);
+    expect(s.repo.get(id)!.deliveredAt).toBeNull();
+    expect(s.mailbox.queuedByRef(`prereview:${id}`)).toBeTruthy();
+  });
+
+  it("the stack-held notice is withdrawn once every item is answered, and flush drops it when answered or past the delivery window (BTL-296 follow-up)", async () => {
+    // session 一直在忙：信箱里的都排着不送。
+    const s = setup({ guardOk: false });
+    const should = { lessonId: 7, checkKey: null, file: "src/a.ts", line: 3, severity: "should" as const, what: "w", fix: "" };
+    const mk = (finishedAt: number) => {
+      const id = s.repo.insert({ ticketKey: "T-1", sessionId: "s1", target: { repoSlug: "o/app", branch: "feat", headSha: SHA }, cwd: "/w", base: null, prId: null, trigger: "evidence", createdAt: 1 });
+      s.repo.update(id, { status: "done", violations: [should, { ...should, line: 4 }], finishedAt, deliveredAt: finishedAt, verdict: "clean" });
+      s.service.heldBy(s.repo.get(id)!, "held");
+      return id;
+    };
+    const a = mk(900);
+    expect(s.service.respondShould("s1", { answers: [{ item: "S1", status: "fixed" }] }, { id: a })).toMatchObject({ ok: true });
+    expect(s.mailbox.queuedByRef(`prereview-held:${a}`)).toBeTruthy();
+    expect(s.service.respondShould("s1", { answers: [{ item: "S2", status: "fixed" }] }, { id: a })).toMatchObject({ ok: true });
+    expect(s.mailbox.queuedByRef(`prereview-held:${a}`)).toBeFalsy();
+    // 别处答完（直接写库）的、过了送达期限的：flush 撤回；还卡着的留着
+    const b = mk(900);
+    const c = mk(1000 - 25 * 3_600_000);
+    const d = mk(950);
+    s.repo.answerShould(b, [{ item: 1, status: "fixed", reason: "" }, { item: 2, status: "fixed", reason: "" }], "s1", 960);
+    await s.service.flush();
+    expect(s.mailbox.queuedByRef(`prereview-held:${b}`)).toBeFalsy();
+    expect(s.mailbox.queuedByRef(`prereview-held:${c}`)).toBeFalsy();
+    expect(s.mailbox.queuedByRef(`prereview-held:${d}`)).toBeTruthy();
   });
 
   it("a stack held by should items tells the pre-review's session once (BTL-296 follow-up)", () => {

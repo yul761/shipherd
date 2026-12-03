@@ -497,6 +497,18 @@ describe("ask_user and report for every Shipherd session (BTL-190 2+3)", () => {
     expect(existsSync(requestsDir) ? readdirSync(requestsDir) : []).toEqual([]);
   });
 
+  it("pre_review_result / pre_review_respond pass a pre-review number (id) through; a bad one is refused before sending (BTL-296 follow-up)", async () => {
+    const { server, answer, requestsDir } = setup(2000, { ticketKey: "P-1" });
+    const answers = [{ item: "S1", status: "fixed", reason: "" }];
+    const r = callTool(server, "pre_review_respond", { answers, id: 42 });
+    expect(await answer({ v: 1, ok: true, value: { note: "ok" } })).toEqual({ v: 1, ticketKey: "P-1", from: "boss", op: "pre_review_respond", answers, id: 42 });
+    await r;
+    const before = readdirSync(requestsDir).length;
+    const bad = (await callTool(server, "pre_review_result", { id: 0 })) as { result: { isError?: boolean } };
+    expect(bad.result.isError).toBe(true);
+    expect(readdirSync(requestsDir)).toHaveLength(before);
+  });
+
   it("a ticket session cannot call session-management tools; nothing is sent", async () => {
     const { server, requestsDir } = setup(200, { ticketKey: "P-1" });
     const r = (await callTool(server, "start_session", { repo: "api", task: "t" })) as { result: { isError?: boolean; content: { text: string }[] } };

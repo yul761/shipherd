@@ -2,7 +2,7 @@ import { basename } from "node:path";
 import type { SessionActivity } from "../../shared/activity";
 import {
   sanitizeTask, taskMessage,
-  type ControlRequest, type SendAnswers, type SessionCapacity, type ControlResult, type FeatureControlRequest, type InboxControlOp, type StartModel,
+  type ControlRequest, type PreReviewAt, type SendAnswers, type SessionCapacity, type ControlResult, type FeatureControlRequest, type InboxControlOp, type StartModel,
 } from "../../shared/control";
 import { effectiveStatus, type Block, type Feature, type FeatureRepo, type OpenSessionResult, type Session, type Ticket, type TicketRepo } from "../../shared/types";
 import type { BlocksRepo } from "../db/blocks-repo";
@@ -83,8 +83,8 @@ export interface ControlHandlerDeps {
   /** 开发 session 的 submit_evidence、pre_review_result（工作流 G）、pre_review_respond（BTL-296）；不给就拒绝。 */
   preReview?: {
     submit(sessionId: string, raw: unknown): Promise<{ ok: boolean; message: string }>;
-    latest(sessionId: string, sha?: string): PreReviewView | null;
-    respond(sessionId: string, raw: unknown, sha?: string): { ok: boolean; message: string };
+    latest(sessionId: string, at?: PreReviewAt): PreReviewView | null;
+    respond(sessionId: string, raw: unknown, at?: PreReviewAt): { ok: boolean; message: string };
   };
   /** lessons 工具（BTL-274）：这个 ticket 的仓库的规矩全文。不给就拒绝。 */
   lessons?: (t: Ticket, q: { paths?: string[]; query?: string; cwd?: string }) => unknown;
@@ -616,11 +616,11 @@ export function controlHandler(d: ControlHandlerDeps): (req: ControlRequest, met
     if (!h) return fail(M().ctlInboxNoSession);
     if (h.ticketKey !== t.key) return fail(M().ctlInboxNotYours);
     if (req.op === "pre_review_result") {
-      const v = d.preReview.latest(h.id, req.sha);
+      const v = d.preReview.latest(h.id, { sha: req.sha, id: req.id });
       return v ? ok(resultForSession(v, currentLang())) : fail(M().ctlNoPreReview);
     }
     if (req.op === "pre_review_respond") {
-      const r = d.preReview.respond(h.id, { answers: req.answers }, req.sha);
+      const r = d.preReview.respond(h.id, { answers: req.answers }, { sha: req.sha, id: req.id });
       return r.ok ? ok({ note: r.message }) : fail(r.message);
     }
     const r = await d.preReview.submit(h.id, req.evidence);

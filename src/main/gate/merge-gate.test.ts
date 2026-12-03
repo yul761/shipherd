@@ -936,8 +936,11 @@ describe("MergeGate: pre-review before ready, Copilot review and opening a PR (B
     const h = hooks({ prOpen: { deny: "S1 没答复", shownId: 42 } });
     const t = setup({ preReview: h });
     expect(await t.ask({ kind: "pr_create", dir: null, head: "dms-2", draft: false, repo: null }, { session: "s2" })).toEqual({ v: 1, decision: "deny", reason: "S1 没答复" });
-    expect(h.prOpen).toHaveBeenCalledWith({ repoPath: t.repoPath, branch: "dms-2", ticketKey: expect.anything() }, "ready", "s2");
+    expect(h.prOpen).toHaveBeenCalledWith({ repoPath: t.repoPath, branch: "dms-2", ticketKey: "DMS-2" }, "ready", "s2");
     expect(h.shown).toHaveBeenCalledWith(42);
+    // 分支不属于任何 ticket：预审回退按发命令的 session 的 ticket 找
+    await t.ask({ kind: "pr_create", dir: null, head: "loose", draft: true, repo: null }, { session: "s2", ticket: "DMS-1" });
+    expect(h.prOpen).toHaveBeenLastCalledWith({ repoPath: t.repoPath, branch: "loose", ticketKey: "DMS-1" }, null, "s2");
   });
 
   it("no workflow and no pre-review ever: gh pr create doesn't touch git (BTL-296)", async () => {
@@ -992,7 +995,7 @@ describe("MergeGate: pre-review before ready, Copilot review and opening a PR (B
     const h = hooks({ prOpen: { deny: "先别请 review" } });
     const t = setup({ preReview: h });
     expect(await t.ask({ kind: "pr_create", dir: null, head: "dms-2", draft: true, repo: null, copilot: true })).toMatchObject({ reason: "先别请 review" });
-    expect(h.prOpen).toHaveBeenCalledWith({ repoPath: t.repoPath, branch: "dms-2", ticketKey: expect.anything() }, "review", "s-req");
+    expect(h.prOpen).toHaveBeenCalledWith({ repoPath: t.repoPath, branch: "dms-2", ticketKey: "DMS-2" }, "review", "s-req");
   });
 
   it("a note from the gh pr create in the same command is kept when the main action is allowed", async () => {

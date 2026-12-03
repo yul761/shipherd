@@ -1,6 +1,7 @@
 // 预审的入口（设计 §3.1、§4.1、§4.5）：session 交证据、Shipherd 看到 PR 的新提交、手动重跑；结果送回 session。
 import type { Mailbox } from "../mailbox/mailbox";
-import { isDeliverable, type PreReviewRepo, type PreReviewRow } from "../db/prereview-repo";
+import { inAnswerScope, isDeliverable, type PreReviewRepo, type PreReviewRow } from "../db/prereview-repo";
+import type { PreReviewAt } from "../../shared/control";
 import type { TicketPr } from "../db/ticket-prs-repo";
 import type { RepoProfile } from "../../shared/baselines";
 import type { ResolvedPrPolicy } from "../../shared/pr-policy";
@@ -100,6 +101,7 @@ const MSG = {
     } satisfies Record<ShouldAnswerParseError, string>,
     respondNone: "This session has no pre-review yet.",
     respondNoSha: (sha: string) => `This session has no pre-review of commit ${sha}.`,
+    respondNoId: (id: number) => `Pre-review #${id} doesn't exist, or isn't this session's or its ticket's.`,
     respondPending: "The pre-review is still queued or running. Wait for the result, then answer.",
     respondNothing: "The latest pre-review has no should-fix items to answer.",
     respondUnknown: (items: string[], n: number) => `${items.join(", ")} not found: the latest pre-review has S1–S${n}. Nothing was recorded.`,
@@ -130,6 +132,7 @@ const MSG = {
     } satisfies Record<ShouldAnswerParseError, string>,
     respondNone: "这个 session 还没有预审。",
     respondNoSha: (sha: string) => `这个 session 没有提交 ${sha} 的预审。`,
+    respondNoId: (id: number) => `没有 #${id} 这次预审，或者它不是这个 session、这个 ticket 的。`,
     respondPending: "预审还在排队或在跑。等结果出来再答复。",
     respondNothing: "最近一次预审没有建议改的项，不用答复。",
     respondUnknown: (items: string[], n: number) => `没有 ${items.join("、")}：最近一次预审的建议项是 S1–S${n}。这次什么都没记。`,
@@ -332,32 +335,51 @@ export class PreReviewService {
   }
 
   /**
-   * MCP pre_review_result：这个 session（整条链）最近一次预审，sha 给了时是这个提交的。已经出结果、还在信箱里排着的，
-   * session 自己取到了就算送到（BTL-296）：撤回排着的那条，门不再因为「结果没送到」拦它。
+   * pre_review_result、pre_review_respond 定哪一次预审（同一个函数，范围同 inAnswerScope：自己 session 链上的、或同一个 ticket 的）：
+   * - id（闸门拦下时的提示里写着）：就是那一次，能唯一定位（同一个提交在两个分支上各预审过一次也分得开）；
+   * - sha：这个提交的。答复时跑完的优先（闸门拿跑完的那次来拦），看结果时取最新的（闸门「结果没送到」看的那次）；
+   * - 都没给：自己最近的一次。
    */
-  /**
-   * pre_review_result、pre_review_respond 定哪一次预审（同一个函数）：给了 sha 时按开 PR 闸门的范围找（自己 session 链上的、或同一个 ticket 的，
-   * 跑完的优先），闸门拦下时报的 sha 一定答得上；没给 sha 时是自己最近的一次。
-   */
-  private rowFor(sessionId: string, sha?: string): PreReviewRow | null {
+  private rowFor(sessionId: string, at: PreReviewAt | undefined, purpose: "result" | "respond"): PreReviewRow | null {
     const chain = this.d.sessionChain(sessionId);
-    return sha ? this.d.repo.answerableFor(chain, this.d.sessionTicket(sessionId), sha) : this.d.repo.latestForSession(chain);
+    const ticket = this.d.sessionTicket(sessionId);
+    if (at?.id !== undefined) {
+      const row = this.d.repo.get(at.id);
+      return row && inAnswerScope(row, chain, ticket) && (!at.sha || row.target.headSha.startsWith(at.sha)) ? row : null;
+    }
+    if (at?.sha) return this.d.repo.atSha(chain, ticket, at.sha, purpose === "respond");
+    return this.d.repo.latestForSession(chain);
   }
 
-  /** shouldBlocks 下栈被没答复的建议项卡住（PreReviewGate 的 held）：告诉那次预审的 session，每次预审只说一次。 */
+  /** 这个 session 答得了这次预审的建议项吗（PreReviewGate：答不了的不叫它去答）。和 rowFor 同一个范围。 */
+  canAnswer(sessionId: string, row: Pick<PreReviewRow, "sessionId" | "ticketKey">): boolean {
+    return inAnswerScope(row, this.d.sessionChain(sessionId), this.d.sessionTicket(sessionId));
+  }
+
+  /**
+   * shouldBlocks 下栈被没答复的建议项卡住（PreReviewGate 的 held）：告诉那次预审的 session。信箱里已经排着这条的不再排；
+   * 进程内每次预审只记一次日志、只发一次（重启后还卡着的会再说一次）。答复完（respondShould）、过了送达期限（flush）撤回。
+   */
   private readonly heldTold = new Set<number>();
   heldBy(row: PreReviewRow, text: string): void {
     if (this.heldTold.has(row.id)) return;
     this.heldTold.add(row.id);
     this.d.log(`pre-review ${row.id}: a stack layer on ${row.target.branch} is held by unanswered should items`);
-    if (!row.sessionId) return;
-    this.d.mailbox.send({ kind: "review", from: null, to: row.sessionId, featureId: null, body: sanitizeTask(text), ref: `${PRE_REVIEW_HELD_REF}${row.id}` });
+    const ref = `${PRE_REVIEW_HELD_REF}${row.id}`;
+    if (!row.sessionId || this.d.mailbox.queuedByRef(ref)) return;
+    this.d.mailbox.send({ kind: "review", from: null, to: row.sessionId, featureId: null, body: sanitizeTask(text), ref });
   }
 
-  latestForSession(sessionId: string, sha?: string): PreReviewView | null {
-    const row = this.rowFor(sessionId, sha);
+  /**
+   * MCP pre_review_result：这个 session（整条链）最近一次预审，sha 或 id 给了时是那一次。已经出结果、还在信箱里排着的，
+   * 收件 session 自己取到了就算送到（BTL-296）：撤回排着的那条，门不再因为「结果没送到」拦它。
+   * 同一个 ticket 的别的 session 也能看，但只是看：不替收件的 session 算送到。
+   */
+  latestForSession(sessionId: string, at?: PreReviewAt): PreReviewView | null {
+    const row = this.rowFor(sessionId, at, "result");
     if (!row) return null;
-    if (row.deliveredAt === null && isDeliverable(row)) {
+    const mine = row.sessionId !== null && this.d.sessionChain(sessionId).includes(row.sessionId);
+    if (mine && row.deliveredAt === null && isDeliverable(row)) {
       this.d.mailbox.withdraw(`${PRE_REVIEW_REF}${row.id}`);
       this.d.repo.update(row.id, { deliveredAt: this.d.now() });
       this.d.log(`pre-review ${row.id}: ${sessionId} fetched the result itself`);
@@ -370,12 +392,12 @@ export class PreReviewService {
    * MCP pre_review_respond（BTL-296）：session 答复最近一次预审的建议项（S1、S2……）。只认已经出结果的那次；
    * 编号对不上的整次拒掉，不记一半。
    */
-  respondShould(sessionId: string, raw: unknown, sha?: string): { ok: true; message: string } | { ok: false; message: string } {
+  respondShould(sessionId: string, raw: unknown, at?: PreReviewAt): { ok: true; message: string } | { ok: false; message: string } {
     const m = this.m();
     const parsed = parseShouldAnswers(raw);
     if (!parsed.ok) return { ok: false, message: m.respondBad[parsed.why] };
-    const row = this.rowFor(sessionId, sha);
-    if (!row) return { ok: false, message: sha ? m.respondNoSha(sha) : m.respondNone };
+    const row = this.rowFor(sessionId, at, "respond");
+    if (!row) return { ok: false, message: at?.id !== undefined ? m.respondNoId(at.id) : at?.sha ? m.respondNoSha(at.sha) : m.respondNone };
     if (row.status === "queued" || row.status === "running") return { ok: false, message: m.respondPending };
     const items = shouldItems(row.violations);
     if (row.status !== "done" || items.length === 0) return { ok: false, message: m.respondNothing };
@@ -385,6 +407,8 @@ export class PreReviewService {
     this.d.changed();
     this.d.answered?.(row, this.d.openPrFor(row.ticketKey, row.target));
     const left = unansweredShould(row.violations, this.d.repo.shouldAnswers(row.id)).map((s) => shouldLabel(s.item));
+    // 答完了：栈被卡住时发的那条（还排着的）撤回，免得 session 之后醒来读到过时的「栈卡住了」。
+    if (left.length === 0) this.d.mailbox.withdraw(`${PRE_REVIEW_HELD_REF}${row.id}`);
     return { ok: true, message: m.respondDone(row.target.headSha.slice(0, 7), parsed.answers.length, left) };
   }
 
@@ -417,6 +441,12 @@ export class PreReviewService {
     for (const ref of this.d.mailbox.queuedRefs("prereview")) {
       const row = this.d.repo.get(Number(ref.slice(PRE_REVIEW_REF.length)));
       if (!row || (row.finishedAt !== null && this.d.now() - row.finishedAt > PRE_REVIEW_DELIVERY_MS)) this.d.mailbox.withdraw(ref);
+    }
+    // 栈卡住的提醒：同样 24 小时为止；建议项都答复了的也撤回（别处答完、或者答复时没撤成的）。
+    for (const ref of this.d.mailbox.queuedRefs(PRE_REVIEW_HELD_REF.slice(0, -1))) {
+      const row = this.d.repo.get(Number(ref.slice(PRE_REVIEW_HELD_REF.length)));
+      const stale = !row || (row.finishedAt !== null && this.d.now() - row.finishedAt > PRE_REVIEW_DELIVERY_MS);
+      if (stale || unansweredShould(row.violations, this.d.repo.shouldAnswers(row.id)).length === 0) this.d.mailbox.withdraw(ref);
     }
     for (const row of this.d.repo.undelivered(this.d.now() - PRE_REVIEW_DELIVERY_MS)) {
       try {

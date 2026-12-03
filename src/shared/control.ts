@@ -128,9 +128,9 @@ export type TicketControlRequest =
   /** 开发 session 交完成证据（工作流 G）：参数原样带过来，主进程按 parseSubmitEvidence 验。 */
   | { v: 1; ticketKey: string; from: string | null; op: "submit_evidence"; evidence: Record<string, unknown> }
   /** 开发 session 取自己最近一次预审的结果（工作流 G）。只读。 */
-  | { v: 1; ticketKey: string; from: string | null; op: "pre_review_result"; sha?: string }
+  | ({ v: 1; ticketKey: string; from: string | null; op: "pre_review_result" } & PreReviewAt)
   /** 开发 session 答复预审的建议项（BTL-296）：原样带过来，主进程按 parseShouldAnswers 验。sha：哪个提交的预审（前缀），没给是最近一次。 */
-  | { v: 1; ticketKey: string; from: string | null; op: "pre_review_respond"; answers: unknown[]; sha?: string }
+  | ({ v: 1; ticketKey: string; from: string | null; op: "pre_review_respond"; answers: unknown[] } & PreReviewAt)
   /** 开发 session 查这个 ticket 的仓库的规矩全文（BTL-274）：按要改的文件（适用范围）、关键词或 #编号。只读。 */
   | { v: 1; ticketKey: string; from: string | null; op: "lessons"; paths?: string[]; query?: string }
   /** 开发 session 标做完流程里的一步（BTL-273）。 */
@@ -394,6 +394,29 @@ export function preReviewShaArg(x: unknown): string | undefined | false {
   return typeof x === "string" && /^[0-9a-f]{7,40}$/i.test(x) ? x.toLowerCase() : false;
 }
 
+/**
+ * pre_review_result、pre_review_respond 定哪一次预审：id 是预审编号（闸门拦下时的提示里写着，能唯一定位那一次），
+ * sha 是提交前缀；都没给是最近一次。
+ */
+export interface PreReviewAt {
+  sha?: string;
+  id?: number;
+}
+
+/** sha、id 两个参数一起验（MCP 那边和主进程共用）：不合规是 false。id 是正整数（数字或数字串都认）。 */
+export function preReviewAtArg(args: { sha?: unknown; id?: unknown }): PreReviewAt | false {
+  const sha = preReviewShaArg(args.sha);
+  if (sha === false) return false;
+  const raw = args.id;
+  let id: number | undefined;
+  if (raw !== undefined && raw !== null && raw !== "") {
+    const n = typeof raw === "number" ? raw : typeof raw === "string" && /^\d{1,15}$/.test(raw.trim()) ? Number(raw.trim()) : NaN;
+    if (!Number.isSafeInteger(n) || n < 1) return false;
+    id = n;
+  }
+  return { ...(sha && { sha }), ...(id !== undefined && { id }) };
+}
+
 export function parseControlRequest(raw: unknown): ControlRequest | null {
   let o = raw as Record<string, unknown> | null;
   if (!o || typeof o !== "object" || o.v !== CONTROL_VERSION) return null;
@@ -483,10 +506,10 @@ export function parseControlRequest(raw: unknown): ControlRequest | null {
   if (isInboxOp(o.op)) return inboxOp(base, o);
   if (o.op === "brain_remember") return brainOp(base, o);
   if (o.op === "pre_review_result" || o.op === "pre_review_respond") {
-    const sha = preReviewShaArg(o.sha);
-    if (sha === false) return null;
-    if (o.op === "pre_review_result") return { ...base, op: "pre_review_result", ...(sha && { sha }) };
-    return Array.isArray(o.answers) ? { ...base, op: "pre_review_respond", answers: o.answers, ...(sha && { sha }) } : null;
+    const at = preReviewAtArg(o);
+    if (at === false) return null;
+    if (o.op === "pre_review_result") return { ...base, op: "pre_review_result", ...at };
+    return Array.isArray(o.answers) ? { ...base, op: "pre_review_respond", answers: o.answers, ...at } : null;
   }
   if (o.op === "lessons") {
     const paths = o.paths;

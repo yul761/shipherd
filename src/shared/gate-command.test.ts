@@ -184,6 +184,15 @@ describe("classifyGateCommand", () => {
     expect(classifyGateCommand(`gh api graphql -f query='mutation { requestReviews(input: {pullRequestId: "PR_x", userLogins: ["copilot"]}) { clientMutationId } }'`)).toMatchObject({ kind: "pr_review" });
   });
 
+  it("GraphQL review requests naming Copilot through variables or botLogins are still caught; a person through variables isn't (BTL-296 follow-up)", () => {
+    const m = `mutation($l:[String!]!){requestReviewsByLogin(input:{pullRequestId:"PR_x",userLogins:$l}){clientMutationId}}`;
+    expect(classifyGateCommand(`gh api graphql -f query='${m}' -f 'l[]=copilot-pull-request-reviewer'`)).toMatchObject({ kind: "pr_review" });
+    expect(classifyGateCommand(`gh api graphql -f query='${m}' -f 'l[]=alice' -f 'l[]=@copilot'`)).toMatchObject({ kind: "pr_review" });
+    expect(classifyGateCommand(`gh api graphql -f query='${m}' -f 'l[]=copilot-fan'`)).toBeNull();
+    const bots = `mutation($b:[String!]!){requestReviewsByLogin(input:{pullRequestId:"PR_x",botLogins:$b}){clientMutationId}}`;
+    expect(classifyGateCommand(`gh api graphql -f query='${bots}' -f 'b[]=some-bot'`)).toMatchObject({ kind: "pr_review" });
+  });
+
   it("gh api graphql markPullRequestReadyForReview is marking ready (BTL-296 follow-up)", () => {
     const q = `gh api graphql -f query='mutation { markPullRequestReadyForReview(input: {pullRequestId: "PR_x"}) { clientMutationId } }'`;
     expect(classifyGateCommand(q)).toEqual({ kind: "pr_ready", dir: null, pr: null, repo: null });

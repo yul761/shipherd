@@ -376,6 +376,12 @@ export class Hibernator {
   }
 
   /** 这条链现在是不是休眠着（唤醒中的也算：投递照样等它）。 */
+  /** 正在叫醒（排着名额或在打开）：消息马上能送到。 */
+  isWaking(sessionId: string): boolean {
+    const head = this.d.sessions.head(sessionId);
+    return !!head && this.waking.has(head.id);
+  }
+
   isHibernated(sessionId: string): boolean {
     const head = this.d.sessions.head(sessionId);
     return !!head && (!!head.hibernatedAt || this.hibernating.has(head.id) || this.waking.has(head.id));
