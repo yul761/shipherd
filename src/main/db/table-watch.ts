@@ -4,6 +4,9 @@
 //   写：语句成功执行、真的改了行以后记下写到的表，同一轮同步代码里的写（一个事务、一串语句）合成一批，微任务里交给 onWrite 一次。
 //       外键的级联（ON DELETE / ON UPDATE 有动作的）改到的子表一起算：按库里现在的外键定义展开，建表、改表以后重读。
 //   读：collect(fn) 期间读到的表都记下（嵌套的 collect 各自也记），视图缓存用它知道一份视图依赖哪些表。
+// 安静的写（审查 1）：SQL 里带 QUIET_WRITE 标记的写照样报（视图照样作废），只是标成不响（loud: false）：
+//   界面上看不出来、或者调用方自己会 notify 的高频写（每分钟一次的内存读数、PR 轮询只更新了 checked_at）不用为它推一次 data。
+//   一批里只要有一条不带标记的写，这一批就是响的。
 // 表名从 SQL 文本里认（FROM / JOIN / INTO / UPDATE / DELETE FROM 后面的名字）：多认出几个（CTE 的名字）没关系，
 // 只会让依赖多算一点；不会少认，表名都是直接写在 SQL 里的。
 import type { StatementSync } from "node:sqlite";
@@ -12,6 +15,14 @@ import type { Db } from "./database";
 export interface TableAccess {
   reads: string[];
   writes: string[];
+}
+
+/** 写在 SQL 里（注释），这条写入就是安静的：作废视图，但不因为它推送。 */
+export const QUIET_WRITE = "/* tw:quiet */";
+
+export interface WriteInfo {
+  /** 这一批里有没有不带 QUIET_WRITE 的写：有才算界面上的东西变了。 */
+  loud: boolean;
 }
 
 const NONE: TableAccess = { reads: [], writes: [] };
@@ -71,13 +82,14 @@ const METHODS = ["run", "get", "all", "iterate"] as const;
 export class TableWatch {
   private readonly stack: Set<string>[] = [];
   private pending: Set<string> | null = null;
+  private pendingLoud = false;
   private readonly wrapped = new WeakSet<StatementSync>();
   private rawPrepare: ((sql: string) => StatementSync) | null = null;
   /** 父表 → 删改它时级联改到的子表（直接的）。null：还没读或者表结构变了，下次用时重读。 */
   private cascades: Map<string, string[]> | null = null;
 
   constructor(
-    private readonly onWrite: (tables: ReadonlySet<string>) => void,
+    private readonly onWrite: (tables: ReadonlySet<string>, info: WriteInfo) => void,
     private readonly log: (msg: string, e?: unknown) => void = () => undefined,
   ) {}
 
@@ -94,7 +106,7 @@ export class TableWatch {
       exec(sql);
       if (DDL_RE.test(sql)) this.cascades = null;
       // exec 不告诉改了几行：当作改了。
-      this.wrote(sqlTables(sql).writes);
+      this.wrote(sqlTables(sql).writes, !sql.includes(QUIET_WRITE));
     };
     return db;
   }
@@ -122,34 +134,39 @@ export class TableWatch {
     const access = sqlTables(sql);
     if (access === NONE) return s;
     const ddl = DDL_RE.test(sql);
+    const loud = !sql.includes(QUIET_WRITE);
     for (const m of METHODS) {
       const f = s[m].bind(s) as (...a: unknown[]) => unknown;
       (s as unknown as Record<string, unknown>)[m] = (...a: unknown[]) => {
         if (access.reads.length > 0) this.touch(access.reads);
         const r = f(...a);
         if (ddl) this.cascades = null;
-        if (access.writes.length > 0 && changedRows(m, r)) this.wrote(access.writes);
+        if (access.writes.length > 0 && changedRows(m, r)) this.wrote(access.writes, loud);
         return r;
       };
     }
     return s;
   }
 
-  private wrote(tables: readonly string[]): void {
+  private wrote(tables: readonly string[], loud: boolean): void {
     if (tables.length === 0) return;
     if (this.pending === null) {
       this.pending = new Set();
+      this.pendingLoud = false;
       queueMicrotask(() => this.flush());
     }
     for (const t of tables) this.pending.add(t);
+    if (loud) this.pendingLoud = true;
   }
 
   private flush(): void {
     const tables = this.pending;
+    const loud = this.pendingLoud;
     this.pending = null;
+    this.pendingLoud = false;
     if (!tables || tables.size === 0) return;
     try {
-      this.onWrite(this.withCascades(tables));
+      this.onWrite(this.withCascades(tables), { loud });
     } catch (e) {
       this.log("table watch: handling a write failed", e);
     }

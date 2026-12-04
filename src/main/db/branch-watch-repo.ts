@@ -1,6 +1,7 @@
 import type { WatchedPr } from "../../shared/types";
 import type { CiCheck } from "../tickets/gh";
 import type { Db } from "./database";
+import { QUIET_WRITE } from "./table-watch";
 
 export interface BranchWatchRow {
   repoId: number;
@@ -41,8 +42,19 @@ export class BranchWatchRepo {
     return r ? toRow(r) : null;
   }
 
-  /** 写入最新状态；分支没变时不动 deliveredKey，换了分支就清掉。 */
+  /**
+   * 写入最新状态；分支没变时不动 deliveredKey，换了分支就清掉。
+   * 和库里一样、只有 checked_at 变了（读过的分支又查了一次，BTL-298 审查 1）：只更新 checked_at，安静的写（QUIET_WRITE），不为它推 data。
+   */
   upsert(r: Omit<BranchWatchRow, "deliveredKey">): void {
+    const prev = this.get(r.repoId);
+    if (
+      prev && prev.checkedAt > 0 && prev.ticketKey === r.ticketKey && prev.branch === r.branch && prev.ci === r.ci && prev.headSha === r.headSha &&
+      prev.readError === r.readError && JSON.stringify(prev.failed) === JSON.stringify(r.failed)
+    ) {
+      if (prev.checkedAt !== r.checkedAt) this.db.prepare(`UPDATE branch_watch SET checked_at = ? WHERE repo_id = ? ${QUIET_WRITE}`).run(r.checkedAt, r.repoId);
+      return;
+    }
     this.db
       .prepare(
         `INSERT INTO branch_watch (repo_id, ticket_key, branch, ci, head_sha, failed, read_error, checked_at)

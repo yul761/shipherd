@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { cacheStatements, openDatabase, prepareUncached, type Db } from "./database";
 import { DatabaseSync } from "node:sqlite";
-import { sqlTables, TableWatch } from "./table-watch";
+import { QUIET_WRITE, sqlTables, TableWatch } from "./table-watch";
 
 const flush = () => new Promise<void>((r) => queueMicrotask(r));
 
@@ -100,6 +100,28 @@ describe("TableWatch (BTL-298)", () => {
     expect([...outer.tables].sort()).toEqual(["a", "b", "c"]);
     // 构建外的读不记。
     expect(watch.collect(() => 0).tables.size).toBe(0);
+  });
+
+  it("marks a batch quiet only when every write in it was marked quiet", async () => {
+    const raw = new DatabaseSync(":memory:");
+    raw.exec(`CREATE TABLE a (id INTEGER PRIMARY KEY, v TEXT); CREATE TABLE b (id INTEGER PRIMARY KEY)`);
+    const seen: { tables: string[]; loud: boolean }[] = [];
+    const watch = new TableWatch((t, o) => seen.push({ tables: [...t].sort(), loud: o.loud }));
+    const db = cacheStatements(watch.attach(raw as Db));
+    db.prepare(`INSERT INTO a (id, v) VALUES (1, 'x')`).run();
+    await flush();
+    seen.length = 0;
+    db.prepare(`UPDATE a SET v = ? WHERE id = ? ${QUIET_WRITE}`).run("y", 1);
+    await flush();
+    // 照样报（视图要作废），只是不算「界面上的东西变了」。
+    expect(seen).toEqual([{ tables: ["a"], loud: false }]);
+    seen.length = 0;
+    db.prepare(`UPDATE a SET v = ? WHERE id = ? ${QUIET_WRITE}`).run("z", 1);
+    db.prepare(`INSERT INTO b (id) VALUES (1)`).run();
+    await flush();
+    expect(seen).toEqual([{ tables: ["a", "b"], loud: true }]);
+    // 标记不影响认表。
+    expect(sqlTables(`UPDATE a SET v = ? WHERE id = ? ${QUIET_WRITE}`)).toEqual({ reads: [], writes: ["a"] });
   });
 
   it("openDatabase with watch reports writes from the repositories (statement cache included)", async () => {

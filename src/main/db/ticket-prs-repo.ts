@@ -3,6 +3,11 @@ import type { PrMergeable, PrMergeState, PrReviewer, PrReviewRequest } from "../
 import type { WatchedPr } from "../../shared/types";
 import type { CiCheck } from "../tickets/gh";
 import type { Db } from "./database";
+import { QUIET_WRITE } from "./table-watch";
+
+/** 库里读出来的值和要写的值一样（整数可能读成 bigint）。 */
+const sameValue = (a: unknown, b: string | number | null): boolean =>
+  a === b || (a === undefined ? false : typeof a === "bigint" && typeof b === "number" ? Number(a) === b : false);
 
 /**
  * 连续读失败至少这么多次、而且从第一次失败起已经过了 PR_READ_RETRY_MS 就放弃：之后一天才再试一次，
@@ -278,17 +283,24 @@ export class TicketPrsRepo {
     ).map(toPr);
   }
 
+  /**
+   * 只写和库里不一样的列（BTL-298 审查 1）：PR 轮询每轮把整份状态写一遍，原来每次都算改了、推一次 data，界面全部重取。
+   * 只剩 checked_at 变了（读过的 PR 又读了一次、什么都没变）是安静的写（QUIET_WRITE）：视图照样作废，不推。
+   * 从没读过（checked_at 0）的第一次读不安静：界面上「还没读到」要跟着变。
+   */
   update(id: number, p: TicketPrPatch): void {
+    const cur = this.db.prepare(`SELECT * FROM ticket_prs WHERE id = ?`).get(id) as Record<string, unknown> | undefined;
     const sets: string[] = [];
     const vals: (string | number | null)[] = [];
     const set = (col: string, v: string | number | null): void => {
+      if (cur && sameValue(cur[col], v)) return;
       sets.push(`${col} = ?`);
       vals.push(v);
     };
     if (p.state !== undefined) set("state", p.state);
     // 记着关了、又读到开着（有人在 GitHub 上重开了 Shipherd 关掉的 draft）：以后再被关就是有人关的，算「关了没合」（BTL-270）。
     // 只在原来是 closed 时清（SET 里的 state 是改之前的值）：关之前就发出去的读取晚到、报的还是 open，不能把刚记下的清掉。
-    if (p.state === "open") sets.push("shipherd_closed_at = CASE WHEN state = 'closed' THEN NULL ELSE shipherd_closed_at END");
+    if (p.state === "open" && (!cur || cur.state === "closed")) sets.push("shipherd_closed_at = CASE WHEN state = 'closed' THEN NULL ELSE shipherd_closed_at END");
     if (p.review !== undefined) set("review", p.review);
     if (p.ci !== undefined) set("ci", p.ci);
     if (p.readError !== undefined) set("read_error", p.readError ? 1 : 0);
@@ -316,7 +328,8 @@ export class TicketPrsRepo {
     if (p.mergeState !== undefined) set("merge_state", p.mergeState);
     if (p.statusChangedAt !== undefined) set("status_changed_at", p.statusChangedAt);
     if (sets.length === 0) return;
-    this.db.prepare(`UPDATE ticket_prs SET ${sets.join(", ")} WHERE id = ?`).run(...vals, id);
+    const quiet = sets.length === 1 && sets[0] === "checked_at = ?" && Number(cur?.checked_at ?? 0) > 0;
+    this.db.prepare(`UPDATE ticket_prs SET ${sets.join(", ")} WHERE id = ?${quiet ? ` ${QUIET_WRITE}` : ""}`).run(...vals, id);
   }
 
   /**

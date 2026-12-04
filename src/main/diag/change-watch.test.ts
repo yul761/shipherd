@@ -82,14 +82,15 @@ describe("minuteRefresh (BTL-275 review: what the stack tick's per-minute notify
     expect(s.sent).toBe(1);
   });
 
-  it("sends a backstop refresh at most every 60 s when nothing else changed (BTL-298: was 10 minutes)", () => {
+  it("sends a backstop refresh on every check at the backstop interval when nothing else changed (BTL-298: was 10 minutes)", () => {
     const s0 = { notices: [] as unknown[], t: 0, sent: 0 };
     const tick = minuteRefresh({ notices: () => s0.notices, day: () => "d", now: () => s0.t, notify: () => s0.sent++ });
     const s = s0;
-    const minute = () => ((s.t += 60_000), tick());
+    // index.ts 每 BACKSTOP_REFRESH_MS 检查一次。
+    const minute = () => ((s.t += BACKSTOP_REFRESH_MS), tick());
     expect(BACKSTOP_REFRESH_MS).toBeGreaterThanOrEqual(30_000);
     expect(BACKSTOP_REFRESH_MS).toBeLessThan(60_000);
-    // 每分钟一次检查：每次都到了兜底的点，各发一次（不会一分钟发两次）。
+    // 每次检查都到了兜底的点，各发一次（一次检查不会发两次）。
     for (let i = 0; i < 5; i++) minute();
     expect(s.sent).toBe(5);
     s.notices = [{ kind: "y" }];
