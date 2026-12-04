@@ -2,12 +2,16 @@
 // 守卫：读不能绕过记录（主进程只有一个 ipcMain.handle，在 register 的 handle 外壳里）；
 // 不记的只有缓存视图的通道，它们在渲染进程里只给听 views 的 live store 和看板用。
 import { readdirSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative, sep } from "node:path";
 import { describe, expect, it } from "vitest";
 import { IPC } from "../../shared/ipc";
 import { isReadChannel } from "../ipc/read-channels";
 import { PageReads } from "./page-reads";
 import { VIEW_CHANNELS } from "./view-scopes";
+
+// 仓库根下的相对路径，统一成 / 分隔（Windows 上 join 出来的是反斜杠）。
+const REPO = join(__dirname, "..", "..", "..");
+const rel = (f: string): string => relative(REPO, f).split(sep).join("/");
 
 function sources(dir: string, ext: RegExp): string[] {
   return readdirSync(dir).flatMap((n) => {
@@ -73,7 +77,7 @@ describe("PageReads (BTL-298 follow-up 7)", () => {
 describe("page reads cannot be bypassed (BTL-298 follow-up 7)", () => {
   it("every IPC handler in main goes through register's handle wrapper, which tracks its reads", () => {
     const main = join(__dirname, "..");
-    const sites = sources(main, /\.ts$/).flatMap((f) => [...readFileSync(f, "utf8").matchAll(/ipcMain\.handle(?:Once)?\(/g)].map(() => f.slice(f.indexOf("src/"))));
+    const sites = sources(main, /\.ts$/).flatMap((f) => [...readFileSync(f, "utf8").matchAll(/ipcMain\.handle(?:Once)?\(/g)].map(() => rel(f)));
     expect(sites).toEqual(["src/main/ipc/register.ts"]);
     const register = readFileSync(join(main, "ipc", "register.ts"), "utf8");
     const wrapper = register.slice(register.indexOf("const handle = (channel"), register.indexOf("ipcMain.handle(") + 2000);
@@ -96,7 +100,7 @@ describe("page reads cannot be bypassed (BTL-298 follow-up 7)", () => {
     const callers = new Set<string>();
     for (const f of sources(renderer, /\.tsx?$/)) {
       const text = readFileSync(f, "utf8");
-      if (methods.some((m) => new RegExp(String.raw`api\.${m}\b`).test(text))) callers.add(f.slice(f.indexOf("src/")));
+      if (methods.some((m) => new RegExp(String.raw`api\.${m}\b`).test(text))) callers.add(rel(f));
     }
     // live store 听 CACHED_VIEW_SCOPES（含 views），看板听 turn:changed（views 也触发，见 turnChangedBy）。
     expect([...callers].sort()).toEqual(["src/renderer/src/components/useTurnBoard.ts", "src/renderer/src/live-store.ts"]);
@@ -116,7 +120,7 @@ describe("page reads cannot be bypassed (BTL-298 follow-up 7)", () => {
       ];
       for (const [name, value] of sets) {
         seen++;
-        if (!/"data"|\.\.\.LIVE_SCOPES|\.\.\.GLANCE_SCOPES/.test(value)) bad.push(`${f.slice(f.indexOf("src/"))}: ${name} ${value}`);
+        if (!/"data"|\.\.\.LIVE_SCOPES|\.\.\.GLANCE_SCOPES/.test(value)) bad.push(`${rel(f)}: ${name} ${value}`);
       }
     }
     expect(seen).toBeGreaterThanOrEqual(4);
@@ -138,7 +142,7 @@ describe("page reads cannot be bypassed (BTL-298 follow-up 7)", () => {
           const channel = channelOf.get(c[1]);
           if (channel === undefined) continue;
           seen++;
-          if (!isReadChannel(channel)) bad.push(`${f.slice(f.indexOf("src/"))}: api.${c[1]} → ${channel}`);
+          if (!isReadChannel(channel)) bad.push(`${rel(f)}: api.${c[1]} → ${channel}`);
         }
       }
       // 自己订阅 onStateChanged 的页面：推送时调的 load（const load = …，到下一个同缩进的收尾为止）里取的。
@@ -150,7 +154,7 @@ describe("page reads cannot be bypassed (BTL-298 follow-up 7)", () => {
           const channel = channelOf.get(c[1]);
           if (channel === undefined) continue;
           seen++;
-          if (!isReadChannel(channel)) bad.push(`${f.slice(f.indexOf("src/"))}: load → api.${c[1]} → ${channel}`);
+          if (!isReadChannel(channel)) bad.push(`${rel(f)}: load → api.${c[1]} → ${channel}`);
         }
       }
     }
