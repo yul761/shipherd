@@ -10,6 +10,8 @@
 //             features 重拼时直接用缓存的 tickets.all。
 //   procs     一次内存采样：只作废「现在」页（now，它带内存读数），别的视图里没有内存读数。
 //   output    在跑的 session 只是又有了输出：只作废 now（它带最近的活动），别的视图只看 visible 的活动（quiet 的输出、工具调用界面从 activity:event 拿）。
+//   views     缓存的视图变了（BTL-298 后续 3）：全部作废，和 data 一样；只是渲染进程那边只有 live store 和看板重取。
+//             写数据库的推送（table-push.ts）不走这里：它已经按表作废了，只推不作废（Invalidator.push）。
 //   now（BTL-275）每种都作废：缓存只省掉同一批变化之间的重复 now:view（窗口切回来、几个地方同时取），任何 state:changed 之后取的都是新拼的。
 //
 // 依赖：tickets、features、turn.prs 用 tickets.all 拼，turn.input 用 tickets、features、turn.prs 拼。作废了下面的范围一定也作废上面的（view-scopes.test 检查）。
@@ -35,4 +37,10 @@ export const SCOPE_INVALIDATES: Record<StateScope, readonly string[] | undefined
   activity: [VIEW_KEYS.features, VIEW_KEYS.turnInput, VIEW_KEYS.now],
   procs: [VIEW_KEYS.now],
   output: [VIEW_KEYS.now],
+  views: undefined,
 };
+
+/** 这一次推送要不要让看板（turn:board）重取：看板读 tickets、features、PR 和活动，内存读数、输出、信箱次数都不读。 */
+export function turnChangedBy(scopes: readonly StateScope[]): boolean {
+  return scopes.some((s) => s === "data" || s === "activity" || s === "views");
+}

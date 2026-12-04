@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createStateBus, GLANCE_SCOPES, LIVE_SCOPES } from "./state-bus";
+import { CACHED_VIEW_SCOPES, createStateBus, GLANCE_SCOPES, LIVE_SCOPES } from "./state-bus";
 
 describe("state bus (BTL-242)", () => {
   it("listeners without scopes hear only data; old payloads count as data", () => {
@@ -38,6 +38,19 @@ describe("state bus (BTL-242)", () => {
     bus.dispatch({ scopes: ["activity"] });
     expect(live).toBe(1);
     expect(glance).toBe(2);
+  });
+
+  it("views (a cached view changed after a database write) reaches only the live store, not data, live or glance listeners (BTL-298 follow-up 3)", () => {
+    const bus = createStateBus();
+    const n = { data: 0, live: 0, glance: 0, store: 0 };
+    bus.subscribe(() => n.data++);
+    bus.subscribe(() => n.live++, LIVE_SCOPES);
+    bus.subscribe(() => n.glance++, GLANCE_SCOPES);
+    bus.subscribe(() => n.store++, CACHED_VIEW_SCOPES);
+    bus.dispatch({ scopes: ["views"] });
+    expect(n).toEqual({ data: 0, live: 0, glance: 0, store: 1 });
+    // live store 照样听 LIVE_SCOPES 的每一种。
+    for (const s of LIVE_SCOPES) expect(CACHED_VIEW_SCOPES).toContain(s);
   });
 
   it("one throwing listener does not stop the others", () => {

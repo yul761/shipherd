@@ -25,7 +25,7 @@ import { throttle } from "./diag/throttle";
 import { isStateScope, type StateChangedPayload } from "../shared/state-scope";
 import { diagMode, perfOp, perfParts, perfStats, perfTick } from "./diag/perf-stats";
 import { ReadScope } from "./perf/read-scope";
-import { SCOPE_INVALIDATES, VIEW_KEYS } from "./diag/view-scopes";
+import { SCOPE_INVALIDATES, turnChangedBy, VIEW_KEYS } from "./diag/view-scopes";
 import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { sanitizeTask, taskMessage } from "../shared/control";
@@ -855,7 +855,7 @@ async function bootstrap(): Promise<void> {
   const invalidator = new Invalidator({
     emit: (scopes) => {
       safeSend(IPC.stateChanged, { scopes } satisfies StateChangedPayload);
-      if (scopes.includes("data") || scopes.includes("activity")) turnChanged?.();
+      if (turnChangedBy(scopes)) turnChanged?.();
     },
     // 按范围作废（BTL-265）：哪种范围作废哪些视图见 view-scopes.ts。
     onChange: (scope) => viewCache.invalidate(SCOPE_INVALIDATES[scope]),
@@ -864,9 +864,9 @@ async function bootstrap(): Promise<void> {
   });
   // 窗口回来（show / restore / focus）：全部重算、马上推（BTL-298 的兜底之一；一秒内的几次合成一次），藏着时攒下的一起发。
   windowBackHook = () => invalidator.refresh();
-  // 写了数据库（BTL-298）：马上只作废读过这些表的视图，界面上的东西变了才推（见 diag/table-push.ts）。
+  // 写了数据库（BTL-298）：马上只作废读过这些表的视图，界面上的东西变了才推 views（见 diag/table-push.ts）。
   // 没发 notify 的写入原来要等 1 秒上限过期、下一次别的推送才显示，现在写完就推。
-  onTables = tableChangePusher({ cache: viewCache, push: () => invalidator.push("data"), stat: perfStats });
+  onTables = tableChangePusher({ cache: viewCache, push: (scope) => invalidator.push(scope), stat: perfStats });
   // 有些地方把 notify 直接当回调传（.then(notify)）：参数不是范围的一律当 data。
   const notify = (scope?: unknown) => {
     const s = isStateScope(scope) ? scope : "data";

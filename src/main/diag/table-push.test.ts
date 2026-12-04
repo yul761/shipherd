@@ -28,8 +28,9 @@ function setup() {
     for (const d of ready) d.fn();
   };
   let pushes = 0;
+  const pushed: string[] = [];
   const ops: string[] = [];
-  onTables = tableChangePusher({ cache, push: () => pushes++, stat: () => ({ op: (n) => ops.push(n) }), timers });
+  onTables = tableChangePusher({ cache, push: (scope) => (pushes++, pushed.push(scope)), stat: () => ({ op: (n) => ops.push(n) }), timers });
   const tickets = new TicketsRepo(db);
   const sessions = new SessionsRepo(db);
   let builds = 0;
@@ -39,7 +40,7 @@ function setup() {
       builds++;
       return tickets.list().map((t) => ({ key: t.key, sessions: sessions.listByTicket(t.key).length }));
     });
-  return { db, tickets, sessions, view, advance, pushes: () => pushes, builds: () => builds, ops };
+  return { db, tickets, sessions, view, advance, pushes: () => pushes, pushed, builds: () => builds, ops };
 }
 
 describe("tableChangePusher (BTL-298)", () => {
@@ -49,6 +50,8 @@ describe("tableChangePusher (BTL-298)", () => {
     s.tickets.insert({ key: "T-1", title: null, status: "active", statusManual: null, createdAt: 1, archivedAt: null });
     await flush();
     expect(s.pushes()).toBe(1);
+    // 只推 views（BTL-298 后续 3）：没有缓存的页面（infoflow、信箱、prStages……）照旧只跟着显式的 notify 重取。
+    expect(s.pushed).toEqual(["views"]);
     expect(s.view()).toEqual([{ key: "T-1", sessions: 0 }]);
     expect(s.builds()).toBe(2);
     // 节流窗口里的第二次写：作废照旧，推送合到窗口结束。
