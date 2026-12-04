@@ -51,16 +51,29 @@ describe("pruneDatedFiles", () => {
     expect(existsSync(join(dir, "perf-notes.txt"))).toBe(true);
   });
 
-  it("deletes the oldest until the total is under maxBytes, but never today's file", async () => {
+  it("deletes the oldest until the total is under maxBytes, but never today's file or the newest one before today", async () => {
     const dir = tempDir();
     make(dir, `perf-${utcDay(T0 - 2 * DAY)}.jsonl`, 100);
     make(dir, `perf-${utcDay(T0 - DAY)}.jsonl`, 100);
     make(dir, `perf-${utcDay(T0)}.jsonl`, 100);
     await pruneDatedFiles(dir, { prefix: "perf-", ext: ".jsonl", now: T0, keepDays: 14, maxBytes: 250 });
     expect(readdirSync(dir).sort()).toEqual([`perf-${utcDay(T0 - DAY)}.jsonl`, `perf-${utcDay(T0)}.jsonl`]);
-    // 只剩今天的也超了：今天的照留（正在写）。
+    // 只剩今天的和最新的那份也超了：两份都留（一个正在写，一个是刚轮转出来、多半正要查的）。
     await pruneDatedFiles(dir, { prefix: "perf-", ext: ".jsonl", now: T0, keepDays: 14, maxBytes: 50 });
-    expect(readdirSync(dir)).toEqual([`perf-${utcDay(T0)}.jsonl`]);
+    expect(readdirSync(dir).sort()).toEqual([`perf-${utcDay(T0 - DAY)}.jsonl`, `perf-${utcDay(T0)}.jsonl`]);
+  });
+
+  it("a just-rotated main log bigger than maxBytes on its own is kept; the older ones go first (BTL-299 review)", async () => {
+    const dir = tempDir();
+    make(dir, "main.log", 10);
+    make(dir, `main-${utcDay(T0 - 2 * DAY)}.log`, 100);
+    make(dir, `main-${utcDay(T0 - DAY)}.log`, 100);
+    make(dir, `main-${utcDay(T0 - DAY)}.2.log`, 500);
+    const removed = await pruneDatedFiles(dir, { prefix: "main-", ext: ".log", now: T0, keepDays: 14, maxBytes: 300 });
+    expect(removed.sort()).toEqual([`main-${utcDay(T0 - 2 * DAY)}.log`, `main-${utcDay(T0 - DAY)}.log`]);
+    expect(readdirSync(dir).sort()).toEqual([`main-${utcDay(T0 - DAY)}.2.log`, "main.log"]);
+    // 过期了照删，最新的也一样。
+    expect(await pruneDatedFiles(dir, { prefix: "main-", ext: ".log", now: T0 + 30 * DAY, keepDays: 14, maxBytes: 300 })).toEqual([`main-${utcDay(T0 - DAY)}.2.log`]);
   });
 
   it("counts numbered files of the same day (main-YYYY-MM-DD.2.log) and a missing directory is not an error", async () => {

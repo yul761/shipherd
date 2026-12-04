@@ -66,7 +66,8 @@ export function freeDatedName(dir: string, prefix: string, day: string, ext: str
 
 /**
  * 删掉 dir 里过期（早于 keepDays 天前）的按天文件，再从最旧的删起，直到加起来不超过 maxBytes。
- * 今天的文件不删（正在写）。别的文件不碰。目录不存在、删不掉的跳过，不抛。返回删掉的文件名。
+ * 今天的文件不删（正在写）；今天之前最新的那一份也不按大小删（BTL-299 审查：刚轮转出来的那天往往正是要查的，
+ * 它一份就超过上限时不能整份删掉），过期了照删。别的文件不碰。目录不存在、删不掉的跳过，不抛。返回删掉的文件名。
  */
 export async function pruneDatedFiles(dir: string, o: PruneOptions): Promise<string[]> {
   let names: string[];
@@ -101,9 +102,10 @@ export async function pruneDatedFiles(dir: string, o: PruneOptions): Promise<str
     }
   };
   let total = files.reduce((n, f) => n + f.size, 0);
+  const newestPast = files.filter((f) => f.day !== today).at(-1);
   for (const f of files) {
     if (f.day === today) break;
-    if (f.day < oldest || total > o.maxBytes) {
+    if (f.day < oldest || (total > o.maxBytes && f !== newestPast)) {
       if (await drop(f)) total -= f.size;
     }
   }
