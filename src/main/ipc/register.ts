@@ -106,6 +106,7 @@ import { isReadChannel } from "./read-channels";
 import type { UpdateCheckResult, UpdateView } from "../../shared/update";
 import type { PtySubscriptions } from "../sessions/pty-subscriptions";
 import { attachSince, attachSnapshot } from "../sessions/pty-attach";
+import { perfActivity } from "../diag/perf-stats";
 
 export interface IpcDeps {
   tickets: TicketsRepo;
@@ -339,7 +340,8 @@ export function registerIpc(d: IpcDeps): void {
         return await meteredIpcResult(channel, args, () => {
           const t0 = performance.now();
           try {
-            return fn(...args);
+            // BTL-299：看门狗要知道主线程卡住时在跑哪个 handler。
+            return perfActivity(`ipc ${channel}`, () => fn(...args));
           } finally {
             d.diag?.invoke(channel, performance.now() - t0);
           }

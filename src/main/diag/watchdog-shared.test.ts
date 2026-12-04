@@ -1,0 +1,104 @@
+import { describe, expect, it } from "vitest";
+import { PAUSE_MS, StallDetector, STALL_MS, STALL_UPDATE_MS, WatchdogMemory, stallLine, wholeProcessPaused } from "./watchdog-shared";
+
+const T = 1_000_000;
+
+describe("WatchdogMemory", () => {
+  it("shares beats and the current activity through one SharedArrayBuffer", () => {
+    const main = new WatchdogMemory();
+    const worker = new WatchdogMemory(main.sab);
+    main.beat(T);
+    main.setActivity("op procs.sample > ipc 读 state:get");
+    expect(worker.mainBeat()).toBe(T);
+    expect(worker.activity()).toBe("op procs.sample > ipc 读 state:get");
+    main.setActivity("");
+    expect(worker.activity()).toBe("");
+  });
+
+  it("cuts an over-long activity instead of overflowing", () => {
+    const m = new WatchdogMemory();
+    m.setActivity("x".repeat(5000));
+    expect(m.activity()?.length).toBe(512);
+  });
+});
+
+describe("StallDetector", () => {
+  const setup = () => {
+    const mem = new WatchdogMemory();
+    return { mem, det: new StallDetector(mem) };
+  };
+
+  it("reports nothing while the main thread keeps beating", () => {
+    const { mem, det } = setup();
+    for (let t = T; t < T + 10_000; t += 500) {
+      mem.beat(t);
+      expect(det.tick(t + 100)).toEqual([]);
+    }
+  });
+
+  it("writes what the main thread is doing once it misses beats for STALL_MS, again when that changes, and when it recovers", () => {
+    const { mem, det } = setup();
+    mem.beat(T);
+    det.tick(T);
+    mem.setActivity("op procs.sample");
+    expect(det.tick(T + STALL_MS - 1)).toEqual([]);
+    expect(det.tick(T + STALL_MS)).toEqual([{ kind: "stuck", ms: STALL_MS, doing: "op procs.sample" }]);
+    expect(det.tick(T + STALL_MS + 500)).toEqual([]);
+    mem.setActivity("op procs.sample > table");
+    expect(det.tick(T + STALL_MS + 1000)).toEqual([{ kind: "still", ms: STALL_MS + 1000, doing: "op procs.sample > table" }]);
+    // 没变也每隔 STALL_UPDATE_MS 写一条：强退前最后一条在日志里。
+    expect(det.tick(T + STALL_MS + 1000 + STALL_UPDATE_MS - 500)).toEqual([]);
+    // worker 每 500ms 醒一次（中间不能停 PAUSE_MS 那么久，否则算整个进程停了）。
+    for (let t = T + STALL_MS + 1500; t < T + STALL_MS + 1000 + STALL_UPDATE_MS; t += 500) det.tick(t);
+    expect(det.tick(T + STALL_MS + 1000 + STALL_UPDATE_MS)).toEqual([{ kind: "still", ms: STALL_MS + 1000 + STALL_UPDATE_MS, doing: "op procs.sample > table" }]);
+    mem.beat(T + 20_000);
+    expect(det.tick(T + 20_100)).toEqual([{ kind: "recovered", ms: 20_000, doing: "op procs.sample > table" }]);
+    expect(det.tick(T + 20_200)).toEqual([]);
+  });
+
+  it("a gap in its own ticks is the whole process paused (sleep), not a main-thread stall, and is recorded for the main thread", () => {
+    const { mem, det } = setup();
+    mem.beat(T);
+    det.tick(T);
+    expect(det.tick(T + 900_000)).toEqual([{ kind: "paused", ms: 900_000 }]);
+    expect(mem.worker()).toEqual({ tick: T + 900_000, gapMs: 900_000, gapEnd: T + 900_000 });
+    // 醒来以后主线程马上就有心跳：什么都不报。
+    mem.beat(T + 900_200);
+    expect(det.tick(T + 900_500)).toEqual([]);
+  });
+
+  it("after a pause, a main thread that stays stuck is timed from the wake-up, not from before the sleep", () => {
+    const { mem, det } = setup();
+    mem.beat(T);
+    det.tick(T);
+    det.tick(T + 600_000);
+    mem.setActivity("ipc state:get");
+    expect(det.tick(T + 600_000 + STALL_MS - 500)).toEqual([]);
+    expect(det.tick(T + 600_000 + STALL_MS)).toEqual([{ kind: "stuck", ms: STALL_MS, doing: "ipc state:get" }]);
+  });
+});
+
+describe("wholeProcessPaused", () => {
+  it("is true when the worker also missed its ticks (not woken yet, or woken and recorded the same gap)", () => {
+    // worker 还没醒：上次心跳和主线程一样停在 gap 开始的时候。
+    expect(wholeProcessPaused({ tick: T, gapMs: 0, gapEnd: 0 }, T, T + 900_000)).toBe(true);
+    // worker 先醒了，记下了自己的停顿。
+    expect(wholeProcessPaused({ tick: T + 900_000, gapMs: 899_800, gapEnd: T + 900_000 }, T + 200, T + 900_100)).toBe(true);
+  });
+
+  it("is false when the worker kept ticking through the main thread's gap (a real main-thread stall), or the gap is short", () => {
+    expect(wholeProcessPaused({ tick: T + 59_800, gapMs: 0, gapEnd: 0 }, T, T + 60_000)).toBe(false);
+    // 很久以前的一次停顿不算这一次。
+    expect(wholeProcessPaused({ tick: T + 59_800, gapMs: 900_000, gapEnd: T - 10 }, T, T + 60_000)).toBe(false);
+    expect(wholeProcessPaused({ tick: T, gapMs: 0, gapEnd: 0 }, T, T + PAUSE_MS - 1)).toBe(false);
+    // worker 根本没起来过。
+    expect(wholeProcessPaused({ tick: 0, gapMs: 0, gapEnd: 0 }, T, T + 900_000)).toBe(false);
+  });
+});
+
+describe("stallLine", () => {
+  it("formats like main.log lines", () => {
+    expect(stallLine({ kind: "stuck", ms: 3200, doing: "op x" }, Date.parse("2026-12-04T10:00:00.000Z"))).toBe("2026-12-04T10:00:00.000Z watchdog: main thread not responding for 3.2s; doing: op x");
+    expect(stallLine({ kind: "stuck", ms: 3200, doing: "" }, 0)).toMatch(/doing: -$/);
+  });
+});

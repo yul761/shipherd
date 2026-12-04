@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { diagMode, PerfStats, perfOp, perfOpAsync, perfParts, setPerfStats } from "./perf-stats";
+import { diagMode, PerfStats, perfActivity, perfOp, perfOpAsync, perfParts, setActivitySink, setPerfStats } from "./perf-stats";
 
 function make(mode: "on" | "verbose" = "on") {
   let t = 0;
@@ -152,6 +152,44 @@ describe("perfParts (BTL-265)", () => {
       expect(s.current().ops["v.a"].n).toBe(1);
     } finally {
       setPerfStats(null);
+    }
+  });
+});
+
+// BTL-299：看门狗要知道主线程卡住的时候正在做什么：perfOp、perfParts、IPC handler 进出时把名字报给它。
+describe("activity (BTL-299)", () => {
+  it("reports the nesting of sync ops and the async ops still running, also with PerfStats off", async () => {
+    setPerfStats(null);
+    const seen: string[] = [];
+    setActivitySink((t) => seen.push(t));
+    try {
+      let release!: () => void;
+      const slow = perfOpAsync("procs.sample", () => new Promise<void>((r) => (release = r)));
+      perfActivity("ipc state:get", () =>
+        perfOp("view", () => {
+          const p = perfParts("v");
+          p.run("tickets", () => undefined);
+          p.done();
+        }),
+      );
+      expect(seen).toEqual([
+        "async procs.sample",
+        "ipc state:get; async procs.sample",
+        "ipc state:get > view; async procs.sample",
+        "ipc state:get > view > v.tickets; async procs.sample",
+        "ipc state:get > view; async procs.sample",
+        "ipc state:get; async procs.sample",
+        "async procs.sample",
+      ]);
+      release();
+      await slow;
+      expect(seen[seen.length - 1]).toBe("");
+      expect(() => perfOp("boom", () => {
+        throw new Error("x");
+      })).toThrow("x");
+      expect(seen[seen.length - 1]).toBe("");
+    } finally {
+      setActivitySink(null);
     }
   });
 });

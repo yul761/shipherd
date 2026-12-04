@@ -7,6 +7,9 @@ import { setTimeout as delay } from "node:timers/promises";
 import { cpus, freemem, homedir, release as osRelease, tmpdir, totalmem, userInfo } from "node:os";
 import { writeFile as writeFileAsync } from "node:fs/promises";
 import { DiagService } from "./diag/diag-service";
+import { PerfLog } from "./diag/log-files";
+import { Watchdog } from "./diag/watchdog";
+import { spawnWatchdogWorker } from "./diag/watchdog-host";
 import { RELOAD_WINDOW_MS, RendererHealth } from "./diag/renderer-health";
 import { collectRedactTerms } from "./diag/redact";
 import { FeedbackService, osName } from "./feedback/feedback-service";
@@ -426,6 +429,7 @@ else {
 if (shouldSetAppId(process.platform)) app.setAppUserModelId(APP_ID);
 
 /** 性能诊断（BTL-242）：bootstrap 里装上。 */
+let watchdog: Watchdog | null = null;
 let diag: DiagService | null = null;
 /** 诊断导出里的信箱状态（BTL-279）：信箱建好之后才接上。 */
 let mailboxDiagnostics: (() => unknown) | null = null;
@@ -652,9 +656,13 @@ async function bootstrap(): Promise<void> {
   if (legacyHome.kind === "failed") process.env.SHIPHERD_HOME = legacyHome.legacy;
   const paths = resolvePaths();
   await ensureDirs(paths);
-  const fileLog = createFileLogger(join(paths.logs, "main.log"), undefined, app.isPackaged ? undefined : teeToConsole);
+  // BTL-299：main.log 按天轮转（main-YYYY-MM-DD.log，留 14 天、最多 100MB）。
+  const fileLog = createFileLogger(join(paths.logs, "main.log"), undefined, app.isPackaged ? undefined : teeToConsole, { daily: true });
   logger = fileLog;
   flushLogSync = fileLog.flushSync;
+  // BTL-299：每个 perf 窗口的完整记录自动写盘（logs/perf/perf-YYYY-MM-DD.jsonl），用户不用再手动导出诊断。
+  const perfLog = new PerfLog({ dir: join(paths.logs, "perf"), now: Date.now, log: (m) => logger(m) });
+  let windowCpu = process.cpuUsage();
   diag = new DiagService({
     mode: diagMode(process.env),
     now: Date.now,
@@ -685,8 +693,25 @@ async function bootstrap(): Promise<void> {
       for (const m of app.getAppMetrics()) t[m.type] = (t[m.type] ?? 0) + (m.cpu.cumulativeCPUUsage ?? 0);
       return t;
     },
+    perfLog: (r) => void perfLog.append(r),
+    // 跟窗口一起记：内存紧不紧（长卡顿都和内存紧张一起出现）、主进程这一分钟用了多少 CPU。
+    sample: () => {
+      const cpu = process.cpuUsage(windowCpu);
+      windowCpu = process.cpuUsage();
+      const mem = process.memoryUsage();
+      const MB = 1048576;
+      return {
+        freeMb: Math.round(freemem() / MB), totalMb: Math.round(totalmem() / MB),
+        main: { rssMb: Math.round(mem.rss / MB), heapUsedMb: Math.round(mem.heapUsed / MB), externalMb: Math.round(mem.external / MB), cpuUserMs: Math.round(cpu.user / 1000), cpuSystemMs: Math.round(cpu.system / 1000) },
+      };
+    },
+    beforeRoll: () => watchdog?.check(),
   });
   diag.start();
+  // BTL-299：看门狗 worker：主线程超过 3 秒没心跳，就把它正在做什么写进 main.log（强退以后也看得到卡在哪）；
+  // 它自己也停了的话是整个进程停了（睡眠、DarkWake），那段不算进事件循环统计。
+  watchdog = new Watchdog({ now: Date.now, logFile: join(paths.logs, "main.log"), spawn: spawnWatchdogWorker, onPause: (ms) => diag?.pause(ms), log: (m) => logger(m) });
+  watchdog.start();
   if (!app.isPackaged) process.stderr.on("error", () => { teeBroken = true; });
   // 先用 Shipherd 自己的 PATH 定下 git 和 gh 的绝对路径；登录 shell 的 PATH 读到之后再更新一次。
   const ownPath = process.env[pathKey(process.env)] ?? "";
@@ -4691,6 +4716,8 @@ async function bootstrap(): Promise<void> {
   }
   void healthReady.then(() => checkSchedule("startup"));
   powerMonitor.on("resume", () => {
+    // BTL-299：睡着的时间不算进事件循环延迟。
+    diag?.resume();
     // 睡着的时间不算闲置（BTL-190 第 8 点）：不然一开盖子所有 session 一起被关。
     sessionCleanup.resumed();
     // 「凭屏幕证据当它停着」也一样（BTL-269 B）：不然醒来第一次检查就把睡着的时间当成安静，马上往里送。
@@ -4702,6 +4729,7 @@ async function bootstrap(): Promise<void> {
   powerMonitor.on("shutdown", () => quitState.requestQuit());
   // 合上盖子（进入睡眠）时关掉防休眠，醒来后保持关闭，要用再手动打开。
   powerMonitor.on("suspend", () => {
+    diag?.suspend();
     keepAwakeSwitch.set(false);
     // 睡着的时间不算等待（ws-h）：开着的等待段现在关掉，醒来以后下一次 sync 重新开。
     waitTracker.closeAll();

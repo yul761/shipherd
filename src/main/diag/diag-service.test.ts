@@ -92,3 +92,73 @@ describe("DiagService measure: invokes and CPU", () => {
     expect(svc.snapshot()!.current.invokes.a.n).toBe(2);
   });
 });
+
+// BTL-299：每个窗口写进 perf-YYYY-MM-DD.jsonl；系统睡眠、整个进程被停的时间不算进事件循环延迟。
+describe("DiagService: perf log and sleep (BTL-299)", () => {
+  const block = (ms: number) => {
+    const end = performance.now() + ms;
+    while (performance.now() < end) {
+      // 占住事件循环。
+    }
+  };
+  const tick = () => new Promise((r) => setTimeout(r, 60));
+
+  it("appends every rolled window with a system sample to the perf log", () => {
+    const records: unknown[] = [];
+    let t = 1000;
+    svc = new DiagService({ mode: "on", now: () => t, log: () => undefined, logFile: "/nope", info, pickSavePath: async () => null, writeFile: async () => undefined, perfLog: (r) => void records.push(r), sample: () => ({ freeMb: 512 }) });
+    svc.start();
+    svc.send("state:changed", []);
+    t = 61_000;
+    svc.roll();
+    expect(records).toHaveLength(1);
+    expect(records[0]).toMatchObject({ start: 1000, end: 61_000, sends: { "state:changed": { n: 1, bytes: 0 } }, sys: { freeMb: 512 } });
+  });
+
+  it("pause() drops the paused gap from the window's event-loop delay and marks the window", async () => {
+    const lines: string[] = [];
+    svc = new DiagService({ mode: "on", now: () => 0, log: (l) => void lines.push(l), logFile: "/nope", info, pickSavePath: async () => null, writeFile: async () => undefined });
+    svc.start();
+    await tick();
+    block(400);
+    await tick();
+    expect(svc.snapshot()!.eld!.max).toBeGreaterThan(300);
+    svc.pause(900_000);
+    await tick();
+    const w = svc.stats!.roll(svc.snapshot()!.eld);
+    expect(w.eld?.max ?? 0).toBeLessThan(300);
+    expect(svc.stats!.history().at(-1)!.paused).toEqual({ ms: 900_000, n: 1 });
+    expect(lines.some((l) => /^perf: the whole app was paused for 900s/.test(l))).toBe(true);
+  });
+
+  it("suspend() closes the window and stops measuring; resume() starts a fresh window without the asleep time", async () => {
+    const records: Array<{ start: number; end: number; paused?: unknown; eld: { max: number } | null }> = [];
+    const lines: string[] = [];
+    let t = 0;
+    svc = new DiagService({ mode: "on", now: () => t, log: (l) => void lines.push(l), logFile: "/nope", info, pickSavePath: async () => null, writeFile: async () => undefined, perfLog: (r) => void records.push(r as (typeof records)[number]) });
+    svc.start();
+    t = 10_000;
+    svc.suspend();
+    expect(records).toHaveLength(1);
+    expect(records[0].end).toBe(10_000);
+    block(400); // 「睡着」的时候
+    t = 910_000;
+    svc.resume();
+    expect(lines.some((l) => /^perf: system resumed after 900s asleep/.test(l))).toBe(true);
+    await tick();
+    t = 970_000;
+    svc.roll();
+    expect(records).toHaveLength(2);
+    expect(records[1].start).toBe(910_000);
+    expect(records[1].eld?.max ?? 0).toBeLessThan(300);
+    expect(records[1].paused).toEqual({ ms: 900_000, n: 1 });
+  });
+
+  it("asks the watchdog to check for a whole-app pause before every roll", () => {
+    const order: string[] = [];
+    svc = new DiagService({ mode: "on", now: () => 0, log: () => undefined, logFile: "/nope", info, pickSavePath: async () => null, writeFile: async () => undefined, beforeRoll: () => void order.push("check"), perfLog: () => void order.push("log") });
+    svc.start();
+    svc.roll();
+    expect(order).toEqual(["check", "log"]);
+  });
+});

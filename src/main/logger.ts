@@ -1,6 +1,7 @@
-import { appendFileSync, mkdirSync } from "node:fs";
-import { appendFile, mkdir } from "node:fs/promises";
-import { dirname } from "node:path";
+import { appendFileSync, existsSync, mkdirSync, renameSync, statSync } from "node:fs";
+import { appendFile, mkdir, rename, stat } from "node:fs/promises";
+import { basename, dirname, extname, join } from "node:path";
+import { KEEP_BYTES, KEEP_DAYS, pruneDatedFiles, utcDay } from "./diag/log-files";
 
 export type Logger = (msg: string, err?: unknown) => void;
 
@@ -14,7 +15,21 @@ export interface FileLoggerOptions {
   flushMs?: number;
   /** 攒够这么多字符就马上写（默认 64 KB）。 */
   maxBuffer?: number;
+  /**
+   * BTL-299：按天（UTC，和每行的时间戳一致）轮转。换天后第一次写之前，把旧的 main.log 改名成 main-YYYY-MM-DD.log
+   * （同一天已经有了就加 .2、.3），再接着写新的；改名后按保留规则（14 天、加起来 100MB）清旧的。
+   */
+  daily?: boolean;
 }
+
+/** 同一天已经轮转过的不覆盖：main-2026-12-03.log 有了就用 main-2026-12-03.2.log。 */
+const rotatedName = (file: string, day: string, taken: (p: string) => boolean): string => {
+  const ext = extname(file);
+  const stem = join(dirname(file), basename(file, ext));
+  let p = `${stem}-${day}${ext}`;
+  for (let n = 2; taken(p) && n < 1000; n++) p = `${stem}-${day}.${n}${ext}`;
+  return p;
+};
 
 /**
  * 追加写入带时间戳的日志行；任何失败都被吞掉，绝不抛出。tee 用于 dev 模式下同时打印到控制台。
@@ -23,37 +38,110 @@ export interface FileLoggerOptions {
 export function createFileLogger(file: string, now: () => Date = () => new Date(), tee?: (line: string) => void, opts: FileLoggerOptions = {}): FileLogger {
   const flushMs = opts.flushMs ?? 250;
   const maxBuffer = opts.maxBuffer ?? 64 * 1024;
-  let buf: string[] = [];
+  const daily = opts.daily === true;
+  type Line = { day: string; text: string };
+  let buf: Line[] = [];
   let size = 0;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let writing: Promise<void> | null = null;
   /** 正在异步写的那一批（写完之前 flushSync 要把它也同步写一遍，不然退出时可能丢）。 */
-  let inflight: string | null = null;
+  let inflight: Line[] | null = null;
   let dirReady = false;
+  /** main.log 里现在装的是哪一天的行；undefined = 还没看过（第一次写之前按文件的修改时间定）。 */
+  let fileDay: string | null | undefined;
+  let pruned = false;
 
-  const take = (): string => {
-    const text = buf.join("");
+  const take = (): Line[] => {
+    const lines = buf;
     buf = [];
     size = 0;
-    return text;
+    return lines;
+  };
+
+  /** 连续同一天的行拼成一段。 */
+  const byDay = (lines: Line[]): Line[] => {
+    const out: Line[] = [];
+    for (const l of lines) {
+      const last = out[out.length - 1];
+      if (last && last.day === l.day) last.text += l.text;
+      else out.push({ ...l });
+    }
+    return out;
+  };
+
+  const prune = (): void => {
+    void pruneDatedFiles(dirname(file), { prefix: `${basename(file, extname(file))}-`, ext: extname(file), now: now().getTime(), keepDays: KEEP_DAYS, maxBytes: KEEP_BYTES });
+  };
+
+  /** 要写 day 这天的行之前：main.log 装的是更早一天的，就先改名。改名失败（Windows 上被别的进程开着）就接着写，下一批再试。 */
+  const rotateAsync = async (day: string): Promise<void> => {
+    if (!daily) return;
+    if (fileDay === undefined) {
+      try {
+        fileDay = utcDay((await stat(file)).mtimeMs);
+      } catch {
+        fileDay = null;
+      }
+    }
+    if (fileDay === null || fileDay === day) {
+      fileDay = day;
+      return;
+    }
+    try {
+      await rename(file, rotatedName(file, fileDay, existsSync));
+      fileDay = day;
+      prune();
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "ENOENT") fileDay = day;
+    }
+  };
+
+  const rotateSync = (day: string): void => {
+    if (!daily) return;
+    if (fileDay === undefined) {
+      try {
+        fileDay = utcDay(statSync(file).mtimeMs);
+      } catch {
+        fileDay = null;
+      }
+    }
+    if (fileDay === null || fileDay === day) {
+      fileDay = day;
+      return;
+    }
+    try {
+      renameSync(file, rotatedName(file, fileDay, existsSync));
+      fileDay = day;
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "ENOENT") fileDay = day;
+    }
   };
 
   const writeOnce = async (): Promise<void> => {
     while (buf.length > 0) {
-      const text = take();
-      inflight = text;
+      const batch = take();
+      inflight = batch;
       try {
         if (!dirReady) {
           await mkdir(dirname(file), { recursive: true });
           dirReady = true;
         }
-        // flushSync 已经同步写过这一批：不再写第二遍（mkdir 还没完的时候会走到这里）。
-        if (inflight === text) await appendFile(file, text);
+        for (const part of byDay(batch)) {
+          // flushSync 已经同步写过这一批：不再写第二遍（mkdir、改名还没完的时候会走到这里）。
+          if (inflight !== batch) break;
+          await rotateAsync(part.day);
+          if (inflight !== batch) break;
+          await appendFile(file, part.text);
+        }
+        if (daily && !pruned) {
+          pruned = true;
+          prune();
+        }
       } catch {
         // 日志本身不能让主进程出错。
         dirReady = false;
       } finally {
-        if (inflight === text) inflight = null;
+        if (inflight === batch) inflight = null;
       }
     }
   };
@@ -70,13 +158,14 @@ export function createFileLogger(file: string, now: () => Date = () => new Date(
   };
 
   const log = ((msg: string, err?: unknown) => {
-    const line = `${now().toISOString()} ${msg}${err === undefined ? "" : ` ${describe(err)}`}`;
+    const at = now();
+    const line = `${at.toISOString()} ${msg}${err === undefined ? "" : ` ${describe(err)}`}`;
     try {
       tee?.(line);
     } catch {
       // 控制台出错不影响写文件。
     }
-    buf.push(`${line}\n`);
+    buf.push({ day: daily ? utcDay(at.getTime()) : "", text: `${line}\n` });
     size += line.length + 1;
     if (size >= maxBuffer) void flush();
     else if (!timer && !writing) {
@@ -91,13 +180,16 @@ export function createFileLogger(file: string, now: () => Date = () => new Date(
   log.flushSync = () => {
     if (timer) clearTimeout(timer);
     timer = null;
-    const pending = inflight ?? "";
+    const pending = inflight ?? [];
     inflight = null;
-    if (buf.length === 0 && pending === "") return;
-    const text = pending + take();
+    const lines = [...pending, ...take()];
+    if (lines.length === 0) return;
     try {
       mkdirSync(dirname(file), { recursive: true });
-      appendFileSync(file, text);
+      for (const part of byDay(lines)) {
+        rotateSync(part.day);
+        appendFileSync(file, part.text);
+      }
     } catch {
       // 同上：绝不抛出。
     }

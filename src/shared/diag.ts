@@ -21,6 +21,8 @@ export interface PerfWindow {
   invokes: Record<string, Timing>;
   ops: Record<string, Timing>;
   renderer: { longTasks: number; totalMs: number; maxMs: number; xterm: string | null };
+  /** BTL-299：这个窗口里整个进程停过（系统睡眠、被系统挂起）多久、几次；那段时间不在 eld 里。 */
+  paused?: { ms: number; n: number };
 }
 
 export interface DiagSnapshot {

@@ -109,3 +109,24 @@ test("after the reloads run out, Esc on the crash dialog closes only the window 
   await expect.poll(loaded, { timeout: 15_000 }).toBe(true);
   expect(await app.evaluate(() => (globalThis as unknown as { crashDialogs: number }).crashDialogs)).toBe(1);
 });
+
+/** 看门狗（BTL-299）：主线程卡住 3 秒以上，worker 线程把这件事写进 main.log；缓过来以后再写一条。 */
+test("the watchdog worker writes a main-thread stall into main.log", async ({ makeSandbox, launch }) => {
+  const s = makeSandbox();
+  const { app, page } = await launch(s);
+  await completeWizard(page, s);
+  await app.evaluate(() => {
+    const end = Date.now() + 4500;
+    while (Date.now() < end) {
+      // 占住主线程。
+    }
+  });
+  const log = join(s.shipherdHome, "logs", "main.log");
+  await expect.poll(() => {
+    try {
+      return readFileSync(log, "utf8");
+    } catch {
+      return "";
+    }
+  }, { timeout: 15_000 }).toMatch(/watchdog: main thread not responding for \d+\.\ds; doing: [\s\S]*watchdog: main thread responding again after/);
+});

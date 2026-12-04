@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync, existsSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, readdirSync, utimesSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { createFileLogger } from "./logger";
@@ -86,5 +86,89 @@ describe("createFileLogger", () => {
     const log = createFileLogger(file, undefined, undefined, { flushMs: 60_000, maxBuffer: 100 });
     log("x".repeat(200));
     await vi.waitFor(() => expect(read(file)).toContain("x".repeat(200)));
+  });
+  // BTL-299：main.log 按天（UTC，和每行的时间戳一致）轮转：换天时把旧的改名成 main-YYYY-MM-DD.log，再接着写新的 main.log。
+  describe("daily rotation", () => {
+    it("moves yesterday's lines to main-<day>.log when the first line of a new day is written", async () => {
+      const dir = tempDir();
+      const file = join(dir, "main.log");
+      let now = new Date("2026-12-03T23:59:59.000Z");
+      const log = createFileLogger(file, () => now, undefined, { flushMs: 0, daily: true });
+      log("late");
+      await log.flush();
+      now = new Date("2026-12-04T00:00:01.000Z");
+      log("early");
+      await log.flush();
+      expect(read(join(dir, "main-2026-12-03.log"))).toBe("2026-12-03T23:59:59.000Z late\n");
+      expect(read(file)).toBe("2026-12-04T00:00:01.000Z early\n");
+    });
+
+    it("splits one batch that crosses midnight between the two files", async () => {
+      const dir = tempDir();
+      const file = join(dir, "main.log");
+      let now = new Date("2026-12-03T23:59:59.000Z");
+      const log = createFileLogger(file, () => now, undefined, { flushMs: 60_000, daily: true });
+      log("a");
+      now = new Date("2026-12-04T00:00:01.000Z");
+      log("b");
+      await log.flush();
+      expect(read(join(dir, "main-2026-12-03.log"))).toContain(" a\n");
+      expect(read(file)).toBe("2026-12-04T00:00:01.000Z b\n");
+    });
+
+    it("at startup, an existing main.log last written on an earlier day is rotated by its modification day", async () => {
+      const dir = tempDir();
+      const file = join(dir, "main.log");
+      writeFileSync(file, "old\n");
+      const t = new Date("2026-11-30T10:00:00.000Z");
+      utimesSync(file, t, t);
+      const log = createFileLogger(file, () => new Date("2026-12-04T08:00:00.000Z"), undefined, { flushMs: 0, daily: true });
+      log("new");
+      await log.flush();
+      expect(read(join(dir, "main-2026-11-30.log"))).toBe("old\n");
+      expect(read(file)).toBe("2026-12-04T08:00:00.000Z new\n");
+    });
+
+    it("never overwrites an earlier rotation of the same day; prunes rotated files past the keep window", async () => {
+      const dir = tempDir();
+      const file = join(dir, "main.log");
+      writeFileSync(join(dir, "main-2026-12-03.log"), "first\n");
+      writeFileSync(join(dir, "main-2026-11-01.log"), "ancient\n");
+      writeFileSync(file, "second\n");
+      const t = new Date("2026-12-03T10:00:00.000Z");
+      utimesSync(file, t, t);
+      const log = createFileLogger(file, () => new Date("2026-12-04T08:00:00.000Z"), undefined, { flushMs: 0, daily: true });
+      log("x");
+      await log.flush();
+      await vi.waitFor(() => expect(existsSync(join(dir, "main-2026-11-01.log"))).toBe(false));
+      expect(read(join(dir, "main-2026-12-03.log"))).toBe("first\n");
+      expect(read(join(dir, "main-2026-12-03.2.log"))).toBe("second\n");
+      expect(readdirSync(dir).sort()).toEqual(["main-2026-12-03.2.log", "main-2026-12-03.log", "main.log"]);
+    });
+
+    it("flushSync (quitting) also rotates", () => {
+      const dir = tempDir();
+      const file = join(dir, "main.log");
+      writeFileSync(file, "old\n");
+      const t = new Date("2026-12-03T10:00:00.000Z");
+      utimesSync(file, t, t);
+      const log = createFileLogger(file, () => new Date("2026-12-04T08:00:00.000Z"), undefined, { flushMs: 60_000, daily: true });
+      log("bye");
+      log.flushSync();
+      expect(read(join(dir, "main-2026-12-03.log"))).toBe("old\n");
+      expect(read(file)).toBe("2026-12-04T08:00:00.000Z bye\n");
+    });
+
+    it("without daily, nothing is rotated", async () => {
+      const dir = tempDir();
+      const file = join(dir, "main.log");
+      writeFileSync(file, "old\n");
+      const t = new Date("2026-12-03T10:00:00.000Z");
+      utimesSync(file, t, t);
+      const log = createFileLogger(file, () => new Date("2026-12-04T08:00:00.000Z"), undefined, { flushMs: 0 });
+      log("x");
+      await log.flush();
+      expect(readdirSync(dir)).toEqual(["main.log"]);
+    });
   });
 });

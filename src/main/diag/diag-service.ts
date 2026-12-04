@@ -28,6 +28,12 @@ export interface DiagServiceDeps {
   rendererEvents?: () => unknown[];
   /** 信箱现在的状态（BTL-279）：导出时才读。 */
   mailbox?: () => unknown;
+  /** BTL-299：每个窗口结束时的完整记录交给它（写进 perf-YYYY-MM-DD.jsonl）。 */
+  perfLog?: (record: unknown) => void;
+  /** 跟窗口一起记下的系统状态（空闲内存、主进程内存、CPU……）。 */
+  sample?: () => Record<string, unknown>;
+  /** 滚窗口之前先让看门狗查一下刚才是不是整个进程都停了（停了会调 pause，不把那段算进这个窗口）。 */
+  beforeRoll?: () => void;
 }
 
 /** 直方图量的是定时器实际的间隔，里面包含采样间隔本身：减掉它，剩下的才是事件循环被占住的时间。 */
@@ -46,6 +52,8 @@ export class DiagService {
   private measureSends: Record<string, { n: number; bytes: number }> = {};
   private measureInvokes = { n: 0, totalMs: 0 };
   private measureCpu: Record<string, number> = {};
+  /** 系统睡着了（powerMonitor suspend 之后、resume 之前）：什么时候睡的。 */
+  private suspendedAt: number | null = null;
 
   constructor(private readonly d: DiagServiceDeps) {
     this.stats = d.mode === "off" ? null : new PerfStats({ now: d.now, log: d.log, mode: d.mode });
@@ -87,9 +95,58 @@ export class DiagService {
   }
 
   roll(): void {
-    if (!this.stats) return;
-    this.stats.roll(this.eld());
+    if (!this.stats || this.suspendedAt !== null) return;
+    this.d.beforeRoll?.();
+    const w = this.stats.roll(this.eld());
     this.hist?.reset();
+    if (!this.d.perfLog) return;
+    let sys: Record<string, unknown> | undefined;
+    try {
+      sys = this.d.sample?.();
+    } catch {
+      sys = undefined;
+    }
+    this.d.perfLog(sys ? { ...w, sys } : w);
+  }
+
+  /**
+   * BTL-299：整个进程停了 ms 毫秒（看门狗 worker 也一样没醒：系统睡眠、DarkWake、被系统挂起），不是主线程卡住。
+   * 直方图清掉（停的那一下要么已经记进去了、清掉；要么还没记、reset 以后下一次不会把它算进去），窗口上记一笔。
+   */
+  pause(ms: number): void {
+    if (!this.stats) return;
+    this.stats.notePause(ms);
+    this.hist?.reset();
+    this.measureHist?.reset();
+    this.d.log(`perf: the whole app was paused for ${Math.round(ms / 1000)}s (system sleep, or the OS stopped the process); left out of the event-loop stats`);
+  }
+
+  /** 系统要睡了（powerMonitor suspend）：先把这个窗口结了，睡着的时候不量。 */
+  suspend(): void {
+    if (!this.stats || this.suspendedAt !== null) return;
+    this.roll();
+    this.suspendedAt = this.d.now();
+    this.hist?.disable();
+    this.measureHist?.disable();
+  }
+
+  /** 醒了（powerMonitor resume）：从现在起开一个新窗口，睡着的那段不算。 */
+  resume(): void {
+    if (!this.stats || this.suspendedAt === null) return;
+    const asleep = Math.max(0, this.d.now() - this.suspendedAt);
+    this.suspendedAt = null;
+    for (const h of [this.hist, this.measureHist]) {
+      h?.reset();
+      h?.enable();
+    }
+    this.stats.restart();
+    this.stats.notePause(asleep);
+    if (this.timer) {
+      clearInterval(this.timer);
+      this.timer = setInterval(() => this.roll(), WINDOW_MS);
+      this.timer.unref?.();
+    }
+    this.d.log(`perf: system resumed after ${Math.round(asleep / 1000)}s asleep; that time is left out of the event-loop stats`);
   }
 
   send(channel: string, args: readonly unknown[]): void {

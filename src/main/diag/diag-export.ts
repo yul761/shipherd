@@ -1,6 +1,7 @@
 // 「导出诊断」（BTL-242）：一份 JSON，有版本、平台、内存、进程指标、最近一小时的 perf 窗口和 main.log 的最后几行。
 // 还有渲染进程最近的崩溃、卡住、恢复记录（BTL-262）。不含任何 transcript、对话内容。
-import { open } from "node:fs/promises";
+import { open, readdir } from "node:fs/promises";
+import { basename, dirname, extname, join } from "node:path";
 import type { PerfWindow } from "./perf-stats";
 
 /** 日志最多带这么多行、从文件末尾最多读这么多字节。 */
@@ -63,6 +64,34 @@ export function buildDiagnostics(i: DiagInput): DiagnosticsFile {
 
 /** 文件末尾的最多 maxLines 行（只读最后 maxBytes 字节；第一行可能读到半截，丢掉）。读不到返回 []。 */
 export async function readLogTail(file: string, maxLines = LOG_TAIL_LINES, maxBytes = LOG_TAIL_BYTES): Promise<string[]> {
+  const lines = await readTail(file, maxLines, maxBytes);
+  if (lines.length >= maxLines) return lines;
+  // BTL-299：main.log 按天轮转，刚换天时很短：从最近一份轮转出去的（main-YYYY-MM-DD[.N].log）补上前面的。
+  const prev = await newestRotated(file);
+  if (!prev) return lines;
+  const earlier = await readTail(prev, maxLines - lines.length, maxBytes);
+  return [...earlier, ...lines];
+}
+
+async function newestRotated(file: string): Promise<string | null> {
+  const ext = extname(file);
+  const stem = basename(file, ext);
+  const re = new RegExp(`^${stem.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}-(\\d{4}-\\d{2}-\\d{2})(?:\\.(\\d+))?${ext.replace(/\./g, "\\.")}$`);
+  let best: { name: string; day: string; n: number } | null = null;
+  try {
+    for (const name of await readdir(dirname(file))) {
+      const m = re.exec(name);
+      if (!m) continue;
+      const cand = { name, day: m[1], n: Number(m[2] ?? 1) };
+      if (!best || cand.day > best.day || (cand.day === best.day && cand.n > best.n)) best = cand;
+    }
+  } catch {
+    return null;
+  }
+  return best ? join(dirname(file), best.name) : null;
+}
+
+async function readTail(file: string, maxLines: number, maxBytes: number): Promise<string[]> {
   let fh;
   try {
     fh = await open(file, "r");
