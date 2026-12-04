@@ -4,7 +4,7 @@
 //   写：语句成功执行、真的改了行以后记下写到的表，同一轮同步代码里的写（一个事务、一串语句）合成一批，微任务里交给 onWrite 一次。
 //       外键的级联（ON DELETE / ON UPDATE 有动作的）改到的子表一起算：按库里现在的外键定义展开，建表、改表以后重读。
 //   读：collect(fn) 期间读到的表都记下（嵌套的 collect 各自也记），视图缓存用它知道一份视图依赖哪些表。
-// 安静的写（审查 1）：SQL 里带 QUIET_WRITE 标记的写照样报（视图照样作废），只是标成不响（loud: false）：
+// 安静的写（审查 1）：SQL 里带 QUIET_WRITE 标记的写照样报，只是标成不响（loud: false），table-push 既不作废视图也不推（后续 2）：
 //   界面上看不出来、或者调用方自己会 notify 的高频写（每分钟一次的内存读数、PR 轮询只更新了 checked_at）不用为它推一次 data。
 //   一批里只要有一条不带标记的写，这一批就是响的。
 // 表名从 SQL 文本里认（FROM / JOIN / INTO / UPDATE / DELETE FROM 后面的名字）：多认出几个（CTE 的名字）没关系，
@@ -17,7 +17,7 @@ export interface TableAccess {
   writes: string[];
 }
 
-/** 写在 SQL 里（注释），这条写入就是安静的：作废视图，但不因为它推送。 */
+/** 写在 SQL 里（注释），这条写入就是安静的：界面不显示它改的列，不作废视图、不推送（table-push.ts）。 */
 export const QUIET_WRITE = "/* tw:quiet */";
 
 export interface WriteInfo {

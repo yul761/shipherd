@@ -1,4 +1,6 @@
 // 写入一路到推送（BTL-298 审查 4）：真的库、真的 TableWatch、真的 ViewCache，从仓库的写入走到 push。
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { openDatabase } from "../db/database";
 import { SessionsRepo } from "../db/sessions-repo";
@@ -59,7 +61,7 @@ describe("tableChangePusher (BTL-298)", () => {
     s.db.close();
   });
 
-  it("a quiet write (a memory sample) invalidates the view but does not push", async () => {
+  it("a quiet write (a memory sample) neither invalidates nor pushes: no view shows what it changes (follow-up 2)", async () => {
     const s = setup();
     s.tickets.insert({ key: "T-1", title: null, status: "active", statusManual: null, createdAt: 1, archivedAt: null });
     s.sessions.insertIfAbsent({ id: "s1", ticketKey: "T-1", cwd: "/r", origin: "shipherd", lastActivityAt: 1, createdAt: 1 });
@@ -73,7 +75,26 @@ describe("tableChangePusher (BTL-298)", () => {
     s.advance(TABLE_PUSH_MS);
     expect(s.pushes()).toBe(pushes);
     expect(s.ops).toContain("views.write.quiet.sessions");
-    // 下一次（别的推送引起的）取的是新拼的。
+    // 视图还在缓存里：下一次取不用重拼。
+    s.view();
+    expect(s.builds()).toBe(builds);
+    s.db.close();
+  });
+
+  it("a loud write in the same batch as a quiet one still invalidates and pushes", async () => {
+    const s = setup();
+    s.tickets.insert({ key: "T-1", title: null, status: "active", statusManual: null, createdAt: 1, archivedAt: null });
+    s.sessions.insertIfAbsent({ id: "s1", ticketKey: "T-1", cwd: "/r", origin: "shipherd", lastActivityAt: 1, createdAt: 1 });
+    await flush();
+    s.view();
+    s.advance(TABLE_PUSH_MS);
+    const pushes = s.pushes();
+    const builds = s.builds();
+    s.sessions.setMemoryMany([{ id: "s1", kb: 2048, at: 5 }]);
+    s.tickets.insert({ key: "T-2", title: null, status: "active", statusManual: null, createdAt: 2, archivedAt: null });
+    await flush();
+    s.advance(TABLE_PUSH_MS);
+    expect(s.pushes()).toBe(pushes + 1);
     s.view();
     expect(s.builds()).toBe(builds + 1);
     s.db.close();
@@ -89,5 +110,17 @@ describe("tableChangePusher (BTL-298)", () => {
     s.view();
     expect(s.builds()).toBe(builds);
     s.db.close();
+  });
+});
+
+describe("quiet writes stay invisible (BTL-298 follow-up 2)", () => {
+  // quiet 写（内存读数、PR / 分支轮询只更新了 checked_at）不作废视图，前提是界面不显示这几列。
+  // 要显示它们，就别给那条写加 QUIET_WRITE（或者让调用方自己 notify 对应的范围）。
+  it("the renderer never reads memKb, memAt or checkedAt", () => {
+    const root = join(__dirname, "../../renderer/src");
+    const files = (readdirSync(root, { recursive: true }) as string[]).filter((f) => /\.tsx?$/.test(f) && !/\.test\.tsx?$/.test(f));
+    expect(files.length).toBeGreaterThan(50);
+    const hits = files.filter((f) => /\b(?:memKb|memAt|checkedAt)\b/.test(readFileSync(join(root, f), "utf8")));
+    expect(hits).toEqual([]);
   });
 });
