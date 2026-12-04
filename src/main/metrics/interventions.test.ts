@@ -4,6 +4,7 @@ import { IPC, INVOKE_CHANNELS } from "../../shared/ipc";
 import type { MergeHold } from "../db/merge-gate-repo";
 import { MetricsRepo } from "../db/metrics-repo";
 import { memDb } from "../test-utils";
+import { isReadChannel } from "../ipc/read-channels";
 import { Metrics } from "./events";
 import {
   COUNTED_ELSEWHERE, isManualTrigger, KEY_DEDUPE_MS, MANUAL_TRIGGERS, mergeKind, NOT_TRIGGERS, noOpResult, promptOnTerminalChain, questionToolShowing,
@@ -207,6 +208,18 @@ describe("manual_trigger channels", () => {
     expect(isManualTrigger(IPC.nowView)).toBe(false);
     expect(isManualTrigger(IPC.settingsSet)).toBe(false);
     expect(isManualTrigger(IPC.inboxAnswer)).toBe(false);
+  });
+
+  // 读通道是页面跟着推送重取的：记一条手动触发就写 metrics_events，读它的效果页让这次写推 data，
+  // 页面重取又记一条，每秒转一圈（BTL-298 后续 7 审查：lessons:run 两边都在）。
+  it("no read channel counts as a manual trigger or an intervention counted elsewhere", () => {
+    const both = INVOKE_CHANNELS.filter((c) => isReadChannel(c) && (MANUAL_TRIGGERS.has(c) || COUNTED_ELSEWHERE.has(c)));
+    expect(both).toEqual([]);
+  });
+
+  it("opening a lesson run's detail is a read, not a manual trigger", () => {
+    expect(isManualTrigger(IPC.lessonsRun)).toBe(false);
+    expect(NOT_TRIGGERS.has(IPC.lessonsRun)).toBe(true);
   });
 });
 

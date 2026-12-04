@@ -80,10 +80,9 @@ describe("page reads cannot be bypassed (BTL-298 follow-up 7)", () => {
     const sites = sources(main, /\.ts$/).flatMap((f) => [...readFileSync(f, "utf8").matchAll(/ipcMain\.handle(?:Once)?\(/g)].map(() => rel(f)));
     expect(sites).toEqual(["src/main/ipc/register.ts"]);
     const register = readFileSync(join(main, "ipc", "register.ts"), "utf8");
-    const wrapper = register.slice(register.indexOf("const handle = (channel"), register.indexOf("ipcMain.handle(") + 2000);
-    expect(wrapper).toMatch(/d\.pageReads\.run\(channel,/);
-    // 只记读通道：写通道写之前读的表（tickets:setStatus 读 tickets）记进来的话，那张表以后每次写都推 data，收窄就白做了。
-    expect(wrapper).toMatch(/!write && d\.pageReads/);
+    const wrapper = register.slice(register.indexOf("const handle = (channel"), register.indexOf("ipcMain.handle(") + 200);
+    // 外壳本身（只记读通道、读通道不交 onInvoked）在 ipc/handle.ts，handle.test 整条测。
+    expect(wrapper).toMatch(/const h = ipcHandler\(channel, fn, d\);\s+ipcMain\.handle\(channel, \(_e, \.\.\.args: unknown\[\]\) => h\(\.\.\.args\)\);/);
     // 主进程真的把它传进去了。
     expect(readFileSync(join(main, "index.ts"), "utf8")).toMatch(/onWrite: \(\) => viewCache\.invalidate\(\),\s+pageReads,/);
   });
