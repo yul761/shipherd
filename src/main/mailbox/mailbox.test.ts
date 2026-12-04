@@ -1833,3 +1833,47 @@ describe("Mailbox: getting into an idle session (BTL-269)", () => {
     expect(await w.mb.deliverNow("nope")).toEqual({ delivered: false, reason: "gone" });
   });
 });
+
+describe("Mailbox.tick finding heads (BTL-299)", () => {
+  /** 一个只数 head 查了几次的信箱：几个关着的 session，各排几条。 */
+  const counted = () => {
+    const repo = new SessionMessagesRepo(memDb());
+    const chain = new Map<string, string>();
+    let calls = 0;
+    const head = (id: string): Session | null => {
+      calls++;
+      let x = id;
+      while (chain.has(x)) x = chain.get(x)!;
+      return { id: x } as Session;
+    };
+    const mb = new Mailbox({
+      repo, root: mkdtempSync(join(tmpdir(), "mbox-")), head, termOf: () => null, openTerms: () => [],
+      check: () => ({ ok: false, block: "closed" }), recheckAfter: () => () => true, deliver: async () => "sent",
+      canInterrupt: () => false, interrupt: () => undefined, interruptRecheck: () => () => true, lastReply: () => null,
+      nameOf: (id) => String(id), notify: () => undefined, now: () => 1_000_000, log: () => undefined,
+    });
+    return { mb, repo, chain, calls: () => calls, reset: () => (calls = 0) };
+  };
+
+  it("one tick looks up each queued session's head once, not once per head per message (26 heads x 51 messages was 1300 lookups)", async () => {
+    const c = counted();
+    for (const s of ["a", "b", "c", "d"]) for (let i = 0; i < 5; i++) c.mb.send(msg(s, `${s}${i}`));
+    c.reset();
+    await c.mb.tick();
+    // 4 个收件 session 各一次；以前是 20 + 4 × 20。
+    expect(c.calls()).toBeLessThanOrEqual(8);
+    expect(c.repo.queued()).toHaveLength(20);
+  });
+
+  it("the next tick sees a chain that changed in between (the remembered heads are dropped after each tick)", async () => {
+    const c = counted();
+    c.mb.send(msg("a", "x"));
+    await c.mb.tick();
+    c.chain.set("a", "a2");
+    const queuedFor = (h: string) => (c.mb as unknown as { queuedFor(h: string): unknown[] }).queuedFor(h);
+    expect(queuedFor("a2")).toHaveLength(1);
+    expect(queuedFor("a")).toHaveLength(0);
+    await c.mb.tick();
+    expect(queuedFor("a2")).toHaveLength(1);
+  });
+});

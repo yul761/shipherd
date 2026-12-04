@@ -733,6 +733,20 @@ describe("SessionService with several repos", () => {
     expect(service.openTerminalCount("PROJ-1")).toBe(2);
   });
 
+  it("liveSessionCheck answers like hasLiveSession, from one read of the open and hibernated heads (BTL-299: the PR watcher asks per repo and per PR)", async () => {
+    const { service, sessions, web, apiRepo, ticketService } = await multi();
+    await service.open({ ticketKey: "PROJ-1", repoId: web.id });
+    await ticketService.create({ key: "PROJ-2" });
+    sessions.insertIfAbsent({ id: "asleep", ticketKey: "PROJ-2", cwd: ticketService.workspaceDir("PROJ-2"), origin: "shipherd", createdAt: 1, repoId: apiRepo.id });
+    sessions.setHibernated("asleep", 5, "idle", null);
+    const listed = vi.spyOn(sessions, "listHibernated");
+    const live = service.liveSessionCheck();
+    const asks: [string, number | undefined][] = [["PROJ-1", web.id], ["PROJ-1", apiRepo.id], ["PROJ-1", undefined], ["PROJ-2", apiRepo.id], ["PROJ-2", web.id], ["PROJ-3", undefined]];
+    expect(asks.map(([k, id]) => live(k, id))).toEqual([true, false, true, true, false, false]);
+    expect(listed).toHaveBeenCalledTimes(1);
+    expect(asks.map(([k, id]) => service.hasLiveSession(k, id))).toEqual([true, false, true, true, false, false]);
+  });
+
   it("files a claimed session under the repo its directory is in", async () => {
     const { service, sessions, apiRepo } = await multi();
     sessions.insertIfAbsent({ id: "ext", ticketKey: null, cwd: join(apiRepo.worktreePath!, "src"), origin: "discovered", createdAt: 1 });

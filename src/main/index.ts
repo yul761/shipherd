@@ -3264,7 +3264,10 @@ async function bootstrap(): Promise<void> {
     repoOf: (repoId) => tickets.getRepo(repoId),
     ghWorkDir: (r) => ticketService.ghWorkDir(r),
     // 休眠着的也算：它在等 CI，CI 有结论就要叫醒它。
-    sessionOpen: (key, repoId) => sessionService.hasLiveSession(key, repoId ?? undefined),
+    openSessions: () => {
+      const live = sessionService.liveSessionCheck();
+      return (key, repoId) => live(key, repoId ?? undefined);
+    },
     home: homedir(),
     slugOf: (path) => repoIdentity.slugOf(path),
     linker: prLinker,

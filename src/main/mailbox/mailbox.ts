@@ -263,6 +263,12 @@ export const etaOf = (reason: MailboxBlockReason, kind?: string): string =>
 export class Mailbox {
   /** 上次清旧消息的时间（BTL-275）。 */
   private prunedAt: number | null = null;
+  /**
+   * tick 同步派发各个 flush 的那一段里记住「session → head」（BTL-299）：每个 head 的 queuedFor 都要给全部排队消息找 head，
+   * 真实库上 26 个 head × 51 条一轮要 1300 次链查找。链只在 hook 处理时变（接替），不会在这一段同步代码中间变；
+   * 消息本身照旧每次从库里实时读。只在那一段里有值，出了那一段就扔掉。
+   */
+  private headMemo: Map<string, string> | null = null;
   private readonly fs: MailboxFs;
   /** 正在直接输入的终端：同一个终端不同时送两段。 */
   private readonly inputting = new Set<string>();
@@ -305,7 +311,12 @@ export class Mailbox {
   }
 
   private headOf(id: string): string {
-    return this.d.head(id)?.id ?? id;
+    const memo = this.headMemo;
+    const known = memo?.get(id);
+    if (known !== undefined) return known;
+    const h = this.d.head(id)?.id ?? id;
+    memo?.set(id, h);
+    return h;
   }
 
   /** 排一条，马上试着送。永不抛（排队本身失败除外：那是库坏了）。 */
@@ -1050,11 +1061,21 @@ export class Mailbox {
       }
       // 各送各的（BTL-279）：一个 session 的输入框一直没就绪（deliver 最多等 1 分钟）不能拖住别的 session。
       // 上一次 tick 还在给它贴的，flush 里 inputting 会挡住，不会贴两次。
-      const heads = new Set(this.d.repo.queued().map((m) => this.headOf(m.toSession)));
       // flush 本应永不 reject；万一哪个抛了，别的 head 照送，查回复、回执这一拍也照做（BTL-279 second review）。
-      const list = [...heads];
       // 每个 head 的同步部分各记一次（BTL-299：Windows 上每个休眠的 session 每轮约 50ms，要知道是不是这里）。
-      const done = await Promise.allSettled(list.map((h) => perfTick("mailbox.flush", () => this.flush(h))));
+      let heads: Set<string>;
+      let list: string[];
+      let flushing: Promise<void>[];
+      this.headMemo = new Map();
+      try {
+        heads = new Set(this.d.repo.queued().map((m) => this.headOf(m.toSession)));
+        list = [...heads];
+        flushing = list.map((h) => perfTick("mailbox.flush", () => this.flush(h)));
+      } finally {
+        // 各个 flush 第一次 await 之后的部分可能在 hook 接替了链以后才跑：从那里起不用记住的。
+        this.headMemo = null;
+      }
+      const done = await Promise.allSettled(flushing);
       done.forEach((r, i) => {
         if (r.status === "rejected") this.d.log(`mailbox: flushing ${list[i]} failed`, r.reason);
       });

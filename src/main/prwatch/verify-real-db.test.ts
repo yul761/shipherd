@@ -75,7 +75,7 @@ describe.skipIf(!file)("real database copy (SHIPHERD_VERIFY_DB)", () => {
         tickets: () => tickets.list(),
         repoOf: (id) => tickets.getRepo(id),
         ghWorkDir,
-        sessionOpen: () => false,
+        openSessions: () => () => false,
         home: homedir(),
         slugOf, linker,
         gh: { prStatus, prsForBranch, branchRuns, failedLogDetail, reviewComments, reviewAuthors },

@@ -772,7 +772,16 @@ export class SessionService {
 
   /** 这个 ticket（给了 repoId 时同 hasOpenTerminal 的口径）有没有开着或者休眠着的 session：PR watcher 照样常看它的 CI。 */
   hasLiveSession(ticketKey: string, repoId?: number): boolean {
-    return this.liveHeads().some((h) => h.ticketKey === ticketKey && (repoId === undefined || h.repoId === null || h.repoId === repoId));
+    return this.liveSessionCheck()(ticketKey, repoId);
+  }
+
+  /**
+   * 和 hasLiveSession 同一个判断，开着、休眠着的 head 只在这里读一次（BTL-299）：PR watcher 一轮要对每个 ticket 仓库、
+   * 每条 PR 各问一次，以前每问一次都重新列一遍休眠的、给每个开着的终端找一次 head。拿到的是此刻的快照：一段同步代码里用完就扔。
+   */
+  liveSessionCheck(): (ticketKey: string, repoId?: number) => boolean {
+    const heads = this.liveHeads();
+    return (ticketKey, repoId) => heads.some((h) => h.ticketKey === ticketKey && (repoId === undefined || h.repoId === null || h.repoId === repoId));
   }
 
   /**

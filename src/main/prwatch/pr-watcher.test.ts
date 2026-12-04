@@ -29,7 +29,7 @@ const logOk = (log: string): Gh.FailedLogResult => ({ log, error: null, permanen
 const logFailed = (error: string, permanent = false, missing = false): Gh.FailedLogResult => ({ log: null, error, permanent, missing });
 const listed = (n: number, o: Partial<BranchPr> = {}): BranchPr => ({ number: n, url: url(n), state: "OPEN", headRefName: "b", createdAt: 10, mergedAt: null, closedAt: null, ...o });
 
-type Opts = { sessionOpen?: PrWatcherDeps["sessionOpen"] };
+type Opts = { sessionOpen?: ReturnType<PrWatcherDeps["openSessions"]> };
 
 function setup(o: Opts = {}) {
   let t = 1_000_000_000;
@@ -55,10 +55,11 @@ function setup(o: Opts = {}) {
   const git = { firstCommitAt: vi.fn<typeof Git.firstCommitAt>(async () => null) };
   const slugOf = (p: string) => `o/${p.split("/").pop()}`;
   const linker = new PrLinker({ prs, tickets, slugOf, now: () => t });
+  const sessionOpen = vi.fn<ReturnType<PrWatcherDeps["openSessions"]>>(o.sessionOpen ?? (() => true));
   const deps = {
     prs, branches, tickets: () => tickets.list(), repoOf: (id: number) => tickets.getRepo(id),
     ghWorkDir: (r: { repoPath: string }) => `/w${r.repoPath}`,
-    sessionOpen: vi.fn<PrWatcherDeps["sessionOpen"]>(o.sessionOpen ?? (() => true)),
+    openSessions: vi.fn<PrWatcherDeps["openSessions"]>(() => sessionOpen),
     home: "/home", slugOf, linker, gh, git, stages, owners,
     onMerged: vi.fn<PrWatcherDeps["onMerged"]>(), onPrChanged: vi.fn<(key: string) => void>(), onCiSettled: vi.fn<PrWatcherDeps["onCiSettled"]>(),
     notify: vi.fn<() => void>(), roundDone: vi.fn<() => void>(), now: () => t, log: vi.fn<(msg: string, err?: unknown) => void>(),
@@ -68,7 +69,7 @@ function setup(o: Opts = {}) {
   const link = (o: Partial<NewPrLink> = {}) =>
     prs.link({ ticketKey: "BTL-1", url: url(7), slug: "o/app", repoId, number: 7, headBranch: "b", state: "open", source: "branch", linkedAt: t, ...o }).pr;
   const events = (kind?: StageEvent["kind"]) => stages.forTicket("BTL-1").filter((e) => !kind || e.kind === kind);
-  return { db, tickets, addTicket, addRepo, repoId, prs, branches, stages, owners, gh, git, deps, w, link, events, advance: (ms: number) => (t += ms), now: () => t };
+  return { db, tickets, addTicket, addRepo, repoId, prs, branches, stages, owners, gh, git, deps, sessionOpen, w, link, events, advance: (ms: number) => (t += ms), now: () => t };
 }
 
 afterEach(() => {
@@ -543,9 +544,24 @@ describe("PrWatcher: reading PRs", () => {
     s.advance(PR_FAST_MS);
     await s.w.check();
     expect(s.gh.prStatus).toHaveBeenCalledTimes(6);
-    expect(s.deps.sessionOpen).toHaveBeenCalledWith("BTL-1", s.repoId);
-    expect(s.deps.sessionOpen).toHaveBeenCalledWith("BTL-1", other);
-    expect(s.deps.sessionOpen).toHaveBeenCalledWith("BTL-1", null);
+    expect(s.sessionOpen).toHaveBeenCalledWith("BTL-1", s.repoId);
+    expect(s.sessionOpen).toHaveBeenCalledWith("BTL-1", other);
+    expect(s.sessionOpen).toHaveBeenCalledWith("BTL-1", null);
+  });
+
+  it("takes one snapshot of the open sessions per batch, not one per repo or PR (BTL-299)", async () => {
+    const s = setup();
+    const other = s.addRepo("BTL-1", "api");
+    s.addTicket("BTL-2");
+    s.addRepo("BTL-2", "web");
+    s.link();
+    s.link({ url: url(8, "api"), slug: "o/api", repoId: other, number: 8 });
+    s.link({ url: url(3, "docs"), slug: "o/docs", repoId: null, number: 3, headBranch: null, source: "handoff" });
+    s.gh.prStatus.mockImplementation(async (_cwd, ref) => pr({ number: Number(ref.split("/").pop()) }));
+    await s.w.check();
+    // 三个 ticket 仓库、三条 PR 各问一次；快照只取两次（分支一批、PR 一批）。
+    expect(s.sessionOpen.mock.calls.length).toBeGreaterThanOrEqual(6);
+    expect(s.deps.openSessions).toHaveBeenCalledTimes(2);
   });
 
   it("fetches at most three failed logs, one per run", async () => {
