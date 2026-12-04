@@ -1,6 +1,7 @@
 import { execFile, execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { perfOp } from "../diag/perf-stats";
 import { gitBinary, GIT_SAFE_ARGS } from "../util/git-path";
 import { parseRemoteSlug } from "../../shared/repo-slug";
 
@@ -9,11 +10,14 @@ export { parseRemoteSlug };
 /** remote（默认 origin）的 URL；确定没有这个 remote 时返回 null（git 退出码 2）。超时、找不到 git、不是仓库等其他失败都抛出，不当成结论。 */
 export function defaultGit(path: string, exec: typeof execFileSync = execFileSync, remote = "origin"): string | null {
   try {
-    return exec(gitBinary(), [...GIT_SAFE_ARGS, "-C", path, "remote", "get-url", remote], {
-      timeout: 3000,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-    }).trim();
+    // 同步起 git 挡着主线程（Windows 上一次几十毫秒，杀毒、内存紧张时更久）：计时，慢的进 perf-slow（BTL-299）。
+    return perfOp("git.sync", () =>
+      exec(gitBinary(), [...GIT_SAFE_ARGS, "-C", path, "remote", "get-url", remote], {
+        timeout: 3000,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+      }),
+    ).trim();
   } catch (e) {
     if ((e as { status?: unknown }).status === 2) return null;
     throw e;

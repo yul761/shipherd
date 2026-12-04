@@ -3,6 +3,7 @@
 import type { ReviewRequestsRepo } from "../db/review-requests-repo";
 import type { ReviewRequestedPr } from "../tickets/gh";
 import { PR_SLOW_MS } from "./pr-schedule";
+import { perfTick } from "../diag/perf-stats";
 
 export const REVIEW_AWAY_MS = 15 * 60_000;
 export const REVIEW_CATCHUP_MS = 60_000;
@@ -51,7 +52,7 @@ export class ReviewRequestPoller {
   start(tickMs = REVIEW_TICK_MS): void {
     this.stop();
     this.stopped = false;
-    this.timer = setInterval(() => void this.tick(), tickMs);
+    this.timer = setInterval(() => void perfTick("tick.reviewRequests", () => this.tick()), tickMs);
     this.timer.unref?.();
     void this.tick();
   }

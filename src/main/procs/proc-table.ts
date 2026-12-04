@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { PROC_CLASSES, type ProcClass, type TopProc, type TreeSummary } from "../../shared/mem-usage";
-import { fallbackLog, winNative, type ProcReadOptions } from "./win-native";
+import { perfOp, perfOpAsync } from "../diag/perf-stats";
+import { cmdlineScopePids, fallbackLog, winNative, type ProcReadOptions } from "./win-native";
 
 export type { ProcReadOptions };
 
@@ -109,10 +110,28 @@ function describeRunError(e: unknown): string {
   return how ? `${how}: ${msg}` : msg;
 }
 
-/** Windows 的原生读法（BTL-284）：读不了就抛错。默认是 win-native.ts 的那个，第一次用时才加载。 */
-export type NativeProcTable = (o?: ProcReadOptions) => ProcTable;
+/** Windows 的原生读法（BTL-284）：读不了就抛错（或 reject）。默认是 win-native.ts 的那个，第一次用时才加载。 */
+export type NativeProcTable = (o?: ProcReadOptions) => ProcTable | Promise<ProcTable>;
 
-const defaultNative: NativeProcTable = (o) => winNative().procTable(o);
+/** 读表的 worker（BTL-299）：read 返回 null 时它用不了，在主线程上读。 */
+export interface ProcTableWorker {
+  read(o: ProcReadOptions, scope: Iterable<number>): Promise<ProcTable> | null;
+}
+let tableWorker: ProcTableWorker | null = null;
+/** 装上（Windows 上启动时）或拆掉读表的 worker；装上以后默认的原生读法都交给它。 */
+export function useProcTableWorker(w: ProcTableWorker | null): void {
+  tableWorker = w;
+}
+
+/**
+ * 默认的原生读法：有 worker 交给 worker（koffi 的系统调用是同步的，内存紧张时一次几秒，不能挡主线程，BTL-299）；
+ * 没有、或者它用不了，在主线程上读（BTL-284 的老路，计时，主线程卡住时看门狗也写得出是它）。
+ */
+const defaultNative: NativeProcTable = (o = {}) => {
+  const viaWorker = tableWorker?.read(o, cmdlineScopePids());
+  if (viaWorker) return perfOpAsync("procs.table.worker", () => viaWorker);
+  return perfOp("procs.table.native", () => winNative().procTable(o));
+};
 
 export interface ReadProcTableOptions {
   /** Windows 上先用的原生读法；null 只用 PowerShell。 */
@@ -138,7 +157,7 @@ export async function readProcTable(
   const native = o.native === undefined ? defaultNative : o.native;
   if (win && native) {
     try {
-      const t = native(o.read);
+      const t = await native(o.read);
       if (t.size > 0) return t;
       o.fallback?.("the native reader returned no processes");
     } catch (e) {

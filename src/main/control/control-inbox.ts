@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { CONTROL_ID_RE, parseControlRequest, type ControlRequest, type ControlResult } from "../../shared/control";
 import { renameWithRetry } from "../util/fs-retry";
 import { M } from "../strings";
+import { perfTick } from "../diag/perf-stats";
 
 export interface ControlInboxOptions<Req = ControlRequest, Res = ControlResult> {
   requestsDir: string;
@@ -52,9 +53,9 @@ export class ControlInbox<Req = ControlRequest, Res = ControlResult> {
     }
     let ticks = 0;
     this.timer = setInterval(() => {
-      void this.drain();
+      void perfTick("tick.controlInbox", () => this.drain());
       // 大约每分钟清一次没人取走的结果。
-      if (++ticks % 60 === 0) void this.sweepStale();
+      if (++ticks % 60 === 0) void perfTick("tick.controlInbox.sweep", () => this.sweepStale());
     }, this.o.intervalMs ?? 1000);
     this.timer.unref?.();
     void this.drain();

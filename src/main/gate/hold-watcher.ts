@@ -5,6 +5,7 @@ import { M } from "../strings";
 import type { prInfo } from "../tickets/gh";
 import type * as Git from "../tickets/git";
 import { HOLD_MAX_MS } from "./merge-gate";
+import { perfTick } from "../diag/perf-stats";
 
 /**
  * 本地合并、直接 push 的占位最多留多久。正常在 post 阶段就定下来了；没收到 post（权限提示被拒、按了 Esc、hook 超时）时
@@ -75,7 +76,7 @@ export class HoldWatcher {
 
   start(intervalMs: number): void {
     this.stop();
-    this.timer = setInterval(() => void this.check(), intervalMs);
+    this.timer = setInterval(() => void perfTick("tick.holds", () => this.check()), intervalMs);
     this.timer.unref?.();
     // 启动时先查一轮：Shipherd 没开着的时候可能已经合完了。
     this.soon();
@@ -93,7 +94,7 @@ export class HoldWatcher {
     if (this.soonTimer) return;
     this.soonTimer = setTimeout(() => {
       this.soonTimer = null;
-      void this.check();
+      void perfTick("tick.holds", () => this.check());
     }, SOON_MS);
     this.soonTimer.unref?.();
   }

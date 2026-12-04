@@ -25,6 +25,17 @@ describe("readLogTail", () => {
     expect(tail.every((l) => /^line \d+$/.test(l))).toBe(true);
   });
 
+  // BTL-299：main.log 按天轮转后，刚过午夜的 main.log 只有几行：不够的从最近一份轮转出去的补在前面。
+  it("tops up from the newest rotated file (main-YYYY-MM-DD[.N].log) when main.log is short", async () => {
+    const d = tmp();
+    writeFileSync(join(d, "main-2026-12-02.log"), "old 1\nold 2\n");
+    writeFileSync(join(d, "main-2026-12-03.log"), "a 1\na 2\n");
+    writeFileSync(join(d, "main-2026-12-03.2.log"), "b 1\nb 2\nb 3\n");
+    writeFileSync(join(d, "main.log"), "new 1\n");
+    expect(await readLogTail(join(d, "main.log"), 3)).toEqual(["b 2", "b 3", "new 1"]);
+    expect(await readLogTail(join(d, "main.log"), 1)).toEqual(["new 1"]);
+  });
+
   it("returns [] for a missing file", async () => {
     expect(await readLogTail(join(tmp(), "nope.log"))).toEqual([]);
   });

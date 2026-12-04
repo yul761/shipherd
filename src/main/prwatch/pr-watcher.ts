@@ -13,6 +13,7 @@ import type { CiItem } from "./ci-delivery";
 import { PR_STATES, type PrLinker } from "./pr-links";
 import { firstCommitObservation, prObservations, scopeOf, stageKey, type ObsScope, type PrSnapshot } from "./pr-observe";
 import { branchTargets, capRound, nextBranchCheckAt, nextPrCheckAt, PR_SLOW_MS, PR_WATCH_MAX, prPolls, type BranchTarget, type PrPoll } from "./pr-schedule";
+import { perfTick } from "../diag/perf-stats";
 
 /** 每次 gh 调用的超时。 */
 export const PR_GH_TIMEOUT_MS = 5000;
@@ -74,8 +75,11 @@ export interface PrWatcherDeps {
   repoOf(repoId: number): TicketRepo | null;
   /** 在哪个目录跑 gh（worktree 或仓库本身）。 */
   ghWorkDir(r: TicketRepo): string;
-  /** 这个 ticket 的终端开着（repoId 为 null：这个 ticket 任何一个终端；总控算所有仓库）。 */
-  sessionOpen(ticketKey: string, repoId: number | null): boolean;
+  /**
+   * 此刻开着（休眠的也算）的 session 的快照，拿去问「这个 ticket 的终端开着吗」（repoId 为 null：这个 ticket 任何一个终端；
+   * 总控算所有仓库）。一轮里每列一批（分支、PR）取一次（BTL-299：以前每问一次都重读一遍开着和休眠的 session）。
+   */
+  openSessions(): (ticketKey: string, repoId: number | null) => boolean;
   /** 不是 ticket 仓库的 PR 在这里跑 gh（gh pr view <url> 不需要在仓库里）。 */
   home: string;
   slugOf(path: string): string | null;
@@ -187,7 +191,7 @@ export class PrWatcher {
 
   start(tickMs = 15_000): void {
     this.stop();
-    this.timer = setInterval(() => void this.check(), tickMs);
+    this.timer = setInterval(() => void perfTick("tick.prWatch", () => this.check()), tickMs);
     this.timer.unref?.();
     // 启动时先查一轮：Shipherd 没开着的时候 PR 和 CI 可能都变了。
     void this.check();
@@ -273,7 +277,7 @@ export class PrWatcher {
     if (this.soonTimer) return;
     this.soonTimer = setTimeout(() => {
       this.soonTimer = null;
-      void this.check().then(() => {
+      void perfTick("tick.prWatch", () => this.check()).then(() => {
         // 赶上的是已经在跑的那一轮，它没带上这些。
         if (this.dueRepos.size > 0 || this.dueTickets.size > 0) void this.check();
       });
@@ -374,7 +378,7 @@ export class PrWatcher {
     for (const u of this.unreadBackoff.keys()) if (!urls.has(u)) this.unreadBackoff.delete(u);
     for (const u of this.prCache.keys()) if (!urls.has(u)) this.prCache.delete(u);
     const polls = prPolls(rows, {
-      repoOf: (id) => this.d.repoOf(id), ghWorkDir: (r) => this.d.ghWorkDir(r), home: this.d.home, sessionOpen: (k, id) => this.d.sessionOpen(k, id),
+      repoOf: (id) => this.d.repoOf(id), ghWorkDir: (r) => this.d.ghWorkDir(r), home: this.d.home, sessionOpen: this.d.openSessions(),
     });
     // 总控停下来那种强制（retryGivenUp 为 false）也守着没读成功过的退避：坏链接不跟着总控每停一次读一次。
     const due = capRound(
@@ -669,7 +673,7 @@ export class PrWatcher {
   }
 
   private async checkBranches(tickets: WatchedTicket[], forced: Forced, marks: Marks): Promise<void> {
-    const targets = branchTargets(tickets, { ghWorkDir: (r) => this.d.ghWorkDir(r), sessionOpen: (k, id) => this.d.sessionOpen(k, id) });
+    const targets = branchTargets(tickets, { ghWorkDir: (r) => this.d.ghWorkDir(r), sessionOpen: this.d.openSessions() });
     const now = this.d.now();
     // 放弃读了的开着的 PR 也算：PR 还在，只是读不到，分支检查照样停着（不然它每轮都去列这个分支）。
     const open = this.d.prs.needingRead().filter((r) => r.state === "open");

@@ -1,6 +1,7 @@
 import type { BrainKind } from "../../shared/brain";
 import { brainAge, brainChangeRows, brainCursor, type BrainCaller, type BrainChangeRow, type BrainDirectory } from "./brain-search";
 import type { BrainStore } from "./brain-store";
+import { perfTick } from "../diag/perf-stats";
 
 /**
  * 给总控的合并摘要（BTL-280 第 3 步，设计 §2.4）。每个总控角色一条信箱消息（kind brain，ref brain:<角色>），排队期间有新变化就原地改写。
@@ -143,7 +144,7 @@ export class BrainDigest {
     if (this.timer || this.stopped || !this.d.store) return;
     this.timer = setTimeout(() => {
       this.timer = null;
-      this.refresh();
+      perfTick("tick.brainDigest", () => this.refresh());
     }, this.d.delayMs ?? DIGEST_DELAY_MS);
   }
 

@@ -2,6 +2,7 @@ import { mkdirSync, watch, type FSWatcher } from "node:fs";
 import { mkdir, readdir, readFile, rename, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { parseEnvelope, type HookEnvelope } from "../../shared/hook-envelope";
+import { perfTick } from "../diag/perf-stats";
 
 export interface HookInboxOptions {
   dir: string;
@@ -131,7 +132,7 @@ export class HookInbox {
     } catch {
       this.watcher = null;
     }
-    this.timer = setInterval(() => void this.drain(), this.opts.intervalMs ?? 2000);
+    this.timer = setInterval(() => void perfTick("tick.hookInbox", () => this.drain()), this.opts.intervalMs ?? 2000);
   }
 
   stop(): void {

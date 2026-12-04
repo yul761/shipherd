@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { diagMode, PerfStats, perfOp, perfOpAsync, perfParts, setPerfStats } from "./perf-stats";
+import { diagMode, PerfStats, perfActivity, perfOp, perfOpAsync, perfParts, perfTick, setActivitySink, setPerfStats } from "./perf-stats";
 
 function make(mode: "on" | "verbose" = "on") {
   let t = 0;
@@ -152,6 +152,92 @@ describe("perfParts (BTL-265)", () => {
       expect(s.current().ops["v.a"].n).toBe(1);
     } finally {
       setPerfStats(null);
+    }
+  });
+});
+
+// BTL-299：看门狗要知道主线程卡住的时候正在做什么：perfOp、perfParts、IPC handler 进出时把名字报给它。
+describe("activity (BTL-299)", () => {
+  it("reports the nesting of sync ops and the async ops still running, also with PerfStats off", async () => {
+    setPerfStats(null);
+    const seen: string[] = [];
+    setActivitySink((t) => seen.push(t));
+    try {
+      let release!: () => void;
+      const slow = perfOpAsync("procs.sample", () => new Promise<void>((r) => (release = r)));
+      perfActivity("ipc state:get", () =>
+        perfOp("view", () => {
+          const p = perfParts("v");
+          p.run("tickets", () => undefined);
+          p.done();
+        }),
+      );
+      expect(seen).toEqual([
+        "async procs.sample",
+        "ipc state:get; async procs.sample",
+        "ipc state:get > view; async procs.sample",
+        "ipc state:get > view > v.tickets; async procs.sample",
+        "ipc state:get > view; async procs.sample",
+        "ipc state:get; async procs.sample",
+        "async procs.sample",
+      ]);
+      release();
+      await slow;
+      expect(seen[seen.length - 1]).toBe("");
+      expect(() => perfOp("boom", () => {
+        throw new Error("x");
+      })).toThrow("x");
+      expect(seen[seen.length - 1]).toBe("");
+    } finally {
+      setActivitySink(null);
+    }
+  });
+
+  it("perfTick times the sync part of a timer callback and keeps its name in the activity until a returned promise settles", async () => {
+    const stats = new PerfStats({ now: () => 0, log: () => undefined, mode: "on" });
+    setPerfStats(stats);
+    const seen: string[] = [];
+    setActivitySink((t) => seen.push(t));
+    try {
+      let release!: () => void;
+      const r = perfTick("tick.mailbox", () => new Promise<void>((res) => (release = res)));
+      expect(seen).toEqual(["tick.mailbox", "", "async tick.mailbox"]);
+      expect(stats.current().ops["tick.mailbox"]?.n).toBe(1);
+      release();
+      await r;
+      await Promise.resolve();
+      expect(seen.at(-1)).toBe("");
+      // 同步的：只计时，不留 async。
+      expect(perfTick("tick.sync", () => 7)).toBe(7);
+      expect(seen.at(-1)).toBe("");
+      // 失败的 promise 照样清掉名字，原样交给调用方。
+      const bad = perfTick("tick.bad", () => Promise.reject(new Error("x")));
+      await expect(bad).rejects.toThrow("x");
+      await Promise.resolve();
+      expect(seen.at(-1)).toBe("");
+    } finally {
+      setActivitySink(null);
+      setPerfStats(null);
+    }
+  });
+
+  it("perfTick keeps a rejection nobody handles unhandled, so it still reaches the unhandledRejection log", async () => {
+    const activity: string[] = [];
+    setActivitySink((t) => activity.push(t));
+    const seen: unknown[] = [];
+    const onUnhandled = (e: unknown): void => void seen.push(e);
+    const prior = process.listeners("unhandledRejection");
+    process.removeAllListeners("unhandledRejection");
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      void perfTick("tick.discovery", () => Promise.reject(new Error("discover failed")));
+      await new Promise((r) => setTimeout(r, 20));
+      expect(seen.map((e) => (e as Error).message)).toEqual(["discover failed"]);
+      expect(activity.at(-1)).toBe("");
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+      for (const l of prior) process.on("unhandledRejection", l);
+      setActivitySink(null);
     }
   });
 });

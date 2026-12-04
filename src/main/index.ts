@@ -7,6 +7,12 @@ import { setTimeout as delay } from "node:timers/promises";
 import { cpus, freemem, homedir, release as osRelease, tmpdir, totalmem, userInfo } from "node:os";
 import { writeFile as writeFileAsync } from "node:fs/promises";
 import { DiagService } from "./diag/diag-service";
+import { PerfLog } from "./diag/log-files";
+import { Watchdog } from "./diag/watchdog";
+import { spawnWatchdogWorker } from "./diag/watchdog-host";
+import { monotonicMs } from "./diag/watchdog-shared";
+import { spawnProcTableWorker } from "./procs/proc-table-worker-host";
+import { NativeTableWorker } from "./procs/native-worker";
 import { RELOAD_WINDOW_MS, RendererHealth } from "./diag/renderer-health";
 import { collectRedactTerms } from "./diag/redact";
 import { FeedbackService, osName } from "./feedback/feedback-service";
@@ -17,7 +23,7 @@ import { ViewCache } from "./diag/view-cache";
 import { TableWatch, type WriteInfo } from "./db/table-watch";
 import { throttle } from "./diag/throttle";
 import { isStateScope, type StateChangedPayload } from "../shared/state-scope";
-import { diagMode, perfOp, perfParts, perfStats } from "./diag/perf-stats";
+import { diagMode, perfOp, perfParts, perfStats, perfTick } from "./diag/perf-stats";
 import { ReadScope } from "./perf/read-scope";
 import { SCOPE_INVALIDATES, VIEW_KEYS } from "./diag/view-scopes";
 import { basename, join } from "node:path";
@@ -250,7 +256,7 @@ import { registryTier } from "./routing/router";
 import { watcherGuideLines } from "./procs/watcher-policy";
 import { createProcServices, type ProcServices } from "./procs/proc-services";
 import { platformKill } from "./procs/orphans";
-import { procTableReader, readProcTable, timedProcTable } from "./procs/proc-table";
+import { procTableReader, readProcTable, timedProcTable, useProcTableWorker } from "./procs/proc-table";
 import { procTreeFrom } from "./sessions/proc-tree";
 import { BACKSTOP_REFRESH_MS, minuteRefresh } from "./diag/change-watch";
 import { tableChangePusher } from "./diag/table-push";
@@ -426,6 +432,9 @@ else {
 if (shouldSetAppId(process.platform)) app.setAppUserModelId(APP_ID);
 
 /** 性能诊断（BTL-242）：bootstrap 里装上。 */
+let watchdog: Watchdog | null = null;
+/** BTL-299：Windows 上读进程表的 worker；退出时停掉。 */
+let procTableWorker: NativeTableWorker | null = null;
 let diag: DiagService | null = null;
 /** 诊断导出里的信箱状态（BTL-279）：信箱建好之后才接上。 */
 let mailboxDiagnostics: (() => unknown) | null = null;
@@ -652,9 +661,13 @@ async function bootstrap(): Promise<void> {
   if (legacyHome.kind === "failed") process.env.SHIPHERD_HOME = legacyHome.legacy;
   const paths = resolvePaths();
   await ensureDirs(paths);
-  const fileLog = createFileLogger(join(paths.logs, "main.log"), undefined, app.isPackaged ? undefined : teeToConsole);
+  // BTL-299：main.log 按天轮转（main-YYYY-MM-DD.log，留 14 天、最多 100MB）。
+  const fileLog = createFileLogger(join(paths.logs, "main.log"), undefined, app.isPackaged ? undefined : teeToConsole, { daily: true });
   logger = fileLog;
   flushLogSync = fileLog.flushSync;
+  // BTL-299：每个 perf 窗口的完整记录自动写盘（logs/perf/perf-YYYY-MM-DD.jsonl），用户不用再手动导出诊断。
+  const perfLog = new PerfLog({ dir: join(paths.logs, "perf"), now: Date.now, log: (m) => logger(m) });
+  let windowCpu = process.cpuUsage();
   diag = new DiagService({
     mode: diagMode(process.env),
     now: Date.now,
@@ -685,8 +698,30 @@ async function bootstrap(): Promise<void> {
       for (const m of app.getAppMetrics()) t[m.type] = (t[m.type] ?? 0) + (m.cpu.cumulativeCPUUsage ?? 0);
       return t;
     },
+    perfLog: (r) => void perfLog.append(r),
+    // 跟窗口一起记：内存紧不紧（长卡顿都和内存紧张一起出现）、主进程这一分钟用了多少 CPU。
+    sample: () => {
+      const cpu = process.cpuUsage(windowCpu);
+      windowCpu = process.cpuUsage();
+      const mem = process.memoryUsage();
+      const MB = 1048576;
+      return {
+        freeMb: Math.round(freemem() / MB), totalMb: Math.round(totalmem() / MB),
+        main: { rssMb: Math.round(mem.rss / MB), heapUsedMb: Math.round(mem.heapUsed / MB), externalMb: Math.round(mem.external / MB), cpuUserMs: Math.round(cpu.user / 1000), cpuSystemMs: Math.round(cpu.system / 1000) },
+      };
+    },
+    beforeRoll: () => watchdog?.check(),
   });
   diag.start();
+  // BTL-299：看门狗 worker：主线程超过 3 秒没心跳，就把它正在做什么写进 main.log（强退以后也看得到卡在哪）；
+  // 它自己也停了的话是整个进程停了（睡眠、DarkWake），那段不算进事件循环统计。
+  watchdog = new Watchdog({ now: monotonicMs, logFile: join(paths.logs, "main.log"), spawn: spawnWatchdogWorker, onPause: (ms) => diag?.pause(ms), log: (m) => logger(m) });
+  watchdog.start();
+  // BTL-299：Windows 上读进程表（koffi 同步调系统接口，内存紧张时一次几秒）放到 worker 线程，不再挡主线程。
+  if (process.platform === "win32") {
+    procTableWorker = new NativeTableWorker({ spawn: spawnProcTableWorker, log: (m) => logger(m) });
+    useProcTableWorker(procTableWorker);
+  }
   if (!app.isPackaged) process.stderr.on("error", () => { teeBroken = true; });
   // 先用 Shipherd 自己的 PATH 定下 git 和 gh 的绝对路径；登录 shell 的 PATH 读到之后再更新一次。
   const ownPath = process.env[pathKey(process.env)] ?? "";
@@ -1389,7 +1424,7 @@ async function bootstrap(): Promise<void> {
   });
   // 设置页「升级重跑」按钮；另外每小时看一次（档位恢复时路由的变化也会触发）。
   routing.rerunHook = () => void lessonRunner.requeueUpgrades(true);
-  const upgradeTimer = setInterval(() => lessonRunner.requeueUpgrades(), 60 * 60_000);
+  const upgradeTimer = setInterval(() => perfTick("tick.lessonUpgrades", () => lessonRunner.requeueUpgrades()), 60 * 60_000);
   upgradeTimer.unref?.();
   // 规矩质量与自动准入（工作流 D）：模型判断的缓存，老规矩的补填。
   const lessonJudgments = new JudgmentCache(db);
@@ -2624,7 +2659,7 @@ async function bootstrap(): Promise<void> {
     },
   });
   waitTracker.recover();
-  const waitTimer = setInterval(() => waitTracker.sync(), WAIT_TOUCH_MS);
+  const waitTimer = setInterval(() => perfTick("tick.wait", () => waitTracker.sync()), WAIT_TOUCH_MS);
   // 人在终端里的输入（ws-h）：UserPromptSubmit 和对话框按键。Shipherd 自己递的（回答、汇报、换新）不算。
   // 只算 Shipherd 开着终端的 session：外部终端里认领的、复盘分析 session 不算。
   const terminalMeter = new TerminalInputMeter({
@@ -3229,7 +3264,10 @@ async function bootstrap(): Promise<void> {
     repoOf: (repoId) => tickets.getRepo(repoId),
     ghWorkDir: (r) => ticketService.ghWorkDir(r),
     // 休眠着的也算：它在等 CI，CI 有结论就要叫醒它。
-    sessionOpen: (key, repoId) => sessionService.hasLiveSession(key, repoId ?? undefined),
+    openSessions: () => {
+      const live = sessionService.liveSessionCheck();
+      return (key, repoId) => live(key, repoId ?? undefined);
+    },
     home: homedir(),
     slugOf: (path) => repoIdentity.slugOf(path),
     linker: prLinker,
@@ -4665,21 +4703,22 @@ async function bootstrap(): Promise<void> {
   // 信箱上次退出时留下的投影（hook 已经写出去的 .done、认领到一半的）：按库重建。送达回调都注册好了才做。
   mailbox.rebuild();
   brainDigest.start();
-  const discoveryTimer = setInterval(() => void runDiscovery(), DISCOVERY_INTERVAL_MS);
-  const intakeTimer = setInterval(() => intakeTick(), 60_000);
+  const discoveryTimer = setInterval(() => void perfTick("tick.discovery", () => runDiscovery()), DISCOVERY_INTERVAL_MS);
+  const intakeTimer = setInterval(() => perfTick("tick.intake", () => intakeTick()), 60_000);
   void healthReady.then(() => intakeTick(true));
   // 自动换新也按活动的节奏再看一遍：活动没变时 activityMonitor 不 notify，而停着的 session 要等「需要你」判断完、
   // 用户 30 秒没打字之后才能换新，那时活动往往已经不变了。
   // 闲置关闭和删除过期的隐藏 session 也跟着这个节奏（BTL-190 第 8 点）。
+  // 每一步都带名字（BTL-299）：主线程卡住时看门狗写得出是哪一步，perf 窗口里也有各自的时间。
   const refreshTimer = setInterval(() => {
     if (headlessAbort.signal.aborted) return;
-    refresher.autoCheck();
-    sessionCleanup.tick();
-    hibernator?.tick();
+    perfTick("tick.autoRefresh", () => refresher.autoCheck());
+    perfTick("tick.cleanup", () => sessionCleanup.tick());
+    perfTick("tick.hibernator", () => hibernator?.tick());
     // 等着送的回答和汇报：Stop 那一刻没送成（用户在打字、有草稿）的，按这个节奏再试。
-    void inboxService.flush();
+    void perfTick("tick.inbox", () => inboxService.flush());
     // 信箱：清扫投影、停着的再试直接输入、清理旧消息（永不 reject）。
-    void mailbox.tick();
+    void perfTick("tick.mailbox", () => mailbox.tick());
   }, activityIntervals(process.env).tickMs);
 
   // 调度：启动（health 探测完成后）、唤醒、解锁时检查到期任务；每分钟 tick，覆盖 16:00 和整晚没锁屏的情况。
@@ -4691,6 +4730,8 @@ async function bootstrap(): Promise<void> {
   }
   void healthReady.then(() => checkSchedule("startup"));
   powerMonitor.on("resume", () => {
+    // BTL-299：睡着的时间不算进事件循环延迟。
+    diag?.resume();
     // 睡着的时间不算闲置（BTL-190 第 8 点）：不然一开盖子所有 session 一起被关。
     sessionCleanup.resumed();
     // 「凭屏幕证据当它停着」也一样（BTL-269 B）：不然醒来第一次检查就把睡着的时间当成安静，马上往里送。
@@ -4702,6 +4743,7 @@ async function bootstrap(): Promise<void> {
   powerMonitor.on("shutdown", () => quitState.requestQuit());
   // 合上盖子（进入睡眠）时关掉防休眠，醒来后保持关闭，要用再手动打开。
   powerMonitor.on("suspend", () => {
+    diag?.suspend();
     keepAwakeSwitch.set(false);
     // 睡着的时间不算等待（ws-h）：开着的等待段现在关掉，醒来以后下一次 sync 重新开。
     waitTracker.closeAll();
@@ -4713,8 +4755,8 @@ async function bootstrap(): Promise<void> {
   // 另外兜底全量发一次，盖住只在内存里变了、又没 notify 的状态。基线现在就记（启动时的状态）。窗口藏着时 notify 照旧攒着。
   // BTL-298 审查 3：检查放在自己的定时器上，每 BACKSTOP_REFRESH_MS（45 秒）一次；原来挂在每分钟的 schedule 上，兜底实际是 60 秒。
   const refreshTick = minuteRefresh({ notices: currentNotices, day: () => localDate(Date.now()), now: Date.now, notify: () => notify() });
-  const backstopTimer = setInterval(refreshTick, BACKSTOP_REFRESH_MS);
-  const scheduleTimer = setInterval(() => void checkSchedule("tick"), TICK_MS);
+  const backstopTimer = setInterval(() => perfTick("tick.backstop", () => refreshTick()), BACKSTOP_REFRESH_MS);
+  const scheduleTimer = setInterval(() => void perfTick("tick.schedule", () => checkSchedule("tick")), TICK_MS);
   // e2e 用：栈的 tick 另外按 SHIPHERD_STACKS_TICK_MS 跑（不用等整分钟的 schedule；没设时不跑）。
   const stacksTickMs = Number(process.env.SHIPHERD_STACKS_TICK_MS) || 0;
   const stacksTimer = stacksTickMs > 0 ? setInterval(() => void stackService.tick().catch((e: unknown) => logger("stacks: tick failed", e)), stacksTickMs) : null;
@@ -4723,7 +4765,7 @@ async function bootstrap(): Promise<void> {
     db, repo: metricsRepo, holds: gateRepo, registry: () => routing.config().registry, record: recordEvent,
     since: () => metricsSince(settings) ?? Date.now(), now: Date.now, log: logger,
   });
-  const rollupFirst = setTimeout(() => metricsRollup.run(), 60_000);
+  const rollupFirst = setTimeout(() => perfTick("tick.metricsRollup", () => metricsRollup.run()), 60_000);
   // 改名改写了按仓库分的汇总（并进新名字时是相加的）：马上整窗重算一遍。
   afterRename = () => {
     try {
@@ -4733,9 +4775,9 @@ async function bootstrap(): Promise<void> {
     }
   };
   if (rerollPending) afterRename();
-  const renameScan = setTimeout(() => void repoRenames.scan(), 30_000);
-  const renameVerify = setInterval(() => void repoRenames.verifyRecorded(), RENAME_RETRY_MS);
-  const rollupTimer = setInterval(() => metricsRollup.run(), 60 * 60_000);
+  const renameScan = setTimeout(() => void perfTick("tick.renameScan", () => repoRenames.scan()), 30_000);
+  const renameVerify = setInterval(() => void perfTick("tick.renameVerify", () => repoRenames.verifyRecorded()), RENAME_RETRY_MS);
+  const rollupTimer = setInterval(() => perfTick("tick.metricsRollup", () => metricsRollup.run()), 60 * 60_000);
   const METRICS_VIEW_STALE_MS = 10 * 60_000;
   const metricsCutoff = () => baselineCutoffOf(settings, () => sessions.firstShipherdCreatedAt(), metricsSince(settings) ?? Date.now());
   /** 「效果」页和总控 metrics_overview 的数据：上次汇总超过 10 分钟就先汇总一次。 */
@@ -4822,6 +4864,11 @@ async function bootstrap(): Promise<void> {
     invalidator.dispose();
     turnService.dispose();
     diag?.stop();
+    // BTL-299：退出时原生的收尾可能让事件循环几秒不转，看门狗不停的话会在最后写几行假的「主线程没响应」。
+    watchdog?.stop();
+    watchdog = null;
+    procTableWorker?.stop();
+    procTableWorker = null;
     pty.killAll();
     keepAwakeSwitch.set(false);
     tray?.destroy();

@@ -5,6 +5,7 @@ import {
 import type { SpendLevel, TaskId } from "../../shared/model-routing";
 import { inHours, nextHoursStart, type BgSettings } from "./bg-settings";
 import { userIdle, type IdleSignal } from "./idle";
+import { perfTick } from "../diag/perf-stats";
 
 /** 30 秒看一次空闲和时段（没有「空闲满 N 分钟」这种事件）。 */
 export const BG_POLL_MS = 30_000;
@@ -63,7 +64,7 @@ export class BackgroundScheduler {
     this.last = this.snapshot();
     this.unsubIdle = this.d.idle.subscribe(() => this.tick());
     const set = this.d.setInterval ?? ((fn, ms) => setInterval(fn, ms).unref?.());
-    this.timer = set(() => this.tick(), pollMs);
+    this.timer = set(() => perfTick("tick.background", () => this.tick()), pollMs);
   }
 
   dispose(): void {

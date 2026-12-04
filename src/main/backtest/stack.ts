@@ -23,6 +23,7 @@ import { cachedJudgments, judgeHits } from "./judge";
 import { Lifecycle } from "./lifecycle";
 import { ThresholdReview } from "./thresholds";
 import { backtestBatchMetrics } from "./batch-metrics";
+import { perfTick } from "../diag/perf-stats";
 
 /** 复查多久一次。 */
 export const REVIEW_INTERVAL_MS = 60 * 60_000;
@@ -238,7 +239,7 @@ export function createBacktestStack(d: BacktestStackDeps) {
       }
     };
     arm();
-    const timer = setInterval(arm, REVIEW_INTERVAL_MS);
+    const timer = setInterval(() => perfTick("tick.backtest", arm), REVIEW_INTERVAL_MS);
     timer.unref?.();
     return () => clearInterval(timer);
   };

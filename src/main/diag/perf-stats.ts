@@ -102,6 +102,19 @@ export class PerfStats {
     if (typeof r.xterm === "string" && r.xterm.length <= 16) w.xterm = r.xterm;
   }
 
+  /** BTL-299：这个窗口里整个进程停过（系统睡眠等）：停了多久、几次。 */
+  notePause(ms: number): void {
+    const p = (this.win.paused ??= { ms: 0, n: 0 });
+    p.ms += Math.round(ms);
+    p.n += 1;
+  }
+
+  /** 丢掉当前窗口，从现在重新开始（系统睡醒：睡之前的已经滚过了）。 */
+  restart(): void {
+    this.win = this.fresh();
+    this.slowLogged.clear();
+  }
+
   /** 当前窗口（还没结束）的一份拷贝。 */
   current(): PerfWindow {
     return structuredClone({ ...this.win, end: this.d.now() });
@@ -154,6 +167,7 @@ export class PerfStats {
       `ipc n=${invokeN}${topInvokes ? ` top ${topInvokes}` : ""}`,
       `ops ${ops || "-"}`,
       `renderer longtask n=${r.longTasks} t=${Math.round(r.totalMs)} max=${Math.round(r.maxMs)} xterm=${r.xterm ?? "-"}`,
+      ...(w.paused ? [`paused ${Math.round(w.paused.ms / 1000)}s n=${w.paused.n}`] : []),
     ].join(" | ");
   }
 }
@@ -169,15 +183,66 @@ export function perfStats(): PerfStats | null {
   return active;
 }
 
+/**
+ * 主线程正在做什么（BTL-299）：同步的一层套一层（ipc、op、op 的部分），和还没结束的异步 op。
+ * 装了 sink（看门狗）才记；每次进出拼一个短字符串交给它，看门狗 worker 在主线程卡住时把它写进日志。
+ */
+let activitySink: ((text: string) => void) | null = null;
+const syncStack: string[] = [];
+const asyncRunning = new Map<string, number>();
+
+export function setActivitySink(fn: ((text: string) => void) | null): void {
+  activitySink = fn;
+  syncStack.length = 0;
+  asyncRunning.clear();
+}
+
+function publishActivity(): void {
+  const sync = syncStack.join(" > ");
+  const running = [...asyncRunning.keys()].join(", ");
+  activitySink?.([sync, running ? `async ${running}` : ""].filter(Boolean).join("; "));
+}
+
+function enter(name: string): boolean {
+  if (!activitySink) return false;
+  syncStack.push(name);
+  publishActivity();
+  return true;
+}
+
+function leave(entered: boolean): void {
+  if (!entered) return;
+  syncStack.pop();
+  publishActivity();
+}
+
+/** 只报名字、不计时（IPC handler 有自己的计时）。 */
+export function perfActivity<T>(name: string, fn: () => T): T {
+  const entered = enter(name);
+  try {
+    return fn();
+  } finally {
+    leave(entered);
+  }
+}
+
 /** 计时一段同步的重活（出错也记上）。 */
 export function perfOp<T>(name: string, fn: () => T): T {
   const s = active;
-  if (!s) return fn();
+  const entered = enter(name);
+  if (!s) {
+    try {
+      return fn();
+    } finally {
+      leave(entered);
+    }
+  }
   const t0 = performance.now();
   try {
     return fn();
   } finally {
     s.op(name, performance.now() - t0);
+    leave(entered);
   }
 }
 
@@ -189,6 +254,7 @@ export interface PerfParts {
 }
 
 const NO_PARTS: PerfParts = { run: (_part, fn) => fn(), done: () => undefined };
+const namedParts = (prefix: string): PerfParts => ({ run: (part, fn) => perfActivity(`${prefix}.${part}`, fn), done: () => undefined });
 
 /**
  * 把一段重活拆成几部分计时（BTL-265）：循环里每次进出只是两次 performance.now()，结束时每部分记一次 op。
@@ -196,15 +262,17 @@ const NO_PARTS: PerfParts = { run: (_part, fn) => fn(), done: () => undefined };
  */
 export function perfParts(prefix: string): PerfParts {
   const s = active;
-  if (!s) return NO_PARTS;
+  if (!s) return activitySink ? namedParts(prefix) : NO_PARTS;
   const totals = new Map<string, number>();
   return {
     run(part, fn) {
       const t0 = performance.now();
+      const entered = enter(`${prefix}.${part}`);
       try {
         return fn();
       } finally {
         totals.set(part, (totals.get(part) ?? 0) + performance.now() - t0);
+        leave(entered);
       }
     },
     done() {
@@ -214,14 +282,51 @@ export function perfParts(prefix: string): PerfParts {
   };
 }
 
+/** 一个异步的活开始了：「正在做」里带上它，直到返回的 leave 被调。没装 sink 时什么都不做。 */
+function enterAsync(name: string): () => void {
+  if (!activitySink) return () => undefined;
+  asyncRunning.set(name, (asyncRunning.get(name) ?? 0) + 1);
+  publishActivity();
+  return () => {
+    if (!activitySink) return;
+    const n = (asyncRunning.get(name) ?? 1) - 1;
+    if (n > 0) asyncRunning.set(name, n);
+    else asyncRunning.delete(name);
+    publishActivity();
+  };
+}
+
 /** 计时一段异步的活（从开始到结束的墙钟时间，含等待）。 */
 export async function perfOpAsync<T>(name: string, fn: () => Promise<T>): Promise<T> {
   const s = active;
-  if (!s) return fn();
+  const leaveAsync = enterAsync(name);
   const t0 = performance.now();
   try {
     return await fn();
   } finally {
-    s.op(name, performance.now() - t0);
+    s?.op(name, performance.now() - t0);
+    leaveAsync();
   }
+}
+
+/**
+ * 定时器、后台的一拍（BTL-299）：同步的那一段按 perfOp 计时；返回 promise 的，结束之前「正在做」里一直带着它（async 名字），
+ * 后面某段续体卡住主线程时，看门狗写的那一行至少知道是谁的。
+ * 返回的 promise 和原来的一样结束（失败的照样失败）：调用方 `void perfTick(...)` 时，没接住的失败照旧走到
+ * unhandledRejection、写进日志。不能在原 promise 上挂一对处理函数再交回原 promise：那样失败就算被「处理」了，悄悄没了。
+ */
+export function perfTick<T>(name: string, fn: () => T): T {
+  const r = perfOp(name, fn);
+  if (!(r instanceof Promise)) return r;
+  const leaveAsync = enterAsync(name);
+  return r.then(
+    (v: unknown) => {
+      leaveAsync();
+      return v;
+    },
+    (e: unknown) => {
+      leaveAsync();
+      throw e;
+    },
+  ) as T;
 }

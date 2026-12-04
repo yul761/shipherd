@@ -8,7 +8,7 @@ import type { WatchFn } from "../sessions/transcript-watch";
 import { capText, convEntriesOfValue, type ConvEntry, type UserOpen } from "./conv-parse";
 import { isQuestionLike, ruleQa, type ConvQaVerdict } from "./conv-qa";
 import { inoText, sameIno } from "./ino";
-import { perfOp } from "../diag/perf-stats";
+import { perfOp, perfTick } from "../diag/perf-stats";
 
 /**
  * 对话另存（UI 重做第 4 层）：把 transcript 增量读进 conv_* 表。只存双方说的话；工具调用只用来给这一轮打标记。
@@ -95,8 +95,8 @@ export class ConvIngester {
     void this.sweep();
     const t = this.d.timers ?? { setInterval, clearInterval };
     this.intervals.push(
-      t.setInterval(() => void this.tick(), CONV_TICK_MS),
-      t.setInterval(() => void this.sweep(), CONV_SWEEP_MS),
+      t.setInterval(() => void perfTick("tick.conv", () => this.tick()), CONV_TICK_MS),
+      t.setInterval(() => void perfTick("tick.conv.sweep", () => this.sweep()), CONV_SWEEP_MS),
     );
   }
 
