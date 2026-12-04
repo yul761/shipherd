@@ -1,7 +1,7 @@
 import { appendFileSync, existsSync, mkdirSync, renameSync, statSync } from "node:fs";
 import { appendFile, mkdir, rename, stat } from "node:fs/promises";
-import { basename, dirname, extname, join } from "node:path";
-import { KEEP_BYTES, KEEP_DAYS, pruneDatedFiles, utcDay } from "./diag/log-files";
+import { basename, dirname, extname } from "node:path";
+import { freeDatedName, KEEP_BYTES_MAIN, KEEP_DAYS, pruneDatedFiles, utcDay } from "./diag/log-files";
 
 export type Logger = (msg: string, err?: unknown) => void;
 
@@ -17,19 +17,14 @@ export interface FileLoggerOptions {
   maxBuffer?: number;
   /**
    * BTL-299：按天（UTC，和每行的时间戳一致）轮转。换天后第一次写之前，把旧的 main.log 改名成 main-YYYY-MM-DD.log
-   * （同一天已经有了就加 .2、.3），再接着写新的；改名后按保留规则（14 天、加起来 100MB）清旧的。
+   * （同一天已经有了就加 .2、.3），再接着写新的；改名后按保留规则（14 天、轮转出去的加起来 40MB，和 perf 记录合计 100MB）清旧的。
    */
   daily?: boolean;
 }
 
 /** 同一天已经轮转过的不覆盖：main-2026-12-03.log 有了就用 main-2026-12-03.2.log。 */
-const rotatedName = (file: string, day: string, taken: (p: string) => boolean): string => {
-  const ext = extname(file);
-  const stem = join(dirname(file), basename(file, ext));
-  let p = `${stem}-${day}${ext}`;
-  for (let n = 2; taken(p) && n < 1000; n++) p = `${stem}-${day}.${n}${ext}`;
-  return p;
-};
+const rotatedName = (file: string, day: string, taken: (p: string) => boolean): string =>
+  freeDatedName(dirname(file), `${basename(file, extname(file))}-`, day, extname(file), taken);
 
 /**
  * 追加写入带时间戳的日志行；任何失败都被吞掉，绝不抛出。tee 用于 dev 模式下同时打印到控制台。
@@ -70,50 +65,57 @@ export function createFileLogger(file: string, now: () => Date = () => new Date(
   };
 
   const prune = (): void => {
-    void pruneDatedFiles(dirname(file), { prefix: `${basename(file, extname(file))}-`, ext: extname(file), now: now().getTime(), keepDays: KEEP_DAYS, maxBytes: KEEP_BYTES });
+    void pruneDatedFiles(dirname(file), { prefix: `${basename(file, extname(file))}-`, ext: extname(file), now: now().getTime(), keepDays: KEEP_DAYS, maxBytes: KEEP_BYTES_MAIN });
   };
 
-  /** 要写 day 这天的行之前：main.log 装的是更早一天的，就先改名。改名失败（Windows 上被别的进程开着）就接着写，下一批再试。 */
+  /**
+   * 要写 day 这天的行之前：main.log 装的是更早一天的，就先改名。改名失败（Windows 上被别的进程开着）就接着写，下一批再试。
+   * 判断只写这一份；IO 由下面同步、异步两个驱动去做（step 交出要做的 IO，拿回结果：stat 是 mtimeMs，rename 是 null，出错是 Error）。
+   */
+  type RotateIo = { op: "stat" } | { op: "rename"; to: string };
+  function* rotateSteps(day: string): Generator<RotateIo, boolean, number | Error | null> {
+    if (!daily) return false;
+    if (fileDay === undefined) {
+      const m = yield { op: "stat" };
+      fileDay = typeof m === "number" ? utcDay(m) : null;
+    }
+    if (fileDay === null || fileDay === day) {
+      fileDay = day;
+      return false;
+    }
+    const err = yield { op: "rename", to: rotatedName(file, fileDay, existsSync) };
+    if (err === null || (err instanceof Error && (err as NodeJS.ErrnoException).code === "ENOENT")) fileDay = day;
+    return err === null;
+  }
+  const asResult = (e: unknown): Error => (e instanceof Error ? e : new Error(String(e)));
+
   const rotateAsync = async (day: string): Promise<void> => {
-    if (!daily) return;
-    if (fileDay === undefined) {
+    const g = rotateSteps(day);
+    let r = g.next(null);
+    while (!r.done) {
+      let res: number | Error | null;
       try {
-        fileDay = utcDay((await stat(file)).mtimeMs);
-      } catch {
-        fileDay = null;
+        res = r.value.op === "stat" ? (await stat(file)).mtimeMs : (await rename(file, r.value.to), null);
+      } catch (e) {
+        res = asResult(e);
       }
+      r = g.next(res);
     }
-    if (fileDay === null || fileDay === day) {
-      fileDay = day;
-      return;
-    }
-    try {
-      await rename(file, rotatedName(file, fileDay, existsSync));
-      fileDay = day;
-      prune();
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code === "ENOENT") fileDay = day;
-    }
+    if (r.value) prune();
   };
 
+  /** 退出、崩溃时用：同一份判断，同步 IO；不清旧文件（来不及，下次启动再清）。 */
   const rotateSync = (day: string): void => {
-    if (!daily) return;
-    if (fileDay === undefined) {
+    const g = rotateSteps(day);
+    let r = g.next(null);
+    while (!r.done) {
+      let res: number | Error | null;
       try {
-        fileDay = utcDay(statSync(file).mtimeMs);
-      } catch {
-        fileDay = null;
+        res = r.value.op === "stat" ? statSync(file).mtimeMs : (renameSync(file, r.value.to), null);
+      } catch (e) {
+        res = asResult(e);
       }
-    }
-    if (fileDay === null || fileDay === day) {
-      fileDay = day;
-      return;
-    }
-    try {
-      renameSync(file, rotatedName(file, fileDay, existsSync));
-      fileDay = day;
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code === "ENOENT") fileDay = day;
+      r = g.next(res);
     }
   };
 

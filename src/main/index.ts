@@ -10,6 +10,7 @@ import { DiagService } from "./diag/diag-service";
 import { PerfLog } from "./diag/log-files";
 import { Watchdog } from "./diag/watchdog";
 import { spawnWatchdogWorker } from "./diag/watchdog-host";
+import { monotonicMs } from "./diag/watchdog-shared";
 import { spawnProcTableWorker } from "./procs/proc-table-worker-host";
 import { NativeTableWorker } from "./procs/native-worker";
 import { RELOAD_WINDOW_MS, RendererHealth } from "./diag/renderer-health";
@@ -432,6 +433,8 @@ if (shouldSetAppId(process.platform)) app.setAppUserModelId(APP_ID);
 
 /** 性能诊断（BTL-242）：bootstrap 里装上。 */
 let watchdog: Watchdog | null = null;
+/** BTL-299：Windows 上读进程表的 worker；退出时停掉。 */
+let procTableWorker: NativeTableWorker | null = null;
 let diag: DiagService | null = null;
 /** 诊断导出里的信箱状态（BTL-279）：信箱建好之后才接上。 */
 let mailboxDiagnostics: (() => unknown) | null = null;
@@ -712,10 +715,13 @@ async function bootstrap(): Promise<void> {
   diag.start();
   // BTL-299：看门狗 worker：主线程超过 3 秒没心跳，就把它正在做什么写进 main.log（强退以后也看得到卡在哪）；
   // 它自己也停了的话是整个进程停了（睡眠、DarkWake），那段不算进事件循环统计。
-  watchdog = new Watchdog({ now: Date.now, logFile: join(paths.logs, "main.log"), spawn: spawnWatchdogWorker, onPause: (ms) => diag?.pause(ms), log: (m) => logger(m) });
+  watchdog = new Watchdog({ now: monotonicMs, logFile: join(paths.logs, "main.log"), spawn: spawnWatchdogWorker, onPause: (ms) => diag?.pause(ms), log: (m) => logger(m) });
   watchdog.start();
   // BTL-299：Windows 上读进程表（koffi 同步调系统接口，内存紧张时一次几秒）放到 worker 线程，不再挡主线程。
-  if (process.platform === "win32") useProcTableWorker(new NativeTableWorker({ spawn: spawnProcTableWorker, log: (m) => logger(m) }));
+  if (process.platform === "win32") {
+    procTableWorker = new NativeTableWorker({ spawn: spawnProcTableWorker, log: (m) => logger(m) });
+    useProcTableWorker(procTableWorker);
+  }
   if (!app.isPackaged) process.stderr.on("error", () => { teeBroken = true; });
   // 先用 Shipherd 自己的 PATH 定下 git 和 gh 的绝对路径；登录 shell 的 PATH 读到之后再更新一次。
   const ownPath = process.env[pathKey(process.env)] ?? "";
@@ -4855,6 +4861,11 @@ async function bootstrap(): Promise<void> {
     invalidator.dispose();
     turnService.dispose();
     diag?.stop();
+    // BTL-299：退出时原生的收尾可能让事件循环几秒不转，看门狗不停的话会在最后写几行假的「主线程没响应」。
+    watchdog?.stop();
+    watchdog = null;
+    procTableWorker?.stop();
+    procTableWorker = null;
     pty.killAll();
     keepAwakeSwitch.set(false);
     tray?.destroy();

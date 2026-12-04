@@ -1,10 +1,10 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { tempDir } from "../test-utils";
 import { perfOp } from "./perf-stats";
 import { runWatchdogLoop, Watchdog, type WorkerLike } from "./watchdog";
-import { MAIN_BEAT_MS, WatchdogMemory, WORKER_TICK_MS } from "./watchdog-shared";
+import { MAIN_BEAT_MS, monotonicMs, WatchdogMemory, WORKER_TICK_MS } from "./watchdog-shared";
 
 const T = 1_000_000;
 
@@ -42,6 +42,66 @@ describe("runWatchdogLoop", () => {
     stop();
     const text = readFileSync(file, "utf8");
     expect(text).toMatch(/watchdog: main thread not responding for 3\.0s; doing: op procs\.sample\n$/);
+  });
+});
+
+describe("runWatchdogLoop clocks and file", () => {
+  it("times stalls on the monotonic clock and stamps lines with the wall clock, so a clock change neither hides nor fakes a stall", () => {
+    vi.useFakeTimers();
+    let mono = T;
+    let wall = Date.UTC(2026, 11, 4, 12);
+    const lines: string[] = [];
+    const main = new WatchdogMemory();
+    main.beat(T);
+    const stop = runWatchdogLoop({ sab: main.sab, logFile: "/nope" }, () => mono, (l) => void lines.push(l), () => wall);
+    // 系统时间往回调了一小时、又往前跳了一天：单调时钟只走了 1.5 秒，什么都不报。
+    for (let i = 0; i < 3; i++) {
+      mono += WORKER_TICK_MS;
+      wall += i === 0 ? -3_600_000 : 86_400_000;
+      main.beat(mono);
+      vi.advanceTimersByTime(WORKER_TICK_MS);
+    }
+    expect(lines).toEqual([]);
+    // 主线程真卡住：照常报，时刻用墙钟。
+    for (let i = 0; i < 7; i++) {
+      mono += WORKER_TICK_MS;
+      vi.advanceTimersByTime(WORKER_TICK_MS);
+    }
+    stop();
+    expect(lines).toHaveLength(1);
+    expect(lines[0].startsWith(new Date(wall).toISOString())).toBe(true);
+    expect(lines[0]).toMatch(/main thread not responding for 3\.0s/);
+  });
+
+  it("monotonicMs never goes backwards", () => {
+    const a = monotonicMs();
+    const b = monotonicMs();
+    expect(b).toBeGreaterThanOrEqual(a);
+  });
+
+  it("recreates the log folder if it disappears between two lines", () => {
+    vi.useFakeTimers();
+    let now = T;
+    const dir = join(tempDir(), "logs");
+    const file = join(dir, "main.log");
+    const main = new WatchdogMemory();
+    main.beat(T);
+    const stop = runWatchdogLoop({ sab: main.sab, logFile: file }, () => now);
+    const stallOnce = () => {
+      for (let i = 0; i < 6; i++) {
+        now += WORKER_TICK_MS;
+        vi.advanceTimersByTime(WORKER_TICK_MS);
+      }
+      main.beat(now);
+      now += WORKER_TICK_MS;
+      vi.advanceTimersByTime(WORKER_TICK_MS);
+    };
+    stallOnce();
+    rmSync(dir, { recursive: true, force: true });
+    stallOnce(); // 这一行写失败（目录没了）
+    stallOnce();
+    stop();
+    expect(readFileSync(file, "utf8")).toMatch(/main thread not responding/);
   });
 });
 
@@ -102,6 +162,9 @@ describe("Watchdog (main side)", () => {
       dog.check();
       expect(pauses).toEqual([]);
       expect(lines).toEqual(["watchdog: the worker stopped (exit 1); main-thread stalls are no longer recorded"]);
+      // 没人读了：不再往共享内存里写正在做什么。
+      const during = perfOp("op.after.exit", () => dog.mem.activity());
+      expect(during).not.toContain("op.after.exit");
     } finally {
       dog.stop();
     }

@@ -260,12 +260,14 @@ export function winNative(): WinNative {
 }
 
 /**
- * 原生接口用得起来没有：加载得起来，而且真读得出一张进程表（只加载成功、读起来却总出错的话，每次还是退回 PowerShell）。
- * 只在开始采样时问一次（定采样间隔）。
+ * 原生接口用得起来没有：只看加载、绑定得起来（只在开始采样时问一次，定采样间隔）。
+ * 不在这里试读一张表：那是同步的系统调用，内存紧张时一次几秒，启动时正好最紧张，会挡住主线程（BTL-299）。
+ * 加载得起来、读起来却出错的，每次读时退回 PowerShell（readProcTable），只是采得比 PowerShell 该用的间隔勤一些。
  */
 export function winNativeReady(): boolean {
   try {
-    return winNative().procTable().size > 0;
+    winNative();
+    return true;
   } catch {
     return false;
   }

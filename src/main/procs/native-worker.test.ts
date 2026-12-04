@@ -174,7 +174,8 @@ describe("NativeTableWorker (BTL-299)", () => {
     await expect(p).rejects.toThrow("the process table worker stopped");
     expect(w.terminated).toBe(1);
     expect(lines).toEqual([]);
-    expect(client.read({}, [])).toBeNull();
+    // 退出途中还来的读：不回到主线程同步读（null），这一次算没读成。
+    await expect(client.read({}, [])).rejects.toThrow("stopped (quitting)");
   });
 });
 

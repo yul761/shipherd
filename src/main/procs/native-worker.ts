@@ -74,7 +74,9 @@ export class NativeTableWorker {
   constructor(private readonly d: NativeTableWorkerDeps) {}
 
   read(o: ProcReadOptions, scope: Iterable<number>): Promise<ProcTable> | null {
-    if (this.gaveUp || this.stopped) return null;
+    if (this.gaveUp) return null;
+    // 退出时停掉了：还来的读（退出途中的最后一次采样）不能退回主线程同步读，这一次算没读成（PowerShell）。
+    if (this.stopped) return Promise.reject(new Error("the process table worker was stopped (quitting)"));
     if (!this.worker && this.lingering.size > 0) {
       return Promise.reject(new Error("the last process table worker is still stuck in its read and has not exited; not starting another"));
     }

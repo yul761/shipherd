@@ -3,7 +3,7 @@
 import { appendFileSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { setActivitySink } from "./perf-stats";
-import { MAIN_BEAT_MS, PAUSE_MS, StallDetector, stallLine, WatchdogMemory, wholeProcessPaused, WORKER_TICK_MS } from "./watchdog-shared";
+import { MAIN_BEAT_MS, monotonicMs, PAUSE_MS, StallDetector, stallLine, WatchdogMemory, wholeProcessPaused, WORKER_TICK_MS } from "./watchdog-shared";
 
 export interface WatchdogData {
   sab: SharedArrayBuffer;
@@ -11,13 +11,20 @@ export interface WatchdogData {
   logFile: string;
 }
 
-/** worker 里跑的循环：每 WORKER_TICK_MS 醒一次，看主线程，有事就同步追加一行（主线程卡死、强退之前已经在盘上）。 */
-export function runWatchdogLoop(data: WatchdogData, now: () => number = Date.now, write: (line: string) => void = appendLine(data.logFile)): () => void {
+/**
+ * worker 里跑的循环：每 WORKER_TICK_MS 醒一次，看主线程，有事就同步追加一行（主线程卡死、强退之前已经在盘上）。
+ * now 是单调时钟（和主线程的心跳同一个钟，系统改时间不影响）；写进日志的时刻用 wallNow。
+ */
+export function runWatchdogLoop(
+  data: WatchdogData,
+  now: () => number = monotonicMs,
+  write: (line: string) => void = appendLine(data.logFile),
+  wallNow: () => number = Date.now,
+): () => void {
   const mem = new WatchdogMemory(data.sab);
   const det = new StallDetector(mem);
   const tick = () => {
-    const t = now();
-    for (const e of det.tick(t)) write(stallLine(e, t));
+    for (const e of det.tick(now())) write(stallLine(e, wallNow()));
   };
   tick();
   const timer = setInterval(tick, WORKER_TICK_MS);
@@ -34,7 +41,8 @@ function appendLine(file: string): (line: string) => void {
       }
       appendFileSync(file, `${line}\n`);
     } catch {
-      // 看门狗自己不能出事。
+      // 看门狗自己不能出事。目录可能被删了：下次重新建。
+      dirReady = false;
     }
   };
 }
@@ -47,6 +55,7 @@ export interface WorkerLike {
 }
 
 export interface WatchdogDeps {
+  /** 单调时钟（monotonicMs）：worker 那边用同一个钟比心跳；系统往回、往前调时间都不会误报。 */
   now: () => number;
   logFile: string;
   /** 起 worker（应用里用 ?nodeWorker；测试里给替身或 null）。 */
@@ -79,6 +88,7 @@ export class Watchdog {
       const down = (why: string) => {
         if (!this.alive) return;
         this.alive = false;
+        setActivitySink(null);
         this.d.log(`watchdog: the worker stopped (${why}); main-thread stalls are no longer recorded`);
       };
       this.worker.on("error", (e) => down(e.message));

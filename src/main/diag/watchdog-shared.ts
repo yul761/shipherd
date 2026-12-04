@@ -10,6 +10,11 @@ export const BLOCKED_MS = 1_000;
 export const STALL_UPDATE_MS = 10_000;
 /** worker 自己隔这么久没醒：整个进程都停了（系统睡眠、DarkWake、被系统挂起），不是主线程卡。 */
 export const PAUSE_MS = 10_000;
+/**
+ * 看门狗用的钟：单调的毫秒数，主线程和 worker 是同一个钟。不用 Date.now：醒来后系统往回校时间会让「卡了多久」变成负数、
+ * 看门狗一直看不见，往前跳 10 秒以上又会误报成整个进程停了。
+ */
+export const monotonicMs = (): number => Number(process.hrtime.bigint() / 1_000_000n);
 export const WORKER_TICK_MS = 500;
 export const MAIN_BEAT_MS = 500;
 
@@ -120,19 +125,24 @@ export class StallDetector {
 
   tick(now: number): StallEvent[] {
     const out: StallEvent[] = [];
-    const prevTick = this.lastTick;
-    const gap = prevTick === null ? 0 : now - prevTick;
+    const gap = this.lastTick === null ? 0 : now - this.lastTick;
     this.lastTick = now;
     if (gap >= PAUSE_MS) {
       this.mem.workerTick(now, gap);
-      this.resumedAt = now;
       out.push({ kind: "paused", ms: gap });
       this.short = null;
-      // 停之前主线程就卡着：那一段到此为止（醒来以后还卡的另算），长度算到停之前最后一次醒来，不把停的时间算进去。
+      const beat = this.mem.mainBeat();
+      if (this.stall && beat <= this.stall.since) {
+        // 停之前主线程就卡着，到现在也还没有新心跳：多半是同一次卡死（内存紧张时这个线程也一起被饿住），
+        // 接着从原来的起点算，不从醒来重新算（不然最后报的时长会少掉前面那段）。
+        return out;
+      }
       if (this.stall) {
-        out.push({ kind: "recovered", ms: Math.max(0, (prevTick ?? now) - this.stall.since), doing: this.stall.doing });
+        // 停的时候主线程已经缓过来了：那一段到它的新心跳为止。
+        out.push({ kind: "recovered", ms: Math.max(0, beat - this.stall.since), doing: this.stall.doing });
         this.stall = null;
       }
+      this.resumedAt = now;
       return out;
     }
     this.mem.workerTick(now);

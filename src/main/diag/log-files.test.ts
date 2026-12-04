@@ -2,10 +2,29 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { tempDir } from "../test-utils";
-import { PerfLog, pruneDatedFiles, utcDay } from "./log-files";
+import { datedName, freeDatedName, newestDated, parseDated, PerfLog, pruneDatedFiles, utcDay } from "./log-files";
 
 const DAY = 24 * 3600_000;
 const T0 = Date.parse("2026-12-04T12:00:00.000Z");
+
+describe("dated file names: one rule for writing, rotating, pruning and finding the newest", () => {
+  it("round-trips names and leaves other files alone", () => {
+    for (const n of [1, 2, 13]) expect(parseDated(datedName("main-", "2026-12-04", n, ".log"), "main-", ".log")).toEqual({ day: "2026-12-04", n });
+    expect(datedName("perf-", "2026-12-04", 1, ".jsonl")).toBe("perf-2026-12-04.jsonl");
+    expect(parseDated("main.log", "main-", ".log")).toBeNull();
+    expect(parseDated("main-2026-12-04.jsonl", "main-", ".log")).toBeNull();
+    expect(parseDated("main-x.log", "main-", ".log")).toBeNull();
+  });
+
+  it("picks a free name for a rotation and finds the newest file, by day then by copy", async () => {
+    const dir = tempDir();
+    for (const name of ["main-2026-12-03.log", "main-2026-12-04.log", "main-2026-12-04.2.log", "main.log", "perf-2026-12-05.jsonl"]) writeFileSync(join(dir, name), "x");
+    expect(freeDatedName(dir, "main-", "2026-12-04", ".log", existsSync)).toBe(join(dir, "main-2026-12-04.3.log"));
+    expect(freeDatedName(dir, "main-", "2026-12-05", ".log", existsSync)).toBe(join(dir, "main-2026-12-05.log"));
+    expect(await newestDated(dir, "main-", ".log")).toBe(join(dir, "main-2026-12-04.2.log"));
+    expect(await newestDated(join(dir, "nope"), "main-", ".log")).toBeNull();
+  });
+});
 
 describe("utcDay", () => {
   it("is the UTC date, like the timestamps inside main.log", () => {

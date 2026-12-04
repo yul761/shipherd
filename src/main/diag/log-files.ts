@@ -5,8 +5,12 @@ import { join } from "node:path";
 
 /** 保留多少天（含今天）。 */
 export const KEEP_DAYS = 14;
-/** 同一种文件加起来最多这么大，超了删最旧的。 */
-export const KEEP_BYTES = 100 * 1024 * 1024;
+/**
+ * 两种按天文件合起来留 100MB（不算今天正在写的 main.log）：perf 记录一天约 4MB，14 天约 56MB，给 60MB；
+ * 轮转出去的 main.log 给 40MB。各自超了删各自最旧的。
+ */
+export const KEEP_BYTES_PERF = 60 * 1024 * 1024;
+export const KEEP_BYTES_MAIN = 40 * 1024 * 1024;
 
 /** UTC 日期 YYYY-MM-DD。 */
 export const utcDay = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
@@ -23,6 +27,44 @@ export interface PruneOptions {
 const DATED = /^(\d{4}-\d{2}-\d{2})(?:\.(\d+))?$/;
 
 /**
+ * 按天文件的名字（这里是唯一的一份规则：写、清、找最近的都用它）：prefix + YYYY-MM-DD + 同一天第 n 份（n > 1 才写 .n）+ ext。
+ */
+export const datedName = (prefix: string, day: string, n: number, ext: string): string => `${prefix}${day}${n > 1 ? `.${n}` : ""}${ext}`;
+
+/** 认按天文件的名字；不是就 null。 */
+export function parseDated(name: string, prefix: string, ext: string): { day: string; n: number } | null {
+  if (!name.startsWith(prefix) || !name.endsWith(ext) || name.length < prefix.length + ext.length) return null;
+  const m = DATED.exec(name.slice(prefix.length, name.length - ext.length));
+  return m ? { day: m[1], n: Number(m[2] ?? 1) } : null;
+}
+
+/** 从旧到新：先按日期，同一天按第几份。 */
+export const compareDated = (a: { day: string; n: number }, b: { day: string; n: number }): number => (a.day === b.day ? a.n - b.n : a.day < b.day ? -1 : 1);
+
+/** dir 里最新的一份按天文件（完整路径）；没有、读不了目录就 null。 */
+export async function newestDated(dir: string, prefix: string, ext: string): Promise<string | null> {
+  let names: string[];
+  try {
+    names = await readdir(dir);
+  } catch {
+    return null;
+  }
+  let best: { name: string; day: string; n: number } | null = null;
+  for (const name of names) {
+    const d = parseDated(name, prefix, ext);
+    if (d && (!best || compareDated(d, best) > 0)) best = { name, ...d };
+  }
+  return best ? join(dir, best.name) : null;
+}
+
+/** day 这天还没被占用的名字（完整路径）：先试不带序号的，再试 .2、.3……，最多试到 .999。 */
+export function freeDatedName(dir: string, prefix: string, day: string, ext: string, taken: (p: string) => boolean): string {
+  let p = join(dir, datedName(prefix, day, 1, ext));
+  for (let n = 2; taken(p) && n < 1000; n++) p = join(dir, datedName(prefix, day, n, ext));
+  return p;
+}
+
+/**
  * 删掉 dir 里过期（早于 keepDays 天前）的按天文件，再从最旧的删起，直到加起来不超过 maxBytes。
  * 今天的文件不删（正在写）。别的文件不碰。目录不存在、删不掉的跳过，不抛。返回删掉的文件名。
  */
@@ -37,18 +79,17 @@ export async function pruneDatedFiles(dir: string, o: PruneOptions): Promise<str
   const oldest = utcDay(o.now - (o.keepDays - 1) * 24 * 3600_000);
   const files: { name: string; day: string; n: number; size: number }[] = [];
   for (const name of names) {
-    if (!name.startsWith(o.prefix) || !name.endsWith(o.ext)) continue;
-    const m = DATED.exec(name.slice(o.prefix.length, name.length - o.ext.length));
-    if (!m) continue;
+    const d = parseDated(name, o.prefix, o.ext);
+    if (!d) continue;
     let size: number;
     try {
       size = (await stat(join(dir, name))).size;
     } catch {
       continue;
     }
-    files.push({ name, day: m[1], n: Number(m[2] ?? 1), size });
+    files.push({ name, ...d, size });
   }
-  files.sort((a, b) => (a.day === b.day ? a.n - b.n : a.day < b.day ? -1 : 1));
+  files.sort(compareDated);
   const removed: string[] = [];
   const drop = async (f: (typeof files)[number]): Promise<boolean> => {
     try {
@@ -104,7 +145,7 @@ export class PerfLog {
 
   private async write(at: number, line: string): Promise<void> {
     const day = utcDay(at);
-    const file = join(this.d.dir, `perf-${day}.jsonl`);
+    const file = join(this.d.dir, datedName("perf-", day, 1, ".jsonl"));
     try {
       if (!this.dirReady) {
         await mkdir(this.d.dir, { recursive: true });
@@ -120,7 +161,7 @@ export class PerfLog {
     }
     if (this.prunedFor !== day) {
       this.prunedFor = day;
-      await pruneDatedFiles(this.d.dir, { prefix: "perf-", ext: ".jsonl", now: at, keepDays: this.d.keepDays ?? KEEP_DAYS, maxBytes: this.d.maxBytes ?? KEEP_BYTES });
+      await pruneDatedFiles(this.d.dir, { prefix: "perf-", ext: ".jsonl", now: at, keepDays: this.d.keepDays ?? KEEP_DAYS, maxBytes: this.d.maxBytes ?? KEEP_BYTES_PERF });
     }
   }
 }

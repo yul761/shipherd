@@ -76,16 +76,33 @@ describe("StallDetector", () => {
     expect(det.tick(T + 4_000)).toEqual([]);
   });
 
-  it("a main-thread stall that runs into a whole-process pause recovers with the stall's own length, not the pause's", () => {
+  it("a main-thread stall that this thread is starved through too keeps its start: the final length covers the whole freeze", () => {
     const { mem, det } = setup();
     mem.beat(T);
     det.tick(T);
     mem.setActivity("op procs.sample");
     for (let t = T + 500; t <= T + 5_000; t += 500) det.tick(t);
+    // 这个线程也停了 15 秒，主线程一直没有心跳。
+    expect(det.tick(T + 20_000)).toEqual([{ kind: "paused", ms: 15_000 }]);
+    expect(det.tick(T + 20_500)).toEqual([{ kind: "still", ms: 20_500, doing: "op procs.sample" }]);
+    for (let t = T + 21_000; t < T + 58_000; t += 500) det.tick(t);
+    mem.beat(T + 58_000);
+    expect(det.tick(T + 58_100)).toEqual([{ kind: "recovered", ms: 58_000, doing: "op procs.sample" }]);
+  });
+
+  it("a stall the main thread got out of before the pause ends at its new heartbeat, not at the pause", () => {
+    const { mem, det } = setup();
+    mem.beat(T);
+    det.tick(T);
+    mem.setActivity("op procs.sample");
+    for (let t = T + 500; t <= T + 5_000; t += 500) det.tick(t);
+    mem.beat(T + 5_200);
     expect(det.tick(T + 905_000)).toEqual([
       { kind: "paused", ms: 900_000 },
-      { kind: "recovered", ms: 5_000, doing: "op procs.sample" },
+      { kind: "recovered", ms: 5_200, doing: "op procs.sample" },
     ]);
+    // 醒来以后从醒来那一刻算。
+    expect(det.tick(T + 905_000 + STALL_MS - 500)).toEqual([]);
   });
 
   it("a gap in its own ticks is the whole process not running (sleep or starved), and is recorded for the main thread", () => {
