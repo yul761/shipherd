@@ -11,6 +11,11 @@ describe("SCOPE_INVALIDATES", () => {
     expect(SCOPE_INVALIDATES.activity).toEqual([VIEW_KEYS.features, VIEW_KEYS.turnInput, VIEW_KEYS.now]);
   });
 
+  it("an activity change keeps the PR part of the board: only whether the pusher is working depends on activity, and that is read per build (BTL-298)", () => {
+    expect(SCOPE_INVALIDATES.activity).not.toContain(VIEW_KEYS.turnPrs);
+    expect(VIEW_DEPENDS[VIEW_KEYS.turnInput]).toContain(VIEW_KEYS.turnPrs);
+  });
+
   it("a memory sample or more output keeps every view but the Now page (BTL-275: it shows memory readings and recent activity)", () => {
     expect(SCOPE_INVALIDATES.procs).toEqual([VIEW_KEYS.now]);
     expect(SCOPE_INVALIDATES.output).toEqual([VIEW_KEYS.now]);

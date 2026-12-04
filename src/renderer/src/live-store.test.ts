@@ -30,7 +30,7 @@ function fakeApi() {
       return () => void (listener = null);
     },
   };
-  return { api, data, fire: () => listener?.([] as never), scopes: () => scopes, listening: () => listener !== null };
+  return { api, data, fire: (got: string[] = []) => listener?.(got as never), scopes: () => scopes, listening: () => listener !== null };
 }
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
@@ -150,5 +150,54 @@ describe("live store (BTL-277)", () => {
     expect(fetches).toBe(2);
     stop();
     expect(f.listening()).toBe(false);
+  });
+
+  /** 记下每个接口被取了几次；定时器手动跑。 */
+  function counted() {
+    const f = fakeApi();
+    const n = { tickets: 0, features: 0, now: 0, unclaimed: 0 };
+    const timers: (() => void)[] = [];
+    const store = createLiveStore({
+      ...f.api,
+      listTickets: () => (n.tickets++, f.api.listTickets()),
+      listFeatures: () => (n.features++, f.api.listFeatures()),
+      nowView: () => (n.now++, f.api.nowView()),
+      unclaimedCount: async () => (n.unclaimed++, f.data.unclaimed),
+    }, { onError: (e) => { throw e; }, setTimeout: (fn) => timers.push(fn), clearTimeout: () => void timers.pop() });
+    const fire = async (...scopes: string[][]) => {
+      for (const s of scopes) f.fire(s);
+      timers.shift()!();
+      await tick();
+      const out = { ...n };
+      for (const k of Object.keys(n) as (keyof typeof n)[]) n[k] = 0;
+      return out;
+    };
+    return { f, n, store, fire };
+  }
+
+  it("refetches only what the pushed scopes can change: activity the features and the Now page, a memory sample only the Now page (BTL-298)", async () => {
+    const { n, store, fire } = counted();
+    store.start();
+    await tick();
+    for (const k of Object.keys(n) as (keyof typeof n)[]) n[k] = 0;
+    // 单独的 ticket 列表和没认领的个数不带活动（主进程的 tickets 视图不读活动）。
+    expect(await fire(["activity"])).toEqual({ tickets: 0, features: 1, now: 1, unclaimed: 0 });
+    expect(await fire(["procs"])).toEqual({ tickets: 0, features: 0, now: 1, unclaimed: 0 });
+    // 一阵里有 data 就全取；不知道范围（空的）也全取。
+    expect(await fire(["procs"], ["activity"], ["data"])).toEqual({ tickets: 1, features: 1, now: 1, unclaimed: 1 });
+    expect(await fire([])).toEqual({ tickets: 1, features: 1, now: 1, unclaimed: 1 });
+  });
+
+  it("a features-only refetch that finds a ticket moved in or out of a feature also refetches the ticket list, so no ticket shows twice (BTL-298)", async () => {
+    const { f, n, store, fire } = counted();
+    store.start();
+    await tick();
+    for (const k of Object.keys(n) as (keyof typeof n)[]) n[k] = 0;
+    // S-1 进了 feature 1：单独列表里已经没有它，feature 里有了。
+    f.data.features[0] = feature(1, { tickets: [ticket("T-1", { featureId: 1 }), ticket("S-1", { featureId: 1 })] });
+    f.data.tickets = [];
+    expect(await fire(["activity"])).toMatchObject({ tickets: 1, features: 1 });
+    const keys = selectAllTickets(store.getState()).map((t) => t.key);
+    expect(keys.filter((k) => k === "S-1")).toHaveLength(1);
   });
 });

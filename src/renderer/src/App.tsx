@@ -3,6 +3,7 @@ import type { NowTarget, OpenSessionRequest } from "../../shared/types";
 import { api } from "./api";
 import { onError, reportError } from "./errors";
 import { firstRunProps, homeOpenedSignal } from "./home-view";
+import { pageChangedSignal, pageIdentity } from "./page-refresh";
 import { fixLanding, missingTicket, routeGone } from "./route-view";
 import { ArchivedPage } from "./components/ArchivedPage";
 import { AuditPage } from "./components/AuditPage";
@@ -58,6 +59,12 @@ export function App() {
   useEffect(() => {
     if (homeOpened.current.observe(route.page)) api.turnHomeOpened().catch(() => undefined);
   }, [route.page]);
+  // 换了页面：主进程全部重算、马上推一次（BTL-298）。失败（主进程在退出）不提示。
+  const pageChanged = useRef(pageChangedSignal());
+  const page = pageIdentity(route);
+  useEffect(() => {
+    if (pageChanged.current.observe(page)) api.viewsRefresh().catch(() => undefined);
+  }, [page]);
   /**
    * ticket、feature 列表和「运行情况」放在 store 里（BTL-277）：App 不订阅它们，页面和侧栏各自只订自己用的那一块，
    * hook 事件一来不再整棵树重画。跳转、打开时要的最新列表从 live.getState() 读。

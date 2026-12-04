@@ -14,9 +14,10 @@ import { Invalidator } from "./diag/invalidator";
 import { PtySubscriptions } from "./sessions/pty-subscriptions";
 import { OutputBatcher } from "./sessions/output-batcher";
 import { ViewCache } from "./diag/view-cache";
+import { TableWatch } from "./db/table-watch";
 import { throttle } from "./diag/throttle";
 import { isStateScope, type StateChangedPayload } from "../shared/state-scope";
-import { diagMode, perfOp, perfParts } from "./diag/perf-stats";
+import { diagMode, perfOp, perfParts, perfStats } from "./diag/perf-stats";
 import { ReadScope } from "./perf/read-scope";
 import { SCOPE_INVALIDATES, VIEW_KEYS } from "./diag/view-scopes";
 import { basename, join } from "node:path";
@@ -358,6 +359,8 @@ import { WorkflowService } from "./workflow/workflow-service";
 
 /** session 只是又有了输出时，最多隔这么久告诉界面一次（ticket 速览的上下文、最后一句）。 */
 const OUTPUT_NOTIFY_MS = 5000;
+/** 只是写了数据库（没 notify）引起的推送，最多这么久一次（BTL-298）。 */
+const TABLE_PUSH_MS = 1000;
 
 const DISCOVERY_INTERVAL_MS = 5 * 60 * 1000;
 /** hook 发现没有 ticket 的 session 后，稍等片刻再扫描磁盘（合并连续事件）。 */
@@ -696,8 +699,12 @@ async function bootstrap(): Promise<void> {
   // 已知的小差别：1.2.0 及更早的老库还没有 language 这一行，迁移才补上 zh，所以这一次升级里迁移前的对话框按系统语言说，
   // 打开以后才换成中文。为这个把迁移的判断再抄一份不值得。
   applyLangSetting(peekSetting(paths.db, "language"));
+  // 每条语句读写了哪些表（BTL-298）：视图缓存按表作废，写了界面读的表就推。视图缓存和 Invalidator 建好以后才接上 onTables。
+  let onTables: (tables: ReadonlySet<string>) => void = () => undefined;
+  const tableWatch = new TableWatch((t) => onTables(t), (m, e) => logger(m, e));
   // 要迁移时先备份（BTL-262）；备份失败就问用户：默认退出（先腾空间），用户也可以选不备份继续。
   const db = openDatabase(paths.db, {
+    watch: tableWatch,
     log: (m) => logger(m),
     onBackupFailed: (f) => {
       const A = M().databaseBackupAsk;
@@ -806,8 +813,9 @@ async function bootstrap(): Promise<void> {
   // 找对话记录文件（BTL-242）：记住找到过的路径，命中时只看那一个文件还在不在。
   // 还没有记录文件的 session 先看 cwd 推出的目录，整个目录 20 秒最多扫一次（BTL-275）；hook 说它起来了、收到输入时 forget。
   const transcriptLocator = new TranscriptLocator(paths.claudeProjects, undefined, undefined, undefined, undefined, { cwdOf: (id) => sessions.get(id)?.cwd ?? null });
-  // 视图缓存（BTL-242）：界面那边的读（列表、首页、看板）在下一次 notify / 写操作 / 1 秒之前共用一份。主进程自己的逻辑不走它。
-  const viewCache = new ViewCache({ now: Date.now });
+  // 视图缓存（BTL-242）：界面那边的读（列表、首页、看板）在下一次 notify / 写操作之前共用一份。主进程自己的逻辑不走它。
+  // BTL-298：原来还有 1 秒上限，渲染进程隔两三秒才来取一次，每次都过期重拼；现在按拼的时候读过的表作废（onTables），上限 60 秒兜底。
+  const viewCache = new ViewCache({ now: Date.now, tables: tableWatch });
   // notify 合并（BTL-242）：一小段时间里的多次 notify 合成一次 state:changed（带上范围），turn:changed 跟着同一次发。
   // 只是一次内存采样（procs）时看板不用重取。
   const invalidator = new Invalidator({
@@ -820,10 +828,23 @@ async function bootstrap(): Promise<void> {
     // 窗口藏着时不推（BTL-275）：攒着，窗口回来时 windowBackHook 补发一次。
     visible: windowVisible,
   });
-  windowBackHook = () => invalidator.resume();
+  // 窗口回来（show / restore / focus）：全部重算、马上推（BTL-298 的兜底之一；一秒内的几次合成一次），藏着时攒下的一起发。
+  windowBackHook = () => invalidator.refresh();
+  // 写了数据库（BTL-298）：马上只作废读过这些表的视图；有视图读它们（界面上的东西变了）才推 data。
+  // 没发 notify 的写入原来要等 1 秒上限过期、下一次别的推送才显示，现在写完就推。按表计数进诊断（views.write.<表>）。
+  // 推送一秒最多一次：PR 轮询各个 PR 的读取先后回来、一个个写，不节流的话一轮能推十几次（每次渲染进程都重取一遍）。
+  const tablePush = throttle(() => invalidator.push("data"), TABLE_PUSH_MS);
+  onTables = (tables) => {
+    if (viewCache.invalidateTables(tables).length === 0) return;
+    const stats = perfStats();
+    if (stats) for (const t of tables) stats.op(`views.write.${t}`, 0);
+    tablePush();
+  };
   // 有些地方把 notify 直接当回调传（.then(notify)）：参数不是范围的一律当 data。
   const notify = (scope?: unknown) => {
     const s = isStateScope(scope) ? scope : "data";
+    // 各种范围各 notify 了几次（BTL-298）：诊断里看哪种推得最勤。
+    perfStats()?.op(`views.notify.${s}`, 0);
     invalidator.notify(s);
     // ticket、epic、产品可能变了：范围目录稍后重算一次（最多每 5 秒一次）。
     if (s === "data") brain.scopesSoon();
@@ -3945,6 +3966,7 @@ async function bootstrap(): Promise<void> {
     readScope: (build) => turnScope.run(build),
     tickets: views.tickets,
     features: views.features,
+    ticketsAll: allTicketViews,
     hibernatedHeads: turnTask.hibernatedHeads,
     coordinators: turnCoordinators,
     head: turnTask.head,
@@ -4344,6 +4366,7 @@ async function bootstrap(): Promise<void> {
     }),
     turnSendToAgent: (item) => turnService.sendToAgent(item),
     turnHomeOpened: () => turnService.homeOpened(),
+    viewsRefresh: () => invalidator.refresh(),
     // 进视图缓存（BTL-275）：每种 notify 都作废它（view-scopes.ts），只省掉同一批变化之间重复的 now:view。
     nowView: (merges) => viewCache.getFor(VIEW_KEYS.now, JSON.stringify(merges), () => turnScope.run(() => {
       // 分段计时（BTL-265）：导出诊断的 ops 里 now.* 是这一次 now:view 的各部分。

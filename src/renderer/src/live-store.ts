@@ -3,6 +3,8 @@
 // 一个 session 的 activity 变了只有用到它的地方重画。
 // 刷新的规矩照旧（BTL-242）：state:changed 的 data / activity / procs 防抖 80ms 合并成一次；序号只让最新一次写进来；
 // nowView 单独取、单独报错；内容没变就留旧对象（keepSame 按结构逐层留）。
+// 按范围重取（BTL-298）：activity 只可能改 feature 列表（FeatureView.activity）和 nowView，procs 只改 nowView，
+// 只有 data（或说不清范围）才把单独的 ticket 列表、没认领的个数也重取一遍。
 import { createContext, useContext, useRef, useSyncExternalStore } from "react";
 import type { FeatureView, NowView, TicketView, UnclaimedSession } from "../../shared/types";
 import type { StateScope } from "../../shared/state-scope";
@@ -32,11 +34,29 @@ export interface LiveApi {
   onStateChanged(cb: (scopes: StateScope[]) => void, scopes?: readonly StateScope[]): () => void;
 }
 
+/** 重取的几块：lists 是单独的 ticket 列表加没认领的个数。 */
+export type LivePart = "lists" | "features" | "now";
+const ALL_PARTS: ReadonlySet<LivePart> = new Set(["lists", "features", "now"]);
+
+/** 这一阵推送的范围要重取哪几块；空的（说不清）、有 data 的全取。 */
+export function partsFor(scopes: readonly StateScope[]): ReadonlySet<LivePart> {
+  if (scopes.length === 0 || scopes.includes("data")) return ALL_PARTS;
+  const out = new Set<LivePart>();
+  for (const s of scopes) {
+    if (s === "activity") out.add("features").add("now");
+    else if (s === "procs") out.add("now");
+    else return ALL_PARTS;
+  }
+  return out;
+}
+
+const keysOf = (features: FeatureView[]): string => features.flatMap((f) => f.tickets.map((t) => t.key)).sort().join("\n");
+
 export interface LiveStore {
   getState(): LiveState;
   subscribe(cb: () => void): () => void;
-  /** 重读列表和 nowView；列表失败时报错并返回 false。 */
-  refresh(): Promise<boolean>;
+  /** 重读列表和 nowView（给了 parts 只读这几块）；列表失败时报错并返回 false。 */
+  refresh(parts?: ReadonlySet<LivePart>): Promise<boolean>;
   /** 读一次，之后跟着 state:changed 防抖重读；返回停止的函数。 */
   start(): () => void;
 }
@@ -53,7 +73,8 @@ export const EMPTY_LIVE: LiveState = { tickets: [], features: [], nowView: null,
 export function createLiveStore(api: LiveApi, opts: LiveStoreOptions): LiveStore {
   let state = EMPTY_LIVE;
   const subs = new Set<() => void>();
-  let seq = 0;
+  // 每块一个序号：只让这一块最新的一次写进来（只取 nowView 的那次不挡住同时在取的列表）。
+  const seq: Record<LivePart, number> = { lists: 0, features: 0, now: 0 };
   const set = (patch: Partial<LiveState>) => {
     const next = { ...state };
     let changed = false;
@@ -71,21 +92,38 @@ export function createLiveStore(api: LiveApi, opts: LiveStoreOptions): LiveStore
   const st = opts.setTimeout ?? ((fn, ms) => setTimeout(fn, ms));
   const ct = opts.clearTimeout ?? ((h) => clearTimeout(h as ReturnType<typeof setTimeout>));
 
-  const refresh = async (): Promise<boolean> => {
-    const mine = ++seq;
+  const lists = () => {
+    const count = api.unclaimedCount ? api.unclaimedCount() : api.unclaimed().then((u) => u.length);
+    return Promise.all([api.listTickets(), count]);
+  };
+
+  const refresh = async (parts: ReadonlySet<LivePart> = ALL_PARTS): Promise<boolean> => {
+    const mine: Partial<Record<LivePart, number>> = {};
+    for (const p of parts) mine[p] = ++seq[p];
+    const current = (p: LivePart) => mine[p] !== undefined && mine[p] === seq[p];
     // 「现在」页单独取、单独报错：它失败了侧栏和列表照样刷新。
-    void api.nowView().then(
-      (n) => mine === seq && set({ nowView: n }),
-      (e) => mine === seq && opts.onError(e),
-    );
+    if (parts.has("now")) {
+      void api.nowView().then(
+        (n) => current("now") && set({ nowView: n }),
+        (e) => current("now") && opts.onError(e),
+      );
+    }
+    if (!parts.has("lists") && !parts.has("features")) return true;
     try {
-      const count = api.unclaimedCount ? api.unclaimedCount() : api.unclaimed().then((u) => u.length);
-      const [tickets, features, unclaimedCount] = await Promise.all([api.listTickets(), api.listFeatures(), count]);
-      if (mine !== seq) return true;
-      set({ tickets, features, unclaimedCount });
+      const [l, features] = await Promise.all([parts.has("lists") ? lists() : null, parts.has("features") ? api.listFeatures() : null]);
+      let got = l;
+      // 只取了 feature 列表、但有 ticket 进出了 feature：单独的列表也要跟着换，不然那张 ticket 会显示两次或者不见。
+      if (!got && features && keysOf(features) !== keysOf(state.features)) {
+        mine.lists = ++seq.lists;
+        got = await lists();
+      }
+      const patch: Partial<LiveState> = {};
+      if (got && current("lists")) [patch.tickets, patch.unclaimedCount] = got;
+      if (features && current("features")) patch.features = features;
+      set(patch);
       return true;
     } catch (e) {
-      if (mine === seq) opts.onError(e);
+      if (current("lists") || current("features")) opts.onError(e);
       return false;
     }
   };
@@ -100,12 +138,20 @@ export function createLiveStore(api: LiveApi, opts: LiveStoreOptions): LiveStore
     start() {
       void refresh();
       let timer: unknown = null;
+      // 这一阵推送里出现过的范围（BTL-298）：防抖到了按它们决定取哪几块。
+      let got: StateScope[] = [];
+      let unknown = false;
       // 列表、首页都带着 session 的活动和内存读数：这些范围也要听（BTL-242）。
-      const off = api.onStateChanged(() => {
+      const off = api.onStateChanged((scopes) => {
+        if (scopes.length === 0) unknown = true;
+        else got.push(...scopes);
         if (timer !== null) ct(timer);
         timer = st(() => {
           timer = null;
-          void refresh();
+          const parts = unknown ? ALL_PARTS : partsFor(got);
+          got = [];
+          unknown = false;
+          void refresh(parts);
         }, opts.debounceMs ?? STATE_DEBOUNCE_MS);
       }, LIVE_SCOPES);
       return () => {

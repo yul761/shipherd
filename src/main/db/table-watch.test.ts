@@ -1,0 +1,116 @@
+import { describe, expect, it } from "vitest";
+import { cacheStatements, openDatabase, prepareUncached, type Db } from "./database";
+import { DatabaseSync } from "node:sqlite";
+import { sqlTables, TableWatch } from "./table-watch";
+
+const flush = () => new Promise<void>((r) => queueMicrotask(r));
+
+function setup() {
+  const raw = new DatabaseSync(":memory:");
+  raw.exec(`CREATE TABLE a (id INTEGER PRIMARY KEY, v TEXT); CREATE TABLE b (id INTEGER PRIMARY KEY, a_id INTEGER); CREATE TABLE c (id INTEGER PRIMARY KEY)`);
+  const writes: string[][] = [];
+  const watch = new TableWatch((t) => writes.push([...t].sort()));
+  // 和 openDatabase 一样：先包，再加语句缓存。
+  const db = cacheStatements(watch.attach(raw as Db));
+  return { db, watch, writes };
+}
+
+describe("sqlTables (BTL-298)", () => {
+  it("finds the tables a statement reads and writes", () => {
+    expect(sqlTables(`SELECT * FROM sessions s JOIN tickets t ON t.key = s.ticket_key WHERE s.id = ?`)).toEqual({ reads: ["sessions", "tickets"], writes: [] });
+    expect(sqlTables(`INSERT OR IGNORE INTO infoflow_deliveries (item_id) VALUES (?)`).writes).toEqual(["infoflow_deliveries"]);
+    expect(sqlTables(`UPDATE sessions SET replaced_by = ?2 WHERE id = ?1`).writes).toEqual(["sessions"]);
+    expect(sqlTables(`DELETE FROM "ticket_prs" WHERE id = ?`).writes).toEqual(["ticket_prs"]);
+    expect(sqlTables(`REPLACE INTO settings (k, v) VALUES (?, ?)`).writes).toEqual(["settings"]);
+    // ON CONFLICT DO UPDATE SET 不是另一张表。
+    expect(sqlTables(`INSERT INTO pr_risk (pr) VALUES (?) ON CONFLICT(pr) DO UPDATE SET at = excluded.at`).writes).toEqual(["pr_risk"]);
+    // 子查询、递归 CTE 里读的表也算读；大小写不论。
+    expect(sqlTables(`with recursive chain(id) as (select id from Sessions where id = ? union all select s.id from chain c join sessions s on s.id = c.next) select * from chain`).reads).toContain("sessions");
+    expect(sqlTables(`UPDATE sessions SET coordinator = (SELECT o.coordinator FROM sessions o WHERE o.id = ?1) WHERE id = ?2`)).toEqual({ reads: ["sessions"], writes: ["sessions"] });
+  });
+});
+
+describe("TableWatch (BTL-298)", () => {
+  it("reports every written table once per batch, after the statements that wrote them", async () => {
+    const { db, writes } = setup();
+    db.prepare(`INSERT INTO a (v) VALUES (?)`).run("x");
+    db.prepare(`INSERT INTO b (a_id) VALUES (?)`).run(1);
+    db.prepare(`UPDATE a SET v = ? WHERE id = ?`).run("y", 1);
+    expect(writes).toEqual([]);
+    await flush();
+    expect(writes).toEqual([["a", "b"]]);
+  });
+
+  it("counts writes through exec, RETURNING statements and uncached statements", async () => {
+    const { db, writes } = setup();
+    db.exec(`INSERT INTO c (id) VALUES (1)`);
+    db.prepare(`INSERT INTO a (v) VALUES (?) RETURNING id`).get("x");
+    prepareUncached(db, `INSERT INTO b (a_id) VALUES (?)`).run(1);
+    await flush();
+    expect(writes).toEqual([["a", "b", "c"]]);
+  });
+
+  it("does not report reads, transaction control or a statement that threw", async () => {
+    const { db, writes } = setup();
+    db.exec("BEGIN");
+    db.prepare(`SELECT * FROM a`).all();
+    db.exec("COMMIT");
+    expect(() => db.prepare(`INSERT INTO a (id, v) VALUES (?, ?)`).run("not a number", 1)).toThrow();
+    await flush();
+    expect(writes).toEqual([]);
+  });
+
+  it("does not report a write that changed no rows", async () => {
+    const { db, writes } = setup();
+    db.prepare(`UPDATE a SET v = ? WHERE id = ?`).run("x", 42);
+    db.prepare(`DELETE FROM b WHERE id = ?`).run(42);
+    db.prepare(`INSERT OR IGNORE INTO c (id) VALUES (?)`).run(1);
+    db.prepare(`INSERT OR IGNORE INTO c (id) VALUES (?)`).run(1);
+    db.prepare(`DELETE FROM a WHERE id = ? RETURNING id`).all(42);
+    await flush();
+    expect(writes).toEqual([["c"]]);
+  });
+
+  it("reports the tables a cascading foreign key changed, also for tables created after attach", async () => {
+    const { db, writes } = setup();
+    db.exec(`PRAGMA foreign_keys = ON`);
+    db.exec(`CREATE TABLE parent (id INTEGER PRIMARY KEY); CREATE TABLE child (id INTEGER PRIMARY KEY, p INTEGER REFERENCES parent(id) ON DELETE CASCADE);
+      CREATE TABLE grandchild (id INTEGER PRIMARY KEY, c INTEGER REFERENCES child(id) ON DELETE SET NULL); CREATE TABLE plain (id INTEGER PRIMARY KEY, p INTEGER REFERENCES parent(id))`);
+    db.prepare(`INSERT INTO parent (id) VALUES (1), (2)`).run();
+    db.prepare(`INSERT INTO child (id, p) VALUES (10, 1)`).run();
+    await flush();
+    writes.length = 0;
+    db.prepare(`DELETE FROM parent WHERE id = ?`).run(2);
+    await flush();
+    // 没有 ON DELETE 动作（plain）的外键不会改子表。
+    expect(writes).toEqual([["child", "grandchild", "parent"]]);
+  });
+
+  it("collects the tables a build read, including what nested builds read", () => {
+    const { db, watch } = setup();
+    const outer = watch.collect(() => {
+      db.prepare(`SELECT * FROM a`).all();
+      const inner = watch.collect(() => db.prepare(`SELECT * FROM b`).all());
+      expect([...inner.tables]).toEqual(["b"]);
+      // 缓存命中：拼过的那份读过的表照样记到外层。
+      watch.touch(["c"]);
+      return 1;
+    });
+    expect(outer.value).toBe(1);
+    expect([...outer.tables].sort()).toEqual(["a", "b", "c"]);
+    // 构建外的读不记。
+    expect(watch.collect(() => 0).tables.size).toBe(0);
+  });
+
+  it("openDatabase with watch reports writes from the repositories (statement cache included)", async () => {
+    const writes: string[][] = [];
+    const db = openDatabase(":memory:", { watch: new TableWatch((t) => writes.push([...t])) });
+    await flush();
+    writes.length = 0;
+    db.prepare(`INSERT INTO settings (key, value) VALUES ('x', 'y')`).run();
+    db.prepare(`INSERT INTO settings (key, value) VALUES ('x2', 'y')`).run();
+    await flush();
+    expect(writes).toEqual([["settings"]]);
+    db.close();
+  });
+});

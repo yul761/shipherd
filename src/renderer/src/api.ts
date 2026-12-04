@@ -286,6 +286,7 @@ export const api = {
   turnBoard: (filter?: TurnFilter) => call<TurnBoard>(IPC.turnBoard, normTurnFilter(filter)),
   /** 切到首页时调一次：补查请你 review 的 PR。turnBoard 本身不触发查询，收到 turn:changed 重取时不用管它。 */
   turnHomeOpened: () => call<void>(IPC.turnHomeOpened),
+  viewsRefresh: () => call<void>(IPC.viewsRefresh),
   // 可以直接传 TurnItem.pr（带 title、url）：只发 repo 和 number。
   turnSendToAgent: (item: { ticketKey: string; pr: { repo: string; number: number } }) =>
     call<{ ok: boolean; reason?: TurnSendReason }>(IPC.turnSendToAgent, { ticketKey: item.ticketKey, pr: { repo: item.pr.repo, number: item.pr.number } }),
