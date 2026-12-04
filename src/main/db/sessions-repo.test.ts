@@ -169,6 +169,34 @@ describe("SessionsRepo.rootsOf", () => {
   });
 });
 
+describe("SessionsRepo.rootsOf memo (BTL-298)", () => {
+  const add = (repo: SessionsRepo, id: string, at: number) => repo.insertIfAbsent({ id, ticketKey: null, cwd: "/w", origin: "shipherd", createdAt: at });
+
+  it("answers ids it already walked without querying again", () => {
+    const { repo, db } = setup();
+    for (const [id, at] of [["a", 1], ["b", 2], ["c", 3]] as const) add(repo, id, at);
+    repo.setReplacedBy("a", "b", "clear");
+    expect(repo.rootsOf(["b", "c"])).toEqual(new Map([["b", "a"], ["c", "c"]]));
+    const spy = vi.spyOn(db, "prepare");
+    expect(repo.rootsOf(["b", "c"])).toEqual(new Map([["b", "a"], ["c", "c"]]));
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it("forgets what it walked when a chain changes: resume into an existing session, delete", () => {
+    const { repo } = setup();
+    for (const [id, at] of [["a", 1], ["b", 2], ["c", 3]] as const) add(repo, id, at);
+    repo.setReplacedBy("a", "b", "clear");
+    expect(repo.rootsOf(["b", "c"]).get("c")).toBe("c");
+    // c 原来自己是根：b 接到它上面以后，c 的根变成 a。
+    repo.setReplacedBy("b", "c", "resume");
+    expect(repo.rootsOf(["c"]).get("c")).toBe("a");
+    expect(repo.rootOf("c")).toBe("a");
+    repo.delete("b");
+    expect(repo.rootsOf(["c"]).get("c")).toBe("c");
+    expect(repo.rootOf("c")).toBe("c");
+  });
+});
+
 describe("SessionsRepo.rootOf (workstream L)", () => {
   it("finds the oldest id of a chain from any id on it", () => {
     const { repo } = setup();

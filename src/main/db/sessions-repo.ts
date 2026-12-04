@@ -117,6 +117,8 @@ const ROOT_MAX_DEPTH = 1000;
  * 用了很久的库里一个 ticket 的 session 九成以上是 /clear、resume 换下来的旧行，原来每次都整批读出来再丢掉。
  */
 const LIVE_ONLY = " AND replaced_by IS NULL";
+/** rootsOf 的记忆最多记这么多个 id，超了整个清掉重来。 */
+const ROOTS_MEMO_MAX = 20_000;
 
 /** 未认领的 session（参数：最近活动不早于这个时间）。 */
 const UNCLAIMED = `ticket_key IS NULL AND feature_id IS NULL AND epic_id IS NULL AND shipherd = 0 AND lesson_run_id IS NULL AND dismissed = 0 AND replaced_by IS NULL AND ${RECENCY} >= ?`;
@@ -124,6 +126,11 @@ const UNCLAIMED = `ticket_key IS NULL AND feature_id IS NULL AND epic_id IS NULL
 export class SessionsRepo {
   /** 最近被删除的 session id（按删除顺序，超出上限丢弃最旧的）。 */
   private readonly forgotten = new Set<string>();
+  /**
+   * rootsOf 走过的（BTL-298）：列表每次刷新都要所有显示的 session 的链根，用了很久的库里链有上百段，每次往回走一遍要几毫秒。
+   * 链根只在接链（setReplacedBy：接到一个原来自己是根的 session 上）和删行时变，这两处清空；replaced_by 只有这个仓库写（别处只改 cwd、repo_id）。
+   */
+  private readonly roots = new Map<string, string>();
 
   constructor(private readonly db: Db) {}
 
@@ -372,6 +379,7 @@ export class SessionsRepo {
       epic_id = CASE WHEN ${old("feature_id")} IS NULL THEN COALESCE(epic_id, ${old("epic_id")}) END,
       fixes_session = COALESCE(fixes_session, ${old("fixes_session")}),
       shipherd = MAX(shipherd, ${old("shipherd")})`;
+    this.roots.clear();
     withTransaction(this.db, () => {
       this.db.prepare(`UPDATE sessions SET replaced_by = ?2 WHERE id = ?1`).run(id, newId);
       this.db
@@ -491,6 +499,7 @@ export class SessionsRepo {
 
   /** 删除一行；指向它的 replaced_by 一并清掉，免得前一个 session 被当成“已替换”而从列表里消失。 */
   delete(id: string): void {
+    this.roots.clear();
     withTransaction(this.db, () => {
       this.db.prepare(`UPDATE sessions SET replaced_by = NULL WHERE replaced_by = ?`).run(id);
       this.db.prepare(`DELETE FROM sessions WHERE id = ?`).run(id);
@@ -525,7 +534,23 @@ export class SessionsRepo {
   /** 一次查完一批 id 的链根（视图每次刷新都要算，不能每行一条递归查询）；不认识的 id 映射到它自己。 */
   rootsOf(ids: readonly string[]): Map<string, string> {
     const out = new Map<string, string>();
-    if (ids.length === 0) return out;
+    const missing: string[] = [];
+    for (const id of ids) {
+      const r = this.roots.get(id);
+      if (r === undefined) missing.push(id);
+      else out.set(id, r);
+    }
+    if (missing.length === 0) return out;
+    for (const [id, r] of this.walkRoots(missing)) {
+      out.set(id, r);
+      this.roots.set(id, r);
+    }
+    if (this.roots.size > ROOTS_MEMO_MAX) this.roots.clear();
+    return out;
+  }
+
+  private walkRoots(ids: readonly string[]): Map<string, string> {
+    const out = new Map<string, string>();
     const rows = this.db
       .prepare(
         `WITH RECURSIVE chain(start, id, depth) AS (
