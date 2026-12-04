@@ -121,4 +121,48 @@ describe("Invalidator", () => {
       expect(w.flushed).toEqual([]);
     });
   });
+
+  describe("push and refresh (BTL-298)", () => {
+    it("push sends like notify but leaves the view cache alone (the caller already invalidated what changed)", () => {
+      const { inv, flushed, gen } = make();
+      inv.push("data");
+      inv.notify("activity");
+      expect(gen()).toBe(1);
+      vi.advanceTimersByTime(250);
+      expect(flushed).toEqual([["data", "activity"]]);
+    });
+
+    it("refresh invalidates everything and sends data at once, with what was pending or held", () => {
+      let visible = false;
+      const flushed: StateScope[][] = [];
+      const changes: StateScope[] = [];
+      let t = 0;
+      const inv = new Invalidator({ emit: (s) => flushed.push(s), onChange: (s) => changes.push(s), visible: () => visible, now: () => t });
+      inv.notify("procs");
+      vi.advanceTimersByTime(250);
+      expect(flushed).toEqual([]);
+      visible = true;
+      inv.notify("activity");
+      inv.refresh();
+      expect(changes).toEqual(["procs", "activity", "data"]);
+      expect(flushed).toEqual([["procs", "activity", "data"]]);
+      // 窗口回来时 show、restore、focus 常常一起来：一秒内的第二次不再重算一遍。
+      t = 500;
+      inv.refresh();
+      expect(flushed.length).toBe(1);
+      expect(changes.length).toBe(3);
+      t = 1500;
+      inv.refresh();
+      expect(flushed).toEqual([["procs", "activity", "data"], ["data"]]);
+      vi.advanceTimersByTime(1000);
+      expect(flushed.length).toBe(2);
+    });
+
+    it("refresh while the window is hidden invalidates but holds the send", () => {
+      const flushed: StateScope[][] = [];
+      const inv = new Invalidator({ emit: (s) => flushed.push(s), visible: () => false, now: () => 0 });
+      inv.refresh();
+      expect(flushed).toEqual([]);
+    });
+  });
 });

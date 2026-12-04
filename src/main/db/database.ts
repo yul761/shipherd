@@ -4,6 +4,7 @@ import { basename, dirname, resolve } from "node:path";
 import { backupBeforeMigrate, backupPath, DatabaseBackupError, KEEP_BACKUPS, pruneBackups, type OnBackupFailed } from "./backup";
 import { CHECKED_ADD_COLUMNS, MIGRATIONS } from "./migrations";
 import { M } from "../strings";
+import type { TableWatch } from "./table-watch";
 
 export type Db = DatabaseSync;
 export { DatabaseBackupError };
@@ -12,6 +13,8 @@ export interface OpenDatabaseOptions {
   log?: (msg: string) => void;
   /** 迁移前的备份失败了怎么办（见 backup.ts 的 OnBackupFailed）：不给就不迁移、抛 DatabaseBackupError。 */
   onBackupFailed?: OnBackupFailed;
+  /** 记下每条语句读写了哪些表（BTL-298，视图缓存按表作废）：包在语句缓存下面，所有读写都经过它。 */
+  watch?: Pick<TableWatch, "attach">;
   /** 迁移列表，只给测试用（默认 MIGRATIONS）：拿合成的列表走一遍 openDatabase 的备份、报错和裁剪。 */
   migrations?: readonly string[];
 }
@@ -23,7 +26,8 @@ const userVersion = (db: Db): number => (db.prepare("PRAGMA user_version").get()
  * 新建的空库（版本 0）和内存库不备份。
  */
 export function openDatabase(file: string, o: OpenDatabaseOptions = {}): Db {
-  const db = cacheStatements(new DatabaseSync(file));
+  const raw = new DatabaseSync(file);
+  const db = cacheStatements(o.watch ? o.watch.attach(raw) : raw);
   try {
     db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
     const list = o.migrations ?? MIGRATIONS;

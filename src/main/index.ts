@@ -14,9 +14,10 @@ import { Invalidator } from "./diag/invalidator";
 import { PtySubscriptions } from "./sessions/pty-subscriptions";
 import { OutputBatcher } from "./sessions/output-batcher";
 import { ViewCache } from "./diag/view-cache";
+import { TableWatch, type WriteInfo } from "./db/table-watch";
 import { throttle } from "./diag/throttle";
 import { isStateScope, type StateChangedPayload } from "../shared/state-scope";
-import { diagMode, perfOp, perfParts } from "./diag/perf-stats";
+import { diagMode, perfOp, perfParts, perfStats } from "./diag/perf-stats";
 import { ReadScope } from "./perf/read-scope";
 import { SCOPE_INVALIDATES, VIEW_KEYS } from "./diag/view-scopes";
 import { basename, join } from "node:path";
@@ -251,7 +252,8 @@ import { createProcServices, type ProcServices } from "./procs/proc-services";
 import { platformKill } from "./procs/orphans";
 import { procTableReader, readProcTable, timedProcTable } from "./procs/proc-table";
 import { procTreeFrom } from "./sessions/proc-tree";
-import { minuteRefresh } from "./diag/change-watch";
+import { BACKSTOP_REFRESH_MS, minuteRefresh } from "./diag/change-watch";
+import { tableChangePusher } from "./diag/table-push";
 import { MemorySamplesRepo } from "./db/memory-samples-repo";
 import { runSmoke } from "./smoke";
 import { M } from "./strings";
@@ -696,8 +698,12 @@ async function bootstrap(): Promise<void> {
   // 已知的小差别：1.2.0 及更早的老库还没有 language 这一行，迁移才补上 zh，所以这一次升级里迁移前的对话框按系统语言说，
   // 打开以后才换成中文。为这个把迁移的判断再抄一份不值得。
   applyLangSetting(peekSetting(paths.db, "language"));
+  // 每条语句读写了哪些表（BTL-298）：视图缓存按表作废，写了界面读的表就推。视图缓存和 Invalidator 建好以后才接上 onTables。
+  let onTables: (tables: ReadonlySet<string>, info: WriteInfo) => void = () => undefined;
+  const tableWatch = new TableWatch((t, info) => onTables(t, info), (m, e) => logger(m, e));
   // 要迁移时先备份（BTL-262）；备份失败就问用户：默认退出（先腾空间），用户也可以选不备份继续。
   const db = openDatabase(paths.db, {
+    watch: tableWatch,
     log: (m) => logger(m),
     onBackupFailed: (f) => {
       const A = M().databaseBackupAsk;
@@ -806,8 +812,9 @@ async function bootstrap(): Promise<void> {
   // 找对话记录文件（BTL-242）：记住找到过的路径，命中时只看那一个文件还在不在。
   // 还没有记录文件的 session 先看 cwd 推出的目录，整个目录 20 秒最多扫一次（BTL-275）；hook 说它起来了、收到输入时 forget。
   const transcriptLocator = new TranscriptLocator(paths.claudeProjects, undefined, undefined, undefined, undefined, { cwdOf: (id) => sessions.get(id)?.cwd ?? null });
-  // 视图缓存（BTL-242）：界面那边的读（列表、首页、看板）在下一次 notify / 写操作 / 1 秒之前共用一份。主进程自己的逻辑不走它。
-  const viewCache = new ViewCache({ now: Date.now });
+  // 视图缓存（BTL-242）：界面那边的读（列表、首页、看板）在下一次 notify / 写操作之前共用一份。主进程自己的逻辑不走它。
+  // BTL-298：原来还有 1 秒上限，渲染进程隔两三秒才来取一次，每次都过期重拼；现在按拼的时候读过的表作废（onTables），上限 60 秒兜底。
+  const viewCache = new ViewCache({ now: Date.now, tables: tableWatch });
   // notify 合并（BTL-242）：一小段时间里的多次 notify 合成一次 state:changed（带上范围），turn:changed 跟着同一次发。
   // 只是一次内存采样（procs）时看板不用重取。
   const invalidator = new Invalidator({
@@ -820,10 +827,16 @@ async function bootstrap(): Promise<void> {
     // 窗口藏着时不推（BTL-275）：攒着，窗口回来时 windowBackHook 补发一次。
     visible: windowVisible,
   });
-  windowBackHook = () => invalidator.resume();
+  // 窗口回来（show / restore / focus）：全部重算、马上推（BTL-298 的兜底之一；一秒内的几次合成一次），藏着时攒下的一起发。
+  windowBackHook = () => invalidator.refresh();
+  // 写了数据库（BTL-298）：马上只作废读过这些表的视图，界面上的东西变了才推（见 diag/table-push.ts）。
+  // 没发 notify 的写入原来要等 1 秒上限过期、下一次别的推送才显示，现在写完就推。
+  onTables = tableChangePusher({ cache: viewCache, push: () => invalidator.push("data"), stat: perfStats });
   // 有些地方把 notify 直接当回调传（.then(notify)）：参数不是范围的一律当 data。
   const notify = (scope?: unknown) => {
     const s = isStateScope(scope) ? scope : "data";
+    // 各种范围各 notify 了几次（BTL-298）：诊断里看哪种推得最勤。
+    perfStats()?.op(`views.notify.${s}`, 0);
     invalidator.notify(s);
     // ticket、epic、产品可能变了：范围目录稍后重算一次（最多每 5 秒一次）。
     if (s === "data") brain.scopesSoon();
@@ -2017,10 +2030,25 @@ async function bootstrap(): Promise<void> {
   // 合并总控（设计文档 2026-11-04）。等待者记的是 SHIPHERD_SESSION（打开终端时的 id = termId）；Shipherd 重开过的终端用链上最新的 id，按 head 找回来。
   const gateRepo = new MergeGateRepo(db);
   const whoOf = makeWhoOf({ tickets, features });
+  // 拼首页 turn 输入、「现在」页时每个 PR、每个 session 都要问的（BTL-265）：在一次构建里（turnScope.run）只读一次，构建完就作废。
+  // 构建只读不写；sendToAgent 这些在构建外调用，读到的都是现读的。
+  // 带上 tableWatch（BTL-298 审查 2）：memo 命中时把它读过的表也记到正在拼的视图上。
+  const turnScope = new ReadScope(tableWatch);
+  const turnHead = turnScope.memoKey((id: string): Session | null => sessions.head(id));
+  // 开着的终端按 head 找（BTL-298）：一次构建里只走一遍所有开着的终端。原来每问一次都把每个终端的链走一遍，
+  // 看板给每个 PR 判断「归属者的终端开着没有」，开着几十个终端、链又长的时候一次看板要上千次查询。同一个 head 有两个终端时取先开的那个。
+  const openTermByHead = turnScope.memo((): Map<string, string> => {
+    const m = new Map<string, string>();
+    for (const t of pty.openIds()) {
+      const h = turnHead(t)?.id;
+      if (h && !m.has(h)) m.set(h, t);
+    }
+    return m;
+  });
   const gateTerm = (sessionId: string): string | null => {
     if (pty.isOpen(sessionId)) return sessionId;
-    const head = sessions.head(sessionId)?.id;
-    return head ? (pty.openIds().find((t) => sessions.head(t)?.id === head) ?? null) : null;
+    const head = turnHead(sessionId)?.id;
+    return head ? (openTermByHead().get(head) ?? null) : null;
   };
   // BTL-269 B：记录说在干活（Stop hook 没来、transcript 没写结束）、屏幕上看已经停着的，凭屏幕、输出、transcript 的证据放行。
   const idleEvidence = new IdleEvidence({
@@ -3913,21 +3941,11 @@ async function bootstrap(): Promise<void> {
       runningShipherd: () => sessionService.runningShipherd(),
       hibernatedHeads,
     });
-  // 拼首页 turn 输入时每个 PR、每个 session 都要问的（BTL-265）：在一次 turn.input 构建里（turnScope.run）只读一次，构建完就作废。
-  // 构建只读不写；sendToAgent 这些在构建外调用，读到的都是现读的。
-  const turnScope = new ReadScope();
-  const turnHead = turnScope.memo(() => {
-    const m = new Map<string, Session | null>();
-    return (id: string): Session | null => {
-      if (!m.has(id)) m.set(id, sessions.head(id));
-      return m.get(id) ?? null;
-    };
-  });
   const turnTask = {
-    head: (id: string): Session | null => turnHead()(id),
-    openHeads: turnScope.memo((): Session[] => pty.openIds().flatMap((t) => turnHead()(t) ?? [])),
+    head: (id: string): Session | null => turnHead(id),
+    openHeads: turnScope.memo((): Session[] => pty.openIds().flatMap((t) => turnHead(t) ?? [])),
     hibernatedHeads: turnScope.memo(hibernatedHeads),
-    mergeWaiting: turnScope.memo((): Set<string> => new Set([...gateRepo.waitingSessionIds()].map((w) => turnHead()(w)?.id ?? w))),
+    mergeWaiting: turnScope.memo((): Set<string> => new Set([...gateRepo.waitingSessionIds()].map((w) => turnHead(w)?.id ?? w))),
   };
   const turnRecipientCtx: RecipientCtx = turnTask;
   const turnService = new TurnService({
@@ -3935,6 +3953,7 @@ async function bootstrap(): Promise<void> {
     readScope: (build) => turnScope.run(build),
     tickets: views.tickets,
     features: views.features,
+    ticketsAll: allTicketViews,
     hibernatedHeads: turnTask.hibernatedHeads,
     coordinators: turnCoordinators,
     head: turnTask.head,
@@ -4334,13 +4353,14 @@ async function bootstrap(): Promise<void> {
     }),
     turnSendToAgent: (item) => turnService.sendToAgent(item),
     turnHomeOpened: () => turnService.homeOpened(),
+    viewsRefresh: () => invalidator.refresh(),
     // 进视图缓存（BTL-275）：每种 notify 都作废它（view-scopes.ts），只省掉同一批变化之间重复的 now:view。
-    nowView: (merges) => viewCache.getFor(VIEW_KEYS.now, JSON.stringify(merges), () => {
+    nowView: (merges) => viewCache.getFor(VIEW_KEYS.now, JSON.stringify(merges), () => turnScope.run(() => {
       // 分段计时（BTL-265）：导出诊断的 ops 里 now.* 是这一次 now:view 的各部分。
       const p = perfParts("now");
       try {
         // 合并排队的等待者记的是 SHIPHERD_SESSION：换成 head 再对；「需要你」的理由一次取齐。
-        const queued = p.run("queued", () => new Set([...gateRepo.waitingSessionIds()].map((id) => sessions.head(id)?.id ?? id)));
+        const queued = p.run("queued", () => new Set([...gateRepo.waitingSessionIds()].map((id) => turnHead(id)?.id ?? id)));
         const reasons = p.run("needsYou", () => needsYou.reasons());
         const tickets = p.run("views", () => views.tickets());
         const features = p.run("views", () => views.features());
@@ -4375,7 +4395,7 @@ async function bootstrap(): Promise<void> {
       } finally {
         p.done();
       }
-    }),
+    })),
     rederive: (key) => {
       rederiveTicketStatus({ tickets, handoffs, followups, now: Date.now, linkedOpen, givenUpPrs, shipherdClosedPrs, foreignPr }, key);
       // followup 完成 / 忽略 / 恢复：StateCore 里对应的条目跟着 forget / 重写。
@@ -4690,12 +4710,11 @@ async function bootstrap(): Promise<void> {
   if (sharedMcpOn(settings) && existsSync(bundledHubPath())) mcpHub.start();
   // 原来栈 tick 每分钟无条件发一次 data notify，顺带盖住了好几样（BTL-275 去掉了它）：每分钟看一次，
   // 「现在」页只按时间出现的提醒（comment loop 超过 30 分钟没送到等）变了、本地日期变了（看板的「今天合并」过午夜翻篇）就发；
-  // 另外 10 分钟兜底发一次，盖住漏发 notify 的写入。基线现在就记（启动时的状态）。窗口藏着时 notify 照旧攒着。
+  // 另外兜底全量发一次，盖住只在内存里变了、又没 notify 的状态。基线现在就记（启动时的状态）。窗口藏着时 notify 照旧攒着。
+  // BTL-298 审查 3：检查放在自己的定时器上，每 BACKSTOP_REFRESH_MS（45 秒）一次；原来挂在每分钟的 schedule 上，兜底实际是 60 秒。
   const refreshTick = minuteRefresh({ notices: currentNotices, day: () => localDate(Date.now()), now: Date.now, notify: () => notify() });
-  const scheduleTimer = setInterval(() => {
-    void checkSchedule("tick");
-    refreshTick();
-  }, TICK_MS);
+  const backstopTimer = setInterval(refreshTick, BACKSTOP_REFRESH_MS);
+  const scheduleTimer = setInterval(() => void checkSchedule("tick"), TICK_MS);
   // e2e 用：栈的 tick 另外按 SHIPHERD_STACKS_TICK_MS 跑（不用等整分钟的 schedule；没设时不跑）。
   const stacksTickMs = Number(process.env.SHIPHERD_STACKS_TICK_MS) || 0;
   const stacksTimer = stacksTickMs > 0 ? setInterval(() => void stackService.tick().catch((e: unknown) => logger("stacks: tick failed", e)), stacksTickMs) : null;
@@ -4758,6 +4777,7 @@ async function bootstrap(): Promise<void> {
     clearInterval(intakeTimer);
     stopBacktestReview();
     clearInterval(scheduleTimer);
+    clearInterval(backstopTimer);
     if (stacksTimer) clearInterval(stacksTimer);
     availability.dispose();
     notifier?.dispose();

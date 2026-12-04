@@ -5,7 +5,7 @@ import type { ReportKind } from "../../shared/control";
 import type { InterruptCategory } from "../../shared/metrics";
 import {
   noticeNeedsYou, prTurn, sessionTurn,
-  type CiSendSkip, type TimedTurn, type Turn, type TurnBoard, type TurnFilter, type TurnSendReason,
+  type CiSendSkip, type PrTurnInput, type TimedTurn, type Turn, type TurnBoard, type TurnFilter, type TurnSendReason,
 } from "../../shared/turn";
 import type { CiItemRef, CiUndelivered, FeatureView, NowNotice, NowTarget, Session, SessionView, TicketView, WatchedPr } from "../../shared/types";
 import { awaitsDecision } from "../../shared/types";
@@ -29,6 +29,11 @@ export interface TurnServiceDeps {
   /** sessionService.ticketViews()：单独的 ticket。feature 下的从 features() 里取。 */
   tickets(): TicketView[];
   features(): FeatureView[];
+  /**
+   * 所有 ticket（views.tickets.all，含归档的）：看板 PR 那部分从这里拼（BTL-298），活动变了不作废它（features 会）。
+   * 不给就用 tickets() 加 features() 里的。
+   */
+  ticketsAll?(): TicketView[];
   /** 休眠着的 head（ticket 的 session 列表里可能没有）。 */
   hibernatedHeads(): Session[];
   /** feature 总控和 Shipherd 总控的 head，各带页面 target。 */
@@ -95,6 +100,21 @@ interface Snap {
   undeliveredPrs: Set<number>;
 }
 
+/** 一个 PR 的 turn 输入里不随活动变的部分（BTL-298）：活动只决定 pusher 在不在干活、什么时候停的，每次拼看板时现读。 */
+interface PrGather {
+  w: WatchedPr;
+  row: TicketPr;
+  /** frozen：休眠了或唤醒失败，不在干任何事；休眠后最后一次回话的记录被删了，停下的时间算现在。 */
+  pusher: { sessionId: string; frozen: boolean } | null;
+  input: Omit<PrTurnInput, "pusher" | "ciUndelivered">;
+}
+
+/** 一个没关的 ticket 的 PR 部分：开着的 PR 数（awaitsDecision 用）和各 PR 的输入。 */
+interface TicketPrs {
+  openPrs: number;
+  prs: PrGather[];
+}
+
 /** 一个 ticket 的 head session：t.sessions 里活着的，加上休眠着、列表里没有的。 */
 function ticketHeads(t: TicketView, hibernated: Session[]): (Session | SessionView)[] {
   const out: (Session | SessionView)[] = t.sessions.filter(live);
@@ -155,6 +175,47 @@ export class TurnService {
       }
     };
     return this.d.cache ? this.d.cache(VIEW_KEYS.turnInput, build) : build();
+  }
+
+  /**
+   * 看板的 PR 部分（BTL-298），按 ticket：找 recipient、读 PR 行、评论、风险、栈，原来占了 turn.input 的大半（Windows 上每次 140–190ms）。
+   * 单独缓存在 turn.prs：活动变了（一分钟几十次）只作废 turn.input，这部分留着，pusher 在不在干活由 finishPr 每次现读。
+   */
+  private cachedPrs(): Map<string, TicketPrs> {
+    const build = (): Map<string, TicketPrs> => {
+      const p = perfParts("turn.prs");
+      try {
+        const run = () => {
+          const hibernated = this.d.hibernatedHeads();
+          const out = new Map<string, TicketPrs>();
+          for (const t of this.prTickets()) if (t.effectiveStatus !== "closed") out.set(t.key, this.ticketPrs(t, hibernated, p));
+          return out;
+        };
+        return this.d.readScope ? this.d.readScope(run) : run();
+      } finally {
+        p.done();
+      }
+    };
+    return this.d.cache ? this.d.cache(VIEW_KEYS.turnPrs, build) : build();
+  }
+
+  /** 看板上的 ticket（没归档的），PR 部分用：有 ticketsAll 就从它取，和 allTickets() 是同一批。 */
+  private prTickets(): TicketView[] {
+    return this.d.ticketsAll ? this.d.ticketsAll().filter((t) => t.archivedAt === null) : this.allTickets();
+  }
+
+  private ticketPrs(t: TicketView, hibernated: Session[], p: PerfParts): TicketPrs {
+    const heads = ticketHeads(t, hibernated).map((s) => s.id);
+    // 开着的 PR（读过的、没放弃的，和 linkedOpen 一样算）：有的话不说「要你决定」，和进度页一致（awaitsDecision）。
+    let openPrs = 0;
+    const prs: PrGather[] = [];
+    for (const w of p.run("status", () => this.d.prs(t.key))) {
+      if (w.state === "open" && w.checkedAt > 0 && w.gaveUp !== true) openPrs++;
+      const row = w.prId !== null ? this.d.prRow(w.prId) : null;
+      const g = row ? p.run("turn", () => this.gatherPr(t.key, w, row, heads)) : null;
+      if (g) prs.push(g);
+    }
+    return { openPrs, prs };
   }
 
   /** 切到首页（turn:home-opened）：补查请你 review 的 PR（离开时、一分钟内查过时由 poller 跳过）。 */
@@ -234,18 +295,21 @@ export class TurnService {
 
   /** 一个 PR 的 BoardPr（R1、R2、R7）。关掉的、没有 PR 行的为 null。 */
   private prInput(ticketKey: string, w: WatchedPr, row: TicketPr, heads: string[], s: Snap): BoardPr | null {
+    const g = this.gatherPr(ticketKey, w, row, heads);
+    return g ? this.finishPr(g, s) : null;
+  }
+
+  /** prInput 里不看活动的部分。关掉的为 null。 */
+  private gatherPr(ticketKey: string, w: WatchedPr, row: TicketPr, heads: string[]): PrGather | null {
     if (w.prId === null || w.state === null || w.state === "closed") return null;
     const det = w.detail;
-    let pusher: { sessionId: string; working: boolean; stoppedAt: number | null } | null = null;
+    let pusher: PrGather["pusher"] = null;
     if (w.repoId !== null) {
       const rec = this.d.recipient(ticketKey, w.repoId, w.branch || row.headBranch || "");
       if (rec.ok) {
         const id = this.headId(rec.sessionId);
         const head = this.d.head(id);
-        // 休眠了、唤醒失败的 pusher 不在干任何事；休眠后最后一次回话的记录被删了，不能当成「递了还没停」。
-        pusher = head?.hibernatedAt || head?.wakeError
-          ? { sessionId: id, working: false, stoppedAt: s.now }
-          : { sessionId: id, working: isWorking(this.d.activity(id)), stoppedAt: this.d.lastReplyAt(id) };
+        pusher = { sessionId: id, frozen: !!(head?.hibernatedAt || head?.wakeError) };
       }
     }
     // R2：当前 head 的 CI 结论递给了 pusher（旧行 delivered_to 为 null 时不比）
@@ -253,26 +317,38 @@ export class TurnService {
       pusher && row.deliveredAt !== null && row.deliveredKey === deliveryKey(row) && (row.deliveredTo === null || this.headId(row.deliveredTo) === pusher.sessionId)
         ? row.deliveredAt
         : null;
-    const turn = prTurn({
-      state: w.state,
-      isDraft: det?.isDraft ?? row.isDraft,
-      ci: w.ci,
-      review: w.review,
-      reviewers: det?.reviewers ?? row.reviewers,
-      reviewRequests: det?.reviewRequests ?? row.reviewRequests,
-      mergeable: det?.mergeable ?? row.mergeable,
-      mergeState: det?.mergeState ?? row.mergeState,
-      mergeQueued: [...heads, ...(pusher ? [pusher.sessionId] : [])].some((id) => this.d.mergeQueued(id)),
-      risk: this.d.risk(w.prId, w.headSha),
-      pusher,
-      ciDeliveredAt,
-      commentsDeliveredAt: pusher ? this.d.comments.deliveredAt(w.prId, pusher.sessionId) : null,
-      ciUndelivered: s.undeliveredPrs.has(w.prId),
-      // 这次结论已经递过（标记相同）时 ciResend 只会回 delivered：没有能再发的东西。
-      canResendCi: w.ci === "failing" && pusher !== null && row.deliveredKey !== deliveryKey(row),
-      canSendComments: pusher !== null && this.d.comments.sendable(w.prId),
-      stackBelow: this.d.stackBelow(w.url ?? row.url, w.branch || row.headBranch || null),
-    });
+    return {
+      w, row, pusher,
+      input: {
+        state: w.state,
+        isDraft: det?.isDraft ?? row.isDraft,
+        ci: w.ci,
+        review: w.review,
+        reviewers: det?.reviewers ?? row.reviewers,
+        reviewRequests: det?.reviewRequests ?? row.reviewRequests,
+        mergeable: det?.mergeable ?? row.mergeable,
+        mergeState: det?.mergeState ?? row.mergeState,
+        mergeQueued: [...heads, ...(pusher ? [pusher.sessionId] : [])].some((id) => this.d.mergeQueued(id)),
+        risk: this.d.risk(w.prId, w.headSha),
+        ciDeliveredAt,
+        commentsDeliveredAt: pusher ? this.d.comments.deliveredAt(w.prId, pusher.sessionId) : null,
+        // 这次结论已经递过（标记相同）时 ciResend 只会回 delivered：没有能再发的东西。
+        canResendCi: w.ci === "failing" && pusher !== null && row.deliveredKey !== deliveryKey(row),
+        canSendComments: pusher !== null && this.d.comments.sendable(w.prId),
+        stackBelow: this.d.stackBelow(w.url ?? row.url, w.branch || row.headBranch || null),
+      },
+    };
+  }
+
+  /** 加上看活动的部分（pusher 在不在干活、什么时候停的）和这次快照里没递出去的 CI，算出 turn。 */
+  private finishPr(g: PrGather, s: Snap): BoardPr | null {
+    const { w, row } = g;
+    const det = w.detail;
+    const id = g.pusher?.sessionId;
+    const pusher = g.pusher === null || id === undefined ? null
+      : g.pusher.frozen ? { sessionId: id, working: false, stoppedAt: s.now }
+      : { sessionId: id, working: isWorking(this.d.activity(id)), stoppedAt: this.d.lastReplyAt(id) };
+    const turn = prTurn({ ...g.input, pusher, ciUndelivered: w.prId !== null && s.undeliveredPrs.has(w.prId) });
     if (turn === null) return null;
     const since = turn.owner === "done" ? (row.mergedAt ?? w.checkedAt) : (det?.statusChangedAt ?? row.statusChangedAt ?? row.openedAt ?? w.checkedAt);
     return {
@@ -304,6 +380,7 @@ export class TurnService {
     const features = p.run("views", () => this.d.features()).filter((f) => f.archivedAt === null);
     const featureIds = new Set(features.map((f) => f.id));
     const tickets = p.run("views", () => this.allTickets());
+    const prParts = this.cachedPrs();
     const loose: LooseItem[] = [];
 
     // R6：ask_user 按提问 session 的 head 分组（pendingDecisions 已经按时间排好）
@@ -370,17 +447,16 @@ export class TurnService {
         bt.others.push({ turn: { owner: "done", kind: "closed" }, since: t.closure?.at ?? now });
         continue;
       }
-      const headIds = heads.map((s) => s.id);
-      // 开着的 PR（读过的、没放弃的，和 linkedOpen 一样算）：有的话不说「要你决定」，和进度页一致（awaitsDecision）。
-      let openPrs = 0;
-      for (const w of p.run("prs.status", () => this.d.prs(t.key))) {
-        if (w.state === "open" && w.checkedAt > 0 && w.gaveUp !== true) openPrs++;
-        const row = w.prId !== null ? this.d.prRow(w.prId) : null;
-        const pr = row ? p.run("prs.turn", () => this.prInput(t.key, w, row, headIds, snap)) : null;
-        if (!pr || w.prId === null) continue;
+      // PR 部分从 turn.prs 取（BTL-298）；同一批 ticket 拼的，取不到（不该有）就当场拼。
+      const part = prParts.get(t.key) ?? this.ticketPrs(t, hibernated, p);
+      const openPrs = part.openPrs;
+      for (const g of part.prs) {
+        const pr = p.run("prs.finish", () => this.finishPr(g, snap));
+        const prId = g.w.prId;
+        if (!pr || prId === null) continue;
         bt.prs.push(pr);
-        if (pr.turn.owner === "you" && pr.turn.kind === "unattended" && pr.turn.why === "changes_requested" && pr.turn.canSend) sendableReview.add(w.prId);
-        if (w.ci === "failing") failingCi.add(w.prId);
+        if (pr.turn.owner === "you" && pr.turn.kind === "unattended" && pr.turn.why === "changes_requested" && pr.turn.canSend) sendableReview.add(prId);
+        if (g.w.ci === "failing") failingCi.add(prId);
       }
       const report = heads.length > 0 ? p.run("sessions", () => this.d.lastReport(t.key)) : null;
       // 最近一条 report 只算在交它的那条链上：多仓库 ticket 里别的 session 不跟着「报告做不下去」。

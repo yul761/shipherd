@@ -16,7 +16,12 @@ export interface InvalidatorDeps {
    * 渲染进程藏着时照样会按每次 state:changed 重取。视图缓存照旧每次 notify 马上作废。不给就当一直看得见。
    */
   visible?: () => boolean;
+  /** refresh 去重用的时钟；默认 Date.now。 */
+  now?: () => number;
 }
+
+/** 这么久里的第二次 refresh 不再作废、不再发（窗口回来时 show、restore、focus 常常一起来）。 */
+export const REFRESH_GAP_MS = 1000;
 
 export class Invalidator {
   private pending = new Set<StateScope>();
@@ -25,6 +30,7 @@ export class Invalidator {
   private quiet: ReturnType<typeof setTimeout> | null = null;
   private max: ReturnType<typeof setTimeout> | null = null;
   private disposed = false;
+  private lastRefresh = -Infinity;
   private readonly quietMs: number;
   private readonly maxWaitMs: number;
 
@@ -36,6 +42,33 @@ export class Invalidator {
   notify(scope: StateScope = "data"): void {
     if (this.disposed) return;
     this.d.onChange?.(scope);
+    this.schedule(scope);
+  }
+
+  /** 发一次 state:changed，不调 onChange（BTL-298：按表作废的写入，调用的地方已经只作废了变了的视图）。 */
+  push(scope: StateScope): void {
+    if (this.disposed) return;
+    this.schedule(scope);
+  }
+
+  /**
+   * 窗口回来、换了页面（BTL-298）：全部作废、马上发 data（连同攒着、还没到点的范围），不等合并。
+   * 兜底：内存里的状态变了却没 notify 的，最晚在用户回来看的时候对上。REFRESH_GAP_MS 内的第二次只补发攒着的。
+   */
+  refresh(): void {
+    if (this.disposed) return;
+    const now = (this.d.now ?? Date.now)();
+    if (now - this.lastRefresh < REFRESH_GAP_MS) {
+      this.resume();
+      return;
+    }
+    this.lastRefresh = now;
+    this.d.onChange?.("data");
+    this.pending.add("data");
+    this.flushNow();
+  }
+
+  private schedule(scope: StateScope): void {
     this.pending.add(scope);
     if (this.quiet) clearTimeout(this.quiet);
     this.quiet = setTimeout(() => this.flushNow(), this.quietMs);

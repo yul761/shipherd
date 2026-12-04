@@ -21,11 +21,14 @@ export function changeWatcher(read: () => unknown, changed: () => void): () => v
   };
 }
 
-/** 兜底刷新的间隔（BTL-275 审查）：有的写入没发 notify，原来靠栈 tick 每分钟一次盖住；现在最多 10 分钟一次。 */
-export const BACKSTOP_REFRESH_MS = 10 * 60_000;
+/**
+ * 兜底刷新的间隔（BTL-275 审查；BTL-298 从 10 分钟改成这个）：检查也按这个间隔跑（index.ts 的 refreshTimer），所以每 45 秒全量作废、推一次。
+ * 写数据库的已经按表作废、推送（table-watch.ts）；这一下盖住只在内存里变了、又没 notify 的状态（休眠的 hold 到期、CI 到点没递送等）。
+ */
+export const BACKSTOP_REFRESH_MS = 45_000;
 
 /**
- * 每分钟一次的检查（BTL-275）：「现在」页的提醒变了、本地日期变了（看板的「今天合并」按 dayStart 算，过了午夜要翻篇）、
+ * 定时的检查（BTL-275 每分钟；BTL-298 起每 BACKSTOP_REFRESH_MS）：「现在」页的提醒变了、本地日期变了（看板的「今天合并」按 dayStart 算，过了午夜要翻篇）、
  * 离上次发已经过了 backstopMs，任何一个满足就发一次 notify（一次检查最多一次）。
  * notify 走 Invalidator：窗口藏着时照旧攒着，回来时补发，所以这里不看窗口。
  */

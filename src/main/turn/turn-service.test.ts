@@ -476,6 +476,7 @@ describe("TurnService input cache (BTL-242)", () => {
         views++;
         return deps.tickets();
       },
+      ticketsAll: deps.tickets,
       cache: <T,>(key: string, build: () => T): T => {
         const k = `${gen}:${key}`;
         if (!cache.has(k)) cache.set(k, build());
@@ -489,5 +490,63 @@ describe("TurnService input cache (BTL-242)", () => {
     gen++;
     s.board(null);
     expect(views).toBe(2);
+  });
+});
+
+describe("TurnService PR part cache (BTL-298)", () => {
+  /** 按 key 分别作废的缓存，像 ViewCache。 */
+  function keyedCache() {
+    const store = new Map<string, unknown>();
+    return {
+      invalidate: (keys?: string[]) => (keys ? keys.forEach((k) => store.delete(k)) : store.clear()),
+      cache: <T,>(key: string, build: () => T): T => {
+        if (!store.has(key)) store.set(key, build());
+        return store.get(key) as T;
+      },
+    };
+  }
+
+  it("an activity change rebuilds the board without looking up PR recipients again, and still sees who is working", () => {
+    const c = keyedCache();
+    let recipients = 0;
+    let working = false;
+    const base = failingPr();
+    const s = new TurnService({
+      ...base,
+      cache: c.cache,
+      ticketsAll: base.tickets,
+      recipient: (...a) => {
+        recipients++;
+        return base.recipient(...a);
+      },
+      activity: (id) => (working && id === "s1" ? act("edit") : null),
+    });
+    expect(s.board(null).items[0].turn).toMatchObject({ owner: "you", kind: "unattended" });
+    expect(recipients).toBe(1);
+    working = true;
+    // activity 范围：作废 turn.input，不作废 turn.prs（view-scopes.ts）。
+    c.invalidate(["turn.input"]);
+    expect(s.board(null).items[0].turn).toMatchObject({ owner: "agent", kind: "fixing_ci", sessionId: "s1" });
+    expect(recipients).toBe(1);
+    // 数据变了：全部作废，重新找 recipient。
+    c.invalidate();
+    s.board(null);
+    expect(recipients).toBe(2);
+  });
+
+  it("a CI result that has waited long enough shows as undelivered without waiting for the PR part to be rebuilt", () => {
+    const c = keyedCache();
+    let undelivered = false;
+    const base = failingPr();
+    const s = new TurnService({
+      ...base,
+      cache: c.cache,
+      ticketsAll: base.tickets,
+      ciUndelivered: () => (undelivered ? [{ item: { kind: "pr", id: 1 } }] as never : []),
+    });
+    expect(s.board(null).items[0].turn).toMatchObject({ why: "ci_failing" });
+    undelivered = true;
+    c.invalidate(["turn.input"]);
+    expect(s.board(null).items[0].turn).toMatchObject({ why: "ci_undelivered" });
   });
 });

@@ -52,9 +52,10 @@ describe("changeWatcher (BTL-275: the per-minute check that replaces the stack t
 });
 
 describe("minuteRefresh (BTL-275 review: what the stack tick's per-minute notify used to cover)", () => {
-  function setup() {
+  // 提醒、日期的测试把兜底放长，免得每分钟的兜底盖住它们。
+  function setup(backstopMs = 10 * 60_000) {
     const s = { notices: [] as unknown[], day: "2026-11-27", t: 0, sent: 0 };
-    const tick = minuteRefresh({ notices: () => s.notices, day: () => s.day, now: () => s.t, notify: () => s.sent++ });
+    const tick = minuteRefresh({ notices: () => s.notices, day: () => s.day, now: () => s.t, notify: () => s.sent++, backstopMs });
     const minute = () => {
       s.t += 60_000;
       tick();
@@ -81,21 +82,42 @@ describe("minuteRefresh (BTL-275 review: what the stack tick's per-minute notify
     expect(s.sent).toBe(1);
   });
 
-  it("sends a backstop refresh every 10 minutes when nothing else changed, counted from the last send", () => {
-    const { s, minute } = setup();
-    expect(BACKSTOP_REFRESH_MS).toBe(10 * 60_000);
-    for (let i = 0; i < 9; i++) minute();
-    expect(s.sent).toBe(0);
-    minute();
-    expect(s.sent).toBe(1);
-    // 提醒变了发过一次：兜底从那次重新算
-    for (let i = 0; i < 4; i++) minute();
+  it("sends a backstop refresh on every check at the backstop interval when nothing else changed (BTL-298: was 10 minutes)", () => {
+    const s0 = { notices: [] as unknown[], t: 0, sent: 0 };
+    const tick = minuteRefresh({ notices: () => s0.notices, day: () => "d", now: () => s0.t, notify: () => s0.sent++ });
+    const s = s0;
+    // index.ts 每 BACKSTOP_REFRESH_MS 检查一次。
+    const minute = () => ((s.t += BACKSTOP_REFRESH_MS), tick());
+    expect(BACKSTOP_REFRESH_MS).toBeGreaterThanOrEqual(30_000);
+    expect(BACKSTOP_REFRESH_MS).toBeLessThan(60_000);
+    // 每次检查都到了兜底的点，各发一次（一次检查不会发两次）。
+    for (let i = 0; i < 5; i++) minute();
+    expect(s.sent).toBe(5);
     s.notices = [{ kind: "y" }];
     minute();
-    expect(s.sent).toBe(2);
-    for (let i = 0; i < 9; i++) minute();
-    expect(s.sent).toBe(2);
-    minute();
-    expect(s.sent).toBe(3);
+    expect(s.sent).toBe(6);
   });
+
+  it("counts the backstop from the last send", () => {
+    const s = { t: 0, sent: 0, notices: [] as unknown[] };
+    const tick = minuteRefresh({ notices: () => s.notices, day: () => "d", now: () => s.t, notify: () => s.sent++, backstopMs: 10 * 60_000 });
+    for (let i = 0; i < 9; i++) {
+      s.t += 60_000;
+      tick();
+    }
+    expect(s.sent).toBe(0);
+    s.notices = [{ kind: "y" }];
+    s.t += 60_000;
+    tick();
+    expect(s.sent).toBe(1);
+    for (let i = 0; i < 9; i++) {
+      s.t += 60_000;
+      tick();
+    }
+    expect(s.sent).toBe(1);
+    s.t += 60_000;
+    tick();
+    expect(s.sent).toBe(2);
+  });
+
 });

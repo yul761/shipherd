@@ -169,6 +169,34 @@ describe("SessionsRepo.rootsOf", () => {
   });
 });
 
+describe("SessionsRepo.rootsOf memo (BTL-298)", () => {
+  const add = (repo: SessionsRepo, id: string, at: number) => repo.insertIfAbsent({ id, ticketKey: null, cwd: "/w", origin: "shipherd", createdAt: at });
+
+  it("answers ids it already walked without querying again", () => {
+    const { repo, db } = setup();
+    for (const [id, at] of [["a", 1], ["b", 2], ["c", 3]] as const) add(repo, id, at);
+    repo.setReplacedBy("a", "b", "clear");
+    expect(repo.rootsOf(["b", "c"])).toEqual(new Map([["b", "a"], ["c", "c"]]));
+    const spy = vi.spyOn(db, "prepare");
+    expect(repo.rootsOf(["b", "c"])).toEqual(new Map([["b", "a"], ["c", "c"]]));
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it("forgets what it walked when a chain changes: resume into an existing session, delete", () => {
+    const { repo } = setup();
+    for (const [id, at] of [["a", 1], ["b", 2], ["c", 3]] as const) add(repo, id, at);
+    repo.setReplacedBy("a", "b", "clear");
+    expect(repo.rootsOf(["b", "c"]).get("c")).toBe("c");
+    // c 原来自己是根：b 接到它上面以后，c 的根变成 a。
+    repo.setReplacedBy("b", "c", "resume");
+    expect(repo.rootsOf(["c"]).get("c")).toBe("a");
+    expect(repo.rootOf("c")).toBe("a");
+    repo.delete("b");
+    expect(repo.rootsOf(["c"]).get("c")).toBe("c");
+    expect(repo.rootOf("c")).toBe("c");
+  });
+});
+
 describe("SessionsRepo.rootOf (workstream L)", () => {
   it("finds the oldest id of a chain from any id on it", () => {
     const { repo } = setup();
@@ -272,6 +300,26 @@ describe("SessionsRepo.listByTickets (BTL-242)", () => {
     expect(got.get("T-1")?.map((x) => x.id)).toEqual(["b", "a"]);
     expect(repo.listByTickets([])).toEqual(new Map());
   });
+
+  it("live: true leaves out sessions a newer one replaced, in the same order (BTL-298)", () => {
+    const { db, repo } = setup();
+    const tickets = new TicketsRepo(db);
+    for (const key of ["T-1", "T-2"]) {
+      insertTicket(tickets, { key, title: null, repoPath: "/r", workMode: "branch", worktreePath: null, branch: `feature/${key}`, status: "active", statusManual: null, createdAt: 1, archivedAt: null });
+    }
+    const add = (id: string, ticketKey: string | null, at: number) => repo.insertIfAbsent({ id, ticketKey, cwd: "/w", origin: "shipherd", createdAt: at });
+    add("a", "T-1", 1);
+    add("b", "T-1", 3);
+    add("c", "T-1", 2);
+    add("d", "T-2", 2);
+    add("e", "T-2", 5);
+    repo.setReplacedBy("a", "c", "clear");
+    repo.setReplacedBy("d", "e", "clear");
+    const all = repo.listByTickets(["T-1", "T-2"]);
+    const live = repo.listByTickets(["T-1", "T-2"], { live: true });
+    for (const key of ["T-1", "T-2"]) expect(live.get(key)).toEqual(all.get(key)?.filter((s) => s.replacedBy === null));
+    expect(live.get("T-1")?.map((x) => x.id)).toEqual(["b", "c"]);
+  });
 });
 
 describe("SessionsRepo resume bookkeeping (BTL-256)", () => {
@@ -311,9 +359,48 @@ describe("refresh-path query plans (BTL-265)", () => {
   it("listByFeatures and listByFeature use sessions_feature", () => {
     expect(plan(`SELECT * FROM sessions WHERE feature_id IN (SELECT value FROM json_each(?)) AND ticket_key IS NULL`, "[1,2]")).toContain("sessions_feature");
     expect(plan(`SELECT * FROM sessions WHERE feature_id = ? AND ticket_key IS NULL`, 1)).toContain("sessions_feature");
+    // 只要没被换掉的（BTL-298）：照样走同一个索引。
+    expect(plan(`SELECT * FROM sessions WHERE feature_id IN (SELECT value FROM json_each(?)) AND ticket_key IS NULL AND replaced_by IS NULL`, "[1,2]")).toContain("sessions_feature");
+    expect(plan(`SELECT * FROM sessions WHERE ticket_key IN (SELECT value FROM json_each(?)) AND replaced_by IS NULL`, '["A"]')).toContain("sessions_ticket");
   });
 
   it("listHibernated uses sessions_hibernated", () => {
     expect(plan(`SELECT * FROM sessions WHERE hibernated_at IS NOT NULL AND replaced_by IS NULL AND epic_id IS NULL ORDER BY hibernated_at, id`)).toContain("sessions_hibernated");
+  });
+});
+
+describe("SessionsRepo.head (BTL-298)", () => {
+  const add = (repo: SessionsRepo, id: string, at: number) => repo.insertIfAbsent({ id, ticketKey: null, cwd: "/w", origin: "shipherd", createdAt: at });
+
+  it("follows replaced_by to the newest session from any id on the chain", () => {
+    const { repo } = setup();
+    for (const [id, at] of [["a", 1], ["b", 2], ["c", 3], ["x", 4]] as const) add(repo, id, at);
+    repo.setReplacedBy("a", "b", "clear");
+    repo.setReplacedBy("b", "c", "resume");
+    for (const id of ["a", "b", "c"]) expect(repo.head(id)?.id).toBe("c");
+    expect(repo.head("x")?.id).toBe("x");
+    expect(repo.head("nope")).toBeNull();
+  });
+
+  it("stops at the last session that exists, and ends on a loop", () => {
+    const { repo, db } = setup();
+    add(repo, "a", 1);
+    add(repo, "b", 2);
+    db.prepare(`UPDATE sessions SET replaced_by = 'gone' WHERE id = 'b'`).run();
+    repo.setReplacedBy("a", "b", "clear");
+    expect(repo.head("a")?.id).toBe("b");
+    // 坏数据成了环（a→b→a）：不会一直走下去，给环上的某一个。
+    db.prepare(`UPDATE sessions SET replaced_by = 'a' WHERE id = 'b'`).run();
+    expect(["a", "b"]).toContain(repo.head("a")?.id);
+    expect(["a", "b"]).toContain(repo.head("b")?.id);
+  });
+
+  it("walks a long /clear chain with one query instead of one per hop", () => {
+    const { repo, db } = setup();
+    for (let i = 0; i < 80; i++) add(repo, `s${i}`, i);
+    for (let i = 0; i < 79; i++) repo.setReplacedBy(`s${i}`, `s${i + 1}`, "clear");
+    const spy = vi.spyOn(db, "prepare");
+    expect(repo.head("s0")?.id).toBe("s79");
+    expect(spy).toHaveBeenCalledTimes(1);
   });
 });

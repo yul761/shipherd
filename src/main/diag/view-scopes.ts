@@ -5,23 +5,26 @@
 //   messages  信箱的尝试次数变了（BTL-279）：只有消息列表看它（自己订阅 messages），缓存的视图都不读信箱，只作废 now。
 //   activity  ActivityMonitor 内存里的「在做什么、卡住、撞限」变了：
 //             features（FeatureView.activity 读它）和 turn.input（sessionTurn 读它）作废；
+//             turn.prs（看板的 PR 部分，BTL-298）留着：PR 的 turn 只看 pusher 在不在干活、什么时候停的，turn.input 拼的时候现读；
 //             tickets 和 tickets.all 不读活动（session 的 waiting 存在库里，终端开关、改 waiting 的写入都要发 data：hook 事件、终端退出、end_session、onTurnEnd），留着：
 //             features 重拼时直接用缓存的 tickets.all。
 //   procs     一次内存采样：只作废「现在」页（now，它带内存读数），别的视图里没有内存读数。
 //   output    在跑的 session 只是又有了输出：只作废 now（它带最近的活动），别的视图只看 visible 的活动（quiet 的输出、工具调用界面从 activity:event 拿）。
 //   now（BTL-275）每种都作废：缓存只省掉同一批变化之间的重复 now:view（窗口切回来、几个地方同时取），任何 state:changed 之后取的都是新拼的。
 //
-// 依赖：tickets、features 用 tickets.all 拼，turn.input 用 tickets、features 拼。作废了下面的范围一定也作废上面的（view-scopes.test 检查）。
-// 不管哪种都还有 ViewCache 的 1 秒上限兜底：漏了 notify 的写入最多旧 1 秒。
+// 依赖：tickets、features、turn.prs 用 tickets.all 拼，turn.input 用 tickets、features、turn.prs 拼。作废了下面的范围一定也作废上面的（view-scopes.test 检查）。
+// 数据库的写入另外按表作废（BTL-298，db/table-watch.ts）：哪个视图拼的时候读过写到的表，就作废哪个，不用等 notify。
+// 只在内存里的状态（终端开关、合并排队、CI 等着递）漏了 notify 时，还有 ViewCache 的 60 秒上限（VIEW_TTL_MS）兜底。
 import type { StateScope } from "../../shared/state-scope";
 
-export const VIEW_KEYS = { ticketsAll: "tickets.all", tickets: "tickets", features: "features", turnInput: "turn.input", now: "now" } as const;
+export const VIEW_KEYS = { ticketsAll: "tickets.all", tickets: "tickets", features: "features", turnPrs: "turn.prs", turnInput: "turn.input", now: "now" } as const;
 
 /** 每个 key 是用哪些 key 拼的。 */
 export const VIEW_DEPENDS: Record<string, readonly string[]> = {
   [VIEW_KEYS.tickets]: [VIEW_KEYS.ticketsAll],
   [VIEW_KEYS.features]: [VIEW_KEYS.ticketsAll],
-  [VIEW_KEYS.turnInput]: [VIEW_KEYS.tickets, VIEW_KEYS.features],
+  [VIEW_KEYS.turnPrs]: [VIEW_KEYS.ticketsAll],
+  [VIEW_KEYS.turnInput]: [VIEW_KEYS.tickets, VIEW_KEYS.features, VIEW_KEYS.turnPrs],
   [VIEW_KEYS.now]: [VIEW_KEYS.tickets, VIEW_KEYS.features],
 };
 

@@ -1,6 +1,7 @@
 import type { HibernateReason, Session, SessionOrigin } from "../../shared/types";
 import type { CheckAbsenceReason } from "../../shared/checks";
 import { withTransaction, type Db } from "./database";
+import { QUIET_WRITE } from "./table-watch";
 
 interface SessionRow {
   id: string;
@@ -112,6 +113,13 @@ const FORGOTTEN_LIMIT = 500;
 
 /** rootOf 往回最多走几段：replaced_by 万一成了环（坏数据），带深度的递归不会自己停。 */
 const ROOT_MAX_DEPTH = 1000;
+/**
+ * listByTickets / listByFeatures 的 live：只要没被换掉的（BTL-298）。列表、看板只显示链上最新的那个，
+ * 用了很久的库里一个 ticket 的 session 九成以上是 /clear、resume 换下来的旧行，原来每次都整批读出来再丢掉。
+ */
+const LIVE_ONLY = " AND replaced_by IS NULL";
+/** rootsOf 的记忆最多记这么多个 id，超了整个清掉重来。 */
+const ROOTS_MEMO_MAX = 20_000;
 
 /** 未认领的 session（参数：最近活动不早于这个时间）。 */
 const UNCLAIMED = `ticket_key IS NULL AND feature_id IS NULL AND epic_id IS NULL AND shipherd = 0 AND lesson_run_id IS NULL AND dismissed = 0 AND replaced_by IS NULL AND ${RECENCY} >= ?`;
@@ -119,6 +127,11 @@ const UNCLAIMED = `ticket_key IS NULL AND feature_id IS NULL AND epic_id IS NULL
 export class SessionsRepo {
   /** 最近被删除的 session id（按删除顺序，超出上限丢弃最旧的）。 */
   private readonly forgotten = new Set<string>();
+  /**
+   * rootsOf 走过的（BTL-298）：列表每次刷新都要所有显示的 session 的链根，用了很久的库里链有上百段，每次往回走一遍要几毫秒。
+   * 链根只在接链（setReplacedBy：接到一个原来自己是根的 session 上）和删行时变，这两处清空；replaced_by 只有这个仓库写（别处只改 cwd、repo_id）。
+   */
+  private readonly roots = new Map<string, string>();
 
   constructor(private readonly db: Db) {}
 
@@ -173,11 +186,11 @@ export class SessionsRepo {
   }
 
   /** 一次取好几个 ticket 的 session（BTL-242：拼列表时不再每个 ticket 查一次）；每个 ticket 的顺序同 listByTicket，没有 session 的不在 Map 里。 */
-  listByTickets(ticketKeys: readonly string[]): Map<string, Session[]> {
+  listByTickets(ticketKeys: readonly string[], o: { live?: boolean } = {}): Map<string, Session[]> {
     const out = new Map<string, Session[]>();
     if (ticketKeys.length === 0) return out;
     const rows = this.db
-      .prepare(`SELECT * FROM sessions WHERE ticket_key IN (SELECT value FROM json_each(?)) ORDER BY ${RECENCY} DESC, id`)
+      .prepare(`SELECT * FROM sessions WHERE ticket_key IN (SELECT value FROM json_each(?))${o.live ? LIVE_ONLY : ""} ORDER BY ${RECENCY} DESC, id`)
       .all(JSON.stringify(ticketKeys)) as unknown as SessionRow[];
     for (const r of rows) {
       const s = toSession(r);
@@ -190,11 +203,11 @@ export class SessionsRepo {
   }
 
   /** 几个 feature 的 feature 级 session（同 listByFeature），一次取（BTL-265）。没有的 feature 不在结果里。 */
-  listByFeatures(featureIds: readonly number[]): Map<number, Session[]> {
+  listByFeatures(featureIds: readonly number[], o: { live?: boolean } = {}): Map<number, Session[]> {
     const out = new Map<number, Session[]>();
     if (featureIds.length === 0) return out;
     const rows = this.db
-      .prepare(`SELECT * FROM sessions WHERE feature_id IN (SELECT value FROM json_each(?)) AND ticket_key IS NULL ORDER BY ${RECENCY} DESC, id`)
+      .prepare(`SELECT * FROM sessions WHERE feature_id IN (SELECT value FROM json_each(?)) AND ticket_key IS NULL${o.live ? LIVE_ONLY : ""} ORDER BY ${RECENCY} DESC, id`)
       .all(JSON.stringify(featureIds)) as unknown as SessionRow[];
     for (const r of rows) {
       const s = toSession(r);
@@ -285,9 +298,12 @@ export class SessionsRepo {
     this.db.prepare(`UPDATE sessions SET ticket_key = ?, repo_id = ? WHERE id = ?`).run(ticketKey, ticketKey ? repoId : null, id);
   }
 
-  /** 最近一次采到的进程树内存（WS-M A），记在 head 上。 */
+  /**
+   * 最近一次采到的进程树内存（WS-M A），记在 head 上。
+   * 安静的写（BTL-298 审查 1）：每分钟每个开着的终端一次，视图照样作废，但不为它推 data；内存监控自己 notify("procs")。
+   */
   setMemory(id: string, kb: number, at: number): void {
-    this.db.prepare(`UPDATE sessions SET mem_kb = ?, mem_at = ? WHERE id = ?`).run(Math.round(kb), at, id);
+    this.db.prepare(`UPDATE sessions SET mem_kb = ?, mem_at = ? WHERE id = ? ${QUIET_WRITE}`).run(Math.round(kb), at, id);
   }
 
   /** 一次采样里所有 session 的内存：合在一个事务里写（BTL-275：原来每个 session 一次自动提交）。 */
@@ -367,6 +383,7 @@ export class SessionsRepo {
       epic_id = CASE WHEN ${old("feature_id")} IS NULL THEN COALESCE(epic_id, ${old("epic_id")}) END,
       fixes_session = COALESCE(fixes_session, ${old("fixes_session")}),
       shipherd = MAX(shipherd, ${old("shipherd")})`;
+    this.roots.clear();
     withTransaction(this.db, () => {
       this.db.prepare(`UPDATE sessions SET replaced_by = ?2 WHERE id = ?1`).run(id, newId);
       this.db
@@ -486,6 +503,7 @@ export class SessionsRepo {
 
   /** 删除一行；指向它的 replaced_by 一并清掉，免得前一个 session 被当成“已替换”而从列表里消失。 */
   delete(id: string): void {
+    this.roots.clear();
     withTransaction(this.db, () => {
       this.db.prepare(`UPDATE sessions SET replaced_by = NULL WHERE replaced_by = ?`).run(id);
       this.db.prepare(`DELETE FROM sessions WHERE id = ?`).run(id);
@@ -520,7 +538,23 @@ export class SessionsRepo {
   /** 一次查完一批 id 的链根（视图每次刷新都要算，不能每行一条递归查询）；不认识的 id 映射到它自己。 */
   rootsOf(ids: readonly string[]): Map<string, string> {
     const out = new Map<string, string>();
-    if (ids.length === 0) return out;
+    const missing: string[] = [];
+    for (const id of ids) {
+      const r = this.roots.get(id);
+      if (r === undefined) missing.push(id);
+      else out.set(id, r);
+    }
+    if (missing.length === 0) return out;
+    for (const [id, r] of this.walkRoots(missing)) {
+      out.set(id, r);
+      this.roots.set(id, r);
+    }
+    if (this.roots.size > ROOTS_MEMO_MAX) this.roots.clear();
+    return out;
+  }
+
+  private walkRoots(ids: readonly string[]): Map<string, string> {
+    const out = new Map<string, string>();
     const rows = this.db
       .prepare(
         `WITH RECURSIVE chain(start, id, depth) AS (
@@ -534,15 +568,23 @@ export class SessionsRepo {
     return out;
   }
 
+  /**
+   * 沿 replaced_by 走到最新的那个（一路 /clear、resume 下来的）。一次递归查询（BTL-298）：原来每一跳读一次，
+   * 用了很久的总控链有几十上百跳，看板拼一次要对每个 PR、每个开着的终端各走一遍。下一个不在库里时停在最后一个在的；
+   * 坏数据成了环时走到回到环上之前为止。
+   */
   head(id: string): Session | null {
-    let cur = this.get(id);
-    const seen = new Set<string>();
-    while (cur?.replacedBy && !seen.has(cur.id)) {
-      seen.add(cur.id);
-      const next = this.get(cur.replacedBy);
-      if (!next) break;
-      cur = next;
-    }
-    return cur;
+    const row = this.db
+      .prepare(
+        `WITH RECURSIVE chain(id, next, path, depth) AS (
+           SELECT id, replaced_by, ',' || id || ',', 0 FROM sessions WHERE id = ?
+           UNION ALL
+           SELECT s.id, s.replaced_by, c.path || s.id || ',', c.depth + 1 FROM chain c JOIN sessions s ON s.id = c.next
+           WHERE c.depth < ${ROOT_MAX_DEPTH} AND instr(c.path, ',' || s.id || ',') = 0
+         )
+         SELECT * FROM sessions WHERE id = (SELECT id FROM chain ORDER BY depth DESC LIMIT 1)`,
+      )
+      .get(id) as SessionRow | undefined;
+    return row ? toSession(row) : null;
   }
 }

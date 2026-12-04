@@ -1,0 +1,215 @@
+// 按表记下读写（BTL-298）：界面的视图缓存原来只靠 notify 和 1 秒过期，漏了 notify 的写入最多旧 1 秒，
+// 代价是每次刷新几乎都在重算（渲染进程大约每 2.6 秒才来取一次，到那时缓存早过期了）。
+// 现在连接上的每条语句都按它的 SQL 记下读了哪些表、写了哪些表：
+//   写：语句成功执行、真的改了行以后记下写到的表，同一轮同步代码里的写（一个事务、一串语句）合成一批，微任务里交给 onWrite 一次。
+//       外键的级联（ON DELETE / ON UPDATE 有动作的）改到的子表一起算：按库里现在的外键定义展开，建表、改表以后重读。
+//   读：collect(fn) 期间读到的表都记下（嵌套的 collect 各自也记），视图缓存用它知道一份视图依赖哪些表。
+// 安静的写（审查 1）：SQL 里带 QUIET_WRITE 标记的写照样报（视图照样作废），只是标成不响（loud: false）：
+//   界面上看不出来、或者调用方自己会 notify 的高频写（每分钟一次的内存读数、PR 轮询只更新了 checked_at）不用为它推一次 data。
+//   一批里只要有一条不带标记的写，这一批就是响的。
+// 表名从 SQL 文本里认（FROM / JOIN / INTO / UPDATE / DELETE FROM 后面的名字）：多认出几个（CTE 的名字）没关系，
+// 只会让依赖多算一点；不会少认，表名都是直接写在 SQL 里的。
+import type { StatementSync } from "node:sqlite";
+import type { Db } from "./database";
+
+export interface TableAccess {
+  reads: string[];
+  writes: string[];
+}
+
+/** 写在 SQL 里（注释），这条写入就是安静的：作废视图，但不因为它推送。 */
+export const QUIET_WRITE = "/* tw:quiet */";
+
+export interface WriteInfo {
+  /** 这一批里有没有不带 QUIET_WRITE 的写：有才算界面上的东西变了。 */
+  loud: boolean;
+}
+
+const NONE: TableAccess = { reads: [], writes: [] };
+const parsed = new Map<string, TableAccess>();
+const PARSED_MAX = 5000;
+
+const NAME = String.raw`["\x60\[]?([A-Za-z_]\w*)["\x60\]]?`;
+const WRITE_RE = new RegExp(String.raw`\b(?:INSERT(?:\s+OR\s+\w+)?\s+INTO|REPLACE\s+INTO|UPDATE(?:\s+OR\s+\w+)?|DELETE\s+FROM)\s+${NAME}`, "gi");
+// DELETE FROM 的目标是写不是读；表值函数（json_each(...)）不是表。
+const READ_RE = new RegExp(String.raw`(?<!\bDELETE\s+)\b(?:FROM|JOIN)\s+${NAME}(?!\s*\()`, "gi");
+const DDL_RE = /\b(?:CREATE|ALTER|DROP)\s+TABLE\b/i;
+/** ON CONFLICT ... DO UPDATE SET 里 UPDATE 后面跟的不是表。 */
+const NOT_TABLES = new Set(["set"]);
+
+/** 去掉字符串和注释：里面的 FROM、UPDATE 不算。 */
+function stripLiterals(sql: string): string {
+  return sql.replace(/'(?:[^']|'')*'/g, "''").replace(/--[^\n]*/g, " ").replace(/\/\*[\s\S]*?\*\//g, " ");
+}
+
+function names(re: RegExp, sql: string): string[] {
+  const out: string[] = [];
+  for (const m of sql.matchAll(re)) {
+    const n = m[1].toLowerCase();
+    if (!NOT_TABLES.has(n) && !out.includes(n)) out.push(n);
+  }
+  return out;
+}
+
+/** 一条（或用分号连起来的几条）SQL 读写了哪些表，按出现的先后；小写。 */
+export function sqlTables(sql: string): TableAccess {
+  const hit = parsed.get(sql);
+  if (hit) return hit;
+  const text = stripLiterals(sql);
+  const writes = names(WRITE_RE, text);
+  const reads = names(READ_RE, text);
+  const out = writes.length === 0 && reads.length === 0 ? NONE : { reads, writes };
+  if (parsed.size >= PARSED_MAX) parsed.clear();
+  parsed.set(sql, out);
+  return out;
+}
+
+/** 这次执行有没有改到行：run 看 changes，带 RETURNING 的 get / all 看有没有返回行；iterate 不好说，当作改了。 */
+function changedRows(method: (typeof METHODS)[number], r: unknown): boolean {
+  if (method === "run") return Number((r as { changes?: number | bigint } | undefined)?.changes ?? 1) !== 0;
+  if (method === "get") return r !== undefined;
+  if (method === "all") return !Array.isArray(r) || r.length > 0;
+  return true;
+}
+
+export interface CollectResult<T> {
+  value: T;
+  tables: Set<string>;
+}
+
+const METHODS = ["run", "get", "all", "iterate"] as const;
+
+export class TableWatch {
+  private readonly stack: Set<string>[] = [];
+  private pending: Set<string> | null = null;
+  private pendingLoud = false;
+  private readonly wrapped = new WeakSet<StatementSync>();
+  private rawPrepare: ((sql: string) => StatementSync) | null = null;
+  /** 父表 → 删改它时级联改到的子表（直接的）。null：还没读或者表结构变了，下次用时重读。 */
+  private cascades: Map<string, string[]> | null = null;
+
+  constructor(
+    private readonly onWrite: (tables: ReadonlySet<string>, info: WriteInfo) => void,
+    private readonly log: (msg: string, e?: unknown) => void = () => undefined,
+  ) {}
+
+  /**
+   * 包住连接的 prepare 和 exec。要在 cacheStatements 之前包（openDatabase 的 watch 选项）：语句缓存和 prepareUncached
+   * 都从这里拿语句，不会有绕过去的读写。返回同一个连接。
+   */
+  attach(db: Db): Db {
+    const prepare = db.prepare.bind(db) as (sql: string, ...rest: unknown[]) => StatementSync;
+    this.rawPrepare = (sql) => prepare(sql);
+    db.prepare = ((sql: string, ...rest: unknown[]) => this.wrap(prepare(sql, ...rest), sql)) as Db["prepare"];
+    const exec = db.exec.bind(db);
+    db.exec = (sql: string) => {
+      exec(sql);
+      if (DDL_RE.test(sql)) this.cascades = null;
+      // exec 不告诉改了几行：当作改了。
+      this.wrote(sqlTables(sql).writes, !sql.includes(QUIET_WRITE));
+    };
+    return db;
+  }
+
+  /** 跑 fn，记下期间读到的表（含嵌套的 collect 和 touch 进来的）。into：记到这个集合里（拼的过程中别人也要看）。 */
+  collect<T>(fn: () => T, into?: Set<string>): CollectResult<T> {
+    const tables = into ?? new Set<string>();
+    this.stack.push(tables);
+    try {
+      return { value: fn(), tables };
+    } finally {
+      this.stack.pop();
+    }
+  }
+
+  /** 缓存命中时把那一份读过的表记到正在进行的 collect 上（外层视图照样依赖它们）。 */
+  touch(tables: Iterable<string>): void {
+    if (this.stack.length === 0) return;
+    for (const t of tables) for (const s of this.stack) s.add(t);
+  }
+
+  private wrap(s: StatementSync, sql: string): StatementSync {
+    if (this.wrapped.has(s)) return s;
+    this.wrapped.add(s);
+    const access = sqlTables(sql);
+    if (access === NONE) return s;
+    const ddl = DDL_RE.test(sql);
+    const loud = !sql.includes(QUIET_WRITE);
+    for (const m of METHODS) {
+      const f = s[m].bind(s) as (...a: unknown[]) => unknown;
+      (s as unknown as Record<string, unknown>)[m] = (...a: unknown[]) => {
+        if (access.reads.length > 0) this.touch(access.reads);
+        const r = f(...a);
+        if (ddl) this.cascades = null;
+        if (access.writes.length > 0 && changedRows(m, r)) this.wrote(access.writes, loud);
+        return r;
+      };
+    }
+    return s;
+  }
+
+  private wrote(tables: readonly string[], loud: boolean): void {
+    if (tables.length === 0) return;
+    if (this.pending === null) {
+      this.pending = new Set();
+      this.pendingLoud = false;
+      queueMicrotask(() => this.flush());
+    }
+    for (const t of tables) this.pending.add(t);
+    if (loud) this.pendingLoud = true;
+  }
+
+  private flush(): void {
+    const tables = this.pending;
+    const loud = this.pendingLoud;
+    this.pending = null;
+    this.pendingLoud = false;
+    if (!tables || tables.size === 0) return;
+    try {
+      this.onWrite(this.withCascades(tables), { loud });
+    } catch (e) {
+      this.log("table watch: handling a write failed", e);
+    }
+  }
+
+  /** 加上级联改到的子表（一层层往下）。读外键定义出错就原样返回。 */
+  private withCascades(tables: Set<string>): Set<string> {
+    let map: Map<string, string[]>;
+    try {
+      map = this.cascades ??= this.readCascades();
+    } catch (e) {
+      this.log("table watch: reading foreign keys failed", e);
+      return tables;
+    }
+    const todo = [...tables];
+    while (todo.length > 0) {
+      for (const child of map.get(todo.pop()!) ?? []) {
+        if (tables.has(child)) continue;
+        tables.add(child);
+        todo.push(child);
+      }
+    }
+    return tables;
+  }
+
+  private readCascades(): Map<string, string[]> {
+    const map = new Map<string, string[]>();
+    const prepare = this.rawPrepare;
+    if (!prepare) return map;
+    const names = prepare(`SELECT name FROM sqlite_master WHERE type = 'table'`).all() as { name: string }[];
+    const fk = prepare(`SELECT "table" AS parent, on_update, on_delete FROM pragma_foreign_key_list(?)`);
+    for (const { name } of names) {
+      for (const r of fk.all(name) as { parent: string; on_update: string; on_delete: string }[]) {
+        if (!acts(r.on_delete) && !acts(r.on_update)) continue;
+        const parent = r.parent.toLowerCase();
+        const list = map.get(parent) ?? [];
+        if (!list.includes(name.toLowerCase())) list.push(name.toLowerCase());
+        map.set(parent, list);
+      }
+    }
+    return map;
+  }
+}
+
+/** 外键动作会不会改子表：NO ACTION、RESTRICT 不改。 */
+const acts = (action: string): boolean => action !== "NO ACTION" && action !== "RESTRICT";

@@ -9,7 +9,7 @@ import { retryRequest } from "../../shared/close-ticket-outcome";
 import type { RememberWriteResult } from "../../shared/fork";
 import type { NowNotice, Session } from "../../shared/types";
 import type { ConvRepo, ConvTurn, TurnKind } from "../db/conv-repo";
-import type { FlowActionRow, FlowItemRow, InfoflowRepo } from "../db/infoflow-repo";
+import type { FlowActionRow, FlowDeliveryRow, FlowItemRow, InfoflowRepo } from "../db/infoflow-repo";
 import {
   alreadyDone, applyChange, undoFor, autoEligible, changeSignature, parseChange, parseUndo, resolveChange, stillValid, undoChange,
   type ActionWorld, type CloseStep, type TicketActions,
@@ -1022,10 +1022,16 @@ export class InfoflowService {
     const ids = rows.map((r) => r.id);
     const deliveries = d.repo.deliveries(ids);
     const actions = new Map(d.repo.actionsFor(ids).map((a) => [a.itemId, a]));
+    // 每个 session 的名字一次列表里只算一次（BTL-298）：算名字要沿链找最新的 session、再找它的 ticket 和 epic，
+    // 两百条里大多是同几个 session 说的、发给同几个 session 的，原来每条、每次发送各算一遍。
+    const names = new Map<string, string>();
+    const nameOf = (id: string): string => names.get(id) ?? names.set(id, d.nameOf(id)).get(id)!;
+    const byItem = new Map<number, FlowDeliveryRow[]>();
+    for (const x of deliveries) (byItem.get(x.itemId) ?? byItem.set(x.itemId, []).get(x.itemId)!).push(x);
     return rows.map((r) => ({
       id: r.id, text: r.text, kind: r.kind, speaker: r.speaker, importance: r.importance, confidence: r.confidence,
-      sourceSession: r.sessionId, source: d.nameOf(r.sessionId), turnId: r.turnId, targets: r.targets, scope: r.scope, memory: r.memory,
-      deliveries: deliveries.filter((x) => x.itemId === r.id).map((x) => ({ toSession: x.toSession, to: d.nameOf(x.toSession), status: x.status, deliveredAt: iso(x.deliveredAt) })),
+      sourceSession: r.sessionId, source: nameOf(r.sessionId), turnId: r.turnId, targets: r.targets, scope: r.scope, memory: r.memory,
+      deliveries: (byItem.get(r.id) ?? []).map((x) => ({ toSession: x.toSession, to: nameOf(x.toSession), status: x.status, deliveredAt: iso(x.deliveredAt) })),
       action: this.actionView(actions.get(r.id) ?? null),
       createdAt: new Date(r.createdAt).toISOString(),
     }));

@@ -1,5 +1,6 @@
 // turn:board 的取数（UI 重做第 2 层）：从 useTurnBoard 拿出来，好在 node 里用假的 fetch 和定时器测。
 import type { TurnBoard } from "../../shared/turn";
+import { whenScrollQuiet } from "./scroll-quiet";
 
 /** 事件一来一串：合并成一次重取（和 useStateRefetch 一样）。 */
 export const TURN_DEBOUNCE_MS = 80;
@@ -18,6 +19,7 @@ export function createTurnBoardLoader(d: TurnBoardLoaderDeps): { reload: () => v
   let live = true;
   let seq = 0;
   let timer: ReturnType<typeof setTimeout> | null = null;
+  let deferred: (() => void) | null = null;
   const reload = () => {
     const n = ++seq;
     d.fetch().then(
@@ -32,7 +34,14 @@ export function createTurnBoardLoader(d: TurnBoardLoaderDeps): { reload: () => v
   reload();
   const off = d.subscribe(() => {
     if (timer) clearTimeout(timer);
-    timer = setTimeout(reload, TURN_DEBOUNCE_MS);
+    timer = setTimeout(() => {
+      timer = null;
+      // 用户在滚动时等滚动停下再取（scroll-quiet）。
+      deferred ??= whenScrollQuiet(() => {
+        deferred = null;
+        reload();
+      });
+    }, TURN_DEBOUNCE_MS);
   });
   return {
     reload: () => {
@@ -41,6 +50,7 @@ export function createTurnBoardLoader(d: TurnBoardLoaderDeps): { reload: () => v
     dispose: () => {
       live = false;
       if (timer) clearTimeout(timer);
+      deferred?.();
       off();
     },
   };
