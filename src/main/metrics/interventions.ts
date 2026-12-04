@@ -127,7 +127,7 @@ export const MANUAL_TRIGGERS: ReadonlySet<string> = new Set([
   IPC.ticketsSetStatus, IPC.ticketsClose, IPC.ticketsReopen, IPC.ticketsCloseRetry, IPC.ticketsSwitchBranch, IPC.ticketsRecheckCleanup,
   IPC.sessionsOpen, IPC.sessionOpenFix, IPC.sessionsRefresh, IPC.sessionsWake, IPC.sessionsSwitchModel, IPC.sessionsCloseIdle,
   IPC.activityDismiss, IPC.ptyKill, IPC.handoffsRun, IPC.featuresSummaryRun, IPC.featuresOpenSession,
-  IPC.shipherdOpenSession, IPC.jobsRunNightly, IPC.ciResend, IPC.followupsSetStatus, IPC.lessonsRun, IPC.availabilityAct,
+  IPC.shipherdOpenSession, IPC.jobsRunNightly, IPC.ciResend, IPC.followupsSetStatus, IPC.availabilityAct,
   // 熔断停下的「继续并提高上限」（工作流 L）
   IPC.costResume,
   // 评论：「送进 session」「再回复」推动工作；改分类、忽略不算（recordInvoke 里按 op 分）。
@@ -159,6 +159,8 @@ export const NOT_TRIGGERS: ReadonlySet<string> = new Set([
   // 终端里点链接（BTL-257）：开浏览器，不推动工作
   IPC.linkOpen,
   IPC.mergeEvents, IPC.prWatchList, IPC.prStages, IPC.prOpen, IPC.lessonsState, IPC.lessonsRuns, IPC.lessonsPending, IPC.lessonsBatches,
+  // 复盘某次运行的详情：只是查看（名字里的 run 不是「去跑」），详情页跟着推送重取，算触发的话每次重取都写一行。
+  IPC.lessonsRun,
   IPC.lessonsBatch, IPC.policiesGet, IPC.checksView, IPC.checksHits, IPC.configStatus, IPC.availabilityGet, IPC.routingView,
   IPC.sessionsLimits, IPC.nowView, IPC.inboxList, IPC.followupsList, IPC.handoffsList, IPC.settingsGet, IPC.settingsFeaturePolicy,
   IPC.externalAuditList, IPC.memoryView, IPC.memoryWhy, IPC.memUsageHistory, IPC.appAutostartGet, IPC.appKeepAwakeGet,

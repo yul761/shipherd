@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { FeatureView, NowView, TicketView } from "../../shared/types";
 import { createLiveStore, selectAllTickets, selectLiveTickets, selectNameCtx, type LiveApi } from "./live-store";
-import { LIVE_SCOPES } from "./state-bus";
+import { CACHED_VIEW_SCOPES } from "./state-bus";
 
 const ticket = (key: string, o: Partial<TicketView> = {}): TicketView =>
   ({ key, title: `${key} title`, featureId: null, sessions: [], hiddenSessions: [], waiting: false, ...o }) as unknown as TicketView;
@@ -138,7 +138,7 @@ describe("live store (BTL-277)", () => {
       clearTimeout: () => void timers.pop(),
     });
     const stop = store.start();
-    expect(f.scopes()).toEqual(LIVE_SCOPES);
+    expect(f.scopes()).toEqual(CACHED_VIEW_SCOPES);
     await tick();
     expect(fetches).toBe(1);
     f.fire();
@@ -186,6 +186,8 @@ describe("live store (BTL-277)", () => {
     // 一阵里有 data 就全取；不知道范围（空的）也全取。
     expect(await fire(["procs"], ["activity"], ["data"])).toEqual({ tickets: 1, features: 1, now: 1, unclaimed: 1 });
     expect(await fire([])).toEqual({ tickets: 1, features: 1, now: 1, unclaimed: 1 });
+    // 写了数据库、缓存的视图变了（BTL-298 后续 3）：它们全在这个 store 里，全取。
+    expect(await fire(["views"])).toEqual({ tickets: 1, features: 1, now: 1, unclaimed: 1 });
   });
 
   it("a features-only refetch that finds a ticket moved in or out of a feature also refetches the ticket list, so no ticket shows twice (BTL-298)", async () => {

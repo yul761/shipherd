@@ -55,7 +55,12 @@ test("a network timeout in CI is rerun and passes without the failure reaching t
   const failed = failedHead.slice(failedHead.indexOf("PR #42"), failedHead.indexOf(SHA.slice(0, 7)));
   expect(await terminalText(page)).not.toContain(failed);
 
-  // 重跑通过：下一轮读到 CI 通过，送「CI 通过」。
+  // 先等重跑后那一轮（soon）读完 PR：它读到的还是失败，CI 失败时下一次要过 PR_SLOW_MS 才再读。
+  // 「CI 通过」只能靠 triage 看到重跑通过后再叫一次 soon 才送得到（原来赶不上那一轮就等 5 分钟）。
+  const rerunAt = ghCalls(s).findIndex((a) => a[0] === "run" && a[1] === "rerun");
+  // 那一轮完整读到失败以后会取失败日志：出现了就说明它已经按失败处理完（只等 graphql 不够，先来的是便宜的签名查询）。
+  await expect.poll(() => ghCalls(s).slice(rerunAt + 1).some((a) => a[0] === "run" && a[1] === "view" && a.includes("--log-failed")), { timeout: 30_000 }).toBe(true);
+  // 重跑通过：triage 看到以后让 PrWatcher 重读，读到 CI 通过，送「CI 通过」。
   s.setGh(fixture(true));
   const passed = M().ciPassedNotice(M().ciWherePr(42), SHA.slice(0, 7));
   await expect.poll(() => terminalText(page), { timeout: 90_000 }).toContain(passed.slice(passed.indexOf("PR #42"), passed.indexOf(SHA.slice(0, 7)) + 7));

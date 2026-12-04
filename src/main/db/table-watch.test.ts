@@ -28,6 +28,103 @@ describe("sqlTables (BTL-298)", () => {
     expect(sqlTables(`with recursive chain(id) as (select id from Sessions where id = ? union all select s.id from chain c join sessions s on s.id = c.next) select * from chain`).reads).toContain("sessions");
     expect(sqlTables(`UPDATE sessions SET coordinator = (SELECT o.coordinator FROM sessions o WHERE o.id = ?1) WHERE id = ?2`)).toEqual({ reads: ["sessions"], writes: ["sessions"] });
   });
+
+  it("a keyword after a dot, inside quotes or inside a string does not end the comma join (BTL-298 follow-up review 4)", () => {
+    expect(sqlTables(`SELECT * FROM a JOIN b ON b.order = a.x, c`).reads).toEqual(["a", "b", "c"]);
+    expect(sqlTables(`SELECT * FROM a AS "group", b`).reads).toEqual(["a", "b"]);
+    expect(sqlTables("SELECT * FROM a AS `order`, b").reads).toEqual(["a", "b"]);
+    expect(sqlTables(`SELECT * FROM a AS [where], b`).reads).toEqual(["a", "b"]);
+    expect(sqlTables(`SELECT * FROM a JOIN b ON b.v = 'x, where (', c`).reads).toEqual(["a", "b", "c"]);
+    expect(sqlTables(`SELECT * FROM a JOIN b ON b.v = 'it''s', c`).reads).toEqual(["a", "b", "c"]);
+    // 字符串里的逗号不算下一项。
+    expect(sqlTables(`SELECT * FROM a WHERE v = 'x, b'`).reads).toEqual(["a"]);
+  });
+
+  it("reads every table of a comma join, with or without aliases (BTL-298 follow-up 5)", () => {
+    expect(sqlTables(`SELECT * FROM sessions, tickets WHERE tickets.key = sessions.ticket_key`).reads).toEqual(["sessions", "tickets"]);
+    expect(sqlTables(`SELECT * FROM sessions s, tickets AS t, features f WHERE t.key = s.ticket_key`).reads).toEqual(["sessions", "tickets", "features"]);
+    expect(sqlTables(`select 1 from "sessions" s ,\n  [tickets] t where 1`).reads).toEqual(["sessions", "tickets"]);
+    // 表值函数不是表；后面还有表的照认。
+    expect(sqlTables(`SELECT * FROM tickets t, json_each(t.tags) j, features f`).reads).toEqual(["tickets", "features"]);
+    // 一个表后面的逗号不都是 join：列、IN 列表、ORDER BY 里的不算表。
+    expect(sqlTables(`SELECT a, b FROM sessions WHERE id IN (1, 2) ORDER BY a, b`).reads).toEqual(["sessions"]);
+    expect(sqlTables(`SELECT * FROM sessions LEFT JOIN tickets ON 1, features`).reads).toEqual(["sessions", "tickets", "features"]);
+    expect(sqlTables(`SELECT * FROM sessions s LEFT JOIN tickets t ON t.key = s.ticket_key GROUP BY s.id, t.key`).reads).toEqual(["sessions", "tickets"]);
+    // 子查询当来源，后面逗号接着的表也算；子查询结束的右括号后面的逗号（SET 的下一列）不算。
+    expect(sqlTables(`SELECT * FROM (SELECT * FROM sessions) x, tickets`).reads).toEqual(["sessions", "tickets"]);
+    expect(sqlTables(`UPDATE tickets SET a = (SELECT v FROM sessions), features = 2`)).toEqual({ reads: ["sessions"], writes: ["tickets"] });
+  });
+
+  it("names a table by itself when it carries a schema (main., temp.) (BTL-298 follow-up 5)", () => {
+    expect(sqlTables(`SELECT * FROM main.sessions JOIN temp.scratch ON 1`).reads).toEqual(["sessions", "scratch"]);
+    expect(sqlTables(`SELECT * FROM main.sessions s, "main"."tickets" t`).reads).toEqual(["sessions", "tickets"]);
+    expect(sqlTables(`INSERT INTO main.tickets (key) VALUES (?)`).writes).toEqual(["tickets"]);
+    expect(sqlTables(`UPDATE OR IGNORE main.sessions SET x = 1`).writes).toEqual(["sessions"]);
+    expect(sqlTables(`DELETE FROM "main"."ticket_prs" WHERE id = ?`)).toEqual({ reads: [], writes: ["ticket_prs"] });
+    expect(sqlTables(`REPLACE INTO main . settings (k, v) VALUES (?, ?)`).writes).toEqual(["settings"]);
+  });
+});
+
+describe("TableWatch.trackReads (BTL-298 follow-up 7: which tables an IPC handler reads)", () => {
+  it("records every table read while fn runs, across awaits, including memo hits touched in", async () => {
+    const { db, watch } = setup();
+    const into = new Set<string>();
+    await watch.trackReads(into, async () => {
+      db.prepare(`SELECT * FROM a`).all();
+      await new Promise((r) => setTimeout(r, 0));
+      db.prepare(`SELECT * FROM b WHERE a_id = ?`).get(1);
+      watch.touch(["c"]);
+    });
+    expect([...into].sort()).toEqual(["a", "b", "c"]);
+  });
+
+  it("does not record reads made outside fn, before it or by an untracked task running at the same time", async () => {
+    const { db, watch } = setup();
+    const into = new Set<string>();
+    db.prepare(`SELECT * FROM a`).all();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const tracked = watch.trackReads(into, async () => {
+      await gate;
+      db.prepare(`SELECT * FROM b`).all();
+    });
+    db.prepare(`SELECT * FROM c`).all();
+    release();
+    await tracked;
+    db.prepare(`SELECT * FROM a`).all();
+    expect([...into]).toEqual(["b"]);
+  });
+
+  // 处理函数里起的定时器、后台任务在它返回以后才读的，不算这个通道的（审查 2-1：routing:view 起的周期定时器一直活着）。
+  it("stops recording once fn has returned or its promise settled, even for timers it started", async () => {
+    const { db, watch } = setup();
+    const into = new Set<string>();
+    let later!: () => void;
+    const fired = new Promise<void>((r) => (later = r));
+    await watch.trackReads(into, async () => {
+      await Promise.resolve();
+      db.prepare(`SELECT * FROM a`).all();
+      setTimeout(() => {
+        db.prepare(`SELECT * FROM b`).all();
+        watch.touch(["c"]);
+        later();
+      }, 0);
+    });
+    await fired;
+    expect([...into]).toEqual(["a"]);
+    const sync = new Set<string>();
+    watch.trackReads(sync, () => void setTimeout(() => db.prepare(`SELECT * FROM c`).all(), 0));
+    await new Promise((r) => setTimeout(r, 5));
+    expect([...sync]).toEqual([]);
+  });
+
+  it("a collect nested in a tracked call records into both", () => {
+    const { db, watch } = setup();
+    const into = new Set<string>();
+    const inner = watch.trackReads(into, () => watch.collect(() => db.prepare(`SELECT * FROM a`).all()).tables);
+    expect([...inner]).toEqual(["a"]);
+    expect([...into]).toEqual(["a"]);
+  });
 });
 
 describe("TableWatch (BTL-298)", () => {

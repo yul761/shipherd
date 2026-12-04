@@ -4,13 +4,13 @@
 // 刷新的规矩照旧（BTL-242）：state:changed 的 data / activity / procs 防抖 80ms 合并成一次；序号只让最新一次写进来；
 // nowView 单独取、单独报错；内容没变就留旧对象（keepSame 按结构逐层留）。
 // 按范围重取（BTL-298）：activity 只可能改 feature 列表（FeatureView.activity）和 nowView，procs 只改 nowView，
-// 只有 data（或说不清范围）才把单独的 ticket 列表、没认领的个数也重取一遍。
+// 只有 data、views（或说不清范围）才把单独的 ticket 列表、没认领的个数也重取一遍。
 import { createContext, useContext, useRef, useSyncExternalStore } from "react";
 import type { FeatureView, NowView, TicketView, UnclaimedSession } from "../../shared/types";
 import type { StateScope } from "../../shared/state-scope";
 import type { NameCtx } from "./home-view";
 import { keepSame } from "./keep-same";
-import { LIVE_SCOPES } from "./state-bus";
+import { CACHED_VIEW_SCOPES } from "./state-bus";
 import { whenScrollQuiet } from "./scroll-quiet";
 
 /** 状态变化事件合并的时间窗。 */
@@ -39,9 +39,9 @@ export interface LiveApi {
 export type LivePart = "lists" | "features" | "now";
 const ALL_PARTS: ReadonlySet<LivePart> = new Set(["lists", "features", "now"]);
 
-/** 这一阵推送的范围要重取哪几块；空的（说不清）、有 data 的全取。 */
+/** 这一阵推送的范围要重取哪几块；空的（说不清）、有 data 或 views（缓存的视图变了，BTL-298 后续 3）的全取。 */
 export function partsFor(scopes: readonly StateScope[]): ReadonlySet<LivePart> {
-  if (scopes.length === 0 || scopes.includes("data")) return ALL_PARTS;
+  if (scopes.length === 0 || scopes.includes("data") || scopes.includes("views")) return ALL_PARTS;
   const out = new Set<LivePart>();
   for (const s of scopes) {
     if (s === "activity") out.add("features").add("now");
@@ -159,7 +159,7 @@ export function createLiveStore(api: LiveApi, opts: LiveStoreOptions): LiveStore
             void refresh(parts);
           });
         }, opts.debounceMs ?? STATE_DEBOUNCE_MS);
-      }, LIVE_SCOPES);
+      }, CACHED_VIEW_SCOPES);
       return () => {
         if (timer !== null) ct(timer);
         deferred?.();

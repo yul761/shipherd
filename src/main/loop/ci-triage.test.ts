@@ -110,6 +110,8 @@ describe("CiTriage", () => {
     await settle();
     const row = s.repo.atSha(ITEM, "abc")[0];
     expect(row).toMatchObject({ state: "passed", outcome: "passed" });
+    // 重跑通过了马上让 PrWatcher 重读：它上一轮读到的可能还是失败，CI 失败时要过 PR_SLOW_MS 才再读，「CI 通过」会晚到。
+    expect(s.calls.soons).toBe(2);
     expect(s.calls.events.map((e) => e.kind)).toEqual(["ci_rerun", "ci_flaky"]);
     expect(s.repo.flakyCount("o/r", "check", "test", 0)).toBe(1);
     // PrWatcher 还拿着旧的失败：先不递；通过的结论照常递。

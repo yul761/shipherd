@@ -38,3 +38,8 @@ export function createStateBus(): StateBus {
 export const LIVE_SCOPES: readonly StateScope[] = ["data", "activity", "procs"];
 /** ticket 速览（上下文、最后一句）：session 只是又有输出时也要重取（主进程限频成 5 秒一次）。 */
 export const GLANCE_SCOPES: readonly StateScope[] = [...LIVE_SCOPES, "output"];
+/**
+ * 用主进程缓存的视图的（live store：ticket、feature 列表和「现在」页）：再加上 views（BTL-298 后续 3），
+ * 写了数据库、这些视图变了时只推它，没有缓存的页面不跟着重取。
+ */
+export const CACHED_VIEW_SCOPES: readonly StateScope[] = [...LIVE_SCOPES, "views"];

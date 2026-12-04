@@ -4,11 +4,12 @@
 //   写：语句成功执行、真的改了行以后记下写到的表，同一轮同步代码里的写（一个事务、一串语句）合成一批，微任务里交给 onWrite 一次。
 //       外键的级联（ON DELETE / ON UPDATE 有动作的）改到的子表一起算：按库里现在的外键定义展开，建表、改表以后重读。
 //   读：collect(fn) 期间读到的表都记下（嵌套的 collect 各自也记），视图缓存用它知道一份视图依赖哪些表。
-// 安静的写（审查 1）：SQL 里带 QUIET_WRITE 标记的写照样报（视图照样作废），只是标成不响（loud: false）：
+// 安静的写（审查 1）：SQL 里带 QUIET_WRITE 标记的写照样报，只是标成不响（loud: false），table-push 既不作废视图也不推（后续 2）：
 //   界面上看不出来、或者调用方自己会 notify 的高频写（每分钟一次的内存读数、PR 轮询只更新了 checked_at）不用为它推一次 data。
 //   一批里只要有一条不带标记的写，这一批就是响的。
 // 表名从 SQL 文本里认（FROM / JOIN / INTO / UPDATE / DELETE FROM 后面的名字）：多认出几个（CTE 的名字）没关系，
 // 只会让依赖多算一点；不会少认，表名都是直接写在 SQL 里的。
+import { AsyncLocalStorage } from "node:async_hooks";
 import type { StatementSync } from "node:sqlite";
 import type { Db } from "./database";
 
@@ -17,7 +18,7 @@ export interface TableAccess {
   writes: string[];
 }
 
-/** 写在 SQL 里（注释），这条写入就是安静的：作废视图，但不因为它推送。 */
+/** 写在 SQL 里（注释），这条写入就是安静的：界面不显示它改的列，不作废视图、不推送（table-push.ts）。 */
 export const QUIET_WRITE = "/* tw:quiet */";
 
 export interface WriteInfo {
@@ -29,10 +30,18 @@ const NONE: TableAccess = { reads: [], writes: [] };
 const parsed = new Map<string, TableAccess>();
 const PARSED_MAX = 5000;
 
-const NAME = String.raw`["\x60\[]?([A-Za-z_]\w*)["\x60\]]?`;
+// 表名可以带引号（"x"、`x`、[x]），前面可以带 schema（main.x、"main"."x"、temp.x：后续 5）；认出来的是表名本身。
+const Q_OPEN = String.raw`["\x60\[]?`;
+const Q_CLOSE = String.raw`["\x60\]]?`;
+const NAME = String.raw`(?:${Q_OPEN}\w+${Q_CLOSE}\s*\.\s*)?${Q_OPEN}([A-Za-z_]\w*)${Q_CLOSE}`;
 const WRITE_RE = new RegExp(String.raw`\b(?:INSERT(?:\s+OR\s+\w+)?\s+INTO|REPLACE\s+INTO|UPDATE(?:\s+OR\s+\w+)?|DELETE\s+FROM)\s+${NAME}`, "gi");
-// DELETE FROM 的目标是写不是读；表值函数（json_each(...)）不是表。
-const READ_RE = new RegExp(String.raw`(?<!\bDELETE\s+)\b(?:FROM|JOIN)\s+${NAME}(?!\s*\()`, "gi");
+// FROM、JOIN 后面开始一串来源；DELETE FROM 的目标是写不是读。
+const READ_START_RE = /(?<!\bDELETE\s+)\b(?:FROM|JOIN)\s+/gi;
+// 一项来源开头的表名；跟着 ( 的是表值函数（json_each(...)），不是表。
+const SOURCE_RE = new RegExp(String.raw`${NAME}(\s*\()?`, "iy");
+const SPACE_RE = /\s*/y;
+// FROM 子句到这些关键字（括号外）就完了，后面的逗号是列、分组、排序，不是 join（后续 5）。
+const CLAUSE_END_RE = /(?:WHERE|GROUP|ORDER|HAVING|LIMIT|WINDOW|UNION|EXCEPT|INTERSECT|RETURNING|SELECT|VALUES|SET|DO)\b/iy;
 const DDL_RE = /\b(?:CREATE|ALTER|DROP)\s+TABLE\b/i;
 /** ON CONFLICT ... DO UPDATE SET 里 UPDATE 后面跟的不是表。 */
 const NOT_TABLES = new Set(["set"]);
@@ -51,13 +60,69 @@ function names(re: RegExp, sql: string): string[] {
   return out;
 }
 
+/**
+ * FROM 子句里括号外的下一个逗号在哪（逗号 join 的下一项从那儿开始）；子句先完了（子句关键字、多出来的右括号、分号）就是 -1。
+ * ON 表达式、别名、表值函数的参数、子查询都在中间跳过去（后续 5）。
+ */
+function nextSource(sql: string, from: number): number {
+  let depth = 0;
+  for (let i = from; i < sql.length; i++) {
+    const c = sql[i];
+    // 字符串和带引号的名字整段跳过（里面的逗号、关键字、括号都不算）；'' 这种转义正好是两段相邻的字符串。
+    const close = c === "'" || c === '"' || c === "`" ? c : c === "[" ? "]" : null;
+    if (close) {
+      const end = sql.indexOf(close, i + 1);
+      if (end < 0) return -1;
+      i = end;
+      continue;
+    }
+    if (c === "(") depth++;
+    else if (c === ")") {
+      if (depth === 0) return -1;
+      depth--;
+    } else if (depth === 0) {
+      if (c === ",") return i + 1;
+      if (c === ";") return -1;
+      // 点后面的是列名（b.order），不是关键字（审查 4）。
+      if (/[A-Za-z]/.test(c) && (i === 0 || !/[\w.]/.test(sql[i - 1]))) {
+        CLAUSE_END_RE.lastIndex = i;
+        if (CLAUSE_END_RE.test(sql)) return -1;
+      }
+    }
+  }
+  return -1;
+}
+
+/** FROM、JOIN 后面读的表，按在 SQL 里出现的先后：逗号 join（FROM a, b x, c AS y、JOIN b ON …, c）里的每一张都算（后续 5）。 */
+function readNames(sql: string): string[] {
+  const found: { at: number; name: string }[] = [];
+  for (const m of sql.matchAll(READ_START_RE)) {
+    let at = m.index + m[0].length;
+    while (at >= 0) {
+      SPACE_RE.lastIndex = at;
+      SPACE_RE.exec(sql);
+      at = SPACE_RE.lastIndex;
+      SOURCE_RE.lastIndex = at;
+      const src = SOURCE_RE.exec(sql);
+      if (src) {
+        if (!src[2]) found.push({ at, name: src[1].toLowerCase() });
+        at = SOURCE_RE.lastIndex - (src[2] ? 1 : 0);
+      }
+      at = nextSource(sql, at);
+    }
+  }
+  const out: string[] = [];
+  for (const f of found.sort((x, y) => x.at - y.at)) if (!NOT_TABLES.has(f.name) && !out.includes(f.name)) out.push(f.name);
+  return out;
+}
+
 /** 一条（或用分号连起来的几条）SQL 读写了哪些表，按出现的先后；小写。 */
 export function sqlTables(sql: string): TableAccess {
   const hit = parsed.get(sql);
   if (hit) return hit;
   const text = stripLiterals(sql);
   const writes = names(WRITE_RE, text);
-  const reads = names(READ_RE, text);
+  const reads = readNames(text);
   const out = writes.length === 0 && reads.length === 0 ? NONE : { reads, writes };
   if (parsed.size >= PARSED_MAX) parsed.clear();
   parsed.set(sql, out);
@@ -81,6 +146,8 @@ const METHODS = ["run", "get", "all", "iterate"] as const;
 
 export class TableWatch {
   private readonly stack: Set<string>[] = [];
+  /** trackReads 进行中（跨 await）的那一份：IPC 处理函数读了哪些表（BTL-298 后续 7）。 */
+  private readonly tracked = new AsyncLocalStorage<{ into: Set<string>; open: boolean }>();
   private pending: Set<string> | null = null;
   private pendingLoud = false;
   private readonly wrapped = new WeakSet<StatementSync>();
@@ -122,10 +189,37 @@ export class TableWatch {
     }
   }
 
-  /** 缓存命中时把那一份读过的表记到正在进行的 collect 上（外层视图照样依赖它们）。 */
+  /**
+   * 跑 fn（可以是 async），它读到的表（跨 await，含它里面的 collect 和缓存命中 touch 进来的）都记进 into（BTL-298 后续 7）。
+   * 用 AsyncLocalStorage：同时在跑的别的任务读的不算进来；fn 里起的后台任务在 fn 落定之前读的算进来，之后读的不算。
+   */
+  trackReads<T>(into: Set<string>, fn: () => T): T {
+    // fn 返回（async 的话是它的 promise 落定）以后就不记了：它起的定时器、后台任务还带着这份上下文，
+    // 之后读的不是这个通道的（审查 2-1：routing:view 起的周期定时器一直活着，读的表会越记越多，写它们一律推 data）。
+    const ctx = { into, open: true };
+    const close = () => void (ctx.open = false);
+    let r: T;
+    try {
+      r = this.tracked.run(ctx, fn);
+    } catch (e) {
+      close();
+      throw e;
+    }
+    if (r instanceof Promise) r.then(close, close);
+    else close();
+    return r;
+  }
+
+
+  /** 缓存命中时把那一份读过的表记到正在进行的 collect 上（外层视图照样依赖它们），也记到 trackReads 上。 */
   touch(tables: Iterable<string>): void {
-    if (this.stack.length === 0) return;
-    for (const t of tables) for (const s of this.stack) s.add(t);
+    const ctx = this.tracked.getStore();
+    const tracked = ctx?.open ? ctx.into : undefined;
+    if (this.stack.length === 0 && !tracked) return;
+    for (const t of tables) {
+      for (const s of this.stack) s.add(t);
+      tracked?.add(t);
+    }
   }
 
   private wrap(s: StatementSync, sql: string): StatementSync {

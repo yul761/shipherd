@@ -3,7 +3,7 @@ import type { NowTarget, OpenSessionRequest } from "../../shared/types";
 import { api } from "./api";
 import { onError, reportError } from "./errors";
 import { firstRunProps, homeOpenedSignal } from "./home-view";
-import { pageChangedSignal, pageIdentity } from "./page-refresh";
+import { pageChangedSignal, pageIdentity, refreshForPage } from "./page-refresh";
 import { fixLanding, missingTicket, routeGone } from "./route-view";
 import { ArchivedPage } from "./components/ArchivedPage";
 import { AuditPage } from "./components/AuditPage";
@@ -59,12 +59,6 @@ export function App() {
   useEffect(() => {
     if (homeOpened.current.observe(route.page)) api.turnHomeOpened().catch(() => undefined);
   }, [route.page]);
-  // 换了页面：主进程全部重算、马上推一次（BTL-298）。失败（主进程在退出）不提示。
-  const pageChanged = useRef(pageChangedSignal());
-  const page = pageIdentity(route);
-  useEffect(() => {
-    if (pageChanged.current.observe(page)) api.viewsRefresh().catch(() => undefined);
-  }, [page]);
   /**
    * ticket、feature 列表和「运行情况」放在 store 里（BTL-277）：App 不订阅它们，页面和侧栏各自只订自己用的那一块，
    * hook 事件一来不再整棵树重画。跳转、打开时要的最新列表从 live.getState() 读。
@@ -82,6 +76,13 @@ export function App() {
   const [onboarding, dispatchOnboarding] = useReducer(onboardingReducer, null);
   /** 首页、侧栏、全部工作共用的一份「谁该动」（第 1 层的 turn:board）。 */
   const turn = useTurnBoard();
+  // 换了页面（BTL-298）：主进程作废缓存的视图，作废完重取全局的 store；新页面挂上时自己取一次（后续 4：不再取两遍）。
+  // useLayoutEffect：作废的请求要赶在新页面的 useEffect 取数之前发出去。失败（主进程在退出）不提示。
+  const pageChanged = useRef(pageChangedSignal());
+  const page = pageIdentity(route);
+  useLayoutEffect(() => {
+    if (pageChanged.current.observe(page)) void refreshForPage({ invalidate: api.viewsRefresh, reload: [() => void live.refresh(), turn.reload] });
+  }, [page]);
 
   useEffect(() => onError(setError), []);
   // 防休眠开关：托盘菜单里改了、或者合上盖子自动关掉，主进程都会通知。

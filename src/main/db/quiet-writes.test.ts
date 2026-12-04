@@ -1,4 +1,4 @@
-// 安静的写（BTL-298 审查 1）：高频、界面上看不出来的写照样作废视图，但不让界面全部重取。
+// 安静的写（BTL-298 审查 1）：高频、界面上看不出来的写报成不响（loud: false），table-push 既不作废视图也不推（后续 2）。
 // 每分钟的内存读数、PR / 分支轮询读到的东西没变只更新了 checked_at，这些都标成不响（loud: false）；真变了的照样响。
 import { describe, expect, it } from "vitest";
 import { BranchWatchRepo, type BranchWatchRow } from "./branch-watch-repo";

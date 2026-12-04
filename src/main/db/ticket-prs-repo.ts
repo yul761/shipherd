@@ -285,7 +285,7 @@ export class TicketPrsRepo {
 
   /**
    * 只写和库里不一样的列（BTL-298 审查 1）：PR 轮询每轮把整份状态写一遍，原来每次都算改了、推一次 data，界面全部重取。
-   * 只剩 checked_at 变了（读过的 PR 又读了一次、什么都没变）是安静的写（QUIET_WRITE）：视图照样作废，不推。
+   * 只剩 checked_at 变了（读过的 PR 又读了一次、什么都没变）是安静的写（QUIET_WRITE）：界面不显示 checked_at，不作废视图、不推。
    * 从没读过（checked_at 0）的第一次读不安静：界面上「还没读到」要跟着变。
    */
   update(id: number, p: TicketPrPatch): void {

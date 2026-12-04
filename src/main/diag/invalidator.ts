@@ -20,7 +20,7 @@ export interface InvalidatorDeps {
   now?: () => number;
 }
 
-/** 这么久里的第二次 refresh 不再作废、不再发（窗口回来时 show、restore、focus 常常一起来）。 */
+/** 这么久里的第二次 invalidateAll 不再作废（连着换几次页面）。 */
 export const REFRESH_GAP_MS = 1000;
 
 export class Invalidator {
@@ -52,20 +52,18 @@ export class Invalidator {
   }
 
   /**
-   * 窗口回来、换了页面（BTL-298）：全部作废、马上发 data（连同攒着、还没到点的范围），不等合并。
-   * 兜底：内存里的状态变了却没 notify 的，最晚在用户回来看的时候对上。REFRESH_GAP_MS 内的第二次只补发攒着的。
+   * 换了页面（BTL-298）：全部作废，内存里的状态变了却没 notify 的，新页面取的时候对上。不发（后续 4）：
+   * 新页面挂上时自己取一次，原来再推一次 data，新页面的东西就都取了两遍；全局的 store（列表、看板）由渲染进程作废完自己重取。
+   * REFRESH_GAP_MS 内的第二次不再作废（连着换页面，不用每次都重拼）。
+   * 窗口回来（show、restore、focus）不调它（后续 1）：藏着时的变化 notify 时已经作废、攒着，resume() 补发就够了；
+   * 原来每次都全部作废、重拼，用户切回来正要操作的那一下主线程要忙上几百毫秒（Windows 上光 turn.board 约 178ms）。
    */
-  refresh(): void {
+  invalidateAll(): void {
     if (this.disposed) return;
     const now = (this.d.now ?? Date.now)();
-    if (now - this.lastRefresh < REFRESH_GAP_MS) {
-      this.resume();
-      return;
-    }
+    if (now - this.lastRefresh < REFRESH_GAP_MS) return;
     this.lastRefresh = now;
     this.d.onChange?.("data");
-    this.pending.add("data");
-    this.flushNow();
   }
 
   private schedule(scope: StateScope): void {
@@ -110,4 +108,13 @@ export class Invalidator {
     this.pending.clear();
     this.held.clear();
   }
+}
+
+/**
+ * 窗口回来（show、restore、focus）时调的（BTL-298 后续 1）：只把藏着时攒下的推送发出去，不全部作废重算。
+ * 藏着时的变化 notify 时已经作废了；只在内存里、没 notify 的状态由 45 秒的兜底盖住（藏着时它也攒着，回来一起发）。
+ * 原来每次都全部作废、推 data：用户切回来正要操作的那一下主线程要重拼 turn.board、now、tickets.all（Windows 上光 turn.board 约 178ms）。
+ */
+export function windowBackHook(inv: Pick<Invalidator, "resume">): () => void {
+  return () => inv.resume();
 }

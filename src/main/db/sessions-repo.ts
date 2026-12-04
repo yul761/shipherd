@@ -300,7 +300,7 @@ export class SessionsRepo {
 
   /**
    * 最近一次采到的进程树内存（WS-M A），记在 head 上。
-   * 安静的写（BTL-298 审查 1）：每分钟每个开着的终端一次，视图照样作废，但不为它推 data；内存监控自己 notify("procs")。
+   * 安静的写（BTL-298 审查 1）：每分钟每个开着的终端一次，界面不显示 mem_kb，不作废视图、不推送；内存监控自己 notify("procs")。
    */
   setMemory(id: string, kb: number, at: number): void {
     this.db.prepare(`UPDATE sessions SET mem_kb = ?, mem_at = ? WHERE id = ? ${QUIET_WRITE}`).run(Math.round(kb), at, id);

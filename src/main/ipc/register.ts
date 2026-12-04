@@ -74,7 +74,6 @@ import { scanRepos } from "../tickets/git";
 import { TicketError, type TicketService } from "../tickets/ticket-service";
 import type { CleanupOutcome } from "../tickets/worktree-cleanup";
 import { currentLang } from "../i18n";
-import { meteredIpcResult } from "./result";
 import type { ConversationStore } from "../conversation/conversation-store";
 import { memoryHandlers } from "./memory-handlers";
 import { convHandlers } from "./conv-handlers";
@@ -102,11 +101,10 @@ import type { DiagService } from "../diag/diag-service";
 import type { FeedbackService } from "../feedback/feedback-service";
 import type { InfoflowService } from "../infoflow/infoflow-service";
 import type { FlowItemView, FlowTurnText } from "../../shared/infoflow";
-import { isReadChannel } from "./read-channels";
+import { ipcHandler } from "./handle";
 import type { UpdateCheckResult, UpdateView } from "../../shared/update";
 import type { PtySubscriptions } from "../sessions/pty-subscriptions";
 import { attachSince, attachSnapshot } from "../sessions/pty-attach";
-import { perfActivity } from "../diag/perf-stats";
 
 export interface IpcDeps {
   tickets: TicketsRepo;
@@ -242,7 +240,9 @@ export interface IpcDeps {
   turnSendToAgent: (item: { ticketKey: string; pr: { repo: string; number: number } }) => Promise<{ ok: boolean; reason?: TurnSendReason }>;
   /** 切到首页：补查请你 review 的 PR（turn:board 本身不触发查询）。 */
   turnHomeOpened: () => void;
-  /** 换了页面（BTL-298）：全部作废、马上推。 */
+  /** 每个通道处理时读了哪些表（BTL-298 后续 7，见 diag/page-reads.ts）。 */
+  pageReads?: { run<T>(channel: string, fn: () => T): T };
+  /** 换了页面（BTL-298）：缓存的视图全部作废（一秒最多一次），不推；渲染进程作废完自己重取全局的 store（后续 4）。 */
   viewsRefresh?: () => void;
   /** 重发一条递不出去的 CI 结论（工作流 W）。 */
   ciResend: (item: CiItemRef) => Promise<string>;
@@ -329,27 +329,11 @@ export interface IpcDeps {
 }
 
 export function registerIpc(d: IpcDeps): void {
-  // 计时的是 handler 同步跑的那一段（BTL-242）：它占着主进程的事件循环；异步等待（headless claude 等）不算。
-  // 写操作（不是只读通道）调之前和调完都作废视图缓存（BTL-242）：handler 里先写后读、或者写了没 notify 的，都不会读到旧的。
+  // 处理外壳（作废缓存、计时、记读到的表、记手动触发）在 ipcHandler 里，说明也在那边。
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const handle = (channel: string, fn: (...args: any[]) => unknown) => {
-    const write = !isReadChannel(channel);
-    ipcMain.handle(channel, async (_e, ...args: unknown[]) => {
-      if (write) d.onWrite?.();
-      try {
-        return await meteredIpcResult(channel, args, () => {
-          const t0 = performance.now();
-          try {
-            // BTL-299：看门狗要知道主线程卡住时在跑哪个 handler。
-            return perfActivity(`ipc ${channel}`, () => fn(...args));
-          } finally {
-            d.diag?.invoke(channel, performance.now() - t0);
-          }
-        }, d.onInvoked);
-      } finally {
-        if (write) d.onWrite?.();
-      }
-    });
+    const h = ipcHandler(channel, fn, d);
+    ipcMain.handle(channel, (_e, ...args: unknown[]) => h(...args));
   };
 
   const setFollowupStatus = (id: string, status: FollowupStatus) => {

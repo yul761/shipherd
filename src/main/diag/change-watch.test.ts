@@ -82,6 +82,21 @@ describe("minuteRefresh (BTL-275 review: what the stack tick's per-minute notify
     expect(s.sent).toBe(1);
   });
 
+  it("a check that comes a little early still sends the backstop: the timer and the backstop share one period, so a skip would double it to 90 s (BTL-298 follow-up 6)", () => {
+    const s = { t: 0, sent: 0 };
+    const tick = minuteRefresh({ notices: () => [], day: () => "d", now: () => s.t, notify: () => s.sent++ });
+    s.t += BACKSTOP_REFRESH_MS - 20;
+    tick();
+    expect(s.sent).toBe(1);
+    s.t += BACKSTOP_REFRESH_MS - 900;
+    tick();
+    expect(s.sent).toBe(2);
+    // 真的没到点（离上次不到一半）的检查不发。
+    s.t += BACKSTOP_REFRESH_MS / 3;
+    tick();
+    expect(s.sent).toBe(2);
+  });
+
   it("sends a backstop refresh on every check at the backstop interval when nothing else changed (BTL-298: was 10 minutes)", () => {
     const s0 = { notices: [] as unknown[], t: 0, sent: 0 };
     const tick = minuteRefresh({ notices: () => s0.notices, day: () => "d", now: () => s0.t, notify: () => s0.sent++ });
@@ -120,4 +135,14 @@ describe("minuteRefresh (BTL-275 review: what the stack tick's per-minute notify
     expect(s.sent).toBe(2);
   });
 
+  it("a short backstop is not cut short by the full second of slack: 2 s fires after about 1.8 s, not 1 s (follow-up review 5)", () => {
+    const s = { t: 0, sent: 0 };
+    const tick = minuteRefresh({ notices: () => [], day: () => "d", now: () => s.t, notify: () => s.sent++, backstopMs: 2000 });
+    s.t = 1500;
+    tick();
+    expect(s.sent).toBe(0);
+    s.t = 1850;
+    tick();
+    expect(s.sent).toBe(1);
+  });
 });

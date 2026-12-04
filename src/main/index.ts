@@ -16,7 +16,7 @@ import { NativeTableWorker } from "./procs/native-worker";
 import { RELOAD_WINDOW_MS, RendererHealth } from "./diag/renderer-health";
 import { collectRedactTerms } from "./diag/redact";
 import { FeedbackService, osName } from "./feedback/feedback-service";
-import { Invalidator } from "./diag/invalidator";
+import { Invalidator, windowBackHook as makeWindowBackHook } from "./diag/invalidator";
 import { PtySubscriptions } from "./sessions/pty-subscriptions";
 import { OutputBatcher } from "./sessions/output-batcher";
 import { ViewCache } from "./diag/view-cache";
@@ -25,7 +25,7 @@ import { throttle } from "./diag/throttle";
 import { isStateScope, type StateChangedPayload } from "../shared/state-scope";
 import { diagMode, perfOp, perfParts, perfStats, perfTick } from "./diag/perf-stats";
 import { ReadScope } from "./perf/read-scope";
-import { SCOPE_INVALIDATES, VIEW_KEYS } from "./diag/view-scopes";
+import { SCOPE_INVALIDATES, turnChangedBy, VIEW_KEYS } from "./diag/view-scopes";
 import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { sanitizeTask, taskMessage } from "../shared/control";
@@ -260,6 +260,7 @@ import { procTableReader, readProcTable, timedProcTable, useProcTableWorker } fr
 import { procTreeFrom } from "./sessions/proc-tree";
 import { BACKSTOP_REFRESH_MS, minuteRefresh } from "./diag/change-watch";
 import { tableChangePusher } from "./diag/table-push";
+import { PageReads } from "./diag/page-reads";
 import { MemorySamplesRepo } from "./db/memory-samples-repo";
 import { runSmoke } from "./smoke";
 import { M } from "./strings";
@@ -855,25 +856,29 @@ async function bootstrap(): Promise<void> {
   const invalidator = new Invalidator({
     emit: (scopes) => {
       safeSend(IPC.stateChanged, { scopes } satisfies StateChangedPayload);
-      if (scopes.includes("data") || scopes.includes("activity")) turnChanged?.();
+      if (turnChangedBy(scopes)) turnChanged?.();
     },
     // 按范围作废（BTL-265）：哪种范围作废哪些视图见 view-scopes.ts。
     onChange: (scope) => viewCache.invalidate(SCOPE_INVALIDATES[scope]),
     // 窗口藏着时不推（BTL-275）：攒着，窗口回来时 windowBackHook 补发一次。
     visible: windowVisible,
   });
-  // 窗口回来（show / restore / focus）：全部重算、马上推（BTL-298 的兜底之一；一秒内的几次合成一次），藏着时攒下的一起发。
-  windowBackHook = () => invalidator.refresh();
-  // 写了数据库（BTL-298）：马上只作废读过这些表的视图，界面上的东西变了才推（见 diag/table-push.ts）。
+  // 窗口回来（show / restore / focus）：把藏着时攒下的推送马上发出去（BTL-275），不再全部作废重算（BTL-298 后续 1，见 windowBackHook）。
+  windowBackHook = makeWindowBackHook(invalidator);
+  // 写了数据库（BTL-298）：马上只作废读过这些表的视图，界面上的东西变了才推 views（见 diag/table-push.ts）。
   // 没发 notify 的写入原来要等 1 秒上限过期、下一次别的推送才显示，现在写完就推。
-  onTables = tableChangePusher({ cache: viewCache, push: () => invalidator.push("data"), stat: perfStats });
+  // 页面读了哪些表（BTL-298 后续 7）：写了没缓存的页面读过的表推 data，只写了缓存视图读的推 views。
+  const pageReads = new PageReads(tableWatch);
+  onTables = tableChangePusher({ cache: viewCache, pages: pageReads, push: (scope) => invalidator.push(scope), stat: perfStats });
   // 有些地方把 notify 直接当回调传（.then(notify)）：参数不是范围的一律当 data。
   const notify = (scope?: unknown) => {
     const s = isStateScope(scope) ? scope : "data";
     // 各种范围各 notify 了几次（BTL-298）：诊断里看哪种推得最勤。
     perfStats()?.op(`views.notify.${s}`, 0);
     invalidator.notify(s);
-    // ticket、epic、产品可能变了：范围目录稍后重算一次（最多每 5 秒一次）。
+    // ticket、epic、产品可能变了：范围目录稍后重算一次（最多每 5 秒一次）。45 秒的兜底刷新也走这里，故意不跳过（BTL-298 后续 6）：
+    // 写数据库引起的推送（tableChangePusher）直接走 invalidator.push、从来不经过这里，只写了库、没 notify 就改了 ticket 的，
+    // 范围目录靠兜底对上；一次约 2 ms（Windows 库副本，87 个 ticket，mac 上量的）。
     if (s === "data") brain.scopesSoon();
   };
   // session 只是又有了输出：隔 5 秒才告诉界面一次（只有 ticket 速览听 output）。
@@ -4184,6 +4189,7 @@ async function bootstrap(): Promise<void> {
       if (h) sessions.setUserEnded(h.id, Date.now());
     },
     onWrite: () => viewCache.invalidate(),
+    pageReads,
     ptySubs,
     ptyOutput,
     views,
@@ -4391,7 +4397,7 @@ async function bootstrap(): Promise<void> {
     }),
     turnSendToAgent: (item) => turnService.sendToAgent(item),
     turnHomeOpened: () => turnService.homeOpened(),
-    viewsRefresh: () => invalidator.refresh(),
+    viewsRefresh: () => invalidator.invalidateAll(),
     // 进视图缓存（BTL-275）：每种 notify 都作废它（view-scopes.ts），只省掉同一批变化之间重复的 now:view。
     nowView: (merges) => viewCache.getFor(VIEW_KEYS.now, JSON.stringify(merges), () => turnScope.run(() => {
       // 分段计时（BTL-265）：导出诊断的 ops 里 now.* 是这一次 now:view 的各部分。

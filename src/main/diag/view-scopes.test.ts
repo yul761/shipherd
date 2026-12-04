@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { STATE_SCOPES } from "../../shared/state-scope";
-import { SCOPE_INVALIDATES, VIEW_DEPENDS, VIEW_KEYS } from "./view-scopes";
+import { SCOPE_INVALIDATES, turnChangedBy, VIEW_DEPENDS, VIEW_KEYS } from "./view-scopes";
 
 describe("SCOPE_INVALIDATES", () => {
   it("drops everything on data", () => {
@@ -38,5 +38,19 @@ describe("SCOPE_INVALIDATES", () => {
       if (keys === undefined) continue;
       for (const [key, deps] of Object.entries(VIEW_DEPENDS)) if (deps.some((d) => keys.includes(d))) expect(keys, `${s} drops ${key}`).toContain(key);
     }
+  });
+});
+
+describe("views scope (BTL-298 follow-up 3)", () => {
+  it("views drops every cached view, like data", () => {
+    expect(STATE_SCOPES).toContain("views");
+    expect(SCOPE_INVALIDATES.views).toBeUndefined();
+  });
+
+  it("the boards refetch on data, activity and views, not on memory samples, output or mailbox counts", () => {
+    expect(turnChangedBy(["views"])).toBe(true);
+    expect(turnChangedBy(["data"])).toBe(true);
+    expect(turnChangedBy(["activity"])).toBe(true);
+    expect(turnChangedBy(["procs", "output", "messages"])).toBe(false);
   });
 });

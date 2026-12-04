@@ -1,5 +1,7 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Invalidator } from "./invalidator";
+import { Invalidator, windowBackHook } from "./invalidator";
 import type { StateScope } from "../../shared/state-scope";
 
 beforeEach(() => vi.useFakeTimers());
@@ -132,37 +134,70 @@ describe("Invalidator", () => {
       expect(flushed).toEqual([["data", "activity"]]);
     });
 
-    it("refresh invalidates everything and sends data at once, with what was pending or held", () => {
-      let visible = false;
+    it("invalidateAll (a page change) drops every view at most once a second and sends nothing: the page fetches what it shows (BTL-298 follow-up 4)", () => {
       const flushed: StateScope[][] = [];
       const changes: StateScope[] = [];
       let t = 0;
-      const inv = new Invalidator({ emit: (s) => flushed.push(s), onChange: (s) => changes.push(s), visible: () => visible, now: () => t });
-      inv.notify("procs");
-      vi.advanceTimersByTime(250);
-      expect(flushed).toEqual([]);
-      visible = true;
-      inv.notify("activity");
-      inv.refresh();
-      expect(changes).toEqual(["procs", "activity", "data"]);
-      expect(flushed).toEqual([["procs", "activity", "data"]]);
-      // 窗口回来时 show、restore、focus 常常一起来：一秒内的第二次不再重算一遍。
+      const inv = new Invalidator({ emit: (s) => flushed.push(s), onChange: (s) => changes.push(s), now: () => t });
+      inv.invalidateAll();
+      expect(changes).toEqual(["data"]);
       t = 500;
-      inv.refresh();
-      expect(flushed.length).toBe(1);
-      expect(changes.length).toBe(3);
+      inv.invalidateAll();
+      expect(changes).toEqual(["data"]);
       t = 1500;
-      inv.refresh();
-      expect(flushed).toEqual([["procs", "activity", "data"], ["data"]]);
+      inv.invalidateAll();
+      expect(changes).toEqual(["data", "data"]);
       vi.advanceTimersByTime(1000);
-      expect(flushed.length).toBe(2);
+      expect(flushed).toEqual([]);
     });
 
-    it("refresh while the window is hidden invalidates but holds the send", () => {
+    it("the window-back hook (show, restore, focus) neither invalidates nor sends when nothing was held, three events in a row (BTL-298 follow-up 1)", () => {
       const flushed: StateScope[][] = [];
-      const inv = new Invalidator({ emit: (s) => flushed.push(s), visible: () => false, now: () => 0 });
-      inv.refresh();
+      const changes: StateScope[] = [];
+      let visible = false;
+      const inv = new Invalidator({ emit: (s) => flushed.push(s), onChange: (s) => changes.push(s), visible: () => visible, now: () => 5000 });
+      const back = windowBackHook(inv);
+      visible = true;
+      back();
+      back();
+      back();
+      vi.advanceTimersByTime(1000);
+      expect(changes).toEqual([]);
       expect(flushed).toEqual([]);
+      // 藏着时攒下的照发一次。
+      visible = false;
+      inv.notify("procs");
+      vi.advanceTimersByTime(1000);
+      expect(flushed).toEqual([]);
+      visible = true;
+      back();
+      back();
+      expect(flushed).toEqual([["procs"]]);
+      expect(changes).toEqual(["procs"]);
     });
+
+    it("coming back (resume) neither invalidates nor sends when nothing was held: show, restore and focus cost nothing (BTL-298 follow-up 1)", () => {
+      const flushed: StateScope[][] = [];
+      const changes: StateScope[] = [];
+      let visible = true;
+      const inv = new Invalidator({ emit: (s) => flushed.push(s), onChange: (s) => changes.push(s), visible: () => visible });
+      inv.resume();
+      vi.advanceTimersByTime(1000);
+      expect(changes).toEqual([]);
+      expect(flushed).toEqual([]);
+      // 藏着时攒下的：回来时照发，作废在 notify 的时候就做过了，不再全部作废一遍。
+      visible = false;
+      inv.notify("activity");
+      vi.advanceTimersByTime(1000);
+      visible = true;
+      inv.resume();
+      expect(changes).toEqual(["activity"]);
+      expect(flushed).toEqual([["activity"]]);
+    });
+  });
+
+  it("main wires show, restore and focus to windowBackHook, not to a full refresh (BTL-298 follow-up 1)", () => {
+    const index = readFileSync(join(__dirname, "..", "index.ts"), "utf8");
+    expect(index).toMatch(/windowBackHook = makeWindowBackHook\(invalidator\);/);
   });
 });
