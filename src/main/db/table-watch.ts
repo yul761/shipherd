@@ -29,10 +29,18 @@ const NONE: TableAccess = { reads: [], writes: [] };
 const parsed = new Map<string, TableAccess>();
 const PARSED_MAX = 5000;
 
-const NAME = String.raw`["\x60\[]?([A-Za-z_]\w*)["\x60\]]?`;
+// 表名可以带引号（"x"、`x`、[x]），前面可以带 schema（main.x、"main"."x"、temp.x：后续 5）；认出来的是表名本身。
+const Q_OPEN = String.raw`["\x60\[]?`;
+const Q_CLOSE = String.raw`["\x60\]]?`;
+const NAME = String.raw`(?:${Q_OPEN}\w+${Q_CLOSE}\s*\.\s*)?${Q_OPEN}([A-Za-z_]\w*)${Q_CLOSE}`;
 const WRITE_RE = new RegExp(String.raw`\b(?:INSERT(?:\s+OR\s+\w+)?\s+INTO|REPLACE\s+INTO|UPDATE(?:\s+OR\s+\w+)?|DELETE\s+FROM)\s+${NAME}`, "gi");
-// DELETE FROM 的目标是写不是读；表值函数（json_each(...)）不是表。
-const READ_RE = new RegExp(String.raw`(?<!\bDELETE\s+)\b(?:FROM|JOIN)\s+${NAME}(?!\s*\()`, "gi");
+// FROM、JOIN 后面开始一串来源；DELETE FROM 的目标是写不是读。
+const READ_START_RE = /(?<!\bDELETE\s+)\b(?:FROM|JOIN)\s+/gi;
+// 一项来源开头的表名；跟着 ( 的是表值函数（json_each(...)），不是表。
+const SOURCE_RE = new RegExp(String.raw`${NAME}(\s*\()?`, "iy");
+const SPACE_RE = /\s*/y;
+// FROM 子句到这些关键字（括号外）就完了，后面的逗号是列、分组、排序，不是 join（后续 5）。
+const CLAUSE_END_RE = /(?:WHERE|GROUP|ORDER|HAVING|LIMIT|WINDOW|UNION|EXCEPT|INTERSECT|RETURNING|SELECT|VALUES|SET|DO)\b/iy;
 const DDL_RE = /\b(?:CREATE|ALTER|DROP)\s+TABLE\b/i;
 /** ON CONFLICT ... DO UPDATE SET 里 UPDATE 后面跟的不是表。 */
 const NOT_TABLES = new Set(["set"]);
@@ -51,13 +59,60 @@ function names(re: RegExp, sql: string): string[] {
   return out;
 }
 
+/**
+ * FROM 子句里括号外的下一个逗号在哪（逗号 join 的下一项从那儿开始）；子句先完了（子句关键字、多出来的右括号、分号）就是 -1。
+ * ON 表达式、别名、表值函数的参数、子查询都在中间跳过去（后续 5）。
+ */
+function nextSource(sql: string, from: number): number {
+  let depth = 0;
+  for (let i = from; i < sql.length; i++) {
+    const c = sql[i];
+    if (c === "(") depth++;
+    else if (c === ")") {
+      if (depth === 0) return -1;
+      depth--;
+    } else if (depth === 0) {
+      if (c === ",") return i + 1;
+      if (c === ";") return -1;
+      if (/[A-Za-z]/.test(c) && (i === 0 || !/\w/.test(sql[i - 1]))) {
+        CLAUSE_END_RE.lastIndex = i;
+        if (CLAUSE_END_RE.test(sql)) return -1;
+      }
+    }
+  }
+  return -1;
+}
+
+/** FROM、JOIN 后面读的表，按在 SQL 里出现的先后：逗号 join（FROM a, b x, c AS y、JOIN b ON …, c）里的每一张都算（后续 5）。 */
+function readNames(sql: string): string[] {
+  const found: { at: number; name: string }[] = [];
+  for (const m of sql.matchAll(READ_START_RE)) {
+    let at = m.index + m[0].length;
+    while (at >= 0) {
+      SPACE_RE.lastIndex = at;
+      SPACE_RE.exec(sql);
+      at = SPACE_RE.lastIndex;
+      SOURCE_RE.lastIndex = at;
+      const src = SOURCE_RE.exec(sql);
+      if (src) {
+        if (!src[2]) found.push({ at, name: src[1].toLowerCase() });
+        at = SOURCE_RE.lastIndex - (src[2] ? 1 : 0);
+      }
+      at = nextSource(sql, at);
+    }
+  }
+  const out: string[] = [];
+  for (const f of found.sort((x, y) => x.at - y.at)) if (!NOT_TABLES.has(f.name) && !out.includes(f.name)) out.push(f.name);
+  return out;
+}
+
 /** 一条（或用分号连起来的几条）SQL 读写了哪些表，按出现的先后；小写。 */
 export function sqlTables(sql: string): TableAccess {
   const hit = parsed.get(sql);
   if (hit) return hit;
   const text = stripLiterals(sql);
   const writes = names(WRITE_RE, text);
-  const reads = names(READ_RE, text);
+  const reads = readNames(text);
   const out = writes.length === 0 && reads.length === 0 ? NONE : { reads, writes };
   if (parsed.size >= PARSED_MAX) parsed.clear();
   parsed.set(sql, out);
