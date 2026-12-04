@@ -862,8 +862,9 @@ async function bootstrap(): Promise<void> {
     // 窗口藏着时不推（BTL-275）：攒着，窗口回来时 windowBackHook 补发一次。
     visible: windowVisible,
   });
-  // 窗口回来（show / restore / focus）：全部重算、马上推（BTL-298 的兜底之一；一秒内的几次合成一次），藏着时攒下的一起发。
-  windowBackHook = () => invalidator.refresh();
+  // 窗口回来（show / restore / focus）：把藏着时攒下的推送马上发出去（BTL-275）。不再全部作废重算（BTL-298 后续 1）：
+  // 藏着时的变化 notify 时已经作废了；只在内存里、没 notify 的状态由 45 秒的兜底刷新盖住（藏着时它也攒着，回来一起发）。
+  windowBackHook = () => invalidator.resume();
   // 写了数据库（BTL-298）：马上只作废读过这些表的视图，界面上的东西变了才推 views（见 diag/table-push.ts）。
   // 没发 notify 的写入原来要等 1 秒上限过期、下一次别的推送才显示，现在写完就推。
   onTables = tableChangePusher({ cache: viewCache, push: (scope) => invalidator.push(scope), stat: perfStats });
@@ -4391,7 +4392,7 @@ async function bootstrap(): Promise<void> {
     }),
     turnSendToAgent: (item) => turnService.sendToAgent(item),
     turnHomeOpened: () => turnService.homeOpened(),
-    viewsRefresh: () => invalidator.refresh(),
+    viewsRefresh: () => invalidator.invalidateAll(),
     // 进视图缓存（BTL-275）：每种 notify 都作废它（view-scopes.ts），只省掉同一批变化之间重复的 now:view。
     nowView: (merges) => viewCache.getFor(VIEW_KEYS.now, JSON.stringify(merges), () => turnScope.run(() => {
       // 分段计时（BTL-265）：导出诊断的 ops 里 now.* 是这一次 now:view 的各部分。

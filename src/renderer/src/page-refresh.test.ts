@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { pageChangedSignal, pageIdentity } from "./page-refresh";
+import { pageChangedSignal, pageIdentity, refreshForPage } from "./page-refresh";
 
 describe("pageChangedSignal (BTL-298: refresh at once on a page change)", () => {
   it("fires when the page or the thing it shows changes, not on the first page or a re-render of the same page", () => {
@@ -19,5 +19,26 @@ describe("pageChangedSignal (BTL-298: refresh at once on a page change)", () => 
     expect(pageIdentity({ page: "feature", id: 3 })).not.toBe(pageIdentity({ page: "feature", id: 4 }));
     expect(pageIdentity({ page: "settings", nonce: 1 })).toBe(pageIdentity({ page: "settings", nonce: 2 }));
     expect(pageIdentity({ page: "home" })).not.toBe(pageIdentity({ page: "all" }));
+  });
+});
+
+describe("refreshForPage (BTL-298 follow-up 4: one fetch per page change)", () => {
+  it("asks main to drop its cached views first, and only then reloads the global stores; the new page fetches its own data once on mount", async () => {
+    const log: string[] = [];
+    let done!: () => void;
+    const p = refreshForPage({
+      invalidate: () => (log.push("invalidate"), new Promise<void>((r) => (done = r))),
+      reload: [() => log.push("live"), () => log.push("turn")],
+    });
+    expect(log).toEqual(["invalidate"]);
+    done();
+    await p;
+    expect(log).toEqual(["invalidate", "live", "turn"]);
+  });
+
+  it("reloads nothing when main could not be asked (it is quitting)", async () => {
+    const log: string[] = [];
+    await refreshForPage({ invalidate: () => Promise.reject(new Error("gone")), reload: [() => log.push("live")] });
+    expect(log).toEqual([]);
   });
 });

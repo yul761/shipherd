@@ -242,7 +242,7 @@ export interface IpcDeps {
   turnSendToAgent: (item: { ticketKey: string; pr: { repo: string; number: number } }) => Promise<{ ok: boolean; reason?: TurnSendReason }>;
   /** 切到首页：补查请你 review 的 PR（turn:board 本身不触发查询）。 */
   turnHomeOpened: () => void;
-  /** 换了页面（BTL-298）：全部作废、马上推。 */
+  /** 换了页面（BTL-298）：缓存的视图全部作废（一秒最多一次），不推；渲染进程作废完自己重取全局的 store（后续 4）。 */
   viewsRefresh?: () => void;
   /** 重发一条递不出去的 CI 结论（工作流 W）。 */
   ciResend: (item: CiItemRef) => Promise<string>;
