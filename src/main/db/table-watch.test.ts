@@ -95,6 +95,29 @@ describe("TableWatch.trackReads (BTL-298 follow-up 7: which tables an IPC handle
     expect([...into]).toEqual(["b"]);
   });
 
+  // 处理函数里起的定时器、后台任务在它返回以后才读的，不算这个通道的（审查 2-1：routing:view 起的周期定时器一直活着）。
+  it("stops recording once fn has returned or its promise settled, even for timers it started", async () => {
+    const { db, watch } = setup();
+    const into = new Set<string>();
+    let later!: () => void;
+    const fired = new Promise<void>((r) => (later = r));
+    await watch.trackReads(into, async () => {
+      await Promise.resolve();
+      db.prepare(`SELECT * FROM a`).all();
+      setTimeout(() => {
+        db.prepare(`SELECT * FROM b`).all();
+        watch.touch(["c"]);
+        later();
+      }, 0);
+    });
+    await fired;
+    expect([...into]).toEqual(["a"]);
+    const sync = new Set<string>();
+    watch.trackReads(sync, () => void setTimeout(() => db.prepare(`SELECT * FROM c`).all(), 0));
+    await new Promise((r) => setTimeout(r, 5));
+    expect([...sync]).toEqual([]);
+  });
+
   it("a collect nested in a tracked call records into both", () => {
     const { db, watch } = setup();
     const into = new Set<string>();

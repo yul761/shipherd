@@ -147,7 +147,7 @@ const METHODS = ["run", "get", "all", "iterate"] as const;
 export class TableWatch {
   private readonly stack: Set<string>[] = [];
   /** trackReads 进行中（跨 await）的那一份：IPC 处理函数读了哪些表（BTL-298 后续 7）。 */
-  private readonly tracked = new AsyncLocalStorage<Set<string>>();
+  private readonly tracked = new AsyncLocalStorage<{ into: Set<string>; open: boolean }>();
   private pending: Set<string> | null = null;
   private pendingLoud = false;
   private readonly wrapped = new WeakSet<StatementSync>();
@@ -191,15 +191,30 @@ export class TableWatch {
 
   /**
    * 跑 fn（可以是 async），它读到的表（跨 await，含它里面的 collect 和缓存命中 touch 进来的）都记进 into（BTL-298 后续 7）。
-   * 用 AsyncLocalStorage：同时在跑的别的任务读的不算进来；fn 里起的后台任务读的会算进来（多记只是多推几次）。
+   * 用 AsyncLocalStorage：同时在跑的别的任务读的不算进来；fn 里起的后台任务在 fn 落定之前读的算进来，之后读的不算。
    */
   trackReads<T>(into: Set<string>, fn: () => T): T {
-    return this.tracked.run(into, fn);
+    // fn 返回（async 的话是它的 promise 落定）以后就不记了：它起的定时器、后台任务还带着这份上下文，
+    // 之后读的不是这个通道的（审查 2-1：routing:view 起的周期定时器一直活着，读的表会越记越多，写它们一律推 data）。
+    const ctx = { into, open: true };
+    const close = () => void (ctx.open = false);
+    let r: T;
+    try {
+      r = this.tracked.run(ctx, fn);
+    } catch (e) {
+      close();
+      throw e;
+    }
+    if (r instanceof Promise) r.then(close, close);
+    else close();
+    return r;
   }
+
 
   /** 缓存命中时把那一份读过的表记到正在进行的 collect 上（外层视图照样依赖它们），也记到 trackReads 上。 */
   touch(tables: Iterable<string>): void {
-    const tracked = this.tracked.getStore();
+    const ctx = this.tracked.getStore();
+    const tracked = ctx?.open ? ctx.into : undefined;
     if (this.stack.length === 0 && !tracked) return;
     for (const t of tables) {
       for (const s of this.stack) s.add(t);

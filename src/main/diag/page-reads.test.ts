@@ -17,6 +17,16 @@ function sources(dir: string, ext: RegExp): string[] {
   });
 }
 
+/** from 是左括号后面一位：到配对的右括号为止的参数原文。 */
+function callArgs(src: string, from: number): string {
+  let depth = 1;
+  for (let i = from; i < src.length; i++) {
+    if (src[i] === "(") depth++;
+    else if (src[i] === ")" && --depth === 0) return src.slice(from, i);
+  }
+  return src.slice(from);
+}
+
 const fakeWatch = () => {
   let store: Set<string> | null = null;
   return {
@@ -44,6 +54,14 @@ describe("PageReads (BTL-298 follow-up 7)", () => {
     expect(p.snapshot()).toEqual({ "infoflow:list": ["infoflow_items"], "inbox:list": ["inbox"] });
   });
 
+  // 它直接读 sessions、settings，不走视图缓存：不记的话只靠碰巧有缓存视图读 sessions 才推（审查 2-3）。
+  it("tracks sessions:unclaimedCount, which is not served from the view cache", () => {
+    const w = fakeWatch();
+    const p = new PageReads(w);
+    p.run(IPC.sessionsUnclaimedCount, () => w.read("sessions"));
+    expect(p.readAny(new Set(["sessions"]))).toBe(true);
+  });
+
   it("does not track the cached view channels", () => {
     const w = fakeWatch();
     const p = new PageReads(w);
@@ -67,14 +85,14 @@ describe("page reads cannot be bypassed (BTL-298 follow-up 7)", () => {
   });
 
   it("the cached view channels are exactly the ones the live store and the boards fetch, and nothing else in the renderer fetches them", () => {
-    expect([...VIEW_CHANNELS].sort()).toEqual([IPC.featuresList, IPC.nowView, IPC.sessionsUnclaimedCount, IPC.ticketsList, IPC.turnBoard].sort());
+    expect([...VIEW_CHANNELS].sort()).toEqual([IPC.featuresList, IPC.nowView, IPC.ticketsList, IPC.turnBoard].sort());
     const renderer = join(__dirname, "..", "..", "renderer", "src");
     const api = readFileSync(join(renderer, "api.ts"), "utf8");
     // api 里取这些通道的方法名。
     const methods = [...api.matchAll(/^\s+(\w+): \([^)]*\) => call<[^>]*>\(IPC\.(\w+)/gm)]
       .filter((m) => VIEW_CHANNELS.has(IPC[m[2] as keyof typeof IPC]))
       .map((m) => m[1]);
-    expect(methods.sort()).toEqual(["listFeatures", "listTickets", "nowView", "turnBoard", "unclaimedCount"]);
+    expect(methods.sort()).toEqual(["listFeatures", "listTickets", "nowView", "turnBoard"]);
     const callers = new Set<string>();
     for (const f of sources(renderer, /\.tsx?$/)) {
       const text = readFileSync(f, "utf8");
@@ -112,11 +130,16 @@ describe("page reads cannot be bypassed (BTL-298 follow-up 7)", () => {
     const bad: string[] = [];
     let seen = 0;
     for (const f of sources(renderer, /\.tsx?$/)) {
-      for (const m of readFileSync(f, "utf8").matchAll(/useStateRefetch(?:<[^>]*>)?\(\s*[^,]+,\s*(?:async )?\(\) =>\s*(?:await )?api\.(\w+)\(/g)) {
-        const channel = channelOf.get(m[1]);
-        if (channel === undefined) continue;
-        seen++;
-        if (!isReadChannel(channel)) bad.push(`${f.slice(f.indexOf("src/"))}: api.${m[1]} → ${channel}`);
+      // useStateRefetch(key, api.x)、(key, () => api.x(…))、多行的 async () => { … api.x(…) … }：调用的参数里提到的 api 方法都算。
+      const src = readFileSync(f, "utf8");
+      for (const m of src.matchAll(/useStateRefetch(?:<[^>]*>)?\(/g)) {
+        const args = callArgs(src, m.index + m[0].length);
+        for (const c of args.matchAll(/\bapi\.(\w+)\b/g)) {
+          const channel = channelOf.get(c[1]);
+          if (channel === undefined) continue;
+          seen++;
+          if (!isReadChannel(channel)) bad.push(`${f.slice(f.indexOf("src/"))}: api.${c[1]} → ${channel}`);
+        }
       }
       // 自己订阅 onStateChanged 的页面：推送时调的 load（const load = …，到下一个同缩进的收尾为止）里取的。
       const text = readFileSync(f, "utf8");
@@ -131,7 +154,7 @@ describe("page reads cannot be bypassed (BTL-298 follow-up 7)", () => {
         }
       }
     }
-    expect(seen).toBeGreaterThan(30);
+    expect(seen).toBeGreaterThan(70);
     expect(bad).toEqual([]);
   });
 });

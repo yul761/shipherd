@@ -2,7 +2,8 @@
 // 写了它们读过的表就推 data，不靠每条写入路径记得 notify，以后新加的写入也一样。
 // 每个 IPC 通道处理时读到的表都记下来（register 的 handle 外壳调 run，TableWatch.trackReads 跨 await 记），
 // 处理函数里用到的缓存视图也算（页面照样依赖那些表）。缓存视图自己的通道（VIEW_CHANNELS）不记：它们的表写了推 views 就够了。
-// 写通道在写之前读的表也会记进来：多记只是多推几次 data，不会漏。
+// 只记读通道（register 的 handle 外壳看 isReadChannel）：写通道写之前读的表记进来的话，那张表以后每次写都推 data。
+// 处理函数返回（或 promise 落定）以后，它起的定时器、后台任务再读的不算（TableWatch.trackReads）。
 import type { TableWatch } from "../db/table-watch";
 import { VIEW_CHANNELS } from "./view-scopes";
 

@@ -41,13 +41,14 @@ export const SCOPE_INVALIDATES: Record<StateScope, readonly string[] | undefined
   views: undefined,
 };
 
-/** 这一次推送要不要让看板（turn:board）重取：看板读 tickets、features、PR 和活动，内存读数、输出、信箱次数都不读。 */
 /**
  * 由视图缓存供数、渲染进程里只有 live store（听 CACHED_VIEW_SCOPES）和看板（听 turn:changed）取的通道（BTL-298 后续 7）。
  * 它们的表写了只推 views；别的通道读过的表写了推 data（见 page-reads.ts）。page-reads.test 盯着渲染进程别的地方不取它们。
+ * sessions:unclaimedCount 不在里面：它直接读 sessions、settings，不走视图缓存，照别的页面一样记它读的表（审查 2-3）。
  */
-export const VIEW_CHANNELS: ReadonlySet<string> = new Set([IPC.ticketsList, IPC.featuresList, IPC.sessionsUnclaimedCount, IPC.nowView, IPC.turnBoard]);
+export const VIEW_CHANNELS: ReadonlySet<string> = new Set([IPC.ticketsList, IPC.featuresList, IPC.nowView, IPC.turnBoard]);
 
+/** 这一次推送要不要让看板（turn:board）重取：看板读 tickets、features、PR 和活动，内存读数、输出、信箱次数都不读。 */
 export function turnChangedBy(scopes: readonly StateScope[]): boolean {
   return scopes.some((s) => s === "data" || s === "activity" || s === "views");
 }
