@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TurnBoard } from "../../shared/turn";
 import { boardFor, createTurnBoardLoader, TURN_DEBOUNCE_MS } from "./turn-board-loader";
+import { noteScroll, SCROLL_QUIET_MS } from "./scroll-quiet";
 
 const board = (you: number): TurnBoard => ({ counts: { you } } as unknown as TurnBoard);
 
@@ -54,6 +55,30 @@ describe("createTurnBoardLoader", () => {
     vi.advanceTimersByTime(TURN_DEBOUNCE_MS - 1);
     expect(h.d.fetch).toHaveBeenCalledTimes(1);
     vi.advanceTimersByTime(1);
+    expect(h.d.fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("every later push fetches again when nobody is scrolling (BTL-298: the hold for scrolling must not swallow them)", () => {
+    const h = harness();
+    createTurnBoardLoader(h.d);
+    for (let i = 2; i <= 4; i++) {
+      h.fire();
+      vi.advanceTimersByTime(TURN_DEBOUNCE_MS);
+      expect(h.d.fetch).toHaveBeenCalledTimes(i);
+    }
+  });
+
+  it("while the user scrolls, a push waits until the wheel is still, and pushes meanwhile fold into that one fetch (BTL-298)", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance", "Date"] });
+    const h = harness();
+    createTurnBoardLoader(h.d);
+    noteScroll();
+    h.fire();
+    vi.advanceTimersByTime(TURN_DEBOUNCE_MS);
+    h.fire();
+    vi.advanceTimersByTime(TURN_DEBOUNCE_MS);
+    expect(h.d.fetch).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(SCROLL_QUIET_MS);
     expect(h.d.fetch).toHaveBeenCalledTimes(2);
   });
 

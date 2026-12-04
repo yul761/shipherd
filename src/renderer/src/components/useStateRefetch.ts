@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api } from "../api";
 import { reportError } from "../errors";
 import { keepSame } from "../keep-same";
+import { whenScrollQuiet } from "../scroll-quiet";
 import type { StateScope } from "../../../shared/state-scope";
 
 /** hook 事件一来一串：合并成一次重读（和 App 的刷新一样）。 */
@@ -18,6 +19,7 @@ export function useStateRefetch<T>(key: string, fetch: () => Promise<T>, opts: {
     let live = true;
     let seq = 0;
     let timer: ReturnType<typeof setTimeout> | null = null;
+    let deferred: (() => void) | null = null;
     const load = () => {
       const n = ++seq;
       // 内容没变就留着旧对象（BTL-242）：用它的组件不跟着重画。
@@ -26,11 +28,19 @@ export function useStateRefetch<T>(key: string, fetch: () => Promise<T>, opts: {
     load();
     const off = api.onStateChanged(() => {
       if (timer) clearTimeout(timer);
-      timer = setTimeout(load, STATE_DEBOUNCE_MS);
+      timer = setTimeout(() => {
+        timer = null;
+        // 用户在滚动时等滚动停下再取（scroll-quiet）。
+        deferred ??= whenScrollQuiet(() => {
+          deferred = null;
+          load();
+        });
+      }, STATE_DEBOUNCE_MS);
     }, opts.scopes);
     return () => {
       live = false;
       if (timer) clearTimeout(timer);
+      deferred?.();
       off();
     };
   }, [key]);

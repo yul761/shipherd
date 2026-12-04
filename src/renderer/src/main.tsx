@@ -5,6 +5,7 @@ import { App } from "./App";
 import { browserLongTaskObserver, startLongTaskReporter } from "./diag";
 import { migrateLegacyPrefs } from "./local-prefs";
 import { setUiLang } from "./strings";
+import { watchScrolling } from "./scroll-quiet";
 import "./styles.css";
 
 // 改名前（BTL-260）的 butler.* 本地偏好搬到 shipherd.*：在任何组件读它们之前。
@@ -20,6 +21,9 @@ startLongTaskReporter({
   setInterval: (fn, ms) => window.setInterval(fn, ms),
   clearInterval: (h) => window.clearInterval(h as number),
 });
+
+// 滚动时推送触发的重取往后放（scroll-quiet）。
+watchScrolling();
 
 // 实况窗口卡片上的工具调用：从启动起一直收（BTL-242），不只是实况挂着的时候。
 startActivityLog();

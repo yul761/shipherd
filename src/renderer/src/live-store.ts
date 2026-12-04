@@ -11,6 +11,7 @@ import type { StateScope } from "../../shared/state-scope";
 import type { NameCtx } from "./home-view";
 import { keepSame } from "./keep-same";
 import { LIVE_SCOPES } from "./state-bus";
+import { whenScrollQuiet } from "./scroll-quiet";
 
 /** 状态变化事件合并的时间窗。 */
 export const STATE_DEBOUNCE_MS = 80;
@@ -141,6 +142,7 @@ export function createLiveStore(api: LiveApi, opts: LiveStoreOptions): LiveStore
       // 这一阵推送里出现过的范围（BTL-298）：防抖到了按它们决定取哪几块。
       let got: StateScope[] = [];
       let unknown = false;
+      let deferred: (() => void) | null = null;
       // 列表、首页都带着 session 的活动和内存读数：这些范围也要听（BTL-242）。
       const off = api.onStateChanged((scopes) => {
         if (scopes.length === 0) unknown = true;
@@ -148,14 +150,19 @@ export function createLiveStore(api: LiveApi, opts: LiveStoreOptions): LiveStore
         if (timer !== null) ct(timer);
         timer = st(() => {
           timer = null;
-          const parts = unknown ? ALL_PARTS : partsFor(got);
-          got = [];
-          unknown = false;
-          void refresh(parts);
+          // 用户在滚动时等滚动停下再取（scroll-quiet）；等的期间来的范围一起算进去。
+          deferred ??= whenScrollQuiet(() => {
+            deferred = null;
+            const parts = unknown ? ALL_PARTS : partsFor(got);
+            got = [];
+            unknown = false;
+            void refresh(parts);
+          });
         }, opts.debounceMs ?? STATE_DEBOUNCE_MS);
       }, LIVE_SCOPES);
       return () => {
         if (timer !== null) ct(timer);
+        deferred?.();
         off();
       };
     },
