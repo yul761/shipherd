@@ -3,6 +3,7 @@ import { basename, dirname, join } from "node:path";
 import type { UsageRepo, UsageRow, UsageSource } from "../db/usage-repo";
 import { TranscriptHub, type TailLine, type TailSink, type TailStat } from "../sessions/transcript-hub";
 import { parseUsageLine, usageOfLongLine, usageOfValue } from "./usage-parse";
+import { perfTick } from "../diag/perf-stats";
 
 export const USAGE_SCAN_MS = 30_000;
 export const USAGE_CHUNK_BYTES = 1024 * 1024;
@@ -48,7 +49,7 @@ export class UsageScanner {
 
   start(intervalMs = USAGE_SCAN_MS): void {
     if (this.timer) return;
-    this.timer = setInterval(() => void this.scanAll(), intervalMs);
+    this.timer = setInterval(() => void perfTick("tick.usage", () => this.scanAll()), intervalMs);
     void this.scanAll();
   }
 

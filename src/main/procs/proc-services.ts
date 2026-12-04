@@ -128,10 +128,10 @@ export function createProcServices(d: ProcServicesDeps): ProcServices {
     now: Date.now,
     log: d.log,
   });
-  monitor.onSample((s) => orphans.onSample(s));
-  monitor.onSample((s) => priority.onSample(s));
-  monitor.onSample((s) => memRefresh.onSample(s));
-  if (d.onSample) monitor.onSample(d.onSample);
+  monitor.onSample((s) => orphans.onSample(s), "orphans");
+  monitor.onSample((s) => priority.onSample(s), "priority");
+  monitor.onSample((s) => memRefresh.onSample(s), "memRefresh");
+  if (d.onSample) monitor.onSample(d.onSample, "hibernator");
 
   const restore = (termId: string): void => void priority.restoreTerm(termId).catch((e: unknown) => d.log("restoring priority failed", e));
   return {

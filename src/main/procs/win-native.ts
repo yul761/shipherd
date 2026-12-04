@@ -50,6 +50,10 @@ let scopeProvider: (() => Iterable<number>) | null = null;
 export function setCmdlineScope(provider: (() => Iterable<number>) | null): void {
   scopeProvider = provider;
 }
+/** 现在登记的那些 pid（读表放到 worker 里时由主线程算好带过去，BTL-299）。 */
+export function cmdlineScopePids(): number[] {
+  return [...(scopeProvider?.() ?? [])];
+}
 
 /**
  * 要读命令行的 pid：roots 和它们的子孙（按 ppid）。和 proc-table 的 childrenIndex 一样，比父进程还早启动的不算子进程

@@ -8,6 +8,7 @@ import { prefilterBashHook } from "../../shared/hook-prefilter";
 import { POST_BASH_COMBO, PRE_BASH_COMBO } from "../../shared/hook-modes";
 import { renameWithRetrySync } from "../util/fs-retry";
 import { GIT_SAFE_ARGS, gitBinary } from "../util/git-path";
+import { perfOp } from "../diag/perf-stats";
 
 /** feature 记忆的 remember 工具：约定广播（BTL-245）的来源。 */
 export const REMEMBER_TOOL = "mcp__shipherd-feature__remember";
@@ -158,7 +159,8 @@ function git(cwd: string, args: string[]): { status: number | null; stdout: stri
   } catch {
     return { status: null, stdout: "" };
   }
-  const r = spawnSync(bin, [...GIT_SAFE_ARGS, ...args], { cwd, env: gitEnv(), timeout: 5000, windowsHide: true, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+  // 同步的，挡着主线程：计时（BTL-299）。
+  const r = perfOp("git.sync", () => spawnSync(bin, [...GIT_SAFE_ARGS, ...args], { cwd, env: gitEnv(), timeout: 5000, windowsHide: true, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }));
   return { status: r.error ? null : r.status, stdout: r.stdout ?? "" };
 }
 

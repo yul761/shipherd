@@ -282,24 +282,42 @@ export function perfParts(prefix: string): PerfParts {
   };
 }
 
+/** 一个异步的活开始了：「正在做」里带上它，直到返回的 leave 被调。没装 sink 时什么都不做。 */
+function enterAsync(name: string): () => void {
+  if (!activitySink) return () => undefined;
+  asyncRunning.set(name, (asyncRunning.get(name) ?? 0) + 1);
+  publishActivity();
+  return () => {
+    if (!activitySink) return;
+    const n = (asyncRunning.get(name) ?? 1) - 1;
+    if (n > 0) asyncRunning.set(name, n);
+    else asyncRunning.delete(name);
+    publishActivity();
+  };
+}
+
 /** 计时一段异步的活（从开始到结束的墙钟时间，含等待）。 */
 export async function perfOpAsync<T>(name: string, fn: () => Promise<T>): Promise<T> {
   const s = active;
-  const tracked = activitySink !== null;
-  if (tracked) {
-    asyncRunning.set(name, (asyncRunning.get(name) ?? 0) + 1);
-    publishActivity();
-  }
+  const leaveAsync = enterAsync(name);
   const t0 = performance.now();
   try {
     return await fn();
   } finally {
     s?.op(name, performance.now() - t0);
-    if (tracked && activitySink) {
-      const n = (asyncRunning.get(name) ?? 1) - 1;
-      if (n > 0) asyncRunning.set(name, n);
-      else asyncRunning.delete(name);
-      publishActivity();
-    }
+    leaveAsync();
   }
+}
+
+/**
+ * 定时器、后台的一拍（BTL-299）：同步的那一段按 perfOp 计时；返回 promise 的，结束之前「正在做」里一直带着它（async 名字），
+ * 后面某段续体卡住主线程时，看门狗写的那一行至少知道是谁的。返回值原样交回（失败的 promise 也是）。
+ */
+export function perfTick<T>(name: string, fn: () => T): T {
+  const r = perfOp(name, fn);
+  if (r instanceof Promise) {
+    const leaveAsync = enterAsync(name);
+    r.then(leaveAsync, leaveAsync);
+  }
+  return r;
 }

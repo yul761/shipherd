@@ -2,6 +2,7 @@
 // 自动检查失败一律静默（只写日志）；手动检查把结果和原因交给界面。每次真的跑了 gh 的查询都记进审计。
 import { compareVersions, displayVersion, isNewerRelease, parseVersion, type ReleaseInfo, type UpdateFailReason, type UpdateCheckResult, type UpdateView } from "../../shared/update";
 import { RELEASE_API_PATH, type LatestReleaseResult } from "./release-source";
+import { perfTick } from "../diag/perf-stats";
 
 export const UPDATE_CHECK_DAY_MS = 24 * 3600_000;
 /** 多久看一次「满 24 小时没有」：Shipherd 一开好几天也能每天查一次。 */
@@ -81,7 +82,7 @@ export class UpdateChecker {
     if (this.timer) clearInterval(this.timer);
     this.stopped = false;
     void this.autoCheck();
-    this.timer = setInterval(() => void this.autoCheck(), intervalMs);
+    this.timer = setInterval(() => void perfTick("tick.update", () => this.autoCheck()), intervalMs);
     this.timer.unref?.();
   }
 

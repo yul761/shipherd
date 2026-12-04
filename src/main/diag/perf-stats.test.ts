@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { diagMode, PerfStats, perfActivity, perfOp, perfOpAsync, perfParts, setActivitySink, setPerfStats } from "./perf-stats";
+import { diagMode, PerfStats, perfActivity, perfOp, perfOpAsync, perfParts, perfTick, setActivitySink, setPerfStats } from "./perf-stats";
 
 function make(mode: "on" | "verbose" = "on") {
   let t = 0;
@@ -190,6 +190,34 @@ describe("activity (BTL-299)", () => {
       expect(seen[seen.length - 1]).toBe("");
     } finally {
       setActivitySink(null);
+    }
+  });
+
+  it("perfTick times the sync part of a timer callback and keeps its name in the activity until a returned promise settles", async () => {
+    const stats = new PerfStats({ now: () => 0, log: () => undefined, mode: "on" });
+    setPerfStats(stats);
+    const seen: string[] = [];
+    setActivitySink((t) => seen.push(t));
+    try {
+      let release!: () => void;
+      const r = perfTick("tick.mailbox", () => new Promise<void>((res) => (release = res)));
+      expect(seen).toEqual(["tick.mailbox", "", "async tick.mailbox"]);
+      expect(stats.current().ops["tick.mailbox"]?.n).toBe(1);
+      release();
+      await r;
+      await Promise.resolve();
+      expect(seen.at(-1)).toBe("");
+      // 同步的：只计时，不留 async。
+      expect(perfTick("tick.sync", () => 7)).toBe(7);
+      expect(seen.at(-1)).toBe("");
+      // 失败的 promise 照样清掉名字，原样交给调用方。
+      const bad = perfTick("tick.bad", () => Promise.reject(new Error("x")));
+      await expect(bad).rejects.toThrow("x");
+      await Promise.resolve();
+      expect(seen.at(-1)).toBe("");
+    } finally {
+      setActivitySink(null);
+      setPerfStats(null);
     }
   });
 });

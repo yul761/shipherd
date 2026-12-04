@@ -13,6 +13,7 @@ import type { CiItem } from "./ci-delivery";
 import { PR_STATES, type PrLinker } from "./pr-links";
 import { firstCommitObservation, prObservations, scopeOf, stageKey, type ObsScope, type PrSnapshot } from "./pr-observe";
 import { branchTargets, capRound, nextBranchCheckAt, nextPrCheckAt, PR_SLOW_MS, PR_WATCH_MAX, prPolls, type BranchTarget, type PrPoll } from "./pr-schedule";
+import { perfTick } from "../diag/perf-stats";
 
 /** 每次 gh 调用的超时。 */
 export const PR_GH_TIMEOUT_MS = 5000;
@@ -187,7 +188,7 @@ export class PrWatcher {
 
   start(tickMs = 15_000): void {
     this.stop();
-    this.timer = setInterval(() => void this.check(), tickMs);
+    this.timer = setInterval(() => void perfTick("tick.prWatch", () => this.check()), tickMs);
     this.timer.unref?.();
     // 启动时先查一轮：Shipherd 没开着的时候 PR 和 CI 可能都变了。
     void this.check();
@@ -273,7 +274,7 @@ export class PrWatcher {
     if (this.soonTimer) return;
     this.soonTimer = setTimeout(() => {
       this.soonTimer = null;
-      void this.check().then(() => {
+      void perfTick("tick.prWatch", () => this.check()).then(() => {
         // 赶上的是已经在跑的那一轮，它没带上这些。
         if (this.dueRepos.size > 0 || this.dueTickets.size > 0) void this.check();
       });

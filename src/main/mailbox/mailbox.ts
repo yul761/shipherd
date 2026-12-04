@@ -12,6 +12,7 @@ import { PATROL_ETA_REASONS, type MailboxAttempt, type MailboxBlockReason, type 
 import type { NewSessionMessage, SessionMessage, SessionMessagesRepo } from "../db/session-messages-repo";
 import type { DeliveryCheck } from "../sessions/delivery-guard";
 import type { DeliverResult } from "../sessions/pty-manager";
+import { perfTick } from "../diag/perf-stats";
 import { M } from "../strings";
 import { wakesUrgently } from "./wake";
 
@@ -426,7 +427,15 @@ export class Mailbox {
     const ids = new Set(changed);
     this.attempted(tried ? list : list.filter((m) => ids.has(m.id)), reason);
     if (changed.length === 0) return;
-    this.d.log(`mailbox: ${head} blocked (${reason}): ${changed.length} message(s) waiting`);
+    // 之前的原因和是哪几条（BTL-299）：同一批消息反复「变了」时，看得出是被清掉了（none）还是换了原因、是不是新的一条。
+    const was = [...new Set(list.filter((m) => ids.has(m.id)).map((m) => m.blockedReason ?? "none"))].join("/");
+    // 每条带上种类和 ref 的前缀（ci、brain、review…）：看得出是哪个来源撤了又重发。
+    const byId = new Map(list.map((m) => [m.id, m]));
+    const which = changed.slice(0, 3).map((id) => {
+      const m = byId.get(id);
+      return [id.slice(0, 8), m?.kind, m?.ref?.split(":")[0]].filter(Boolean).join(" ");
+    }).join(", ") + (changed.length > 3 ? ", …" : "");
+    this.d.log(`mailbox: ${head} blocked (${reason}): ${changed.length} message(s) waiting (was: ${was}; ${which})`);
     // 原因变了：还排着的回执说的是旧原因和旧 ETA，撤回；这几条按现在的原因重新算回执（下一次 tick）。
     for (const receipt of this.queuedStuckReceipts(new Set(changed))) {
       this.withdraw(receipt.ref!);
@@ -1044,7 +1053,8 @@ export class Mailbox {
       const heads = new Set(this.d.repo.queued().map((m) => this.headOf(m.toSession)));
       // flush 本应永不 reject；万一哪个抛了，别的 head 照送，查回复、回执这一拍也照做（BTL-279 second review）。
       const list = [...heads];
-      const done = await Promise.allSettled(list.map((h) => this.flush(h)));
+      // 每个 head 的同步部分各记一次（BTL-299：Windows 上每个休眠的 session 每轮约 50ms，要知道是不是这里）。
+      const done = await Promise.allSettled(list.map((h) => perfTick("mailbox.flush", () => this.flush(h))));
       done.forEach((r, i) => {
         if (r.status === "rejected") this.d.log(`mailbox: flushing ${list[i]} failed`, r.reason);
       });

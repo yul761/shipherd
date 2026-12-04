@@ -4,6 +4,8 @@
 
 /** 主线程超过这么久没心跳，算卡住，写一条。 */
 export const STALL_MS = 3_000;
+/** 不到 STALL_MS、但超过这么久的阻塞：恢复时写一条（每分钟一次的 2–3 秒阻塞就是这种，要知道是谁）。 */
+export const BLOCKED_MS = 1_000;
 /** 卡住期间，正在做的事变了、或者又过了这么久，再写一条（强退前最后一条就是卡在哪）。 */
 export const STALL_UPDATE_MS = 10_000;
 /** worker 自己隔这么久没醒：整个进程都停了（系统睡眠、DarkWake、被系统挂起），不是主线程卡。 */
@@ -101,6 +103,7 @@ export type StallEvent =
   | { kind: "stuck"; ms: number; doing: string | null }
   | { kind: "still"; ms: number; doing: string | null }
   | { kind: "recovered"; ms: number; doing: string | null }
+  | { kind: "blocked"; ms: number; doing: string | null }
   | { kind: "paused"; ms: number };
 
 /** worker 每次醒来调一次：看主线程有没有卡住、自己是不是停过（整个进程停了）。不碰 IO，返回要写的事件。 */
@@ -108,6 +111,8 @@ export class StallDetector {
   private lastTick: number | null = null;
   /** 主线程卡住的那一段：从什么时候算起、上次写的时候在做什么、什么时候写的。 */
   private stall: { since: number; doing: string | null; wroteAt: number } | null = null;
+  /** 超过 BLOCKED_MS、还没到 STALL_MS 的那一段：从什么时候算起、看到它在做什么（恢复时写）。 */
+  private short: { since: number; doing: string | null } | null = null;
   /** 整个进程停过：卡住的时间从醒来那一刻重新算，不把睡着的时间算成主线程卡住。 */
   private resumedAt = 0;
 
@@ -121,6 +126,7 @@ export class StallDetector {
       this.mem.workerTick(now, gap);
       this.resumedAt = now;
       out.push({ kind: "paused", ms: gap });
+      this.short = null;
       // 停之前主线程就卡着：那一段到此为止（醒来以后还卡的另算）。
       if (this.stall) {
         out.push({ kind: "recovered", ms: gap, doing: this.stall.doing });
@@ -135,9 +141,16 @@ export class StallDetector {
       if (this.stall) {
         out.push({ kind: "recovered", ms: Math.max(0, this.mem.mainBeat() - this.stall.since), doing: this.stall.doing });
         this.stall = null;
+        this.short = null;
+      } else if (this.short && this.short.since !== since) {
+        // 恢复了（有了新心跳）：这一段到新心跳为止。
+        out.push({ kind: "blocked", ms: Math.max(0, this.mem.mainBeat() - this.short.since), doing: this.short.doing });
+        this.short = null;
       }
+      if (age >= BLOCKED_MS && (!this.short || this.short.since !== since)) this.short = { since, doing: this.mem.activity() };
       return out;
     }
+    this.short = null;
     const doing = this.mem.activity();
     if (!this.stall || this.stall.since !== since) {
       this.stall = { since, doing, wroteAt: now };
@@ -163,6 +176,8 @@ export function stallLine(e: StallEvent, now: number): string {
       return `${at} watchdog: main thread still not responding after ${secs(e.ms)}; doing: ${e.doing || "-"}`;
     case "recovered":
       return `${at} watchdog: main thread responding again after ${secs(e.ms)} (was doing: ${e.doing || "-"})`;
+    case "blocked":
+      return `${at} watchdog: main thread blocked for ${secs(e.ms)} (doing: ${e.doing || "- (untimed work)"})`;
     case "paused":
       return `${at} watchdog: the whole app was paused for ${secs(e.ms)} (system sleep, or the OS stopped the process); not a main-thread stall`;
   }

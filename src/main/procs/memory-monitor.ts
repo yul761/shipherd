@@ -2,7 +2,7 @@ import { SHIPHERD_PARTS, type ShipherdPart, type MemoryHistoryPoint, type Memory
 import type { MemorySampleRow } from "../db/memory-samples-repo";
 import { shipherdPartOf, childrenIndex, classifyTree, summarize, treeOf, type ProcTable, type TreeProc, type TreeSummary } from "./proc-table";
 import type { SystemMemory } from "./system-memory";
-import { perfOpAsync } from "../diag/perf-stats";
+import { perfOp, perfOpAsync } from "../diag/perf-stats";
 
 /** 采样间隔（设计 §2）。 */
 export const SAMPLE_INTERVAL_MS = 60_000;
@@ -111,12 +111,13 @@ export class MemoryMonitor {
   private fresh = false;
   /** 上一次补采的时间。 */
   private lastSoonAt = Number.NEGATIVE_INFINITY;
-  private readonly hooks: SampleHook[] = [];
+  private readonly hooks: { name: string; hook: SampleHook }[] = [];
 
   constructor(private readonly d: MemoryMonitorDeps) {}
 
-  onSample(hook: SampleHook): void {
-    this.hooks.push(hook);
+  /** name：perf 里这一步叫 procs.sample.<name>（BTL-299：一次采样慢，要知道慢在哪一步）。 */
+  onSample(hook: SampleHook, name = "hook"): void {
+    this.hooks.push({ name, hook });
   }
 
   start(intervalMs = SAMPLE_INTERVAL_MS): void {
@@ -197,25 +198,30 @@ export class MemoryMonitor {
   private async sample(): Promise<MonitorSample | null> {
     const fresh = this.fresh;
     this.fresh = false;
-    const [table, system] = await Promise.all([this.d.readTable(fresh), this.d.readSystem().catch(() => null)]);
+    const [table, system] = await Promise.all([
+      perfOpAsync("procs.sample.table", () => this.d.readTable(fresh)),
+      perfOpAsync("procs.sample.system", () => this.d.readSystem()).catch(() => null),
+    ]);
     if (!table || this.stopped) return null;
     const at = this.d.now();
-    const children = childrenIndex(table);
-    const terms: TermSample[] = [];
-    const inSessions = new Set<number>();
-    for (const t of this.d.terms()) {
-      const tree = classifyTree(t.pid, table, children);
-      if (tree.length === 0) continue;
-      for (const p of tree) inSessions.add(p.pid);
-      terms.push({ ...t, tree, summary: summarize(tree) });
-    }
-    const snapshot = this.shipherdSnapshot(at, table, children, inSessions, terms, system);
+    const { children, terms, snapshot } = perfOp("procs.sample.classify", () => {
+      const children = childrenIndex(table);
+      const terms: TermSample[] = [];
+      const inSessions = new Set<number>();
+      for (const t of this.d.terms()) {
+        const tree = classifyTree(t.pid, table, children);
+        if (tree.length === 0) continue;
+        for (const p of tree) inSessions.add(p.pid);
+        terms.push({ ...t, tree, summary: summarize(tree) });
+      }
+      return { children, terms, snapshot: this.shipherdSnapshot(at, table, children, inSessions, terms, system) };
+    });
     const sample: MonitorSample = { at, table, children, terms, system, snapshot };
-    this.record(sample);
-    for (const hook of this.hooks) {
+    perfOp("procs.sample.record", () => this.record(sample));
+    for (const { name, hook } of this.hooks) {
       if (this.stopped) break;
       try {
-        await hook(sample);
+        await perfOpAsync(`procs.sample.${name}`, async () => hook(sample));
       } catch (e) {
         this.d.log("memory sample hook failed", e);
       }

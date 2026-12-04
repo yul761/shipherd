@@ -121,6 +121,24 @@ describe.runIf(process.platform === "win32")("winNative on this machine (BTL-284
   it("counts as ready, so Windows samples every minute like macOS", () => {
     expect(winNativeReady()).toBe(true);
   });
+
+  it("koffi also loads and calls the system in a worker thread while the main thread has it loaded (BTL-299: the table is read there)", async () => {
+    winNative();
+    const { Worker } = await import("node:worker_threads");
+    const w = new Worker(
+      'const { parentPort } = require("node:worker_threads"); const koffi = require("koffi"); const k = koffi.load("kernel32.dll"); parentPort.postMessage(k.func("__stdcall", "GetCurrentProcessId", "uint32", [])());',
+      { eval: true },
+    );
+    try {
+      const pid = await new Promise((resolve, reject) => {
+        w.once("message", resolve);
+        w.once("error", reject);
+      });
+      expect(pid).toBe(process.pid);
+    } finally {
+      await w.terminate();
+    }
+  });
 });
 
 // BTL-293：只给 Shipherd 底下的进程读命令行。

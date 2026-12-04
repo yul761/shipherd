@@ -6,6 +6,7 @@ import {
   type CheckAbsenceReason, type CheckLogRecord,
 } from "../../shared/checks";
 import { BYPASS_HOWS } from "../../shared/backtest";
+import { perfTick } from "../diag/perf-stats";
 
 type Hit = Extract<CheckLogRecord, { kind: "hit" }>;
 export type BypassLog = Extract<CheckLogRecord, { kind: "bypass" }>;
@@ -156,7 +157,7 @@ export class HitIngest {
     } catch (e) {
       this.o.log?.("checks: watching hit logs failed, polling only", e);
     }
-    this.timer = setInterval(() => void this.drain(), this.o.intervalMs ?? 2000);
+    this.timer = setInterval(() => void perfTick("tick.hitIngest", () => this.drain()), this.o.intervalMs ?? 2000);
     this.timer.unref?.();
   }
 

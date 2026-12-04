@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import type { CheckSnapshot } from "../../shared/checks";
 import { renameWithRetrySync } from "../util/fs-retry";
+import { perfTick } from "../diag/perf-stats";
 
 export interface SnapshotWriterOptions {
   file: string;
@@ -71,7 +72,7 @@ export class SnapshotWriter {
     if (this.timer) return;
     this.timer = setTimeout(() => {
       this.timer = null;
-      this.writeNow();
+      perfTick("tick.snapshot", () => this.writeNow());
     }, this.o.debounceMs ?? 150);
     this.timer.unref?.();
   }
@@ -79,7 +80,7 @@ export class SnapshotWriter {
   start(): void {
     this.writeNow();
     if (this.backstop) return;
-    this.backstop = setInterval(() => this.writeNow(), this.o.backstopMs ?? 60_000);
+    this.backstop = setInterval(() => perfTick("tick.snapshot", () => this.writeNow()), this.o.backstopMs ?? 60_000);
     this.backstop.unref?.();
   }
 

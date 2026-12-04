@@ -15,6 +15,7 @@ import type { StuckInput } from "./stuck-judge";
 import { cpuQuiet, STUCK_CHECK_MS, StuckTracker, type StuckVerdict } from "./stuck-tracker";
 import { TranscriptHub } from "./transcript-hub";
 import type { WatchFn } from "./transcript-watch";
+import { perfTick } from "../diag/perf-stats";
 
 /** 活动刷新的间隔：transcript 有 fs.watch 盯着（BTL-190 第 7 点），这个 tick 是退路。 */
 export const ACTIVITY_TICK_MS = 10_000;
@@ -286,7 +287,7 @@ export class ActivityMonitor {
   start(): void {
     this.stopped = false;
     void this.tick(this.d.now());
-    this.timer = setInterval(() => void this.tick(this.d.now()), this.tickMs);
+    this.timer = setInterval(() => void perfTick("tick.activity", () => this.tick(this.d.now())), this.tickMs);
   }
 
   /** 退出时在关数据库之前调用：之后不再碰数据库，迟到的判断结果也不再生效。 */

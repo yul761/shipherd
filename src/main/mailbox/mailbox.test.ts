@@ -1538,6 +1538,22 @@ describe("Mailbox: getting into an idle session (BTL-269)", () => {
     expect(w.delivered.at(-1)!.text).not.toContain("替用户答");
   });
 
+  it("the blocked log names each message by id, kind and ref source, so a source that withdraws and re-sends every round shows up (BTL-299)", async () => {
+    const w = world();
+    w.add("t1", false);
+    w.busyReason.set("t1", "turn");
+    const first = w.mb.send(msg("t1", "ci", { ref: "ci:pr:3" })).id;
+    await flushPromises();
+    w.mb.withdraw("ci:pr:3");
+    const second = w.mb.send(msg("t1", "ci again", { ref: "ci:pr:3" })).id;
+    await flushPromises();
+    expect(second).not.toBe(first);
+    expect(w.logs.filter((l) => l.includes("blocked (turn)"))).toEqual([
+      `mailbox: t1 blocked (turn): 1 message(s) waiting (was: none; ${first.slice(0, 8)} instruction ci)`,
+      `mailbox: t1 blocked (turn): 1 message(s) waiting (was: none; ${second.slice(0, 8)} instruction ci)`,
+    ]);
+  });
+
   it("records why a message is blocked and since when; the reason changes only when it really changes, and each change is logged", async () => {
     const w = world();
     w.add("t1", false);
@@ -1551,9 +1567,12 @@ describe("Mailbox: getting into an idle session (BTL-269)", () => {
     await w.mb.tick();
     expect(w.repo.get(id)!.blockedSince).toBe(first.blockedSince);
     expect(w.logs.filter((l) => l.includes("blocked (unsure)"))).toHaveLength(1);
+    // 日志里说之前是什么原因、是哪几条（BTL-299：Windows 上同一批消息每一轮都「变了」，要能看出是谁清掉的）。
+    expect(w.logs.find((l) => l.includes("blocked (unsure)"))).toBe(`mailbox: t1 blocked (unsure): 1 message(s) waiting (was: none; ${id.slice(0, 8)} instruction)`);
     w.busyReason.set("t1", "turn");
     w.tick(10_000);
     await w.mb.tick();
+    expect(w.logs.find((l) => l.includes("blocked (turn)"))).toBe(`mailbox: t1 blocked (turn): 1 message(s) waiting (was: unsure; ${id.slice(0, 8)} instruction)`);
     expect(w.repo.get(id)).toMatchObject({ blockedReason: "turn", blockedSince: w.now() });
     expect(w.mb.pendingFor("t1")).toMatchObject({ queued: 1, reason: "turn", since: w.now() });
     expect(w.mb.views({ featureId: 1 }, [])[0].blocked).toEqual({ reason: "turn", since: new Date(w.now()).toISOString() });

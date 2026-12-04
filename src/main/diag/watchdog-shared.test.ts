@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { PAUSE_MS, StallDetector, STALL_MS, STALL_UPDATE_MS, WatchdogMemory, stallLine, wholeProcessPaused } from "./watchdog-shared";
+import { BLOCKED_MS, PAUSE_MS, StallDetector, STALL_MS, STALL_UPDATE_MS, WatchdogMemory, stallLine, wholeProcessPaused } from "./watchdog-shared";
 
 const T = 1_000_000;
 
@@ -56,6 +56,26 @@ describe("StallDetector", () => {
     expect(det.tick(T + 20_200)).toEqual([]);
   });
 
+  it("a block shorter than STALL_MS but at least BLOCKED_MS is written once, when it ends, with what was running", () => {
+    const { mem, det } = setup();
+    mem.beat(T);
+    det.tick(T);
+    mem.setActivity("op procs.table");
+    expect(det.tick(T + BLOCKED_MS - 1)).toEqual([]);
+    expect(det.tick(T + BLOCKED_MS + 500)).toEqual([]);
+    // 别的事开始以后才恢复：写的是卡着时看到的那个。
+    mem.setActivity("");
+    mem.beat(T + 2_400);
+    expect(det.tick(T + 2_500)).toEqual([{ kind: "blocked", ms: 2_400, doing: "op procs.table" }]);
+    expect(det.tick(T + 3_000)).toEqual([]);
+    // 不到 BLOCKED_MS 的不写。
+    mem.beat(T + 3_000);
+    det.tick(T + 3_100);
+    expect(det.tick(T + 3_000 + BLOCKED_MS - 100)).toEqual([]);
+    mem.beat(T + 3_900);
+    expect(det.tick(T + 4_000)).toEqual([]);
+  });
+
   it("a gap in its own ticks is the whole process paused (sleep), not a main-thread stall, and is recorded for the main thread", () => {
     const { mem, det } = setup();
     mem.beat(T);
@@ -100,5 +120,8 @@ describe("stallLine", () => {
   it("formats like main.log lines", () => {
     expect(stallLine({ kind: "stuck", ms: 3200, doing: "op x" }, Date.parse("2026-12-04T10:00:00.000Z"))).toBe("2026-12-04T10:00:00.000Z watchdog: main thread not responding for 3.2s; doing: op x");
     expect(stallLine({ kind: "stuck", ms: 3200, doing: "" }, 0)).toMatch(/doing: -$/);
+    expect(stallLine({ kind: "blocked", ms: 2400, doing: "op procs.table" }, 0)).toMatch(/watchdog: main thread blocked for 2\.4s \(doing: op procs\.table\)$/);
+    // 没有包起来的代码：说清楚是没计时的活，去加计时。
+    expect(stallLine({ kind: "blocked", ms: 2400, doing: "" }, 0)).toMatch(/\(doing: - \(untimed work\)\)$/);
   });
 });

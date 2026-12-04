@@ -1,0 +1,147 @@
+// Windows 读进程表挪到 worker 线程（BTL-299）。koffi 调系统接口是同步的：NtQuerySystemInformation 加上几十个
+// OpenProcess + 读命令行，内存紧张、杀毒软件扫描时一次要几秒，以前就在主线程上，整个界面跟着卡。
+// 这里是两边的协议和不依赖 Electron 的部分；worker 入口是 proc-table-worker.ts，起 worker 的 ?nodeWorker 引用在
+// proc-table-worker-host.ts（只有 index.ts 引用，vitest 不认识）。
+import type { ProcTable } from "./proc-table";
+import type { ProcReadOptions, WinNative } from "./win-native";
+
+export interface TableRequest {
+  id: number;
+  full: boolean;
+  /** 除了主进程自己，这次还要命令行的 pid（主线程登记的 setCmdlineScope 加上这次的 extraPids）。 */
+  pids: number[];
+}
+
+export type TableReply = { id: number; ok: true; table: ProcTable; ms: number } | { id: number; ok: false; error: string; ms: number };
+
+export interface PortLike {
+  on(event: "message", fn: (m: TableRequest) => void): unknown;
+  postMessage(m: TableReply): void;
+}
+
+/** worker 这一侧：每来一个请求读一次表，结果（或错误）原样发回去。 */
+export function serveProcTable(port: PortLike, native: () => WinNative, now: () => number = () => performance.now()): void {
+  port.on("message", (req) => {
+    const t0 = now();
+    try {
+      const table = native().procTable({ full: req.full, extraPids: req.pids });
+      port.postMessage({ id: req.id, ok: true, table, ms: now() - t0 });
+    } catch (e) {
+      port.postMessage({ id: req.id, ok: false, error: e instanceof Error ? e.message : String(e), ms: now() - t0 });
+    }
+  });
+}
+
+export interface TableWorkerLike {
+  postMessage(m: TableRequest): void;
+  on(event: "message", fn: (m: TableReply) => void): unknown;
+  on(event: "error", fn: (e: Error) => void): unknown;
+  on(event: "exit", fn: (code: number) => void): unknown;
+  unref(): void;
+  terminate(): Promise<number>;
+}
+
+export interface NativeTableWorkerDeps {
+  spawn: () => TableWorkerLike;
+  log: (msg: string) => void;
+  /** 这么久没回：这次算失败（退回 PowerShell），worker 停掉，下次重起。 */
+  timeoutMs?: number;
+}
+
+/** 一次都没读成就接连坏掉（起不来、崩溃）这么多次：不再用 worker，回到主线程上读。 */
+export const WORKER_GIVE_UP = 3;
+export const WORKER_TIMEOUT_MS = 60_000;
+
+/**
+ * 主线程这一侧：把读表的请求交给 worker，按 id 对上回复。worker 用到时才起；崩了、超时了下次重起。
+ * read 返回 null：worker 用不了（起不来，或者接连坏了 WORKER_GIVE_UP 次），调用方自己在主线程上读。
+ * worker 里的原生读法报错：照样抛出去，和主线程上读出错一样（调用方退回 PowerShell）。
+ */
+export class NativeTableWorker {
+  private worker: TableWorkerLike | null = null;
+  private readonly pending = new Map<number, { resolve: (t: ProcTable) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> }>();
+  private nextId = 1;
+  private failures = 0;
+  private gaveUp = false;
+  private stopped = false;
+
+  constructor(private readonly d: NativeTableWorkerDeps) {}
+
+  read(o: ProcReadOptions, scope: Iterable<number>): Promise<ProcTable> | null {
+    if (this.gaveUp || this.stopped) return null;
+    const w = this.ensure();
+    if (!w) return null;
+    const id = this.nextId++;
+    const pids = [...scope, ...(o.extraPids ?? [])];
+    return new Promise<ProcTable>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        if (!this.pending.delete(id)) return;
+        reject(new Error(`the worker did not answer in ${Math.round((this.d.timeoutMs ?? WORKER_TIMEOUT_MS) / 1000)}s`));
+        // 卡在系统调用里的 worker 留着也没用：停掉，下次重起（不算「坏掉」：主线程上读只会一样慢）。
+        this.drop(w, null);
+      }, this.d.timeoutMs ?? WORKER_TIMEOUT_MS);
+      timer.unref?.();
+      this.pending.set(id, { resolve, reject, timer });
+      try {
+        w.postMessage({ id, full: o.full === true, pids });
+      } catch (e) {
+        this.settle(id, null, e instanceof Error ? e : new Error(String(e)));
+        this.drop(w, `posting to it failed: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    });
+  }
+
+  stop(): void {
+    this.stopped = true;
+    if (this.worker) this.drop(this.worker, null);
+  }
+
+  private ensure(): TableWorkerLike | null {
+    if (this.worker) return this.worker;
+    let w: TableWorkerLike;
+    try {
+      w = this.d.spawn();
+    } catch (e) {
+      this.fail(`could not start it: ${e instanceof Error ? e.message : String(e)}`);
+      return null;
+    }
+    this.worker = w;
+    w.unref();
+    w.on("message", (m) => {
+      if (this.worker !== w) return;
+      if (m.ok) {
+        this.failures = 0;
+        this.settle(m.id, m.table, null);
+      } else this.settle(m.id, null, new Error(m.error));
+    });
+    w.on("error", (e) => this.drop(w, `it failed: ${e.message}`));
+    w.on("exit", (code) => this.drop(w, `it exited (code ${code})`));
+    return w;
+  }
+
+  private settle(id: number, table: ProcTable | null, err: Error | null): void {
+    const p = this.pending.get(id);
+    if (!p) return;
+    this.pending.delete(id);
+    clearTimeout(p.timer);
+    if (err) p.reject(err);
+    else p.resolve(table!);
+  }
+
+  /** 这个 worker 不用了：还在等它的都算失败；why 不是 null 时算一次坏掉。 */
+  private drop(w: TableWorkerLike, why: string | null): void {
+    if (this.worker !== w) return;
+    this.worker = null;
+    for (const id of [...this.pending.keys()]) this.settle(id, null, new Error(`the process table worker stopped${why ? `: ${why}` : ""}`));
+    void w.terminate().catch(() => undefined);
+    if (why !== null && !this.stopped) this.fail(why);
+  }
+
+  private fail(why: string): void {
+    this.failures += 1;
+    if (this.failures >= WORKER_GIVE_UP) {
+      this.gaveUp = true;
+      this.d.log(`process table worker: ${why}; giving up after ${this.failures} failures, reading on the main thread`);
+    } else this.d.log(`process table worker: ${why}; will start a new one`);
+  }
+}
