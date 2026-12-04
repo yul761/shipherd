@@ -2017,10 +2017,30 @@ async function bootstrap(): Promise<void> {
   // 合并总控（设计文档 2026-11-04）。等待者记的是 SHIPHERD_SESSION（打开终端时的 id = termId）；Shipherd 重开过的终端用链上最新的 id，按 head 找回来。
   const gateRepo = new MergeGateRepo(db);
   const whoOf = makeWhoOf({ tickets, features });
+  // 拼首页 turn 输入、「现在」页时每个 PR、每个 session 都要问的（BTL-265）：在一次构建里（turnScope.run）只读一次，构建完就作废。
+  // 构建只读不写；sendToAgent 这些在构建外调用，读到的都是现读的。
+  const turnScope = new ReadScope();
+  const turnHead = turnScope.memo(() => {
+    const m = new Map<string, Session | null>();
+    return (id: string): Session | null => {
+      if (!m.has(id)) m.set(id, sessions.head(id));
+      return m.get(id) ?? null;
+    };
+  });
+  // 开着的终端按 head 找（BTL-298）：一次构建里只走一遍所有开着的终端。原来每问一次都把每个终端的链走一遍，
+  // 看板给每个 PR 判断「归属者的终端开着没有」，开着几十个终端、链又长的时候一次看板要上千次查询。同一个 head 有两个终端时取先开的那个。
+  const openTermByHead = turnScope.memo((): Map<string, string> => {
+    const m = new Map<string, string>();
+    for (const t of pty.openIds()) {
+      const h = turnHead()(t)?.id;
+      if (h && !m.has(h)) m.set(h, t);
+    }
+    return m;
+  });
   const gateTerm = (sessionId: string): string | null => {
     if (pty.isOpen(sessionId)) return sessionId;
-    const head = sessions.head(sessionId)?.id;
-    return head ? (pty.openIds().find((t) => sessions.head(t)?.id === head) ?? null) : null;
+    const head = turnHead()(sessionId)?.id;
+    return head ? (openTermByHead().get(head) ?? null) : null;
   };
   // BTL-269 B：记录说在干活（Stop hook 没来、transcript 没写结束）、屏幕上看已经停着的，凭屏幕、输出、transcript 的证据放行。
   const idleEvidence = new IdleEvidence({
@@ -3913,16 +3933,6 @@ async function bootstrap(): Promise<void> {
       runningShipherd: () => sessionService.runningShipherd(),
       hibernatedHeads,
     });
-  // 拼首页 turn 输入时每个 PR、每个 session 都要问的（BTL-265）：在一次 turn.input 构建里（turnScope.run）只读一次，构建完就作废。
-  // 构建只读不写；sendToAgent 这些在构建外调用，读到的都是现读的。
-  const turnScope = new ReadScope();
-  const turnHead = turnScope.memo(() => {
-    const m = new Map<string, Session | null>();
-    return (id: string): Session | null => {
-      if (!m.has(id)) m.set(id, sessions.head(id));
-      return m.get(id) ?? null;
-    };
-  });
   const turnTask = {
     head: (id: string): Session | null => turnHead()(id),
     openHeads: turnScope.memo((): Session[] => pty.openIds().flatMap((t) => turnHead()(t) ?? [])),
@@ -4335,12 +4345,12 @@ async function bootstrap(): Promise<void> {
     turnSendToAgent: (item) => turnService.sendToAgent(item),
     turnHomeOpened: () => turnService.homeOpened(),
     // 进视图缓存（BTL-275）：每种 notify 都作废它（view-scopes.ts），只省掉同一批变化之间重复的 now:view。
-    nowView: (merges) => viewCache.getFor(VIEW_KEYS.now, JSON.stringify(merges), () => {
+    nowView: (merges) => viewCache.getFor(VIEW_KEYS.now, JSON.stringify(merges), () => turnScope.run(() => {
       // 分段计时（BTL-265）：导出诊断的 ops 里 now.* 是这一次 now:view 的各部分。
       const p = perfParts("now");
       try {
         // 合并排队的等待者记的是 SHIPHERD_SESSION：换成 head 再对；「需要你」的理由一次取齐。
-        const queued = p.run("queued", () => new Set([...gateRepo.waitingSessionIds()].map((id) => sessions.head(id)?.id ?? id)));
+        const queued = p.run("queued", () => new Set([...gateRepo.waitingSessionIds()].map((id) => turnHead()(id)?.id ?? id)));
         const reasons = p.run("needsYou", () => needsYou.reasons());
         const tickets = p.run("views", () => views.tickets());
         const features = p.run("views", () => views.features());
@@ -4375,7 +4385,7 @@ async function bootstrap(): Promise<void> {
       } finally {
         p.done();
       }
-    }),
+    })),
     rederive: (key) => {
       rederiveTicketStatus({ tickets, handoffs, followups, now: Date.now, linkedOpen, givenUpPrs, shipherdClosedPrs, foreignPr }, key);
       // followup 完成 / 忽略 / 恢复：StateCore 里对应的条目跟着 forget / 重写。

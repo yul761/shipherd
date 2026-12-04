@@ -112,6 +112,11 @@ const FORGOTTEN_LIMIT = 500;
 
 /** rootOf 往回最多走几段：replaced_by 万一成了环（坏数据），带深度的递归不会自己停。 */
 const ROOT_MAX_DEPTH = 1000;
+/**
+ * listByTickets / listByFeatures 的 live：只要没被换掉的（BTL-298）。列表、看板只显示链上最新的那个，
+ * 用了很久的库里一个 ticket 的 session 九成以上是 /clear、resume 换下来的旧行，原来每次都整批读出来再丢掉。
+ */
+const LIVE_ONLY = " AND replaced_by IS NULL";
 
 /** 未认领的 session（参数：最近活动不早于这个时间）。 */
 const UNCLAIMED = `ticket_key IS NULL AND feature_id IS NULL AND epic_id IS NULL AND shipherd = 0 AND lesson_run_id IS NULL AND dismissed = 0 AND replaced_by IS NULL AND ${RECENCY} >= ?`;
@@ -173,11 +178,11 @@ export class SessionsRepo {
   }
 
   /** 一次取好几个 ticket 的 session（BTL-242：拼列表时不再每个 ticket 查一次）；每个 ticket 的顺序同 listByTicket，没有 session 的不在 Map 里。 */
-  listByTickets(ticketKeys: readonly string[]): Map<string, Session[]> {
+  listByTickets(ticketKeys: readonly string[], o: { live?: boolean } = {}): Map<string, Session[]> {
     const out = new Map<string, Session[]>();
     if (ticketKeys.length === 0) return out;
     const rows = this.db
-      .prepare(`SELECT * FROM sessions WHERE ticket_key IN (SELECT value FROM json_each(?)) ORDER BY ${RECENCY} DESC, id`)
+      .prepare(`SELECT * FROM sessions WHERE ticket_key IN (SELECT value FROM json_each(?))${o.live ? LIVE_ONLY : ""} ORDER BY ${RECENCY} DESC, id`)
       .all(JSON.stringify(ticketKeys)) as unknown as SessionRow[];
     for (const r of rows) {
       const s = toSession(r);
@@ -190,11 +195,11 @@ export class SessionsRepo {
   }
 
   /** 几个 feature 的 feature 级 session（同 listByFeature），一次取（BTL-265）。没有的 feature 不在结果里。 */
-  listByFeatures(featureIds: readonly number[]): Map<number, Session[]> {
+  listByFeatures(featureIds: readonly number[], o: { live?: boolean } = {}): Map<number, Session[]> {
     const out = new Map<number, Session[]>();
     if (featureIds.length === 0) return out;
     const rows = this.db
-      .prepare(`SELECT * FROM sessions WHERE feature_id IN (SELECT value FROM json_each(?)) AND ticket_key IS NULL ORDER BY ${RECENCY} DESC, id`)
+      .prepare(`SELECT * FROM sessions WHERE feature_id IN (SELECT value FROM json_each(?)) AND ticket_key IS NULL${o.live ? LIVE_ONLY : ""} ORDER BY ${RECENCY} DESC, id`)
       .all(JSON.stringify(featureIds)) as unknown as SessionRow[];
     for (const r of rows) {
       const s = toSession(r);
@@ -534,15 +539,23 @@ export class SessionsRepo {
     return out;
   }
 
+  /**
+   * 沿 replaced_by 走到最新的那个（一路 /clear、resume 下来的）。一次递归查询（BTL-298）：原来每一跳读一次，
+   * 用了很久的总控链有几十上百跳，看板拼一次要对每个 PR、每个开着的终端各走一遍。下一个不在库里时停在最后一个在的；
+   * 坏数据成了环时走到回到环上之前为止。
+   */
   head(id: string): Session | null {
-    let cur = this.get(id);
-    const seen = new Set<string>();
-    while (cur?.replacedBy && !seen.has(cur.id)) {
-      seen.add(cur.id);
-      const next = this.get(cur.replacedBy);
-      if (!next) break;
-      cur = next;
-    }
-    return cur;
+    const row = this.db
+      .prepare(
+        `WITH RECURSIVE chain(id, next, path, depth) AS (
+           SELECT id, replaced_by, ',' || id || ',', 0 FROM sessions WHERE id = ?
+           UNION ALL
+           SELECT s.id, s.replaced_by, c.path || s.id || ',', c.depth + 1 FROM chain c JOIN sessions s ON s.id = c.next
+           WHERE c.depth < ${ROOT_MAX_DEPTH} AND instr(c.path, ',' || s.id || ',') = 0
+         )
+         SELECT * FROM sessions WHERE id = (SELECT id FROM chain ORDER BY depth DESC LIMIT 1)`,
+      )
+      .get(id) as SessionRow | undefined;
+    return row ? toSession(row) : null;
   }
 }

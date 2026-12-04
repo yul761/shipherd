@@ -800,7 +800,7 @@ export class SessionService {
   private allTicketViews(heads: Map<string, string>): TicketView[] {
     // 一次取所有 ticket 的 session、一次取它们的链根（BTL-242：原来每个 ticket 各两次查询）。
     const list = this.d.tickets.list();
-    const byTicket = this.d.sessions.listByTickets(list.map((t) => t.key));
+    const byTicket = this.d.sessions.listByTickets(list.map((t) => t.key), { live: true });
     const roots = this.d.sessions.rootsOf([...byTicket.values()].flat().filter((s) => !s.replacedBy).map((s) => s.id));
     return list.map((t) => {
       const { sessions, hiddenSessions } = this.split(byTicket.get(t.key) ?? [], heads, roots);
@@ -836,7 +836,7 @@ export class SessionService {
       const features = this.d.features?.list() ?? [];
       // feature 级 session 和它们的链根一次取（BTL-265：原来每个 feature 各两次查询）。
       const { byFeature, roots } = p.run("sessions", () => {
-        const byFeature = this.d.sessions.listByFeatures(features.map((f) => f.id));
+        const byFeature = this.d.sessions.listByFeatures(features.map((f) => f.id), { live: true });
         return { byFeature, roots: this.d.sessions.rootsOf([...byFeature.values()].flat().filter((s) => !s.replacedBy).map((s) => s.id)) };
       });
       // 每个 epic 的 feature、最新汇总一次取；ticket 按 epic 分一次组（BTL-275：原来每个 epic 各查两次、各扫一遍所有 ticket）。

@@ -256,6 +256,21 @@ describe("InfoflowService (BTL-272)", () => {
     expect(t.svc.turnText(id).messages.map((m) => m.role)).toEqual(["user", "assistant"]);
   });
 
+  it("names each session once per list, however many items and deliveries mention it (BTL-298)", async () => {
+    const t = setup({ extract: decision() });
+    t.turn("c4", USER, AGENT);
+    await t.run();
+    t.turn("c4", USER, "好的，BTL-12 还是不做，记下了。");
+    await t.run();
+    const asked: string[] = [];
+    const nameOf = t.d.nameOf;
+    t.d.nameOf = (id) => (asked.push(id), nameOf(id));
+    const list = t.svc.list({ all: true });
+    expect(list.length).toBeGreaterThan(0);
+    expect(list.every((v) => v.source === "S(c4)")).toBe(true);
+    expect(asked.sort()).toEqual([...new Set(asked)].sort());
+  });
+
   it("skips turns the prefilter drops without asking the model", async () => {
     const t = setup();
     t.turn("t12", "好", "好的。");
