@@ -115,20 +115,65 @@ describe("DiagService: perf log and sleep (BTL-299)", () => {
     expect(records[0]).toMatchObject({ start: 1000, end: 61_000, sends: { "state:changed": { n: 1, bytes: 0 } }, sys: { freeMb: 512 } });
   });
 
-  it("pause() drops the paused gap from the window's event-loop delay and marks the window", async () => {
+  it("pause() with no system sleep reported marks the window and keeps the event-loop evidence (it may be the OS starving the process)", async () => {
     const lines: string[] = [];
     svc = new DiagService({ mode: "on", now: () => 0, log: (l) => void lines.push(l), logFile: "/nope", info, pickSavePath: async () => null, writeFile: async () => undefined });
     svc.start();
     await tick();
     block(400);
     await tick();
-    expect(svc.snapshot()!.eld!.max).toBeGreaterThan(300);
-    svc.pause(900_000);
-    await tick();
+    svc.pause(20_000);
     const w = svc.stats!.roll(svc.snapshot()!.eld);
-    expect(w.eld?.max ?? 0).toBeLessThan(300);
-    expect(svc.stats!.history().at(-1)!.paused).toEqual({ ms: 900_000, n: 1 });
-    expect(lines.some((l) => /^perf: the whole app was paused for 900s/.test(l))).toBe(true);
+    expect(w.eld?.max ?? 0).toBeGreaterThan(300);
+    expect(w.paused).toEqual({ ms: 20_000, n: 1 });
+    expect(lines.filter((l) => /^perf: the whole app stopped for 20s, the watchdog thread too, with no system sleep reported/.test(l))).toHaveLength(1);
+  });
+
+  it("one sleep is recorded once, whichever comes first: the watchdog's pause or powerMonitor's resume", () => {
+    const records: Array<{ paused?: { ms: number; n: number } }> = [];
+    const lines: string[] = [];
+    let t = 0;
+    svc = new DiagService({ mode: "on", now: () => t, log: (l) => void lines.push(l), logFile: "/nope", info, pickSavePath: async () => null, writeFile: async () => undefined, perfLog: (r) => void records.push(r as (typeof records)[number]) });
+    svc.start();
+    // 先 resume、看门狗后报。
+    t = 10_000;
+    svc.suspend();
+    t = 910_000;
+    svc.resume();
+    t = 910_400;
+    svc.pause(900_400);
+    // 看门狗先报（还没收到 resume）、resume 后到。
+    t = 950_000;
+    svc.suspend();
+    t = 1_550_000;
+    svc.pause(600_000);
+    t = 1_550_200;
+    svc.resume();
+    t = 1_600_000;
+    svc.roll();
+    expect(records.map((r) => r.paused)).toEqual([undefined, { ms: 900_000, n: 1 }, { ms: 600_200, n: 1 }]);
+    expect(lines.filter((l) => /no system sleep reported/.test(l))).toEqual([]);
+  });
+
+  it("a suspend that never gets its resume stops measuring for one window at most; the running window timer brings it back", () => {
+    const records: unknown[] = [];
+    const lines: string[] = [];
+    let t = 0;
+    svc = new DiagService({ mode: "on", now: () => t, log: (l) => void lines.push(l), logFile: "/nope", info, pickSavePath: async () => null, writeFile: async () => undefined, perfLog: (r) => void records.push(r) });
+    svc.start();
+    t = 10_000;
+    svc.suspend(); // 睡眠被否决：没有 resume
+    expect(records).toHaveLength(1);
+    t = 60_000;
+    svc.roll();
+    expect(records).toHaveLength(1);
+    t = 120_000;
+    svc.roll();
+    expect(lines.some((l) => /^perf: measuring again 110s after the suspend: no resume event came/.test(l))).toBe(true);
+    t = 180_000;
+    svc.roll();
+    expect(records).toHaveLength(2);
+    expect(records[1]).toMatchObject({ start: 120_000, end: 180_000 });
   });
 
   it("suspend() closes the window and stops measuring; resume() starts a fresh window without the asleep time", async () => {

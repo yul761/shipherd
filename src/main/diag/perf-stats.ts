@@ -311,13 +311,22 @@ export async function perfOpAsync<T>(name: string, fn: () => Promise<T>): Promis
 
 /**
  * 定时器、后台的一拍（BTL-299）：同步的那一段按 perfOp 计时；返回 promise 的，结束之前「正在做」里一直带着它（async 名字），
- * 后面某段续体卡住主线程时，看门狗写的那一行至少知道是谁的。返回值原样交回（失败的 promise 也是）。
+ * 后面某段续体卡住主线程时，看门狗写的那一行至少知道是谁的。
+ * 返回的 promise 和原来的一样结束（失败的照样失败）：调用方 `void perfTick(...)` 时，没接住的失败照旧走到
+ * unhandledRejection、写进日志。不能在原 promise 上挂一对处理函数再交回原 promise：那样失败就算被「处理」了，悄悄没了。
  */
 export function perfTick<T>(name: string, fn: () => T): T {
   const r = perfOp(name, fn);
-  if (r instanceof Promise) {
-    const leaveAsync = enterAsync(name);
-    r.then(leaveAsync, leaveAsync);
-  }
-  return r;
+  if (!(r instanceof Promise)) return r;
+  const leaveAsync = enterAsync(name);
+  return r.then(
+    (v: unknown) => {
+      leaveAsync();
+      return v;
+    },
+    (e: unknown) => {
+      leaveAsync();
+      throw e;
+    },
+  ) as T;
 }

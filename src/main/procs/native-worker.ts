@@ -62,6 +62,12 @@ export class NativeTableWorker {
   private readonly pending = new Map<number, { resolve: (t: ProcTable) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> }>();
   private nextId = 1;
   private failures = 0;
+  /**
+   * 已经叫停、还没真退出的 worker。超时的那个多半卡在原生系统调用里，terminate 打断不了它：
+   * 它还在的时候不起新的（不然内存越紧、卡住的线程越多），这一次直接算没读成，调用方改用 PowerShell。
+   * 也不算「坏掉」：放弃 worker 就是回到主线程上读，只会更糟。
+   */
+  private readonly lingering = new Set<TableWorkerLike>();
   private gaveUp = false;
   private stopped = false;
 
@@ -69,6 +75,9 @@ export class NativeTableWorker {
 
   read(o: ProcReadOptions, scope: Iterable<number>): Promise<ProcTable> | null {
     if (this.gaveUp || this.stopped) return null;
+    if (!this.worker && this.lingering.size > 0) {
+      return Promise.reject(new Error("the last process table worker is still stuck in its read and has not exited; not starting another"));
+    }
     const w = this.ensure();
     if (!w) return null;
     const id = this.nextId++;
@@ -115,7 +124,10 @@ export class NativeTableWorker {
       } else this.settle(m.id, null, new Error(m.error));
     });
     w.on("error", (e) => this.drop(w, `it failed: ${e.message}`));
-    w.on("exit", (code) => this.drop(w, `it exited (code ${code})`));
+    w.on("exit", (code) => {
+      this.lingering.delete(w);
+      this.drop(w, `it exited (code ${code})`);
+    });
     return w;
   }
 
@@ -133,7 +145,11 @@ export class NativeTableWorker {
     if (this.worker !== w) return;
     this.worker = null;
     for (const id of [...this.pending.keys()]) this.settle(id, null, new Error(`the process table worker stopped${why ? `: ${why}` : ""}`));
-    void w.terminate().catch(() => undefined);
+    this.lingering.add(w);
+    void w
+      .terminate()
+      .catch(() => undefined)
+      .finally(() => this.lingering.delete(w));
     if (why !== null && !this.stopped) this.fail(why);
   }
 

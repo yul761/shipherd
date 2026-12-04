@@ -54,6 +54,8 @@ export class DiagService {
   private measureCpu: Record<string, number> = {};
   /** 系统睡着了（powerMonitor suspend 之后、resume 之前）：什么时候睡的。 */
   private suspendedAt: number | null = null;
+  /** 上次醒来（resume）是什么时候：看门狗随后报的那次「整个进程停了」就是这次睡眠，不再记第二遍。 */
+  private resumedAt: number | null = null;
 
   constructor(private readonly d: DiagServiceDeps) {
     this.stats = d.mode === "off" ? null : new PerfStats({ now: d.now, log: d.log, mode: d.mode });
@@ -95,7 +97,14 @@ export class DiagService {
   }
 
   roll(): void {
-    if (!this.stats || this.suspendedAt !== null) return;
+    if (!this.stats) return;
+    if (this.suspendedAt !== null) {
+      // 说了要睡（suspend）却一直没有 resume（睡眠被否决、Windows 的 Modern Standby）：窗口定时器还在走，说明进程醒着，
+      // 超过一个窗口就当醒了，不然性能记录会一直停到重启。
+      if (this.d.now() - this.suspendedAt <= WINDOW_MS) return;
+      this.resume("no resume event came after the suspend, but the app is running");
+      return;
+    }
     this.d.beforeRoll?.();
     const w = this.stats.roll(this.eld());
     this.hist?.reset();
@@ -110,15 +119,20 @@ export class DiagService {
   }
 
   /**
-   * BTL-299：整个进程停了 ms 毫秒（看门狗 worker 也一样没醒：系统睡眠、DarkWake、被系统挂起），不是主线程卡住。
-   * 直方图清掉（停的那一下要么已经记进去了、清掉；要么还没记、reset 以后下一次不会把它算进去），窗口上记一笔。
+   * BTL-299：看门狗说整个进程停了 ms 毫秒（它自己的线程也一样没醒）。
+   * 系统报过睡眠（suspend 之后还没醒，或者刚醒、醒来的时刻落在这段里）：同一次睡眠，resume 那边记过了，这里不再记。
+   * 没报过：可能是没打招呼的睡眠，也可能是系统把整个进程饿住了（内存紧张、换页）——后者正是要查的卡死，
+   * 所以窗口上记一笔，事件循环的统计照留，日志里两种可能都写上。
    */
   pause(ms: number): void {
     if (!this.stats) return;
+    if (this.suspendedAt !== null) return;
+    if (this.resumedAt !== null && this.d.now() - this.resumedAt <= ms) return;
     this.stats.notePause(ms);
-    this.hist?.reset();
-    this.measureHist?.reset();
-    this.d.log(`perf: the whole app was paused for ${Math.round(ms / 1000)}s (system sleep, or the OS stopped the process); left out of the event-loop stats`);
+    this.d.log(
+      `perf: the whole app stopped for ${Math.round(ms / 1000)}s, the watchdog thread too, with no system sleep reported: ` +
+        "either an unannounced sleep, or the OS starved the process (memory pressure, paging); kept in the event-loop stats",
+    );
   }
 
   /** 系统要睡了（powerMonitor suspend）：先把这个窗口结了，睡着的时候不量。 */
@@ -130,11 +144,13 @@ export class DiagService {
     this.measureHist?.disable();
   }
 
-  /** 醒了（powerMonitor resume）：从现在起开一个新窗口，睡着的那段不算。 */
-  resume(): void {
+  /** 醒了（powerMonitor resume，或者 roll 发现说了要睡却一直醒着）：从现在起开一个新窗口，睡着的那段不算。 */
+  resume(why?: string): void {
     if (!this.stats || this.suspendedAt === null) return;
-    const asleep = Math.max(0, this.d.now() - this.suspendedAt);
+    const now = this.d.now();
+    const asleep = Math.max(0, now - this.suspendedAt);
     this.suspendedAt = null;
+    this.resumedAt = now;
     for (const h of [this.hist, this.measureHist]) {
       h?.reset();
       h?.enable();
@@ -146,7 +162,11 @@ export class DiagService {
       this.timer = setInterval(() => this.roll(), WINDOW_MS);
       this.timer.unref?.();
     }
-    this.d.log(`perf: system resumed after ${Math.round(asleep / 1000)}s asleep; that time is left out of the event-loop stats`);
+    this.d.log(
+      why
+        ? `perf: measuring again ${Math.round(asleep / 1000)}s after the suspend: ${why}`
+        : `perf: system resumed after ${Math.round(asleep / 1000)}s asleep; that time is left out of the event-loop stats`,
+    );
   }
 
   send(channel: string, args: readonly unknown[]): void {

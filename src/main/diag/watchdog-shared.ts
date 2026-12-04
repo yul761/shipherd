@@ -120,16 +120,17 @@ export class StallDetector {
 
   tick(now: number): StallEvent[] {
     const out: StallEvent[] = [];
-    const gap = this.lastTick === null ? 0 : now - this.lastTick;
+    const prevTick = this.lastTick;
+    const gap = prevTick === null ? 0 : now - prevTick;
     this.lastTick = now;
     if (gap >= PAUSE_MS) {
       this.mem.workerTick(now, gap);
       this.resumedAt = now;
       out.push({ kind: "paused", ms: gap });
       this.short = null;
-      // 停之前主线程就卡着：那一段到此为止（醒来以后还卡的另算）。
+      // 停之前主线程就卡着：那一段到此为止（醒来以后还卡的另算），长度算到停之前最后一次醒来，不把停的时间算进去。
       if (this.stall) {
-        out.push({ kind: "recovered", ms: gap, doing: this.stall.doing });
+        out.push({ kind: "recovered", ms: Math.max(0, (prevTick ?? now) - this.stall.since), doing: this.stall.doing });
         this.stall = null;
       }
       return out;
@@ -179,6 +180,7 @@ export function stallLine(e: StallEvent, now: number): string {
     case "blocked":
       return `${at} watchdog: main thread blocked for ${secs(e.ms)} (doing: ${e.doing || "- (untimed work)"})`;
     case "paused":
-      return `${at} watchdog: the whole app was paused for ${secs(e.ms)} (system sleep, or the OS stopped the process); not a main-thread stall`;
+      // 这个线程自己也没醒：系统睡眠，或者系统把整个进程饿住了（内存紧张、换页）。分不清，两种都写上；主线程那边再对一下有没有报过睡眠。
+      return `${at} watchdog: the whole app, this watchdog thread too, did not run for ${secs(e.ms)} (system sleep, or the OS starved the process)`;
   }
 }

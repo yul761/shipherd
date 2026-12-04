@@ -115,6 +115,33 @@ describe("NativeTableWorker (BTL-299)", () => {
     expect(await client.read({}, [])).toEqual(TABLE);
   });
 
+  it("while a timed-out worker is still stuck (has not exited), reads fail fast to PowerShell instead of piling up new workers", async () => {
+    vi.useFakeTimers();
+    const spawned: ReturnType<typeof fakeWorker>[] = [];
+    let exited!: () => void;
+    const client = new NativeTableWorker({
+      spawn: () => {
+        const w = fakeWorker(() => TABLE, { answer: spawned.length > 0 });
+        if (spawned.length === 0) w.terminate = () => new Promise<number>((r) => (exited = () => r(1)));
+        spawned.push(w);
+        return w;
+      },
+      log: () => undefined,
+      timeoutMs: 1000,
+    });
+    const first = client.read({}, []);
+    const check = expect(first).rejects.toThrow("did not answer");
+    await vi.advanceTimersByTimeAsync(1000);
+    await check;
+    for (let k = 0; k < 5; k++) await expect(client.read({}, [])).rejects.toThrow("still stuck");
+    expect(spawned).toHaveLength(1);
+    exited();
+    await vi.advanceTimersByTimeAsync(0);
+    vi.useRealTimers();
+    expect(await client.read({}, [])).toEqual(TABLE);
+    expect(spawned).toHaveLength(2);
+  });
+
   it("gives up (read returns null: read on the main thread) when it cannot start, or keeps dying without ever answering", async () => {
     const lines: string[] = [];
     const cannot = new NativeTableWorker({

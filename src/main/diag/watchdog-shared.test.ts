@@ -76,7 +76,19 @@ describe("StallDetector", () => {
     expect(det.tick(T + 4_000)).toEqual([]);
   });
 
-  it("a gap in its own ticks is the whole process paused (sleep), not a main-thread stall, and is recorded for the main thread", () => {
+  it("a main-thread stall that runs into a whole-process pause recovers with the stall's own length, not the pause's", () => {
+    const { mem, det } = setup();
+    mem.beat(T);
+    det.tick(T);
+    mem.setActivity("op procs.sample");
+    for (let t = T + 500; t <= T + 5_000; t += 500) det.tick(t);
+    expect(det.tick(T + 905_000)).toEqual([
+      { kind: "paused", ms: 900_000 },
+      { kind: "recovered", ms: 5_000, doing: "op procs.sample" },
+    ]);
+  });
+
+  it("a gap in its own ticks is the whole process not running (sleep or starved), and is recorded for the main thread", () => {
     const { mem, det } = setup();
     mem.beat(T);
     det.tick(T);

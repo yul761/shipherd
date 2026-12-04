@@ -220,4 +220,24 @@ describe("activity (BTL-299)", () => {
       setPerfStats(null);
     }
   });
+
+  it("perfTick keeps a rejection nobody handles unhandled, so it still reaches the unhandledRejection log", async () => {
+    const activity: string[] = [];
+    setActivitySink((t) => activity.push(t));
+    const seen: unknown[] = [];
+    const onUnhandled = (e: unknown): void => void seen.push(e);
+    const prior = process.listeners("unhandledRejection");
+    process.removeAllListeners("unhandledRejection");
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      void perfTick("tick.discovery", () => Promise.reject(new Error("discover failed")));
+      await new Promise((r) => setTimeout(r, 20));
+      expect(seen.map((e) => (e as Error).message)).toEqual(["discover failed"]);
+      expect(activity.at(-1)).toBe("");
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+      for (const l of prior) process.on("unhandledRejection", l);
+      setActivitySink(null);
+    }
+  });
 });
