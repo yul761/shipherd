@@ -26,6 +26,11 @@ export function changeWatcher(read: () => unknown, changed: () => void): () => v
  * 写数据库的已经按表作废、推送（table-watch.ts）；这一下盖住只在内存里变了、又没 notify 的状态（休眠的 hold 到期、CI 到点没递送等）。
  */
 export const BACKSTOP_REFRESH_MS = 45_000;
+/**
+ * 检查的定时器和兜底用同一个间隔：定时器早到几毫秒，「离上次不到 backstopMs」就会跳过这次，兜底实际变成 90 秒（后续 6）。
+ * 差这么多以内的也算到点。
+ */
+const BACKSTOP_SLACK_MS = 1000;
 
 /**
  * 定时的检查（BTL-275 每分钟；BTL-298 起每 BACKSTOP_REFRESH_MS）：「现在」页的提醒变了、本地日期变了（看板的「今天合并」按 dayStart 算，过了午夜要翻篇）、
@@ -49,7 +54,7 @@ export function minuteRefresh(d: {
     notices();
     day();
     const t = d.now();
-    if (!due && t - last < backstopMs) return;
+    if (!due && t - last < backstopMs - BACKSTOP_SLACK_MS) return;
     last = t;
     d.notify();
   };

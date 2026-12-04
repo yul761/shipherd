@@ -874,7 +874,8 @@ async function bootstrap(): Promise<void> {
     // 各种范围各 notify 了几次（BTL-298）：诊断里看哪种推得最勤。
     perfStats()?.op(`views.notify.${s}`, 0);
     invalidator.notify(s);
-    // ticket、epic、产品可能变了：范围目录稍后重算一次（最多每 5 秒一次）。
+    // ticket、epic、产品可能变了：范围目录稍后重算一次（最多每 5 秒一次）。45 秒的兜底刷新也走这里，故意不跳过（BTL-298 后续 6）：
+    // 写数据库现在只推 views、不调 notify，只靠写库改了 ticket 的，范围目录靠兜底对上；一次约 2 ms（Windows 库副本，87 个 ticket，mac 上量的）。
     if (s === "data") brain.scopesSoon();
   };
   // session 只是又有了输出：隔 5 秒才告诉界面一次（只有 ticket 速览听 output）。
