@@ -299,6 +299,8 @@ export class CiTriage {
     if (info.conclusion === "success") {
       const fresh = this.d.repo.byId(row.id);
       if (fresh && fresh.state === "rerunning") this.passed(item, fresh, w);
+      // 马上让 PrWatcher 重读：重跑后那一轮（soon）可能还读到旧的失败；CI 失败时要过 PR_SLOW_MS 才再读，「CI 通过」会晚到。
+      this.d.soon(item);
       return true;
     }
     return this.classify(item, row, null, w, policy, { info, prevSignature: row.signature });
