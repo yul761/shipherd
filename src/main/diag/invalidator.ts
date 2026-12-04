@@ -109,3 +109,12 @@ export class Invalidator {
     this.held.clear();
   }
 }
+
+/**
+ * 窗口回来（show、restore、focus）时调的（BTL-298 后续 1）：只把藏着时攒下的推送发出去，不全部作废重算。
+ * 藏着时的变化 notify 时已经作废了；只在内存里、没 notify 的状态由 45 秒的兜底盖住（藏着时它也攒着，回来一起发）。
+ * 原来每次都全部作废、推 data：用户切回来正要操作的那一下主线程要重拼 turn.board、now、tickets.all（Windows 上光 turn.board 约 178ms）。
+ */
+export function windowBackHook(inv: Pick<Invalidator, "resume">): () => void {
+  return () => inv.resume();
+}

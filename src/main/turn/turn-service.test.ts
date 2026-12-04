@@ -67,6 +67,12 @@ describe("TurnService.board", () => {
     expect(b.counts).toMatchObject({ you: 0, agent: 1, external: 0 });
   });
 
+  // checked_at 是安静的写（BTL-298 后续 2），turn.prs 不跟着重拼：拿它当 since 会停在某一次轮询的时间上（BTL-298 后续，审查 3）。
+  it("a PR with no opened or status-change time dates its turn from when it was linked, not from the last poll", () => {
+    const s = new TurnService(failingPr({ prs: () => [watched({ checkedAt: 900 })], prRow: () => row({ openedAt: null, checkedAt: 900, linkedAt: 7 } as Partial<TicketPr>) }));
+    expect(s.board(null).items[0].since).toBe(7);
+  });
+
   it("a stopped recipient leaves the failing PR unattended and sendable", () => {
     const b = new TurnService(failingPr()).board(null);
     expect(b.items[0].turn).toEqual({ owner: "you", kind: "unattended", why: "ci_failing", canSend: true, sessionId: "s1" });

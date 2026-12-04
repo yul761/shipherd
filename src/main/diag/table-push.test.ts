@@ -6,6 +6,7 @@ import { openDatabase } from "../db/database";
 import { SessionsRepo } from "../db/sessions-repo";
 import { TableWatch, type WriteInfo } from "../db/table-watch";
 import { TicketsRepo } from "../db/tickets-repo";
+import { PageReads } from "./page-reads";
 import { TABLE_PUSH_MS, tableChangePusher } from "./table-push";
 import { ViewCache } from "./view-cache";
 
@@ -16,6 +17,7 @@ function setup() {
   const watch = new TableWatch((t, info) => onTables(t, info));
   const db = openDatabase(":memory:", { watch });
   const cache = new ViewCache({ now: () => 0, tables: watch });
+  const pages = new PageReads(watch);
   const clock = { t: 0, due: [] as { at: number; fn: () => void }[] };
   const timers = {
     now: () => clock.t,
@@ -30,7 +32,7 @@ function setup() {
   let pushes = 0;
   const pushed: string[] = [];
   const ops: string[] = [];
-  onTables = tableChangePusher({ cache, push: (scope) => (pushes++, pushed.push(scope)), stat: () => ({ op: (n) => ops.push(n) }), timers });
+  onTables = tableChangePusher({ cache, pages, push: (scope) => (pushes++, pushed.push(scope)), stat: () => ({ op: (n) => ops.push(n) }), timers });
   const tickets = new TicketsRepo(db);
   const sessions = new SessionsRepo(db);
   let builds = 0;
@@ -40,7 +42,7 @@ function setup() {
       builds++;
       return tickets.list().map((t) => ({ key: t.key, sessions: sessions.listByTicket(t.key).length }));
     });
-  return { db, tickets, sessions, view, advance, pushes: () => pushes, pushed, builds: () => builds, ops };
+  return { db, tickets, sessions, view, pages, advance, pushes: () => pushes, pushed, builds: () => builds, ops };
 }
 
 describe("tableChangePusher (BTL-298)", () => {
@@ -100,6 +102,71 @@ describe("tableChangePusher (BTL-298)", () => {
     expect(s.pushes()).toBe(pushes + 1);
     s.view();
     expect(s.builds()).toBe(builds + 1);
+    s.db.close();
+  });
+
+  // 没缓存的页面（infoflow、信箱、prStages……）读过的表写了：推 data（BTL-298 后续 7），它们听的是 data；不靠写的地方记得 notify。
+  it("a write to a table an uncached page read pushes data, even when no cached view read it (follow-up 7)", async () => {
+    const s = setup();
+    // 页面的读在 await 之后也算（处理函数多半是 async）。
+    await s.pages.run("infoflow:list", async () => {
+      await Promise.resolve();
+      return s.db.prepare(`SELECT * FROM settings`).all();
+    });
+    s.db.prepare(`INSERT INTO settings (key, value) VALUES ('x', 'y')`).run();
+    await flush();
+    expect(s.pushed).toEqual(["data"]);
+    s.db.close();
+  });
+
+  it("a write that changed a cached view and a page's table pushes data once, not views as well (follow-up 7)", async () => {
+    const s = setup();
+    s.view();
+    s.pages.run("lessons:pending", () => s.db.prepare(`SELECT count(*) FROM tickets`).get());
+    s.tickets.insert({ key: "T-1", title: null, status: "active", statusManual: null, createdAt: 1, archivedAt: null });
+    await flush();
+    s.advance(TABLE_PUSH_MS);
+    expect(s.pushed).toEqual(["data"]);
+    s.db.close();
+  });
+
+  it("a page that reads a cached view (directly or inside its handler) gets data when that view's tables are written (follow-up 7)", async () => {
+    const s = setup();
+    s.tickets.insert({ key: "T-1", title: null, status: "active", statusManual: null, createdAt: 1, archivedAt: null });
+    await flush();
+    s.advance(TABLE_PUSH_MS);
+    s.view();
+    // 缓存命中也算：页面的处理函数用了缓存着的视图，那份视图读的表（tickets、sessions）就是页面的依赖。
+    await s.pages.run("prereview:queue", async () => s.view());
+    const before = s.pushed.length;
+    s.sessions.insertIfAbsent({ id: "s1", ticketKey: "T-1", cwd: "/r", origin: "shipherd", lastActivityAt: 1, createdAt: 1 });
+    await flush();
+    s.advance(TABLE_PUSH_MS);
+    expect(s.pushed.slice(before)).toEqual(["data"]);
+    s.db.close();
+  });
+
+  it("the cached view channels themselves do not count as pages: a write only they read pushes views (follow-up 7)", async () => {
+    const s = setup();
+    s.pages.run("tickets:list", () => s.view());
+    s.tickets.insert({ key: "T-1", title: null, status: "active", statusManual: null, createdAt: 1, archivedAt: null });
+    await flush();
+    expect(s.pushed).toEqual(["views"]);
+    s.db.close();
+  });
+
+  it("a quiet write to a page's table still pushes nothing", async () => {
+    const s = setup();
+    s.tickets.insert({ key: "T-1", title: null, status: "active", statusManual: null, createdAt: 1, archivedAt: null });
+    s.sessions.insertIfAbsent({ id: "s1", ticketKey: "T-1", cwd: "/r", origin: "shipherd", lastActivityAt: 1, createdAt: 1 });
+    await flush();
+    s.advance(TABLE_PUSH_MS);
+    s.pages.run("sessions:list", () => s.db.prepare(`SELECT * FROM sessions`).all());
+    const before = s.pushed.length;
+    s.sessions.setMemoryMany([{ id: "s1", kb: 2048, at: 5 }]);
+    await flush();
+    s.advance(TABLE_PUSH_MS);
+    expect(s.pushed.length).toBe(before);
     s.db.close();
   });
 

@@ -350,7 +350,8 @@ export class TurnService {
       : { sessionId: id, working: isWorking(this.d.activity(id)), stoppedAt: this.d.lastReplyAt(id) };
     const turn = prTurn({ ...g.input, pusher, ciUndelivered: w.prId !== null && s.undeliveredPrs.has(w.prId) });
     if (turn === null) return null;
-    const since = turn.owner === "done" ? (row.mergedAt ?? w.checkedAt) : (det?.statusChangedAt ?? row.statusChangedAt ?? row.openedAt ?? w.checkedAt);
+    // 没有更好的时间时用关联上的时间，不用 checkedAt：那是安静的写，turn.prs 不跟着重拼（BTL-298 后续 2），会停在某次轮询上。
+    const since = turn.owner === "done" ? (row.mergedAt ?? row.linkedAt) : (det?.statusChangedAt ?? row.statusChangedAt ?? row.openedAt ?? row.linkedAt);
     return {
       repo: row.slug, number: row.number, title: det?.title ?? row.title ?? `#${row.number}`, url: w.url ?? row.url,
       turn, since, mergedAt: row.mergedAt,

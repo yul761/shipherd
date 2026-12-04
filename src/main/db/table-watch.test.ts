@@ -29,6 +29,17 @@ describe("sqlTables (BTL-298)", () => {
     expect(sqlTables(`UPDATE sessions SET coordinator = (SELECT o.coordinator FROM sessions o WHERE o.id = ?1) WHERE id = ?2`)).toEqual({ reads: ["sessions"], writes: ["sessions"] });
   });
 
+  it("a keyword after a dot, inside quotes or inside a string does not end the comma join (BTL-298 follow-up review 4)", () => {
+    expect(sqlTables(`SELECT * FROM a JOIN b ON b.order = a.x, c`).reads).toEqual(["a", "b", "c"]);
+    expect(sqlTables(`SELECT * FROM a AS "group", b`).reads).toEqual(["a", "b"]);
+    expect(sqlTables("SELECT * FROM a AS `order`, b").reads).toEqual(["a", "b"]);
+    expect(sqlTables(`SELECT * FROM a AS [where], b`).reads).toEqual(["a", "b"]);
+    expect(sqlTables(`SELECT * FROM a JOIN b ON b.v = 'x, where (', c`).reads).toEqual(["a", "b", "c"]);
+    expect(sqlTables(`SELECT * FROM a JOIN b ON b.v = 'it''s', c`).reads).toEqual(["a", "b", "c"]);
+    // 字符串里的逗号不算下一项。
+    expect(sqlTables(`SELECT * FROM a WHERE v = 'x, b'`).reads).toEqual(["a"]);
+  });
+
   it("reads every table of a comma join, with or without aliases (BTL-298 follow-up 5)", () => {
     expect(sqlTables(`SELECT * FROM sessions, tickets WHERE tickets.key = sessions.ticket_key`).reads).toEqual(["sessions", "tickets"]);
     expect(sqlTables(`SELECT * FROM sessions s, tickets AS t, features f WHERE t.key = s.ticket_key`).reads).toEqual(["sessions", "tickets", "features"]);
@@ -51,6 +62,45 @@ describe("sqlTables (BTL-298)", () => {
     expect(sqlTables(`UPDATE OR IGNORE main.sessions SET x = 1`).writes).toEqual(["sessions"]);
     expect(sqlTables(`DELETE FROM "main"."ticket_prs" WHERE id = ?`)).toEqual({ reads: [], writes: ["ticket_prs"] });
     expect(sqlTables(`REPLACE INTO main . settings (k, v) VALUES (?, ?)`).writes).toEqual(["settings"]);
+  });
+});
+
+describe("TableWatch.trackReads (BTL-298 follow-up 7: which tables an IPC handler reads)", () => {
+  it("records every table read while fn runs, across awaits, including memo hits touched in", async () => {
+    const { db, watch } = setup();
+    const into = new Set<string>();
+    await watch.trackReads(into, async () => {
+      db.prepare(`SELECT * FROM a`).all();
+      await new Promise((r) => setTimeout(r, 0));
+      db.prepare(`SELECT * FROM b WHERE a_id = ?`).get(1);
+      watch.touch(["c"]);
+    });
+    expect([...into].sort()).toEqual(["a", "b", "c"]);
+  });
+
+  it("does not record reads made outside fn, before it or by an untracked task running at the same time", async () => {
+    const { db, watch } = setup();
+    const into = new Set<string>();
+    db.prepare(`SELECT * FROM a`).all();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const tracked = watch.trackReads(into, async () => {
+      await gate;
+      db.prepare(`SELECT * FROM b`).all();
+    });
+    db.prepare(`SELECT * FROM c`).all();
+    release();
+    await tracked;
+    db.prepare(`SELECT * FROM a`).all();
+    expect([...into]).toEqual(["b"]);
+  });
+
+  it("a collect nested in a tracked call records into both", () => {
+    const { db, watch } = setup();
+    const into = new Set<string>();
+    const inner = watch.trackReads(into, () => watch.collect(() => db.prepare(`SELECT * FROM a`).all()).tables);
+    expect([...inner]).toEqual(["a"]);
+    expect([...into]).toEqual(["a"]);
   });
 });
 

@@ -1,5 +1,7 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Invalidator } from "./invalidator";
+import { Invalidator, windowBackHook } from "./invalidator";
 import type { StateScope } from "../../shared/state-scope";
 
 beforeEach(() => vi.useFakeTimers());
@@ -149,6 +151,31 @@ describe("Invalidator", () => {
       expect(flushed).toEqual([]);
     });
 
+    it("the window-back hook (show, restore, focus) neither invalidates nor sends when nothing was held, three events in a row (BTL-298 follow-up 1)", () => {
+      const flushed: StateScope[][] = [];
+      const changes: StateScope[] = [];
+      let visible = false;
+      const inv = new Invalidator({ emit: (s) => flushed.push(s), onChange: (s) => changes.push(s), visible: () => visible, now: () => 5000 });
+      const back = windowBackHook(inv);
+      visible = true;
+      back();
+      back();
+      back();
+      vi.advanceTimersByTime(1000);
+      expect(changes).toEqual([]);
+      expect(flushed).toEqual([]);
+      // 藏着时攒下的照发一次。
+      visible = false;
+      inv.notify("procs");
+      vi.advanceTimersByTime(1000);
+      expect(flushed).toEqual([]);
+      visible = true;
+      back();
+      back();
+      expect(flushed).toEqual([["procs"]]);
+      expect(changes).toEqual(["procs"]);
+    });
+
     it("coming back (resume) neither invalidates nor sends when nothing was held: show, restore and focus cost nothing (BTL-298 follow-up 1)", () => {
       const flushed: StateScope[][] = [];
       const changes: StateScope[] = [];
@@ -167,5 +194,10 @@ describe("Invalidator", () => {
       expect(changes).toEqual(["activity"]);
       expect(flushed).toEqual([["activity"]]);
     });
+  });
+
+  it("main wires show, restore and focus to windowBackHook, not to a full refresh (BTL-298 follow-up 1)", () => {
+    const index = readFileSync(join(__dirname, "..", "index.ts"), "utf8");
+    expect(index).toMatch(/windowBackHook = makeWindowBackHook\(invalidator\);/);
   });
 });

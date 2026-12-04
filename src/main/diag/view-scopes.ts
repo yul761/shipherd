@@ -17,6 +17,7 @@
 // 依赖：tickets、features、turn.prs 用 tickets.all 拼，turn.input 用 tickets、features、turn.prs 拼。作废了下面的范围一定也作废上面的（view-scopes.test 检查）。
 // 数据库的写入另外按表作废（BTL-298，db/table-watch.ts）：哪个视图拼的时候读过写到的表，就作废哪个，不用等 notify。
 // 只在内存里的状态（终端开关、合并排队、CI 等着递）漏了 notify 时，还有 ViewCache 的 60 秒上限（VIEW_TTL_MS）兜底。
+import { IPC } from "../../shared/ipc";
 import type { StateScope } from "../../shared/state-scope";
 
 export const VIEW_KEYS = { ticketsAll: "tickets.all", tickets: "tickets", features: "features", turnPrs: "turn.prs", turnInput: "turn.input", now: "now" } as const;
@@ -41,6 +42,12 @@ export const SCOPE_INVALIDATES: Record<StateScope, readonly string[] | undefined
 };
 
 /** 这一次推送要不要让看板（turn:board）重取：看板读 tickets、features、PR 和活动，内存读数、输出、信箱次数都不读。 */
+/**
+ * 由视图缓存供数、渲染进程里只有 live store（听 CACHED_VIEW_SCOPES）和看板（听 turn:changed）取的通道（BTL-298 后续 7）。
+ * 它们的表写了只推 views；别的通道读过的表写了推 data（见 page-reads.ts）。page-reads.test 盯着渲染进程别的地方不取它们。
+ */
+export const VIEW_CHANNELS: ReadonlySet<string> = new Set([IPC.ticketsList, IPC.featuresList, IPC.sessionsUnclaimedCount, IPC.nowView, IPC.turnBoard]);
+
 export function turnChangedBy(scopes: readonly StateScope[]): boolean {
   return scopes.some((s) => s === "data" || s === "activity" || s === "views");
 }

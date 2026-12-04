@@ -135,4 +135,14 @@ describe("minuteRefresh (BTL-275 review: what the stack tick's per-minute notify
     expect(s.sent).toBe(2);
   });
 
+  it("a short backstop is not cut short by the full second of slack: 2 s fires after about 1.8 s, not 1 s (follow-up review 5)", () => {
+    const s = { t: 0, sent: 0 };
+    const tick = minuteRefresh({ notices: () => [], day: () => "d", now: () => s.t, notify: () => s.sent++, backstopMs: 2000 });
+    s.t = 1500;
+    tick();
+    expect(s.sent).toBe(0);
+    s.t = 1850;
+    tick();
+    expect(s.sent).toBe(1);
+  });
 });

@@ -30,6 +30,7 @@ export const BACKSTOP_REFRESH_MS = 45_000;
  * 检查的定时器和兜底用同一个间隔：定时器早到几毫秒，「离上次不到 backstopMs」就会跳过这次，兜底实际变成 90 秒（后续 6）。
  * 差这么多以内的也算到点。
  */
+// 最多提前一秒，也不超过间隔的十分之一（间隔很短时不至于提前一半，审查 5）。
 const BACKSTOP_SLACK_MS = 1000;
 
 /**
@@ -54,7 +55,7 @@ export function minuteRefresh(d: {
     notices();
     day();
     const t = d.now();
-    if (!due && t - last < backstopMs - BACKSTOP_SLACK_MS) return;
+    if (!due && t - last < backstopMs - Math.min(BACKSTOP_SLACK_MS, backstopMs / 10)) return;
     last = t;
     d.notify();
   };

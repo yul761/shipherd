@@ -242,6 +242,8 @@ export interface IpcDeps {
   turnSendToAgent: (item: { ticketKey: string; pr: { repo: string; number: number } }) => Promise<{ ok: boolean; reason?: TurnSendReason }>;
   /** 切到首页：补查请你 review 的 PR（turn:board 本身不触发查询）。 */
   turnHomeOpened: () => void;
+  /** 每个通道处理时读了哪些表（BTL-298 后续 7，见 diag/page-reads.ts）。 */
+  pageReads?: { run<T>(channel: string, fn: () => T): T };
   /** 换了页面（BTL-298）：缓存的视图全部作废（一秒最多一次），不推；渲染进程作废完自己重取全局的 store（后续 4）。 */
   viewsRefresh?: () => void;
   /** 重发一条递不出去的 CI 结论（工作流 W）。 */
@@ -341,7 +343,10 @@ export function registerIpc(d: IpcDeps): void {
           const t0 = performance.now();
           try {
             // BTL-299：看门狗要知道主线程卡住时在跑哪个 handler。
-            return perfActivity(`ipc ${channel}`, () => fn(...args));
+            // 记下读通道读了哪些表（BTL-298 后续 7）：写了它们就推 data，页面跟着重取。
+            // 写通道不记：它写之前读的表（tickets:setStatus 读 tickets）记进来的话，那张表以后每次写都推 data。
+            const run = () => fn(...args);
+            return perfActivity(`ipc ${channel}`, () => (!write && d.pageReads ? d.pageReads.run(channel, run) : run()));
           } finally {
             d.diag?.invoke(channel, performance.now() - t0);
           }

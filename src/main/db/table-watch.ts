@@ -9,6 +9,7 @@
 //   一批里只要有一条不带标记的写，这一批就是响的。
 // 表名从 SQL 文本里认（FROM / JOIN / INTO / UPDATE / DELETE FROM 后面的名字）：多认出几个（CTE 的名字）没关系，
 // 只会让依赖多算一点；不会少认，表名都是直接写在 SQL 里的。
+import { AsyncLocalStorage } from "node:async_hooks";
 import type { StatementSync } from "node:sqlite";
 import type { Db } from "./database";
 
@@ -67,6 +68,14 @@ function nextSource(sql: string, from: number): number {
   let depth = 0;
   for (let i = from; i < sql.length; i++) {
     const c = sql[i];
+    // 字符串和带引号的名字整段跳过（里面的逗号、关键字、括号都不算）；'' 这种转义正好是两段相邻的字符串。
+    const close = c === "'" || c === '"' || c === "`" ? c : c === "[" ? "]" : null;
+    if (close) {
+      const end = sql.indexOf(close, i + 1);
+      if (end < 0) return -1;
+      i = end;
+      continue;
+    }
     if (c === "(") depth++;
     else if (c === ")") {
       if (depth === 0) return -1;
@@ -74,7 +83,8 @@ function nextSource(sql: string, from: number): number {
     } else if (depth === 0) {
       if (c === ",") return i + 1;
       if (c === ";") return -1;
-      if (/[A-Za-z]/.test(c) && (i === 0 || !/\w/.test(sql[i - 1]))) {
+      // 点后面的是列名（b.order），不是关键字（审查 4）。
+      if (/[A-Za-z]/.test(c) && (i === 0 || !/[\w.]/.test(sql[i - 1]))) {
         CLAUSE_END_RE.lastIndex = i;
         if (CLAUSE_END_RE.test(sql)) return -1;
       }
@@ -136,6 +146,8 @@ const METHODS = ["run", "get", "all", "iterate"] as const;
 
 export class TableWatch {
   private readonly stack: Set<string>[] = [];
+  /** trackReads 进行中（跨 await）的那一份：IPC 处理函数读了哪些表（BTL-298 后续 7）。 */
+  private readonly tracked = new AsyncLocalStorage<Set<string>>();
   private pending: Set<string> | null = null;
   private pendingLoud = false;
   private readonly wrapped = new WeakSet<StatementSync>();
@@ -177,10 +189,22 @@ export class TableWatch {
     }
   }
 
-  /** 缓存命中时把那一份读过的表记到正在进行的 collect 上（外层视图照样依赖它们）。 */
+  /**
+   * 跑 fn（可以是 async），它读到的表（跨 await，含它里面的 collect 和缓存命中 touch 进来的）都记进 into（BTL-298 后续 7）。
+   * 用 AsyncLocalStorage：同时在跑的别的任务读的不算进来；fn 里起的后台任务读的会算进来（多记只是多推几次）。
+   */
+  trackReads<T>(into: Set<string>, fn: () => T): T {
+    return this.tracked.run(into, fn);
+  }
+
+  /** 缓存命中时把那一份读过的表记到正在进行的 collect 上（外层视图照样依赖它们），也记到 trackReads 上。 */
   touch(tables: Iterable<string>): void {
-    if (this.stack.length === 0) return;
-    for (const t of tables) for (const s of this.stack) s.add(t);
+    const tracked = this.tracked.getStore();
+    if (this.stack.length === 0 && !tracked) return;
+    for (const t of tables) {
+      for (const s of this.stack) s.add(t);
+      tracked?.add(t);
+    }
   }
 
   private wrap(s: StatementSync, sql: string): StatementSync {
