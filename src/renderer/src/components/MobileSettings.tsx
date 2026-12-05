@@ -133,10 +133,10 @@ export function MobileSettings() {
         <div className="pair-box" data-testid="mobile-pairing">
           <p>{m.scanHint}</p>
           <PairQr uri={st.pairing.uri} />
-          <p className="muted">{m.expires(fullTime(st.pairing.exp * 1000))}</p>
+          <p className="muted" data-testid="mobile-pair-expires">{m.expires(fullTime(st.pairing.exp))}</p>
           <details>
             <summary className="muted">{m.pairLink}</summary>
-            <code className="mono raw">{st.pairing.uri}</code>
+            <code className="mono raw" data-testid="mobile-pair-uri">{st.pairing.uri}</code>
           </details>
           <button data-testid="mobile-cancel-pair" onClick={() => void run(() => api.mobileCancelPair())}>{m.cancelPair}</button>
         </div>

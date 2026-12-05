@@ -1,6 +1,7 @@
 import { S } from "../src/renderer/src/strings";
 import { startLoopbackRecorder } from "../src/main/testing/loopback-recorder";
 import { createMockRelay } from "../src/main/testing/mock-relay";
+import { fullTime } from "../src/renderer/src/time-text";
 import { completeWizard, expect, openSettingsTab, test } from "./fixtures";
 
 // 手机桥（BTL-302）：设置 → 手机。真的 worker 线程（经 ?nodeWorker 打包的那个）连本机的假中转。
@@ -35,6 +36,11 @@ test.describe("phone bridge", () => {
       await expect(page.getByTestId("mobile-pair-qr")).toBeVisible({ timeout: 15_000 });
       await expect(page.getByTestId("mobile-status")).toContainText(S.mobile.link.online, { timeout: 15_000 });
       expect(relay.rooms.size).toBe(1);
+      // 过期时间按毫秒显示（链接里的 exp 是毫秒）：大约 10 分钟以后。
+      const exp = Number(new URL((await page.getByTestId("mobile-pair-uri").textContent())!).searchParams.get("exp"));
+      expect(exp - Date.now()).toBeGreaterThan(5 * 60_000);
+      expect(exp - Date.now()).toBeLessThan(11 * 60_000);
+      await expect(page.getByTestId("mobile-pair-expires")).toHaveText(S.mobile.expires(fullTime(exp)));
 
       // 取消配对：房间删掉。
       await page.getByTestId("mobile-cancel-pair").click();

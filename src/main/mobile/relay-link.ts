@@ -3,8 +3,11 @@
 // 规则见 docs/mobile/protocol.md 第 6–8 节：连接、hello、心跳、按关连接的 code 退避重连；HTTP 请求有超时、不跟随重定向、不带 cookie。
 import {
   BACKOFF_BASE_MS, BACKOFF_MAX_MS, BACKOFF_RESET_AFTER_MS, MAX_FRAME_BYTES, PING_INTERVAL_MS, PONG_TIMEOUT_MS, RELAY_ERRORS, SLOW_RETRY_MS,
-  closeAction, parseRelayFrame, relayWsUrl, type ClientFrame, type HelloFrame, type RelayErrorCode, type RelayFrame, type WelcomeFrame,
+  closeAction, parseRelayFrame, relayWsUrl, retryAfterSeconds, type ClientFrame, type HelloFrame, type RelayErrorCode, type RelayFrame, type WelcomeFrame,
 } from "../../shared/mobile-protocol";
+
+/** setTimeout 能等的最长时间；再长 Node 会当成 1 毫秒。 */
+const MAX_TIMER_MS = 2 ** 31 - 1;
 
 /** 连上以后多久还没收到 welcome 就当连不上（中转自己 10 秒不见 hello 就关）。 */
 export const WELCOME_TIMEOUT_MS = 15_000;
@@ -19,7 +22,7 @@ export interface Timers {
 
 export const realTimers: Timers = {
   set: (fn, ms) => {
-    const t = setTimeout(fn, ms);
+    const t = setTimeout(fn, Math.min(Math.max(0, ms), MAX_TIMER_MS));
     (t as { unref?: () => void }).unref?.();
     return t;
   },
@@ -291,8 +294,9 @@ export async function relayRequest(
   }
   if (res.status >= 200 && res.status < 300) return { ok: true, status: res.status, body };
   const b = (body ?? {}) as { error?: unknown; retryAfter?: unknown };
-  const error = (RELAY_ERRORS as readonly unknown[]).includes(b.error) ? (b.error as RelayErrorCode) : res.status === 404 ? "room_not_found" : res.status === 429 ? "rate_limited" : "internal";
-  const header = Number(res.headers.get("retry-after"));
-  const retryAfter = typeof b.retryAfter === "number" && b.retryAfter > 0 ? b.retryAfter : Number.isFinite(header) && header > 0 ? header : undefined;
-  return { ok: false, status: res.status, error, ...(retryAfter !== undefined && { retryAfter: Math.ceil(retryAfter) }) };
+  // 房间没了只认正文里的 room_not_found：光秃秃的 404（中转还没这个接口、代理的错误页）不能当成对方解除了配对。
+  const error = (RELAY_ERRORS as readonly unknown[]).includes(b.error) ? (b.error as RelayErrorCode) : res.status === 429 ? "rate_limited" : "internal";
+  const header = res.headers.get("retry-after");
+  const retryAfter = retryAfterSeconds(b.retryAfter) ?? (header !== null && header.trim() !== "" ? retryAfterSeconds(Number(header)) : undefined);
+  return { ok: false, status: res.status, error, ...(retryAfter !== undefined && { retryAfter }) };
 }

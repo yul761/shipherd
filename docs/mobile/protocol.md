@@ -193,8 +193,9 @@ shipherd://pair?v=1&relay=<中转地址>&room=<房间 id>&pk=<桌面公钥>&ps=<
 ## 8. 出错和重连
 
 - **retry**：指数退避，从 1 秒起每次翻倍，最多 5 分钟（`BACKOFF_BASE_MS`、`BACKOFF_MAX_MS`），全抖动（实际等 `random(0, 当前上限)`）。连上并稳定 60 秒（`BACKOFF_RESET_AFTER_MS`）后清零。
-- **slow**：至少等 15 分钟（`SLOW_RETRY_MS`）；收到过 `retryAfter` 就按 `max(retryAfter, 15 分钟)`。
+- **slow**：至少等 15 分钟（`SLOW_RETRY_MS`）；收到过 `retryAfter` 就按 `max(retryAfter, 15 分钟)`。客户端把 `retryAfter` 最多按一天算（`MAX_RETRY_AFTER_S`，`retryAfterSeconds`）：额度到月底才恢复也是每天试一次；不封顶的话，超过定时器上限（约 24.8 天）的等待在 Node 和不少平台上会变成马上重连。
 - **stop**、**unpaired**：不再自动重连。unpaired 还要删掉本地的配对。
+- HTTP 出错时，**只有正文里写着 `room_not_found` 才算房间没了**（要删本地的配对）。光秃秃的 404（中转还没有这个接口、代理或 CDN 的错误页）当 `internal`，只是这一次没成。
 - HTTP 请求（建房间、推送）：网络错误、5xx、429 都只是这一次没成，不重试推送（推送过时了没有意义）；429 之后到 `Retry-After` 之前不再发同一类请求。
 - 桌面这边：中转连不上、超时、额度用完，**只影响手机桥自己**：Shipherd 别的部分完全不知道，也不等它。
 - 手机这边：重连上以后发一个 `sync`，桌面回一份完整的 `state`。
@@ -278,7 +279,8 @@ interface MobileNowRow {
 ### 9.4 回答提问
 
 - 手机发 `answer{reqId, questionId, text}`；桌面走和桌面上点「回答」**同一条路径**。
-- **先答先得**：桌面和手机谁先答算谁的。手机来晚了回 `answer_result{ok: false, reason: "already_answered"}`；手机先答了，桌面上那张卡片自动收起。问题已经不在了（session 自己解决了）回 `not_found`。
+- **先答先得**：桌面和手机谁先答算谁的。手机来晚了回 `answer_result{ok: false, reason: "already_answered"}`；手机先答了，桌面上那张卡片自动收起（显示已答、等送进去）。问题已经不在了（session 自己解决了）回 `not_found`。
+- 手机不给桌面加限制：答案送进终端之前，用户在桌面卡片上照旧能改（和只在桌面上答时一样）；改了就按改的送。先答先得只管手机这一边会不会盖掉已有的答案。
 - 答完桌面发一份新的 `state`。
 
 ### 9.5 捎话
@@ -290,6 +292,7 @@ interface MobileNowRow {
 
 - 任意一边在界面上点「解除配对」：发 `unpair`（对方在线时），然后 `DELETE /v1/rooms/:room`，再删掉本地的配对。
 - 对方不在线时只删房间也够了：它下次连上会收到 4004（unpaired）。
+- 桌面上手机桥关着时解除配对：不连网，只删本地的配对，房间（中转地址、房间 id、桌面 token）加密记下来；下次打开手机桥时先删这些房间（删不掉就留到再下一次），手机那时收到 4004。
 - 收到 `unpair`：删掉本地的配对，关连接，不再重连。
 
 ## 10. 推送
@@ -298,6 +301,7 @@ interface MobileNowRow {
 - 来源只有三种（`kind`）：`ask`（有问题等你回答）、`ci_failed`（CI 挂了）、`mergeable`（可以合并了）。
 - 内容只带不含具体内容的话和数量，比如「有 2 个问题等你回答」，不带问题原文、仓库名、分支名。`collapseId` 用 `kind`，同一种只留最新一条；`badge` 是待回答的问题数。
 - 桌面这边的限流（只限往手机发的，不改 Shipherd 本身的行为）：同一种至少隔 5 分钟，所有推送每小时最多 12 条；中转回 429 以后到 `Retry-After` 之前不再推。
+- 这些限流记录存在桌面本地，桥重起、开关关了又开都接着算，不会因为重起提前推。
 
 ## 11. 限流（谁限什么）
 
@@ -306,6 +310,8 @@ interface MobileNowRow {
 | 桌面 | `state` 至少隔 2 秒（合并成最新一份）；推送见第 10 节 | 晚点发、不发。Shipherd 本身不受影响 |
 | 中转 | 建房间按 IP；每个房间的消息、推送按额度 | WebSocket `error{rate_limited}` 或 4029；HTTP 429 + `Retry-After` |
 | 手机 | `answer`、`send` 按用户操作发，`sync` 只在连上时发 | — |
+
+桌面往外发的都记进审计页（种类「手机」）：每次连接、每个 HTTP 请求、每个带内容的帧各一行。连接里的 `hello` 和心跳 `ping` 不带内容，算在那次连接里，不单独记。
 
 ## 12. 版本和兼容
 

@@ -224,6 +224,8 @@ export const SETTING_DEFAULTS = {
   mobileRelayUrl: "",
   /** BTL-302：手机发来的最后一个接受的消息序号（防重放）。不在设置页上。 */
   mobilePeerSeq: "0",
+  /** BTL-302：推送给手机的限流（中转说等到什么时候、每种上次推的时间），worker 重起后接着用。不在设置页上。 */
+  mobilePushLimits: "",
 } as const;
 
 export type SettingKey = keyof typeof SETTING_DEFAULTS;

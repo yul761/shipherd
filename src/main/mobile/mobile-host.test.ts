@@ -9,7 +9,7 @@ import { MOBILE_PROTOCOL_VERSION, parsePairUri, type DataFrame, type Envelope, t
 import type { MobileBridgeView } from "../../shared/mobile-bridge";
 import { serveMobileBridge } from "./bridge-worker";
 import { fromB64url, newKeyPair, openFrame, pairKeys, randomBytes, sealFrame, sessionKeys, toB64url, tokenHash } from "./mobile-crypto";
-import { MobileHost, PAIRING_SECRET, type MobileHostDeps } from "./mobile-host";
+import { MobileHost, ORPHAN_SECRET, PAIRING_SECRET, type MobileHostDeps } from "./mobile-host";
 import { RelayLink } from "./relay-link";
 import type { BridgeWorkerLike, FromWorker, ToWorker } from "./worker-messages";
 
@@ -235,6 +235,30 @@ describe("off by default: no thread, no network", () => {
     host.changed();
     await new Promise((r) => setTimeout(r, 30));
     expect(calls.spawn).toBe(1);
+    // 房间记下来（加密存着），下次打开时删掉（第 9.6 节）：手机那边收到 4004，知道解除配对了。
+    expect(secrets.has(ORPHAN_SECRET)).toBe(true);
+    expect(new TextDecoder().decode(secrets.get(ORPHAN_SECRET)!)).not.toContain("room");
+    host.setEnabled(true);
+    await until(() => relay.rooms.size === rooms - 1);
+    await until(() => !secrets.has(ORPHAN_SECRET));
+    expect(calls.audits).toContain("delete room");
+    expect(host.view().paired).toBeNull();
+  });
+
+  it("a leftover room the relay can't delete yet stays on the list for next time", async () => {
+    const { host, secrets } = await pairedHost();
+    host.setEnabled(false);
+    await until(() => relay.conns.every((c) => c.role !== "desktop" || c.closed));
+    await host.unpair();
+    relay.down = true;
+    host.setEnabled(true);
+    await new Promise((r) => setTimeout(r, 300));
+    expect(secrets.has(ORPHAN_SECRET)).toBe(true);
+    host.setEnabled(false);
+    relay.down = false;
+    host.setEnabled(true);
+    await until(() => !secrets.has(ORPHAN_SECRET));
+    expect(relay.rooms.size).toBe(0);
   });
 });
 
@@ -244,6 +268,8 @@ describe("on: pairing, answering and passing messages through the worker", () =>
     const stored = secrets.get(PAIRING_SECRET)!;
     expect(stored).toBeTruthy();
     expect(new TextDecoder().decode(stored)).not.toContain("deskSk");
+    // 界面的通知合并过（EMIT_GAP_MS）：等它到。
+    await until(() => last()?.status?.paired?.phoneName === "iPhone");
     expect(last()?.status).toMatchObject({ link: "online", peer: true, paired: { phoneName: "iPhone" } });
     expect(phone.of("state")[0]!.body.questions[0]!.question).toBe("Ship it?");
   });
@@ -302,8 +328,8 @@ describe("on: pairing, answering and passing messages through the worker", () =>
     expect(calls.built).toBe(built);
   }, 15_000);
 
-  it("pushes through the relay only while the phone is offline", async () => {
-    const { host, phone } = await pairedHost();
+  it("pushes through the relay only while the phone is offline, and keeps the push limits across a restart", async () => {
+    const { host, phone, settings } = await pairedHost();
     host.notify("ask");
     await new Promise((r) => setTimeout(r, 50));
     expect(relay.pushes).toEqual([]);
@@ -312,6 +338,15 @@ describe("on: pairing, answering and passing messages through the worker", () =>
     host.notify("ask");
     await until(() => relay.pushes.length === 1);
     expect(relay.pushes[0]).toMatchObject({ kind: "ask", body: "ask:1", badge: 1, collapseId: "ask" });
+    await until(() => settings.get("mobilePushLimits") !== "");
+    expect(JSON.parse(settings.get("mobilePushLimits")!).at.ask).toBeGreaterThan(0);
+    // 关了又开：同一种 5 分钟内还是不推。
+    host.setEnabled(false);
+    host.setEnabled(true);
+    await until(() => host.view().status?.link === "online");
+    host.notify("ask");
+    await new Promise((r) => setTimeout(r, 200));
+    expect(relay.pushes.length).toBe(1);
   });
 
   it("every outgoing request and frame is audited", async () => {
@@ -340,6 +375,72 @@ describe("on: pairing, answering and passing messages through the worker", () =>
     expect(settings.get("mobilePeerSeq")).toBe("0");
     expect(relay.rooms.size).toBe(0);
     await until(() => phone.of("unpair").length === 1);
+  });
+});
+
+describe("a flapping relay or a looping phone costs the main thread a bounded amount", () => {
+  /** 只会把测试塞给它的消息原样交给主线程的 worker 替身。 */
+  function scriptedWorker() {
+    const fns: ((m: FromWorker) => void)[] = [];
+    const w: BridgeWorkerLike & { say(m: FromWorker): void } = {
+      postMessage: () => {},
+      on: ((e: string, fn: never) => void (e === "message" && fns.push(fn))) as BridgeWorkerLike["on"],
+      terminate: async () => 0,
+      say: (m) => fns.forEach((f) => f(m)),
+    };
+    return w;
+  }
+
+  it("status updates are merged before the UI hears of them, and forced state requests still keep the 2-second gap", async () => {
+    const w = scriptedWorker();
+    const { host, calls } = makeHost({ enabled: true, relay: "https://relay.example.com", spawn: () => w });
+    host.init();
+    const views = calls.views.length;
+    const status = (peer: boolean, retryAt: number | null) => ({ link: "online" as const, peer, pairing: null, paired: null, problem: null, retryAt });
+    for (let i = 0; i < 200; i++) w.say({ t: "status", status: status(i % 2 === 0, i) });
+    for (let i = 0; i < 200; i++) w.say({ t: "needState", force: true });
+    await new Promise((r) => setTimeout(r, 700));
+    expect(calls.views.length - views).toBe(1);
+    expect(calls.built).toBe(1);
+    await new Promise((r) => setTimeout(r, 2000));
+    // 头一次之后：等着的那批合成一次。
+    expect(calls.built).toBe(1);
+    for (let i = 0; i < 50; i++) w.say({ t: "needState", force: true });
+    await new Promise((r) => setTimeout(r, 300));
+    expect(calls.built).toBe(2);
+  }, 10_000);
+});
+
+describe("a worker that is being stopped", () => {
+  it("still gets its pairing, replay counter and audit lines stored, but can no longer answer or send", async () => {
+    const workers: { say(m: FromWorker): void }[] = [];
+    const spawn = () => {
+      const fns: ((m: FromWorker) => void)[] = [];
+      const w: BridgeWorkerLike & { say(m: FromWorker): void } = {
+        postMessage: () => {},
+        on: ((e: string, fn: never) => void (e === "message" && fns.push(fn))) as BridgeWorkerLike["on"],
+        terminate: async () => 0,
+        say: (m) => fns.forEach((f) => f(m)),
+      };
+      workers.push(w);
+      return w;
+    };
+    const { host, calls, settings, secrets } = makeHost({ enabled: true, relay: "https://relay.example.com", spawn });
+    host.init();
+    host.setEnabled(false);
+    const old = workers[0]!;
+    const pairing = { relay: "https://relay.example.com", room: "r".repeat(22), deskSk: "k", deskToken: "t", phonePk: "p", phoneName: "iPhone", pairedAt: 5 };
+    old.say({ t: "paired", pairing });
+    old.say({ t: "peerSeq", seq: 7 });
+    old.say({ t: "audit", audit: { summary: "send unpair", target: "https://relay.example.com", outcome: "done" } });
+    old.say({ t: "answer", reqId: "a", questionId: 1, text: "yes" });
+    old.say({ t: "send", reqId: "s", sessionId: "sess-1", text: "hi" });
+    expect(secrets.has(PAIRING_SECRET)).toBe(true);
+    expect(host.view().paired).toMatchObject({ phoneName: "iPhone" });
+    expect(settings.get("mobilePeerSeq")).toBe("7");
+    expect(calls.audits).toContain("send unpair");
+    expect(calls.answers).toEqual([]);
+    expect(calls.sends).toEqual([]);
   });
 });
 

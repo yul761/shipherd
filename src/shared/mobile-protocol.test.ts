@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  MOBILE_PROTOCOL_VERSION, MAX_TEXT_CHARS, PAIRING_TTL_MS, buildPairUri, parseClientFrame, parseEnvelope, parsePairUri, parseRelayFrame, relayWsUrl,
+  MAX_RETRY_AFTER_S, MOBILE_PROTOCOL_VERSION, MAX_TEXT_CHARS, retryAfterSeconds, PAIRING_TTL_MS, buildPairUri, parseClientFrame, parseEnvelope, parsePairUri, parseRelayFrame, relayWsUrl,
   closeAction, isB64url, type PairInvite,
 } from "./mobile-protocol";
 
@@ -71,6 +71,15 @@ describe("relay frames", () => {
     expect(parseRelayFrame(JSON.stringify({ t: "error", error: "rate_limited", retryAfter: 60 }))).toEqual({ t: "error", error: "rate_limited", retryAfter: 60 });
     expect(parseRelayFrame(JSON.stringify({ t: "error", error: "something_new" }))).toEqual({ t: "error", error: "internal" });
     expect(parseRelayFrame(JSON.stringify({ t: "future_frame" }))).toBeNull();
+  });
+
+  it("caps retryAfter at a day, so a huge value never turns into an instant retry", () => {
+    expect(parseRelayFrame(JSON.stringify({ t: "error", error: "quota_exceeded", retryAfter: 31 * 86_400 }))).toEqual({ t: "error", error: "quota_exceeded", retryAfter: MAX_RETRY_AFTER_S });
+    expect(retryAfterSeconds(1e300)).toBe(MAX_RETRY_AFTER_S);
+    expect(retryAfterSeconds(Infinity)).toBeUndefined();
+    expect(retryAfterSeconds(-5)).toBeUndefined();
+    expect(retryAfterSeconds("60")).toBeUndefined();
+    expect(retryAfterSeconds(1.2)).toBe(2);
   });
 });
 

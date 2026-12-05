@@ -31,6 +31,16 @@ export const BACKOFF_MAX_MS = 5 * 60_000;
 export const BACKOFF_RESET_AFTER_MS = 60_000;
 /** 额度用完（4029、HTTP 429）、被别的连接顶掉（4001）：至少等这么久，有 retryAfter 就按它。 */
 export const SLOW_RETRY_MS = 15 * 60_000;
+/**
+ * 中转给的 retryAfter（秒）最多按一天算：额度到月底才恢复也是每天试一次。
+ * 不封顶的话，超过 setTimeout 上限（2^31−1 毫秒，约 24.8 天）的等待会被 Node 当成 1 毫秒，变成不停重连。
+ */
+export const MAX_RETRY_AFTER_S = 24 * 3600;
+
+/** WebSocket 的 error 帧、HTTP 正文和 Retry-After 头共用：正的有限数才算，向上取整，最多 MAX_RETRY_AFTER_S。 */
+export function retryAfterSeconds(v: unknown): number | undefined {
+  return typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.min(Math.ceil(v), MAX_RETRY_AFTER_S) : undefined;
+}
 /** 推送的标题、正文上限（字符）。推送只带不含具体内容的话。 */
 export const PUSH_TITLE_MAX = 64;
 export const PUSH_BODY_MAX = 160;
@@ -229,8 +239,8 @@ export function parseRelayFrame(raw: string): RelayFrame | null {
   if (o.t === "peer" && typeof o.online === "boolean") return { t: "peer", online: o.online };
   if (o.t === "error") {
     const error = (RELAY_ERRORS as readonly unknown[]).includes(o.error) ? (o.error as RelayErrorCode) : "internal";
-    const retry = typeof o.retryAfter === "number" && Number.isFinite(o.retryAfter) && o.retryAfter > 0 ? { retryAfter: Math.ceil(o.retryAfter) } : {};
-    return { t: "error", error, ...retry };
+    const retryAfter = retryAfterSeconds(o.retryAfter);
+    return { t: "error", error, ...(retryAfter !== undefined && { retryAfter }) };
   }
   return null;
 }

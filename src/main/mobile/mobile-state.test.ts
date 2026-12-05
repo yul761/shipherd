@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { MAX_PLAINTEXT_BYTES } from "../../shared/mobile-protocol";
 import type { InboxItemView, NowRow, NowView } from "../../shared/types";
-import { buildMobileState, fitState, rowStatus, type StateLabels } from "./mobile-state";
+import { buildMobileState, fitState, openQuestions, rowStatus, type StateLabels } from "./mobile-state";
 
 const labels: StateLabels = { coordinator: (e) => `coord ${e}`, shipherd: "Shipherd", fix: "fix" };
 
@@ -84,6 +84,16 @@ describe("fitState", () => {
     // 需要你的三行都还在
     expect(s.now.rows.filter((r) => r.status === "needs_you").length).toBe(3);
     expect(s.questions.length).toBe(1);
+  });
+
+  it("a single question too big on its own is shortened, never dropped; its options stay word for word", () => {
+    const options = Array.from({ length: 20 }, (_, i) => String(i).padStart(2, "0") + "选".repeat(498));
+    const s = buildMobileState([decision({ text: "问".repeat(4000), context: "景".repeat(4000), options })], view([row()]), 1, labels);
+    expect(s.questions.length).toBe(1);
+    expect(s.questions[0]!.options).toEqual(options);
+    expect(s.questions[0]!.question.length).toBeGreaterThan(0);
+    expect(new TextEncoder().encode(JSON.stringify(s)).length).toBeLessThan(MAX_PLAINTEXT_BYTES);
+    expect(openQuestions([decision(), decision({ id: 2, answer: "x" }), decision({ id: 3, kind: "report" })]).map((d) => d.id)).toEqual([1]);
   });
 
   it("drops the oldest questions last", () => {

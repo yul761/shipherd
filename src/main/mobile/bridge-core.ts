@@ -5,7 +5,7 @@ import {
   parseEnvelope, type AnswerFailure, type DataFrame, type Envelope, type MessageBodies, type MessageType, type MobileState, type PushKind,
   type RelayErrorCode, type RelayFrame, type SendFailure,
 } from "../../shared/mobile-protocol";
-import type { BridgeProblem, BridgeStatus, StoredPairing } from "../../shared/mobile-bridge";
+import type { BridgeProblem, BridgeStatus, OrphanRoom, PushLimits, StoredPairing } from "../../shared/mobile-bridge";
 import { fromB64url, keyPairFromSecret, newKeyPair, openFrame, pairKeys, randomBytes, sealFrame, sessionKeys, toB64url, tokenHash } from "./mobile-crypto";
 import { RelayLink, realTimers, relayRequest, type LinkDown, type LinkEvents, type Timers } from "./relay-link";
 
@@ -19,6 +19,10 @@ export interface BridgeConfig {
   pairing: StoredPairing | null;
   /** 手机发来的最后一个接受的 seq（防重放，主线程持久化）。 */
   peerSeq: number;
+  /** 关着开关时解除配对留下的房间：起来以后删掉（第 9.6 节）。 */
+  orphans: OrphanRoom[];
+  /** 上次记下的推送限流（主线程存着），接着用。 */
+  pushLimits: PushLimits | null;
 }
 
 export interface AuditNote {
@@ -35,6 +39,10 @@ export interface BridgeOut {
   needState(force: boolean): void;
   paired(p: StoredPairing): void;
   unpaired(): void;
+  /** 留下的房间删掉了（或者中转上本来就没有）。 */
+  orphanCleared(room: string): void;
+  /** 推送限流变了：主线程存起来，worker 重起后接着用。 */
+  pushLimits(l: PushLimits): void;
   peerSeq(seq: number): void;
   answer(reqId: string, questionId: number, text: string): void;
   send(reqId: string, sessionId: string, text: string): void;
@@ -93,6 +101,8 @@ export class MobileBridge {
   private pending: Pending | null = null;
   private paired: Paired | null = null;
   private peerSeq = 0;
+  /** 中转的限流、额度错误每种每分钟最多记一行日志。 */
+  private readonly errLoggedAt = new Map<string, number>();
   private lastSeq = 0;
   private st: BridgeStatus = { link: "off", peer: false, pairing: null, paired: null, problem: null, retryAt: null };
   private pushedAt = new Map<PushKind, number>();
@@ -113,8 +123,14 @@ export class MobileBridge {
     this.stop();
     this.cfg = cfg;
     this.peerSeq = cfg.peerSeq;
+    const l = cfg.pushLimits;
+    this.pushBlockedUntil = l?.blockedUntil ?? 0;
+    this.pushedAt = new Map(Object.entries(l?.at ?? {}) as [PushKind, number][]);
+    this.pushHour = [...(l?.hour ?? [])];
     if (cfg.pairing) this.usePairing(cfg.pairing);
     else this.update({ link: "off", paired: null });
+    // 删不掉（中转连不上）的留在主线程的单子上，下次起来再删。
+    for (const o of cfg.orphans) void this.deleteRoom(o.relay, o.room, o.deskToken).then((gone) => gone && this.out.orphanCleared(o.room));
   }
 
   /** 换中转地址（只影响以后的配对；配好的房间在哪个中转就一直用它）。 */
@@ -149,6 +165,8 @@ export class MobileBridge {
     const events: LinkEvents = {
       connecting: () => {
         this.update({ link: "connecting", retryAt: null });
+        // 一次连接记一行：连上以后的 hello 和每 25 秒的 ping 是这条连接本身的一部分，不带任何内容，不单独记（不然一天几千行）。
+        // 带内容的帧（state、answer_result、send_result、unpair……）和每个 HTTP 请求都各记一行。
         this.out.audit({ summary: "connect", target, outcome: "done" });
       },
       open: (w) => {
@@ -241,6 +259,11 @@ export class MobileBridge {
     this.update({ pairing: null, ...(!this.paired && { link: "off" as const, peer: false }) });
   }
 
+  private rejectPairing(key: Uint8Array, reason: MessageBodies["pair_reject"]["reason"]): void {
+    this.seal(key, "pair", "pair_reject", { reason });
+    this.failPairing("pairing_failed");
+  }
+
   private failPairing(problem: BridgeProblem): void {
     this.cancelPairing(true);
     this.update({ problem });
@@ -251,8 +274,10 @@ export class MobileBridge {
     if (!p) return;
     const x = openFrame(p.keys.p2d, f);
     if (x === null) return;
+    // 解得开（手里有配对密钥）但不对：照第 5 节回 pair_reject，然后删房间，这次配对结束。
     const e = parseEnvelope(x, "phone");
-    if (!e.ok || e.env.type !== "pair_request" || !this.fresh(e.env)) return;
+    if (!e.ok || e.env.type !== "pair_request") return this.rejectPairing(p.keys.d2p, "bad_request");
+    if (!this.fresh(e.env)) return this.rejectPairing(p.keys.d2p, "expired");
     const body = e.env.body as MessageBodies["pair_request"];
     const pairing: StoredPairing = {
       relay: p.relay, room: p.room, deskSk: toB64url(p.deskSk), deskToken: p.deskToken, phonePk: body.phonePk, phoneName: body.phoneName, pairedAt: this.t.now(),
@@ -289,10 +314,12 @@ export class MobileBridge {
     this.update({ link: "off", peer: false, paired: null, problem, retryAt: null });
   }
 
-  private async deleteRoom(relay: string, room: string, token: string): Promise<void> {
+  /** 删中转上的房间；删掉了或者本来就没有返回 true。 */
+  private async deleteRoom(relay: string, room: string, token: string): Promise<boolean> {
     const r = await this.net.request(relay, "DELETE", `/v1/rooms/${room}`, { token });
     const gone = r.ok || r.error === "room_not_found";
     this.out.audit({ summary: "delete room", target: relay, outcome: gone ? "done" : "failed", ...(!gone && { error: r.error }) });
+    return gone;
   }
 
   // —————————————————— 收消息 ——————————————————
@@ -300,7 +327,11 @@ export class MobileBridge {
   private frame(f: RelayFrame): void {
     if (f.t === "peer") return this.peer(f.online);
     if (f.t === "error") {
-      if (f.error === "rate_limited" || f.error === "quota_exceeded") this.out.log(`mobile: relay says ${f.error}`);
+      const now = this.t.now();
+      if ((f.error === "rate_limited" || f.error === "quota_exceeded") && now - (this.errLoggedAt.get(f.error) ?? -Infinity) >= 60_000) {
+        this.errLoggedAt.set(f.error, now);
+        this.out.log(`mobile: relay says ${f.error}`);
+      }
       return;
     }
     if (f.t !== "m") return;
@@ -398,6 +429,10 @@ export class MobileBridge {
    * 有一件该让手机知道的事：手机在线就不推（state 已经送到了）；同一种 5 分钟内推过、这一小时推满 12 条、中转说过等一等的也不推。
    * 只限往手机发的东西，Shipherd 别的行为不受影响。
    */
+  private savePushLimits(): void {
+    this.out.pushLimits({ blockedUntil: this.pushBlockedUntil, at: Object.fromEntries(this.pushedAt), hour: [...this.pushHour] });
+  }
+
   async push(e: PushEvent): Promise<"sent" | "skipped" | "failed"> {
     const pd = this.paired;
     if (!pd || this.st.peer) return "skipped";
@@ -407,12 +442,14 @@ export class MobileBridge {
     if (now < this.pushBlockedUntil || (last !== undefined && now - last < PUSH_KIND_GAP_MS) || this.pushHour.length >= PUSH_PER_HOUR) return "skipped";
     this.pushedAt.set(e.kind, now);
     this.pushHour.push(now);
+    this.savePushLimits();
     const body = { kind: e.kind, title: e.title.slice(0, PUSH_TITLE_MAX), body: e.body.slice(0, PUSH_BODY_MAX), collapseId: e.kind, ...(e.badge !== undefined && { badge: e.badge }) };
     const r = await this.net.request(pd.p.relay, "POST", `/v1/rooms/${pd.p.room}/push`, { token: pd.p.deskToken, body });
     this.out.audit({ summary: `push ${e.kind}${r.ok && (r.body as { delivered?: boolean } | null)?.delivered === false ? " (no device)" : ""}`, target: pd.p.relay, outcome: r.ok ? "done" : "failed", ...(!r.ok && { error: r.error }) });
     if (r.ok) return "sent";
     if (r.retryAfter !== undefined || r.error === "rate_limited" || r.error === "quota_exceeded") {
       this.pushBlockedUntil = now + Math.max(r.retryAfter ?? 0, 15 * 60) * 1000;
+      this.savePushLimits();
     }
     // 推送时发现房间没了：和 4004 一样，算对方解除了配对（只在还是这一个配对时）。
     if (r.error === "room_not_found" && this.paired === pd) this.forget("unpaired_remotely");

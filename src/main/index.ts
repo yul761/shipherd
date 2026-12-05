@@ -91,7 +91,7 @@ import { electronSecretBox } from "./notify/secret-box";
 // 手机桥（BTL-302）：主线程只有这层薄转发；桥本身（协议、加解密、网络）在 worker 里，只在用户打开时经 spawnMobileWorker 起。
 import { MobileHost } from "./mobile/mobile-host";
 import { spawnMobileWorker } from "./mobile/mobile-worker-host";
-import { buildMobileState } from "./mobile/mobile-state";
+import { buildMobileState, openQuestions } from "./mobile/mobile-state";
 import { sendWebhook } from "./notify/webhook";
 import { auditCutoff } from "./external/retention";
 import { captureCommandHandoff, stopFromEnvelope } from "./handoff/capture";
@@ -4249,11 +4249,12 @@ async function bootstrap(): Promise<void> {
       buildMobileState(inboxService.pendingDecisionViews(), buildNow([]), Date.now(), {
         coordinator: (epic) => M().mobile.coordinator(epic), shipherd: M().mobile.shipherd, fix: M().mobile.fix,
       }),
-    questionCount: () => inboxService.pendingDecisionViews().filter((d) => d.kind === "decision" && d.answer === null).length,
+    questionCount: () => openQuestions(inboxService.pendingDecisionViews()).length,
     answer: (id, text) => inboxService.answerFirst(id, text),
     send: async (sessionId, text) => {
       const r = await devSender.send(sessionId, text);
-      if (r.ok) return { ok: true, delivery: r.state === "idle" ? "sent" : "queued" };
+      // 只是进了信箱（停着的 session 也要等送达那一步才真的输入进去）：一律报 queued，不说已经输入了。
+      if (r.ok) return { ok: true, delivery: "queued" };
       return { ok: false, reason: r.reason === "not_found" ? "not_found" : "failed" };
     },
     audit: (a) => void externalActions.record("mobile_bridge", { target: a.target, summary: M().mobile.audit(a.summary), outcome: a.outcome, error: a.error ?? null }),

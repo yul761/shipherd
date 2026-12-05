@@ -1,6 +1,6 @@
 // 主线程和手机桥 worker 之间的消息（BTL-302）。只有类型：主线程这一侧（mobile-host.ts）只 import 这个文件，不碰协议层和网络。
 import type { AnswerFailure, MobileState, SendFailure } from "../../shared/mobile-protocol";
-import type { BridgeStatus, PairStartResult, StoredPairing } from "../../shared/mobile-bridge";
+import type { BridgeStatus, PairStartResult, PushLimits, StoredPairing } from "../../shared/mobile-bridge";
 import type { AuditNote, BridgeConfig, PushEvent } from "./bridge-core";
 
 export type { PairStartResult };
@@ -22,6 +22,8 @@ export type FromWorker =
   | { t: "needState"; force: boolean }
   | { t: "paired"; pairing: StoredPairing }
   | { t: "unpaired" }
+  | { t: "orphanCleared"; room: string }
+  | { t: "pushLimits"; limits: PushLimits }
   | { t: "peerSeq"; seq: number }
   | { t: "answer"; reqId: string; questionId: number; text: string }
   | { t: "send"; reqId: string; sessionId: string; text: string }

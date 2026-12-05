@@ -3,15 +3,22 @@
 // 手机只是方便控制，不能给 Shipherd 带来任何限制：这里的失败（worker 崩了、中转连不上、额度用完）只改手机桥自己的状态。
 import type { AnswerFailure, MobileState, PushKind, SendFailure } from "../../shared/mobile-protocol";
 import { normalizeRelayUrl } from "../../shared/mobile-protocol";
-import { OFF_STATUS, parseStoredPairing, type BridgeProblem, type BridgeStatus, type MobileBridgeView, type PairStartResult, type SetRelayResult, type StoredPairing } from "../../shared/mobile-bridge";
+import { OFF_STATUS, ORPHAN_ROOMS_MAX, parseOrphanRooms, parsePushLimits, parseStoredPairing, type BridgeProblem, type OrphanRoom, type BridgeStatus, type MobileBridgeView, type PairStartResult, type SetRelayResult, type StoredPairing } from "../../shared/mobile-bridge";
 import type { SecretsRepo } from "../db/secrets-repo";
 import type { SecretBox } from "../notify/secret-box";
 import type { AuditNote, BridgeConfig } from "./bridge-core";
 import type { BridgeWorkerLike, FromWorker, ToWorker } from "./worker-messages";
 
+/** 手机桥用到的设置（都在 SETTING_DEFAULTS 里）。 */
+export type MobileSettingKey = "mobileBridge" | "mobileRelayUrl" | "mobilePeerSeq" | "mobilePushLimits";
+
 export const PAIRING_SECRET = "mobile_pairing";
+/** 关着开关时解除配对、还没从中转上删掉的房间（加密存着，下次打开时删）。 */
+export const ORPHAN_SECRET = "mobile_orphan_rooms";
 /** 两次 state 之间至少隔这么久（第 9.3 节）。 */
 export const STATE_GAP_MS = 2000;
+/** worker 报来的状态（按网络的速度变）合并成至多这么久通知一次界面。 */
+export const EMIT_GAP_MS = 500;
 /** worker 意外退出后多久重起：从 1 秒起翻倍，最多 60 秒；连着坏这么多次就不再起（状态里显示）。 */
 export const WORKER_RESTART_MAX = 6;
 
@@ -20,7 +27,7 @@ export type SendOutcome = { ok: true; delivery: "sent" | "queued" } | { ok: fals
 
 export interface MobileHostDeps {
   spawn(): BridgeWorkerLike;
-  settings: { get(key: "mobileBridge" | "mobileRelayUrl" | "mobilePeerSeq"): string; set(key: "mobileBridge" | "mobileRelayUrl" | "mobilePeerSeq", value: string): void };
+  settings: { get(key: MobileSettingKey): string; set(key: MobileSettingKey, value: string): void };
   secrets: Pick<SecretsRepo, "get" | "set" | "delete">;
   box: SecretBox;
   desktopName(): string;
@@ -53,6 +60,10 @@ export class MobileHost {
   private restartTimer: unknown = null;
   private stateTimer: unknown = null;
   private lastStateAt = 0;
+  /** 等着发的那次 state 是不是手机要的（要的就算内容没变也发，但一样守 STATE_GAP_MS）。 */
+  private forcePending = false;
+  private emitTimer: unknown = null;
+  private lastViewJson = "";
   private lastStateJson = "";
   /** 最近一次发给手机的 state 里的 session：捎话只能发给它们（第 9.5 节）。 */
   private targets = new Set<string>();
@@ -81,8 +92,22 @@ export class MobileHost {
     return { enabled: this.enabled, relay: this.d.settings.get("mobileRelayUrl"), status, paired };
   }
 
+  /** 告诉界面手机桥变了；和上次一样就不说。 */
   private emit(): void {
-    this.d.emit(this.view());
+    const v = this.view();
+    const json = JSON.stringify(v);
+    if (json === this.lastViewJson) return;
+    this.lastViewJson = json;
+    this.d.emit(v);
+  }
+
+  /** worker 的状态变化：中转抖动时可能很密，合并到至多每 EMIT_GAP_MS 一次，不让它按网络的速度占主线程。 */
+  private emitSoon(): void {
+    if (this.emitTimer !== null) return;
+    this.emitTimer = this.d.setTimer("mobile.emit", () => {
+      this.emitTimer = null;
+      this.emit();
+    }, EMIT_GAP_MS);
   }
 
   setEnabled(on: boolean): MobileBridgeView {
@@ -127,13 +152,19 @@ export class MobileHost {
     this.post({ t: "cancelPair" });
   }
 
-  /** 解除配对。worker 在跑：它告诉手机、删中转上的房间；开关关着：只删本地（不连网），手机下次连上会发现房间还在、桌面不再来。 */
+  /**
+   * 解除配对。worker 在跑：它告诉手机、删中转上的房间。开关关着：不连网，只删本地的配对，
+   * 房间记到单子上（加密），下次打开手机桥时删掉，手机那时收到 4004 就知道解除了（第 9.6 节）。
+   */
   async unpair(): Promise<MobileBridgeView> {
     if (this.worker) {
       const id = this.nextId++;
       const done = new Promise<void>((resolve) => this.unpairWaits.set(id, resolve));
       this.post({ t: "unpair", id });
       await done;
+    } else {
+      const p = this.readPairing();
+      if (p) this.writeOrphans([...this.readOrphans(), { relay: p.relay, room: p.room, deskToken: p.deskToken }]);
     }
     this.forget();
     this.emit();
@@ -142,11 +173,24 @@ export class MobileHost {
 
   /** 桌面上的数据变了（「待你决定」、「现在」页）：手机在线才算 state，合并、至少隔 2 秒，没变就不发。 */
   changed(): void {
-    if (!this.worker || !this.status.peer || this.stateTimer !== null) return;
+    if (!this.worker || !this.status.peer) return;
+    this.requestState(false);
+  }
+
+  /**
+   * 排一次 state：合并、和上一次至少隔 STATE_GAP_MS。手机要的（上线、sync）force，内容没变也发，但一样守间隔，
+   * 手机或中转再怎么频繁要，主线程上算 state 的次数也有上限。
+   */
+  private requestState(force: boolean): void {
+    if (!this.worker) return;
+    this.forcePending ||= force;
+    if (this.stateTimer !== null) return;
     const wait = Math.max(0, this.lastStateAt + STATE_GAP_MS - this.d.now());
     this.stateTimer = this.d.setTimer("mobile.state", () => {
       this.stateTimer = null;
-      this.sendState(false);
+      const f = this.forcePending;
+      this.forcePending = false;
+      this.sendState(f);
     }, wait);
   }
 
@@ -160,6 +204,8 @@ export class MobileHost {
 
   dispose(): void {
     this.shutdown();
+    this.d.clearTimer(this.emitTimer);
+    this.emitTimer = null;
   }
 
   // —————————————————— worker ——————————————————
@@ -180,6 +226,7 @@ export class MobileHost {
     this.stopping = false;
     w.on("message", (m) => {
       if (this.worker === w) this.onMessage(m);
+      else this.onStaleMessage(m);
     });
     w.on("error", (e) => this.d.log(`mobile bridge: worker error: ${e.message}`));
     w.on("exit", (code) => {
@@ -201,6 +248,8 @@ export class MobileHost {
       desktopName: this.d.desktopName().slice(0, 64),
       pairing: this.readPairing(),
       peerSeq: Number.isSafeInteger(seq) && seq > 0 ? seq : 0,
+      orphans: this.readOrphans(),
+      pushLimits: parsePushLimits(this.d.settings.get("mobilePushLimits")),
     };
   }
 
@@ -221,6 +270,7 @@ export class MobileHost {
     this.d.clearTimer(this.restartTimer);
     this.d.clearTimer(this.stateTimer);
     this.restartTimer = this.stateTimer = null;
+    this.forcePending = false;
     const w = this.worker;
     this.worker = null;
     this.stopping = true;
@@ -236,6 +286,27 @@ export class MobileHost {
         // 已经没了
       }
       void w.terminate().catch(() => {});
+    }
+  }
+
+  /**
+   * 已经在关（或被换掉）的 worker 最后说的话：只收要存下来的那几种（配对刚成、防重放的序号、审计、推送限流、删掉的旧房间），
+   * 不再回答、捎话、改状态。配对是这时才成的：手机已经收到 pair_accept，存下来；新的 worker 已经起了就让它用上。
+   */
+  private onStaleMessage(m: FromWorker): void {
+    switch (m.t) {
+      case "paired":
+        this.savePairing(m.pairing);
+        if (this.worker) this.post({ t: "start", cfg: this.config() });
+        return;
+      case "peerSeq":
+      case "audit":
+      case "pushLimits":
+      case "orphanCleared":
+      case "log":
+        return this.onMessage(m);
+      default:
+        return;
     }
   }
 
@@ -263,16 +334,21 @@ export class MobileHost {
         if (this.problem === "worker_crashed") this.problem = null;
         if (m.status.link === "online") this.crashes = 0;
         if (!m.status.peer && wasPeer) this.lastStateJson = "";
-        this.emit();
+        this.emitSoon();
         return;
       }
       case "needState":
-        return this.sendState(m.force);
+        return this.requestState(m.force);
       case "paired":
         return this.savePairing(m.pairing);
       case "unpaired":
         this.forget();
         return this.emit();
+      case "pushLimits":
+        return this.d.settings.set("mobilePushLimits", JSON.stringify(m.limits));
+      case "orphanCleared":
+        // 按现在存着的单子去掉这一个（中间可能又加了别的）。
+        return this.writeOrphans(this.readOrphans().filter((o) => o.room !== m.room));
       case "peerSeq":
         return this.d.settings.set("mobilePeerSeq", String(m.seq));
       case "answer":
@@ -367,6 +443,26 @@ export class MobileHost {
       this.problem = "no_encryption";
     }
     this.emit();
+  }
+
+  private readOrphans(): OrphanRoom[] {
+    const data = this.d.secrets.get(ORPHAN_SECRET);
+    if (!data) return [];
+    try {
+      return parseOrphanRooms(this.d.box.decrypt(data));
+    } catch {
+      return [];
+    }
+  }
+
+  private writeOrphans(list: OrphanRoom[]): void {
+    if (list.length === 0) return this.d.secrets.delete(ORPHAN_SECRET);
+    try {
+      this.d.secrets.set(ORPHAN_SECRET, this.d.box.encrypt(JSON.stringify(list.slice(-ORPHAN_ROOMS_MAX))), this.d.now());
+    } catch (e) {
+      // 存不下：房间留在中转上，手机那边要自己解除配对。
+      this.d.log(`mobile bridge: saving the leftover room failed: ${e instanceof Error ? e.message : String(e)}`);
+    }
   }
 
   private forget(): void {

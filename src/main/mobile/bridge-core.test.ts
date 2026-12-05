@@ -3,8 +3,8 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { startLoopbackRecorder, type LoopbackRecorder } from "../testing/loopback-recorder";
 import { createMockRelay, type MockRelay } from "../testing/mock-relay";
-import { MOBILE_PROTOCOL_VERSION, PAIRING_TTL_MS, parsePairUri, type DataFrame, type Envelope, type MessageBodies, type MessageType, type RelayFrame } from "../../shared/mobile-protocol";
-import type { BridgeStatus, StoredPairing } from "../../shared/mobile-bridge";
+import { MAX_RETRY_AFTER_S, MOBILE_PROTOCOL_VERSION, PAIRING_TTL_MS, parsePairUri, type DataFrame, type Envelope, type MessageBodies, type MessageType, type RelayFrame } from "../../shared/mobile-protocol";
+import { parsePushLimits, type BridgeStatus, type PushLimits, type StoredPairing } from "../../shared/mobile-bridge";
 import { MobileBridge, PUSH_PER_HOUR, realNet, type BridgeOut, type BridgeNet } from "./bridge-core";
 import { fromB64url, newKeyPair, openFrame, pairKeys, randomBytes, sealFrame, sessionKeys, toB64url, tokenHash } from "./mobile-crypto";
 import { RelayLink, realTimers, relayRequest, type LinkDown, type Timers } from "./relay-link";
@@ -43,12 +43,15 @@ function recorder() {
     answers: [] as { reqId: string; questionId: number; text: string }[],
     sends: [] as { reqId: string; sessionId: string; text: string }[],
     audits: [] as { summary: string; outcome: string }[],
+    pushLimits: null as PushLimits | null,
   };
   const out: BridgeOut = {
     status: (s) => log.statuses.push(s),
     needState: () => log.needState++,
     paired: (p) => (log.paired = p),
     unpaired: () => log.unpaired++,
+    orphanCleared: () => {},
+    pushLimits: (l) => (log.pushLimits = structuredClone(l)),
     peerSeq: (n) => (log.peerSeq = n),
     answer: (reqId, questionId, text) => log.answers.push({ reqId, questionId, text }),
     send: (reqId, sessionId, text) => log.sends.push({ reqId, sessionId, text }),
@@ -107,13 +110,13 @@ class Phone {
     return this.connect(this.room, { token: this.token });
   }
 
-  async scan(uri: string, name = "iPhone"): Promise<void> {
+  async scan(uri: string, name = "iPhone", o: { ts?: number } = {}): Promise<void> {
     const inv = parsePairUri(uri)!;
     this.room = inv.room;
     this.pair = pairKeys(fromB64url(inv.ps));
     this.keys = sessionKeys("phone", this.kp.secretKey, fromB64url(inv.pk), fromB64url(inv.room));
     await this.connect(inv.room, { pairToken: toB64url(this.pair.pairToken), phoneTokenHash: tokenHash(fromB64url(this.token)) });
-    this.sendRaw(this.pair.p2d, "pair", "pair_request", { phonePk: toB64url(this.kp.publicKey), phoneName: name, app: "test" });
+    this.sendRaw(this.pair.p2d, "pair", "pair_request", { phonePk: toB64url(this.kp.publicKey), phoneName: name, app: "test" }, o);
   }
 
   frameFor<T extends MessageType>(key: Uint8Array, k: DataFrame["k"], type: T, body: MessageBodies[T], o: { seq?: number; ts?: number } = {}): DataFrame {
@@ -141,7 +144,7 @@ async function pairedBridge(o: { net?: BridgeNet; timers?: Timers } = {}) {
   const r = recorder();
   const bridge = new MobileBridge(r.out, o.net ?? realNet, o.timers ?? realTimers);
   cleanups.push(() => bridge.stop());
-  bridge.start({ relay: url, desktopName: "Mac", pairing: null, peerSeq: 0 });
+  bridge.start({ relay: url, desktopName: "Mac", pairing: null, peerSeq: 0, orphans: [], pushLimits: null });
   const begun = await bridge.beginPairing();
   if (!begun.ok) throw new Error(`pairing did not start: ${begun.problem}`);
   await until(() => r.last().link === "online");
@@ -187,6 +190,23 @@ describe("pairing over the mock relay", () => {
     expect(other.downs[0]).toMatchObject({ action: "stop", error: "pairing_used" });
   });
 
+  it("a stale pair_request gets pair_reject, then the room is deleted and pairing ends", async () => {
+    const url = await startRelay();
+    const r = recorder();
+    const bridge = new MobileBridge(r.out);
+    cleanups.push(() => bridge.stop());
+    bridge.start({ relay: url, desktopName: "Mac", pairing: null, peerSeq: 0, orphans: [], pushLimits: null });
+    const begun = await bridge.beginPairing();
+    if (!begun.ok) throw new Error(begun.problem);
+    const phone = new Phone(url);
+    await phone.scan(begun.uri, "iPhone", { ts: Date.now() - 3_600_000 });
+    await until(() => phone.of("pair_reject").length === 1);
+    expect(phone.of("pair_reject")[0]!.body).toEqual({ reason: "expired" });
+    await until(() => relay.rooms.size === 0);
+    expect(r.log.paired).toBeNull();
+    expect(r.last()).toMatchObject({ pairing: null, paired: null, problem: "pairing_failed" });
+  });
+
   it("refuses to pair a second phone while one is paired", async () => {
     const { bridge } = await pairedBridge();
     expect(await bridge.beginPairing()).toEqual({ ok: false, problem: "paired" });
@@ -196,7 +216,7 @@ describe("pairing over the mock relay", () => {
     const r = recorder();
     let requests = 0;
     const bridge = new MobileBridge(r.out, { ...realNet, request: async () => (requests++, { ok: true, status: 200, body: null }) });
-    bridge.start({ relay: "", desktopName: "Mac", pairing: null, peerSeq: 0 });
+    bridge.start({ relay: "", desktopName: "Mac", pairing: null, peerSeq: 0, orphans: [], pushLimits: null });
     expect(await bridge.beginPairing()).toEqual({ ok: false, problem: "no_relay" });
     expect(requests).toBe(0);
   });
@@ -212,7 +232,7 @@ describe("pairing over the mock relay", () => {
     };
     const bridge = new MobileBridge(r.out, realNet, timers);
     cleanups.push(() => bridge.stop());
-    bridge.start({ relay: url, desktopName: "Mac", pairing: null, peerSeq: 0 });
+    bridge.start({ relay: url, desktopName: "Mac", pairing: null, peerSeq: 0, orphans: [], pushLimits: null });
     const begun = await bridge.beginPairing();
     expect(begun.ok).toBe(true);
     expect(relay.rooms.size).toBe(1);
@@ -290,7 +310,7 @@ describe("messages after pairing", () => {
     const r2 = recorder();
     const again = new MobileBridge(r2.out);
     cleanups.push(() => again.stop());
-    again.start({ relay: url, desktopName: "Mac", pairing: r.log.paired, peerSeq: seq });
+    again.start({ relay: url, desktopName: "Mac", pairing: r.log.paired, peerSeq: seq, orphans: [], pushLimits: null });
     await until(() => r2.last().link === "online" && r2.last().peer);
     phone.send("answer", { reqId: "old", questionId: 1, text: "x" }, { seq });
     phone.send("answer", { reqId: "new", questionId: 1, text: "x" }, { seq: seq + 1 });
@@ -351,7 +371,7 @@ describe("the relay going away", () => {
     relay.down = true;
     const r = recorder();
     const bridge = new MobileBridge(r.out);
-    bridge.start({ relay: url, desktopName: "Mac", pairing: null, peerSeq: 0 });
+    bridge.start({ relay: url, desktopName: "Mac", pairing: null, peerSeq: 0, orphans: [], pushLimits: null });
     expect(await bridge.beginPairing()).toEqual({ ok: false, problem: "relay_unreachable" });
     expect(r.log.audits.at(-1)).toEqual({ summary: "create room", outcome: "failed" });
   });
@@ -362,6 +382,20 @@ describe("the relay going away", () => {
     relay.dropAll(1012);
     await until(() => r.last().link === "retrying" && r.last().problem === "quota", 5000);
     expect(r.last().retryAt! - Date.now()).toBeGreaterThan(14 * 60_000);
+  });
+
+  it("a quota that runs out for a month still waits (capped at a day), never retries at once", async () => {
+    const { r } = await pairedBridge();
+    relay.quota = true;
+    relay.quotaRetryAfter = 31 * 86_400; // 超过 setTimeout 的上限（约 24.8 天）会被 Node 当成 1 毫秒
+    relay.dropAll(1012);
+    await until(() => r.last().link === "retrying" && r.last().problem === "quota", 5000);
+    const wait = r.last().retryAt! - Date.now();
+    expect(wait).toBeGreaterThan(23 * 3600_000);
+    expect(wait).toBeLessThanOrEqual(MAX_RETRY_AFTER_S * 1000);
+    const connects = r.log.audits.filter((a) => a.summary === "connect").length;
+    await new Promise((res) => setTimeout(res, 300));
+    expect(r.log.audits.filter((a) => a.summary === "connect").length).toBe(connects);
   });
 
   it("nothing listening at all: the bridge keeps retrying and never throws", async () => {
@@ -375,7 +409,7 @@ describe("the relay going away", () => {
     };
     await server!.close();
     server = null;
-    bridge.start({ relay: url, desktopName: "Mac", pairing, peerSeq: 0 });
+    bridge.start({ relay: url, desktopName: "Mac", pairing, peerSeq: 0, orphans: [], pushLimits: null });
     await until(() => r.last().link === "retrying");
     expect(r.last().problem).toBe("relay_unreachable");
   });
@@ -420,6 +454,43 @@ describe("push", () => {
     expect(relay.pushes[0]!.title.length).toBe(64);
     expect(relay.pushes[0]!.body.length).toBe(160);
   });
+
+  it("the push limits outlive the worker: a restart keeps waiting out a 429 and the 5-minute gap", async () => {
+    const { r, bridge, phone } = await pairedBridge();
+    phone.link!.stop();
+    await until(() => !r.last().peer);
+    expect(await bridge.push({ kind: "ask", title: "t", body: "b" })).toBe("sent");
+    expect(r.log.pushLimits).toMatchObject({ at: { ask: expect.any(Number) }, hour: [expect.any(Number)] });
+    relay.quota = true;
+    expect(await bridge.push({ kind: "ci_failed", title: "t", body: "b" })).toBe("failed");
+    expect(r.log.pushLimits!.blockedUntil).toBeGreaterThan(Date.now() + 14 * 60_000);
+    relay.quota = false;
+    // 同一个配对、记下的限流交给新起的桥：429 的等待和同一种 5 分钟的间隔都还在。
+    const pairing = r.log.paired!;
+    const limits = r.log.pushLimits!;
+    bridge.stop();
+    const r2 = recorder();
+    const again = new MobileBridge(r2.out);
+    cleanups.push(() => again.stop());
+    again.start({ relay: pairing.relay, desktopName: "Mac", pairing, peerSeq: r.log.peerSeq, orphans: [], pushLimits: limits });
+    await until(() => r2.last().link === "online");
+    expect(await again.push({ kind: "mergeable", title: "t", body: "b" })).toBe("skipped");
+    expect(parsePushLimits(JSON.stringify(limits))).toEqual(limits);
+    expect(parsePushLimits("{\"blockedUntil\":\"x\"}")).toBeNull();
+  });
+
+  it("a bare 404 (no push route yet, a proxy page) fails the push but keeps the pairing; only room_not_found forgets it", async () => {
+    const { r, bridge, phone } = await pairedBridge();
+    phone.link!.stop();
+    await until(() => !r.last().peer);
+    server!.handle((req) => (req.url.endsWith("/push") ? { status: 404, raw: "<html>Not Found</html>", headers: { "content-type": "text/html" } } : relay.http(req)));
+    expect(await bridge.push({ kind: "ask", title: "t", body: "b" })).toBe("failed");
+    expect(r.log.unpaired).toBe(0);
+    expect(r.last().paired).not.toBeNull();
+    server!.handle((req) => (req.url.endsWith("/push") ? { status: 404, raw: JSON.stringify({ error: "room_not_found" }) } : relay.http(req)));
+    expect(await bridge.push({ kind: "ci_failed", title: "t", body: "b" })).toBe("failed");
+    expect(r.log.unpaired).toBe(1);
+  });
 });
 
 describe("audit", () => {
@@ -441,6 +512,11 @@ describe("relayRequest", () => {
     expect(await relayRequest(url, "GET", "/v1/health")).toMatchObject({ ok: false, status: 429, error: "quota_exceeded", retryAfter: 900 });
     server!.handle(() => ({ delayMs: 500 }));
     expect(await relayRequest(url, "GET", "/v1/health", { timeoutMs: 50 })).toMatchObject({ ok: false, status: null, error: "timeout" });
+    // 只有正文说 room_not_found 才算房间没了；光秃秃的 404 是 internal。retryAfter 最多一天。
+    server!.handle(() => ({ status: 404, raw: "<html>nope</html>" }));
+    expect(await relayRequest(url, "GET", "/v1/health")).toMatchObject({ ok: false, status: 404, error: "internal" });
+    server!.handle(() => ({ status: 429, raw: "", headers: { "retry-after": String(40 * 86_400) } }));
+    expect(await relayRequest(url, "GET", "/v1/health")).toMatchObject({ ok: false, status: 429, error: "rate_limited", retryAfter: MAX_RETRY_AFTER_S });
     await server!.close();
     server = null;
     expect(await relayRequest(url, "GET", "/v1/health")).toMatchObject({ ok: false, status: null, error: "network" });
