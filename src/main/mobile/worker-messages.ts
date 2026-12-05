@@ -9,6 +9,9 @@ export type { PairStartResult };
  * 手机桥 worker 的内存上限（审查 7）：桥出了毛病（中转塞来异常的东西、自己漏内存）最多吃掉这么多，
  * 超了只是 worker 退出（ERR_WORKER_OUT_OF_MEMORY），主线程按崩溃处理、退避重起，Shipherd 本身不受影响。
  */
+/** 发出去的 state 帧在主线程最多攒这么久合成一行审计（审查 3）。 */
+export const STATE_AUDIT_EVERY_MS = 60_000;
+
 export const WORKER_RESOURCE_LIMITS = { maxOldGenerationSizeMb: 128, maxYoungGenerationSizeMb: 16, stackSizeMb: 4 } as const;
 
 export type ToWorker =

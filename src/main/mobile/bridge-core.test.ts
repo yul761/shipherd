@@ -5,7 +5,7 @@ import { startLoopbackRecorder, type LoopbackRecorder } from "../testing/loopbac
 import { createMockRelay, type MockRelay } from "../testing/mock-relay";
 import { MAX_FRAME_BYTES, MAX_RETRY_AFTER_S, MOBILE_PROTOCOL_VERSION, PAIRING_TTL_MS, parsePairUri, type DataFrame, type Envelope, type MessageBodies, type MessageType, type RelayFrame } from "../../shared/mobile-protocol";
 import { parsePushLimits, type BridgeStatus, type PushLimits, type StoredPairing } from "../../shared/mobile-bridge";
-import { MobileBridge, STATE_AUDIT_EVERY_MS, PUSH_PER_HOUR, realNet, type BridgeOut, type BridgeNet } from "./bridge-core";
+import { MobileBridge, PUSH_PER_HOUR, realNet, type BridgeOut, type BridgeNet } from "./bridge-core";
 import { fromB64url, newKeyPair, openFrame, pairKeys, randomBytes, sealFrame, sessionKeys, toB64url, tokenHash } from "./mobile-crypto";
 import { MAX_HTTP_BODY_BYTES, RelayLink, realTimers, relayRequest, type FetchLike, type LinkDown, type Timers } from "./relay-link";
 
@@ -42,7 +42,7 @@ function recorder() {
     peerSeq: 0,
     answers: [] as { reqId: string; questionId: number; text: string }[],
     sends: [] as { reqId: string; sessionId: string; text: string }[],
-    audits: [] as { summary: string; outcome: string }[],
+    audits: [] as { summary: string; outcome: string; stateBytes?: number }[],
     pushLimits: null as PushLimits | null,
   };
   const out: BridgeOut = {
@@ -55,7 +55,7 @@ function recorder() {
     peerSeq: (n) => (log.peerSeq = n),
     answer: (reqId, questionId, text) => log.answers.push({ reqId, questionId, text }),
     send: (reqId, sessionId, text) => log.sends.push({ reqId, sessionId, text }),
-    audit: (a) => log.audits.push({ summary: a.summary, outcome: a.outcome }),
+    audit: (a) => log.audits.push({ summary: a.summary, outcome: a.outcome, ...(a.stateBytes !== undefined && { stateBytes: a.stateBytes }) }),
     log: () => {},
   };
   return { log, out, last: () => log.statuses.at(-1)! };
@@ -525,29 +525,16 @@ describe("push", () => {
 });
 
 describe("audit", () => {
-  it("state frames are rolled into one line a minute and one at the end of a connection; results stay one line each (review 3)", async () => {
-    let minute: (() => void) | null = null;
-    const timers: Timers = {
-      now: () => Date.now(),
-      set: (fn, ms) => (ms === STATE_AUDIT_EVERY_MS ? ((minute = fn), "minute") : realTimers.set(fn, ms)),
-      clear: (t) => (t === "minute" ? (minute = null) : realTimers.clear(t)),
-    };
-    const { r, bridge } = await pairedBridge({ timers });
+  it("each sent state frame is handed to the main thread marked with its size, for it to roll up (review 3)", async () => {
+    const { r, bridge } = await pairedBridge();
     const state = { at: 1, questions: [], now: { counts: { running: 0, needsYou: 0, stuck: 0 }, rows: [], truncated: false } };
     const before = r.log.audits.length;
-    for (let i = 0; i < 50; i++) expect(bridge.state({ ...state, at: i })).toBe(true);
+    expect(bridge.state(state)).toBe(true);
     bridge.answerResult("a", true);
-    const strip = (a: { summary: string }) => a.summary.replace(/ \(\d+ bytes\)/, "");
-    expect(r.log.audits.slice(before).map(strip)).toEqual(["send answer_result"]);
-    expect(minute).not.toBeNull();
-    minute!();
-    expect(r.log.audits.at(-1)!.summary).toMatch(/^send state ×50 \(\d+ bytes\)$/);
-    bridge.state(state);
-    bridge.state(state);
-    bridge.stop();
-    const states = r.log.audits.filter((a) => a.summary.startsWith("send state"));
-    expect(states.map(strip)).toEqual(["send state ×50", "send state ×2"]);
-    expect(minute).toBeNull();
+    const got = r.log.audits.slice(before);
+    expect(got[0]).toMatchObject({ summary: "send state", outcome: "done", stateBytes: expect.any(Number) });
+    expect(got[1]!.summary).toMatch(/^send answer_result \(\d+ bytes\)$/);
+    expect(got[1]).not.toHaveProperty("stateBytes");
   });
 
   it("every outgoing frame and HTTP request is audited", async () => {

@@ -30,6 +30,8 @@ export interface AuditNote {
   target: string;
   outcome: "done" | "failed";
   error?: string;
+  /** 发出去的一帧 state（字节数）：主线程把它们合成一行再记（审查 3）。 */
+  stateBytes?: number;
 }
 
 /** 桥往主线程说的话。 */
@@ -95,9 +97,6 @@ export interface PushEvent {
   badge?: number;
 }
 
-/** 发出去的 state 帧最多攒这么久合成一行审计（BTL-302 审查 3）。 */
-export const STATE_AUDIT_EVERY_MS = 60_000;
-
 export class MobileBridge {
   private cfg: BridgeConfig | null = null;
   private link: LinkLike | null = null;
@@ -111,8 +110,6 @@ export class MobileBridge {
   private pushedAt = new Map<PushKind, number>();
   private pushHour: number[] = [];
   private pushBlockedUntil = 0;
-  /** 攒着还没记进审计的 state 帧（见 batchState）。 */
-  private stateBatch: { target: string; frames: number; bytes: number; timer: unknown } | null = null;
 
   constructor(
     private readonly out: BridgeOut,
@@ -144,7 +141,6 @@ export class MobileBridge {
   }
 
   stop(): void {
-    this.flushStateAudit();
     this.cancelPairing(false);
     this.link?.stop();
     this.link = null;
@@ -170,7 +166,6 @@ export class MobileBridge {
     const target = relay;
     const events: LinkEvents = {
       connecting: () => {
-        this.flushStateAudit();
         this.update({ link: "connecting", retryAt: null });
         // 一次连接记一行：连上以后的 hello 和每 25 秒的 ping 是这条连接本身的一部分，不带任何内容，不单独记（不然一天几千行）。
         // 带内容的帧（state、answer_result、send_result、unpair……）和每个 HTTP 请求都各记一行。
@@ -195,7 +190,6 @@ export class MobileBridge {
   }
 
   private down(d: LinkDown): void {
-    this.flushStateAudit();
     this.update({ peer: false });
     if (d.action === "unpaired") {
       this.link = null;
@@ -317,7 +311,6 @@ export class MobileBridge {
   }
 
   private forget(problem: BridgeProblem | null): void {
-    this.flushStateAudit();
     this.link?.stop();
     this.link = null;
     this.paired = null;
@@ -326,7 +319,10 @@ export class MobileBridge {
     this.update({ link: "off", peer: false, paired: null, problem, retryAt: null });
   }
 
-  /** 删中转上的房间；删掉了或者本来就没有返回 true。 */
+  /**
+   * 删中转上的房间；删掉了、本来就没有，或者再试也没用（中转不认这个 token）返回 true：
+   * 返回 false 的才值得记到待删单子上下次再删。
+   */
   private async deleteRoom(relay: string, room: string, token: string): Promise<boolean> {
     let r: Awaited<ReturnType<BridgeNet["request"]>>;
     try {
@@ -340,7 +336,8 @@ export class MobileBridge {
       return true;
     }
     this.out.audit({ summary: "delete room", target: relay, outcome: "failed", error: r.error });
-    return false;
+    // token 不对：这个房间永远删不掉，留在单子上只会每次起来都白打一次 HTTP。
+    return r.error === "auth_failed";
   }
 
   // —————————————————— 收消息 ——————————————————
@@ -431,27 +428,10 @@ export class MobileBridge {
       return false;
     }
     const sent = this.link?.send(frame) ?? false;
-    if (sent && type === "state") this.batchState(target, frame.c.length);
+    // state 帧照样一帧一条交给主线程，由主线程合成一行（审查 3）：worker 被 terminate 时攒在这里的会丢。
+    if (sent && type === "state") this.out.audit({ summary: "send state", target, outcome: "done", stateBytes: frame.c.length });
     else this.out.audit({ summary: `send ${type} (${frame.c.length} bytes)`, target, outcome: sent ? "done" : "failed", ...(!sent && { error: "not connected" }) });
     return sent;
-  }
-
-  /**
-   * state 帧（BTL-302 审查 3）：手机在线时最快 2 秒一份，一条一行会把审计页刷满。合并成一行「N 帧、M 字节」：
-   * 每分钟一行，连接断了、重连、停下时把攒着的先记下。没发出去的 state 照旧一条一行（失败要看得见）。
-   */
-  private batchState(target: string, bytes: number): void {
-    this.stateBatch ??= { target, frames: 0, bytes: 0, timer: this.t.set(() => this.flushStateAudit(), STATE_AUDIT_EVERY_MS) };
-    this.stateBatch.frames += 1;
-    this.stateBatch.bytes += bytes;
-  }
-
-  private flushStateAudit(): void {
-    const b = this.stateBatch;
-    if (!b) return;
-    this.stateBatch = null;
-    this.t.clear(b.timer);
-    this.out.audit({ summary: `send state ×${b.frames} (${b.bytes} bytes)`, target: b.target, outcome: "done" });
   }
 
   private sendSession<T extends MessageType>(type: T, body: MessageBodies[T]): boolean {

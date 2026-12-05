@@ -291,6 +291,14 @@ describe("unpairing while on, when the room can't be deleted (review 4)", () => 
     expect(relay.rooms.size).toBe(0);
   });
 
+  it("a room whose token the relay rejects is not put on the list: it could never be deleted", async () => {
+    const { host, secrets } = await pairedHost();
+    for (const room of relay.rooms.values()) room.desktopTokenHash = "x".repeat(43);
+    const v = await host.unpair();
+    expect(v.paired).toBeNull();
+    expect(secrets.has(ORPHAN_SECRET)).toBe(false);
+  });
+
   it("a worker that goes away mid-unpair counts as not deleted: the room goes on the list", async () => {
     const fns: ((m: FromWorker) => void)[] = [];
     const w: BridgeWorkerLike = {
@@ -407,7 +415,7 @@ describe("on: pairing, answering and passing messages through the worker", () =>
   it("every outgoing request and frame is audited", async () => {
     const { host, calls } = await pairedHost();
     await host.unpair();
-    // state 帧合成一行「×N」（审查 3），连接断开（解除配对）时记下。
+    // state 帧合成一行「×N」（审查 3），记下一行（send unpair）之前先记。
     const s = calls.audits.map((a) => a.replace(/ \(\d+ bytes\)/, "").replace(/ ×\d+$/, ""));
     expect(s).toEqual(expect.arrayContaining(["create room", "connect", "send pair_accept", "send state", "send unpair", "delete room"]));
     expect(calls.audits.some((a) => a.startsWith("send state"))).toBe(true);
@@ -497,6 +505,52 @@ describe("a worker that is being stopped", () => {
     expect(calls.audits).toContain("send unpair");
     expect(calls.answers).toEqual([]);
     expect(calls.sends).toEqual([]);
+  });
+});
+
+describe("state frames in the audit (review 3)", () => {
+  it("are rolled up on the main thread: one line a minute, before any other line, and when the worker stops or crashes", () => {
+    let minute: (() => void) | null = null;
+    const workers: ReturnType<typeof fakeWorker>[] = [];
+    const h = makeHost({
+      enabled: true,
+      relay: "https://relay.example.com",
+      spawn: () => {
+        const w = fakeWorker();
+        workers.push(w);
+        return w;
+      },
+      setTimer: (name, fn) => (name === "mobile.stateAudit" ? ((minute = fn), "minute") : name),
+    });
+    h.host.init();
+    const t = "https://relay.example.com";
+    const st = (w: ReturnType<typeof fakeWorker>, n: number) => {
+      for (let i = 0; i < n; i++) w.say({ t: "audit", audit: { summary: "send state", target: t, outcome: "done", stateBytes: 100 } });
+    };
+    const w = workers[0]!;
+    st(w, 50);
+    expect(h.calls.audits).toEqual([]);
+    // 别的行之前先记攒着的：顺序和发出去的顺序一致
+    w.say({ t: "audit", audit: { summary: "send unpair (40 bytes)", target: t, outcome: "done" } });
+    expect(h.calls.audits).toEqual(["send state ×50 (5000 bytes)", "send unpair (40 bytes)"]);
+    // 一分钟到了
+    st(w, 3);
+    minute!();
+    expect(h.calls.audits.at(-1)).toBe("send state ×3 (300 bytes)");
+    // 关掉手机桥：worker 马上被 terminate，攒着的照样记下
+    st(w, 2);
+    h.host.setEnabled(false);
+    expect(h.calls.audits.at(-1)).toBe("send state ×2 (200 bytes)");
+    // 崩了也一样
+    h.host.setEnabled(true);
+    const w2 = workers.at(-1)!;
+    st(w2, 4);
+    w2.exit(1);
+    expect(h.calls.audits.at(-1)).toBe("send state ×4 (400 bytes)");
+    // 没发出去的 state 照旧一条一行
+    const before = h.calls.audits.length;
+    h.host.dispose();
+    expect(h.calls.audits.length).toBe(before);
   });
 });
 

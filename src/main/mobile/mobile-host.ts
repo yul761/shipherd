@@ -7,7 +7,7 @@ import { OFF_STATUS, ORPHAN_ROOMS_MAX, parseOrphanRooms, parsePushLimits, parseS
 import type { SecretsRepo } from "../db/secrets-repo";
 import type { SecretBox } from "../notify/secret-box";
 import type { AuditNote, BridgeConfig } from "./bridge-core";
-import type { BridgeWorkerLike, FromWorker, ToWorker } from "./worker-messages";
+import { STATE_AUDIT_EVERY_MS, type BridgeWorkerLike, type FromWorker, type ToWorker } from "./worker-messages";
 
 /** 手机桥用到的设置（都在 SETTING_DEFAULTS 里）。 */
 export type MobileSettingKey = "mobileBridge" | "mobileRelayUrl" | "mobilePeerSeq" | "mobilePushLimits";
@@ -61,6 +61,9 @@ export class MobileHost {
   private onlineSince: number | null = null;
   /** 处理 worker 消息出错的日志最多每分钟一行（审查 5）。 */
   private msgErrLoggedAt = Number.NEGATIVE_INFINITY;
+  /** 发出去还没记进审计的 state 帧（审查 3）：在主线程攒，worker 被 terminate、崩了也不会丢。 */
+  private stateBatch: { target: string; frames: number; bytes: number } | null = null;
+  private stateAuditTimer: unknown = null;
   private restartTimer: unknown = null;
   private stateTimer: unknown = null;
   private lastStateAt = 0;
@@ -218,8 +221,37 @@ export class MobileHost {
 
   dispose(): void {
     this.shutdown();
+    this.flushStateAudit();
     this.d.clearTimer(this.emitTimer);
     this.emitTimer = null;
+  }
+
+  /**
+   * worker 说它往外发了什么。state 帧（手机在线时最快 2 秒一份）合成一行「send state ×N（M bytes）」：
+   * 最多攒一分钟；记别的行之前、连接不在线了、worker 停了或崩了，都先把攒着的记下（审查 3）。
+   */
+  private auditNote(a: AuditNote): void {
+    const { stateBytes, ...note } = a;
+    if (stateBytes === undefined || note.outcome !== "done") {
+      this.flushStateAudit();
+      return this.d.audit(note);
+    }
+    if (this.stateBatch && this.stateBatch.target !== note.target) this.flushStateAudit();
+    if (!this.stateBatch) {
+      this.stateBatch = { target: note.target, frames: 0, bytes: 0 };
+      this.stateAuditTimer = this.d.setTimer("mobile.stateAudit", () => this.safely(() => this.flushStateAudit()), STATE_AUDIT_EVERY_MS);
+    }
+    this.stateBatch.frames += 1;
+    this.stateBatch.bytes += stateBytes;
+  }
+
+  private flushStateAudit(): void {
+    const b = this.stateBatch;
+    this.d.clearTimer(this.stateAuditTimer);
+    this.stateAuditTimer = null;
+    if (!b) return;
+    this.stateBatch = null;
+    this.d.audit({ summary: `send state ×${b.frames} (${b.bytes} bytes)`, target: b.target, outcome: "done" });
   }
 
   // —————————————————— worker ——————————————————
@@ -295,6 +327,7 @@ export class MobileHost {
   }
 
   private crashed(): void {
+    this.flushStateAudit();
     this.settleCrashes();
     this.onlineSince = null;
     this.status = { ...OFF_STATUS, paired: this.status.paired };
@@ -322,6 +355,7 @@ export class MobileHost {
     this.targets.clear();
     this.lastStateJson = "";
     this.settleWaits();
+    this.flushStateAudit();
     if (w) {
       try {
         w.postMessage({ t: "stop" });
@@ -379,7 +413,11 @@ export class MobileHost {
         // 连着中转稳定 60 秒才把重起次数清零（审查 8）：连上就崩的 worker 照样按退避越等越久，最后停下。
         this.settleCrashes();
         if (m.status.link === "online") this.onlineSince ??= this.d.now();
-        else this.onlineSince = null;
+        else {
+          this.onlineSince = null;
+          // 这条连接断了：攒着的 state 记成一行（一条连接一行）。
+          this.flushStateAudit();
+        }
         if (!m.status.peer && wasPeer) this.lastStateJson = "";
         this.emitSoon();
         return;
@@ -405,7 +443,7 @@ export class MobileHost {
           throw e;
         }));
       case "audit":
-        return this.d.audit(m.audit);
+        return this.auditNote(m.audit);
       case "log":
         return this.d.log(m.msg);
       case "pairResult": {
