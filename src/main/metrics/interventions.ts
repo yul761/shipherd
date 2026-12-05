@@ -214,6 +214,8 @@ export const NOT_TRIGGERS: ReadonlySet<string> = new Set([
   IPC.infoflowList, IPC.infoflowTurn, IPC.infoflowAct,
   // 工作流程（BTL-273）：读流程、改一层都是搭环境
   IPC.workflowState, IPC.workflowSet, IPC.workflowTicket, IPC.workflowFeature,
+  // 手机桥（BTL-302）：开关、中转地址、配对都是搭环境；手机上答的问题、捎的话各自按卡片和信箱记
+  IPC.mobileView, IPC.mobileSetEnabled, IPC.mobileSetRelay, IPC.mobilePair, IPC.mobileCancelPair, IPC.mobileUnpair, IPC.mobileAudit,
 ]);
 
 /** 这个通道算不算手动触发。 */

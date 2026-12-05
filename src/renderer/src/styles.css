@@ -356,6 +356,9 @@ textarea { font: inherit; color: inherit; background: var(--bg); border: 1px sol
 .handoff-entry { padding: 8px 0; border-top: 1px solid var(--border); }
 .raw { white-space: pre-wrap; font-size: 12px; background: var(--panel); padding: 8px; border-radius: 6px; }
 .settings-section { margin-top: 24px; display: flex; flex-direction: column; gap: 12px; max-width: 760px; }
+/* 设置 › 手机（BTL-302）：配对二维码，白底留边，深色主题下也扫得出 */
+.pair-box { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.pair-qr { background: #fff; border-radius: 6px; }
 .field { display: flex; flex-direction: column; gap: 6px; }
 .field .row { flex-wrap: wrap; gap: 12px; }
 label.inline { display: inline-flex; gap: 6px; align-items: center; }

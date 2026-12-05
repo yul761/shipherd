@@ -12,7 +12,8 @@
 //   output    在跑的 session 只是又有了输出：只作废 now（它带最近的活动），别的视图只看 visible 的活动（quiet 的输出、工具调用界面从 activity:event 拿）。
 //   views     缓存的视图变了（BTL-298 后续 3）：全部作废，和 data 一样；只是渲染进程那边只有 live store 和看板重取。
 //             写数据库的推送（table-push.ts）不走这里：它已经按表作废了，只推不作废（Invalidator.push）。
-//   now（BTL-275）每种都作废：缓存只省掉同一批变化之间的重复 now:view（窗口切回来、几个地方同时取），任何 state:changed 之后取的都是新拼的。
+//   mobile    手机桥的连接状态变了（BTL-302 审查 2）：什么都不作废，只有设置 → 手机重取。
+//   now（BTL-275）除了 mobile 每种都作废：缓存只省掉同一批变化之间的重复 now:view（窗口切回来、几个地方同时取），任何 state:changed 之后取的都是新拼的。
 //
 // 依赖：tickets、features、turn.prs 用 tickets.all 拼，turn.input 用 tickets、features、turn.prs 拼。作废了下面的范围一定也作废上面的（view-scopes.test 检查）。
 // 数据库的写入另外按表作废（BTL-298，db/table-watch.ts）：哪个视图拼的时候读过写到的表，就作废哪个，不用等 notify。
@@ -39,6 +40,8 @@ export const SCOPE_INVALIDATES: Record<StateScope, readonly string[] | undefined
   procs: [VIEW_KEYS.now],
   output: [VIEW_KEYS.now],
   views: undefined,
+  // 手机桥自己的状态：没有缓存的视图读它（BTL-302 审查 2）。
+  mobile: [],
 };
 
 /**

@@ -9,6 +9,7 @@ import { BasicSettings } from "./BasicSettings";
 import { FeatureSettings } from "./FeatureSettings";
 import { HealthSettings } from "./HealthSettings";
 import { AboutSettings } from "./AboutSettings";
+import { MobileSettings } from "./MobileSettings";
 import { WorkflowSettings } from "./WorkflowParts";
 import { reportError } from "../errors";
 
@@ -98,6 +99,7 @@ export function SettingsPage({ onRerunWizard, section, nonce, onOpenShipherd }: 
           scrollToAvailability={section === "health"}
         />
       )}
+      {tab === "mobile" && <MobileSettings />}
       {tab === "about" && <AboutSettings />}
     </div>
   );

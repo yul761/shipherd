@@ -103,4 +103,16 @@ describe("update checks in the audit (BTL-253)", () => {
     expect(repo.list().map((e) => [e.kind, e.outcome])).toEqual([["update_check", "failed"], ["update_check", "done"]]);
     expect(repo.list({ kind: "update_check" })).toHaveLength(2);
   });
+
+  it("record passes quiet through to the repo (BTL-302 review 3)", () => {
+    const calls: boolean[] = [];
+    const actions = new ExternalActions({
+      repo: { insert: (_e, o) => (calls.push(o?.quiet === true), 1), prune: () => 0 },
+      setting: () => "0",
+      now: () => 1,
+    });
+    actions.record("mobile_bridge", { summary: "connect", outcome: "done", quiet: true });
+    actions.record("update_check", { summary: "latest", outcome: "done" });
+    expect(calls).toEqual([true, false]);
+  });
 });

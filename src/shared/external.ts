@@ -43,11 +43,17 @@ export const EXTERNAL_ACTION_SETTINGS = {
 export type ExternalActionSetting = (typeof EXTERNAL_ACTION_SETTINGS)[ExternalActionKind];
 
 /**
- * 审计表里的种类：对外动作，再加只读的更新检查（BTL-253，经你的 gh 查 GitHub 上的最新 release）。
- * 更新检查不是对外动作：没有 external* 开关，不经过 ExternalActions.attempt，只记一笔。
+ * 审计表里的种类：对外动作，再加只读的更新检查（BTL-253，经你的 gh 查 GitHub 上的最新 release），
+ * 和手机桥往中转发的每一次（BTL-302：建房间、连接、发出的每一帧、推送、删房间）。
+ * 这两种都不是对外动作：没有 external* 开关（手机桥有自己的开关），不经过 ExternalActions.attempt，只记一笔。
  */
-export const AUDIT_KINDS = [...EXTERNAL_ACTIONS, "update_check"] as const;
+export const AUDIT_KINDS = [...EXTERNAL_ACTIONS, "update_check", "mobile_bridge"] as const;
 export type AuditKind = (typeof AUDIT_KINDS)[number];
+/**
+ * 在审计页上单独成一栏、不混进「对外动作」前 200 行的种类（BTL-302 审查 3）：手机桥每次连接、每个请求都记一行，
+ * 混在一起会把开 PR、webhook 这些挤出去。写入也是安静的（QUIET_WRITE），审计页不靠推送实时刷新它。
+ */
+export const SEPARATE_AUDIT_KINDS: readonly AuditKind[] = ["mobile_bridge"];
 
 export const EXTERNAL_OUTCOMES = ["done", "failed", "skipped"] as const;
 export type ExternalOutcome = (typeof EXTERNAL_OUTCOMES)[number];

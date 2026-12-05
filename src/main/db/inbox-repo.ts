@@ -157,8 +157,10 @@ export class InboxRepo {
   }
 
   /** 用户答了、还没送进终端：status 不变，只记下答案。只改还未决的。 */
-  setAnswer(id: number, answer: string): boolean {
-    return Number(this.db.prepare(`UPDATE inbox_items SET answer = ? WHERE id = ? AND status = 'pending'`).run(answer, id).changes) > 0;
+  /** 记下回答。onlyFirst：只在还没有人答过时记（手机的先答先得，BTL-302）；桌面卡片上可以改答案，不传。 */
+  setAnswer(id: number, answer: string, onlyFirst = false): boolean {
+    const sql = `UPDATE inbox_items SET answer = ? WHERE id = ? AND status = 'pending'${onlyFirst ? " AND answer IS NULL" : ""}`;
+    return Number(this.db.prepare(sql).run(answer, id).changes) > 0;
   }
 
   /**

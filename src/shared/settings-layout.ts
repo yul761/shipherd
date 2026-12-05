@@ -4,8 +4,11 @@
  */
 import type { EditableSettingKey } from "./settings";
 
-/** about：版本和检查更新（BTL-253），BTL-254 的发送反馈也在这里。没有设置项放在那。 */
-export const SETTINGS_TABS = ["basic", "features", "workflow", "advanced", "health", "about"] as const;
+/**
+ * about：版本和检查更新（BTL-253），BTL-254 的发送反馈也在这里。没有设置项放在那。
+ * mobile：手机桥（BTL-302）的开关、中转地址、配对。它的设置是内部的（不经 settings:set），也没有设置项放在那。
+ */
+export const SETTINGS_TABS = ["basic", "features", "workflow", "advanced", "mobile", "health", "about"] as const;
 export type SettingsTabId = (typeof SETTINGS_TABS)[number];
 
 export const ADVANCED_GROUPS = [

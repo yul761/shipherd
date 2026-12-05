@@ -44,6 +44,7 @@ import type { InterruptsAction, InterruptsActResult, InterruptsState, ProfileSca
 import type { StackActionResult, StackLayerMode, StackPolicyLayer, StackPolicyOverrides, StackPolicySetResult, StackPolicyView, StacksFilter, StacksView } from "../../shared/stacks";
 import type { EditableSettingKey, EditableSettings } from "../../shared/settings";
 import type { DiagSnapshot } from "../../shared/diag";
+import type { MobileBridgeView, PairStartResult, SetRelayResult } from "../../shared/mobile-bridge";
 import type { LongTaskTotals } from "./diag";
 import type { FeaturePolicyState, PolicyFamily } from "../../shared/feature-rows";
 import type {
@@ -321,6 +322,14 @@ export const api = {
   skipUpdate: (version: string) => call<void>(IPC.updateSkip, version),
   dismissUpdate: (version: string) => call<void>(IPC.updateDismiss, version),
   openRelease: () => call<void>(IPC.updateOpenRelease),
+  // 手机桥（BTL-302）
+  mobileView: () => call<MobileBridgeView>(IPC.mobileView),
+  mobileSetEnabled: (on: boolean) => call<MobileBridgeView>(IPC.mobileSetEnabled, on),
+  mobileSetRelay: (url: string) => call<SetRelayResult>(IPC.mobileSetRelay, url),
+  mobilePair: () => call<PairStartResult>(IPC.mobilePair),
+  mobileCancelPair: () => call<void>(IPC.mobileCancelPair),
+  mobileUnpair: () => call<MobileBridgeView>(IPC.mobileUnpair),
+  mobileAudit: () => call<ExternalActionEntry[]>(IPC.mobileAudit),
   /** 应用菜单点了要界面做的事（BTL-253 / 254）。 */
   onAppMenu: (cb: (action: AppMenuAction) => void) => window.shipherd.on(IPC.appMenu, cb),
   memoryWhy: (ticketKey: string, factId: string) => call<WhyEntry[] | null>(IPC.memoryWhy, ticketKey, factId),

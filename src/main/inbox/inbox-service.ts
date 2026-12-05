@@ -189,17 +189,36 @@ export class InboxService {
 
   /** 用户在卡片上回答（选项或者打的字）：记下答案，能送就马上送。条目已经不是未决的返回 false。 */
   answer(id: number, text: string): boolean {
-    const answer = text.trim();
-    const item = this.d.repo.get(id);
-    if (!answer || !item || item.kind !== "decision" || !this.d.repo.setAnswer(id, answer)) return false;
-    this.recordAnswer(item, "card");
-    this.d.notify();
-    this.queueAnswer(id);
-    return true;
+    return this.applyAnswer(id, text, "card") === "ok";
   }
 
-  /** 人介入（ws-h）：卡片上回答（提问只能回答，没有「不用了」）。同一条只记一次（改答案不算又一次）。 */
-  private recordAnswer(item: InboxItem, via: "card"): void {
+  /**
+   * 手机上回答（BTL-302）：和卡片走同一条路（记答案、记一次人介入、刷新界面、等停下来送进去），只是先答先得：
+   * 已经有人答过（桌面卡片上、终端里）就不改，返回 already_answered；条目已经结束（被取代、不用了）或不是提问返回 not_found。
+   * 桌面卡片自己改答案的行为不变（手机不给 Shipherd 加限制）。
+   */
+  answerFirst(id: number, text: string): "ok" | "already_answered" | "not_found" | "invalid" {
+    return this.applyAnswer(id, text, "phone");
+  }
+
+  private applyAnswer(id: number, text: string, via: "card" | "phone"): "ok" | "already_answered" | "not_found" | "invalid" {
+    const answer = text.trim();
+    if (!answer) return "invalid";
+    const item = this.d.repo.get(id);
+    if (!item || item.kind !== "decision") return "not_found";
+    if (!this.d.repo.setAnswer(id, answer, via === "phone")) {
+      // 写不进去：看现在的状态（不是上面读到的那份）分清是有人先答了，还是已经结束了。
+      const now = this.d.repo.get(id);
+      return now && (now.status === "answered" || (now.status === "pending" && now.answer !== null)) ? "already_answered" : "not_found";
+    }
+    this.recordAnswer(item, via);
+    this.d.notify();
+    this.queueAnswer(id);
+    return "ok";
+  }
+
+  /** 人介入（ws-h）：卡片上、手机上回答（提问只能回答，没有「不用了」）。同一条只记一次（改答案不算又一次）。 */
+  private recordAnswer(item: InboxItem, via: "card" | "phone"): void {
     this.d.recordEvent?.("needs_you_answer", {
       sessionId: this.headId(item.sessionId), ticketKey: item.ticketKey, dedupeKey: `answer:${item.id}`,
       data: { via, options: item.options.length },

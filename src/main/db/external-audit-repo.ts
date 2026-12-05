@@ -1,5 +1,6 @@
 import { AUDIT_KINDS, type AuditKind, type ExternalActionEntry, type ExternalOutcome } from "../../shared/external";
 import type { Db } from "./database";
+import { QUIET_WRITE } from "./table-watch";
 
 /** 审计里每段文本的上限：内容异常大时也不会把数据库撑爆。 */
 export const AUDIT_TEXT_LIMIT = 200_000;
@@ -35,21 +36,22 @@ export type NewExternalAction = Omit<ExternalActionEntry, "id">;
 export class ExternalAuditRepo {
   constructor(private readonly db: Db) {}
 
-  insert(e: NewExternalAction): number {
+  /** quiet：安静的写（QUIET_WRITE），不作废视图、不推（手机桥的审计，BTL-302 审查 3）。 */
+  insert(e: NewExternalAction, o: { quiet?: boolean } = {}): number {
     const r = this.db
       .prepare(
         `INSERT INTO external_action_audit (ts, kind, repo_slug, ticket_key, target, summary, payload, outcome, error)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)${o.quiet ? ` ${QUIET_WRITE}` : ""}`,
       )
       .run(e.ts, e.kind, e.repoSlug, e.ticketKey, cap(e.target, 2000), cap(e.summary, 2000) ?? "", cap(e.payload), e.outcome, cap(e.error, 4000));
     return Number(r.lastInsertRowid);
   }
 
-  /** 新的在前；kind 给了只看那一种。 */
-  list(opts: { limit?: number; kind?: AuditKind } = {}): ExternalActionEntry[] {
+  /** 新的在前；kind 给了只看那一种；except 给了不看这几种（在 SQL 里筛，LIMIT 才准）。 */
+  list(opts: { limit?: number; kind?: AuditKind; except?: readonly AuditKind[] } = {}): ExternalActionEntry[] {
     const limit = Math.max(1, Math.min(opts.limit ?? 200, 1000));
     // 以后的版本加了新种类、又退回老版本时，不认识的种类不显示（在 SQL 里筛，LIMIT 才准）。
-    const kinds = opts.kind ? [opts.kind] : [...AUDIT_KINDS];
+    const kinds = opts.kind ? [opts.kind] : AUDIT_KINDS.filter((k) => !opts.except?.includes(k));
     const rows = this.db
       .prepare(`SELECT * FROM external_action_audit WHERE kind IN (${kinds.map(() => "?").join(", ")}) ORDER BY ts DESC, id DESC LIMIT ?`)
       .all(...kinds, limit) as unknown as Row[];

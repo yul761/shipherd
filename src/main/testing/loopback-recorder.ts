@@ -1,9 +1,11 @@
 /**
  * 只给测试用（生产代码不 import，不会打进主进程包）。ESLint 只允许这个文件用 node:http 的 createServer 和 request（BTL-243）：
  * - 本机记录器：只听 127.0.0.1，记下收到的每个请求，按给的函数回复。用来证明 StateCore 一个请求也没发（bundle.test），也给 webhook 当收件方；
- * - 往本机回环地址发请求：测共享 MCP 的 HTTP 监听。
+ * - 往本机回环地址发请求：测共享 MCP 的 HTTP 监听；
+ * - 接 WebSocket 升级（onUpgrade）：给手机桥的测试当本机的假中转（testing/mock-relay.ts，BTL-302）。
  */
 import { createServer, request, type IncomingHttpHeaders } from "node:http";
+import type { Duplex } from "node:stream";
 
 /** 别的测试要用请求头类型时从这里拿：它们自己不能 import node:http。 */
 export type RecordedHeaders = IncomingHttpHeaders;
@@ -26,6 +28,9 @@ export interface RecorderReply {
 
 export type RecorderHandler = (req: RecordedRequest, n: number) => RecorderReply;
 
+/** WebSocket 升级请求（只给本机的假中转用）：socket 交给调用方自己握手、收发。 */
+export type UpgradeHandler = (req: { url: string; headers: RecordedHeaders }, socket: Duplex, head: Uint8Array) => void;
+
 export interface LoopbackRecorder {
   /** 形如 http://127.0.0.1:<port>/v1：可以填进任何 *_BASE_URL。 */
   baseUrl: string;
@@ -37,7 +42,7 @@ export interface LoopbackRecorder {
 }
 
 /** 在 127.0.0.1 的随机端口上开一个记录器。 */
-export async function startLoopbackRecorder(handler: RecorderHandler = () => ({})): Promise<LoopbackRecorder> {
+export async function startLoopbackRecorder(handler: RecorderHandler = () => ({}), onUpgrade?: UpgradeHandler): Promise<LoopbackRecorder> {
   const requests: RecordedRequest[] = [];
   let reply = handler;
   const server = createServer((req, res) => {
@@ -62,6 +67,14 @@ export async function startLoopbackRecorder(handler: RecorderHandler = () => ({}
       else send();
     });
   });
+  const upgraded = new Set<Duplex>();
+  if (onUpgrade) {
+    server.on("upgrade", (req, socket, head) => {
+      upgraded.add(socket);
+      socket.on("close", () => upgraded.delete(socket));
+      onUpgrade({ url: req.url ?? "", headers: req.headers }, socket, head);
+    });
+  }
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const addr = server.address();
   const port = typeof addr === "object" && addr ? addr.port : 0;
@@ -74,6 +87,7 @@ export async function startLoopbackRecorder(handler: RecorderHandler = () => ({}
     },
     close: () =>
       new Promise<void>((resolve) => {
+        for (const s of upgraded) s.destroy();
         server.closeAllConnections();
         server.close(() => resolve());
       }),

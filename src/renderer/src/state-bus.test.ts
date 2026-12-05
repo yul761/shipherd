@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { partsFor } from "./live-store";
 import { CACHED_VIEW_SCOPES, createStateBus, GLANCE_SCOPES, LIVE_SCOPES } from "./state-bus";
 
 describe("state bus (BTL-242)", () => {
@@ -68,5 +69,19 @@ describe("state bus (BTL-242)", () => {
       console.error = err;
     }
     expect(n).toBe(1);
+  });
+
+  it("mobile (the phone bridge's own status) reaches only listeners that ask for it; the live store refetches nothing for it (BTL-302 review 2)", () => {
+    const bus = createStateBus();
+    const n = { data: 0, live: 0, glance: 0, store: 0, mobile: 0 };
+    bus.subscribe(() => n.data++);
+    bus.subscribe(() => n.live++, LIVE_SCOPES);
+    bus.subscribe(() => n.glance++, GLANCE_SCOPES);
+    bus.subscribe(() => n.store++, CACHED_VIEW_SCOPES);
+    bus.subscribe(() => n.mobile++, ["mobile"]);
+    for (let i = 0; i < 10; i++) bus.dispatch({ scopes: ["mobile"] });
+    expect(n).toEqual({ data: 0, live: 0, glance: 0, store: 0, mobile: 10 });
+    expect([...partsFor(["mobile"])]).toEqual([]);
+    expect([...partsFor(["procs", "mobile"])]).toEqual(["now"]);
   });
 });
