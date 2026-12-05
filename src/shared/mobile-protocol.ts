@@ -189,12 +189,14 @@ export const RELAY_CLOSE = {
 /**
  * 连接被关以后客户端怎么做：
  * - stop：认证失败（token 不对、配对码过期或用过了）。不再重连，界面上说要重新配对；
+ *   中转不支持这个协议版本（4000 前面那帧 error 是 unsupported_version）也是 stop：重连也一样，界面上说要升级；
  * - unpaired：房间没了（另一边解除了配对）。删掉本地的配对；
  * - slow：额度用完、限流，或被同一身份的新连接顶掉。至少等 SLOW_RETRY_MS（有 retryAfter 按它）；
  * - retry：其余（网络断了、中转重启、协议错误）。按退避重连。
  */
-export function closeAction(code: number): "stop" | "unpaired" | "slow" | "retry" {
+export function closeAction(code: number, error?: RelayErrorCode | null): "stop" | "unpaired" | "slow" | "retry" {
   if (code === RELAY_CLOSE.authFailed) return "stop";
+  if (code === RELAY_CLOSE.badRequest && error === "unsupported_version") return "stop";
   if (code === RELAY_CLOSE.roomNotFound) return "unpaired";
   if (code === RELAY_CLOSE.rateLimited || code === RELAY_CLOSE.replaced) return "slow";
   return "retry";
@@ -389,7 +391,9 @@ export type ParsedEnvelope = { ok: true; env: Envelope } | { ok: false; code: En
 
 const shortStr = (x: unknown, max: number): x is string => typeof x === "string" && x.length > 0 && x.length <= max;
 const nonEmpty = (x: unknown): x is string => typeof x === "string" && x.trim().length > 0;
-const posInt = (x: unknown): x is number => typeof x === "number" && Number.isSafeInteger(x) && x > 0;
+/** 正的安全整数（seq、ts 的格式）。 */
+export const isPosInt = (x: unknown): x is number => typeof x === "number" && Number.isSafeInteger(x) && x > 0;
+const posInt = isPosInt;
 
 /** 正文：手机发来的 answer、send 的 text。超长单独报 too_long（不截）。 */
 function textCheck(x: unknown): "ok" | "too_long" | "bad" {

@@ -47,9 +47,10 @@ test.describe("phone bridge", () => {
       await expect(page.getByTestId("mobile-pairing")).toBeHidden();
       await expect.poll(() => relay.rooms.size, { timeout: 10_000 }).toBe(0);
 
-      // 往中转发的每一次都在审计页。
+      // 往中转发的每一次都在审计页：单独一栏，不混进对外动作那一栏（审查 3）。
       await page.locator(".sidebar").getByRole("button", { name: S.audit, exact: true }).click();
-      await expect(page.getByTestId("external-audit").locator("tbody tr").filter({ hasText: S.mobile.auditKind }).first()).toBeVisible();
+      await expect(page.getByTestId("mobile-audit").locator("tbody tr").filter({ hasText: S.mobile.auditKind }).first()).toBeVisible();
+      await expect(page.getByTestId("external-audit").locator("tbody tr").filter({ hasText: S.mobile.auditKind })).toHaveCount(0);
 
       // 关掉：连接断开。
       await openSettingsTab(page, "mobile");

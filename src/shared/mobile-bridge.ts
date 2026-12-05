@@ -24,6 +24,7 @@ export const BRIDGE_PROBLEMS = [
   "unpaired_remotely",
   "no_encryption",
   "worker_crashed",
+  "upgrade_needed",
 ] as const;
 export type BridgeProblem = (typeof BRIDGE_PROBLEMS)[number];
 

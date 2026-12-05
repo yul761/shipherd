@@ -1,13 +1,13 @@
 // 手机桥的协议层对着本机的假中转跑（BTL-302）：配对、加解密、防重放、中转断开、推送限流。
 // 手机这一头也用 RelayLink（它对 role 没有假设），自己按协议加解密。
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { startLoopbackRecorder, type LoopbackRecorder } from "../testing/loopback-recorder";
 import { createMockRelay, type MockRelay } from "../testing/mock-relay";
-import { MAX_RETRY_AFTER_S, MOBILE_PROTOCOL_VERSION, PAIRING_TTL_MS, parsePairUri, type DataFrame, type Envelope, type MessageBodies, type MessageType, type RelayFrame } from "../../shared/mobile-protocol";
+import { MAX_FRAME_BYTES, MAX_RETRY_AFTER_S, MOBILE_PROTOCOL_VERSION, PAIRING_TTL_MS, parsePairUri, type DataFrame, type Envelope, type MessageBodies, type MessageType, type RelayFrame } from "../../shared/mobile-protocol";
 import { parsePushLimits, type BridgeStatus, type PushLimits, type StoredPairing } from "../../shared/mobile-bridge";
-import { MobileBridge, PUSH_PER_HOUR, realNet, type BridgeOut, type BridgeNet } from "./bridge-core";
+import { MobileBridge, STATE_AUDIT_EVERY_MS, PUSH_PER_HOUR, realNet, type BridgeOut, type BridgeNet } from "./bridge-core";
 import { fromB64url, newKeyPair, openFrame, pairKeys, randomBytes, sealFrame, sessionKeys, toB64url, tokenHash } from "./mobile-crypto";
-import { RelayLink, realTimers, relayRequest, type LinkDown, type Timers } from "./relay-link";
+import { MAX_HTTP_BODY_BYTES, RelayLink, realTimers, relayRequest, type FetchLike, type LinkDown, type Timers } from "./relay-link";
 
 const until = async (cond: () => boolean, ms = 3000): Promise<void> => {
   const end = Date.now() + ms;
@@ -293,6 +293,26 @@ describe("messages after pairing", () => {
     expect(r.log.paired!.phoneName).toBe("iPhone");
   });
 
+  it("malformed frames pass the replay check before getting a reply: a replayed or stale one gets nothing", async () => {
+    const { r, phone } = await pairedBridge();
+    const bad = phone.send("send", { reqId: "s1", sessionId: "x", text: "y".repeat(5000) });
+    await until(() => phone.of("send_result").length === 1);
+    // 中转原样重放同一帧：不再回
+    expect(phone.link!.send(bad)).toBe(true);
+    // 太旧的（ts 超过 10 分钟）、seq 不比记下的大的：不回
+    phone.send("send", { reqId: "s2", sessionId: "x", text: "y".repeat(5000) }, { ts: Date.now() - 11 * 60_000 });
+    phone.send("send", { reqId: "s3", sessionId: "x", text: "y".repeat(5000) }, { seq: 1 });
+    // seq、ts 本身不对的：不回
+    const noSeq = sealFrame(phone.keys!.send, "session", { v: MOBILE_PROTOCOL_VERSION, type: "send", ts: Date.now(), body: { reqId: "s4", sessionId: "x", text: "" } } as unknown as Envelope);
+    expect(phone.link!.send(noSeq)).toBe(true);
+    // 一条正常的，证明前面的都处理完了
+    phone.send("answer", { reqId: "a1", questionId: 1, text: "fine" });
+    await until(() => r.log.answers.length === 1);
+    await new Promise((res) => setTimeout(res, 100));
+    expect(phone.of("send_result").map((e) => e.body.reqId)).toEqual(["s1"]);
+    expect(phone.of("error")).toEqual([]);
+  });
+
   it("answers a too-long send with send_result too_long instead of passing it on", async () => {
     const { r, phone } = await pairedBridge();
     phone.send("send", { reqId: "s1", sessionId: "x", text: "y".repeat(5000) });
@@ -374,6 +394,17 @@ describe("the relay going away", () => {
     bridge.start({ relay: url, desktopName: "Mac", pairing: null, peerSeq: 0, orphans: [], pushLimits: null });
     expect(await bridge.beginPairing()).toEqual({ ok: false, problem: "relay_unreachable" });
     expect(r.log.audits.at(-1)).toEqual({ summary: "create room", outcome: "failed" });
+  });
+
+  it("a relay that does not support our protocol version stops the bridge with an upgrade hint, no reconnect loop", async () => {
+    const { r } = await pairedBridge();
+    relay.maxVersion = 0;
+    relay.dropAll(1012);
+    await until(() => r.last().link === "stopped", 5000);
+    expect(r.last().problem).toBe("upgrade_needed");
+    const connects = r.log.audits.filter((a) => a.summary === "connect").length;
+    await new Promise((res) => setTimeout(res, 1500));
+    expect(r.log.audits.filter((a) => a.summary === "connect").length).toBe(connects);
   });
 
   it("an exhausted quota waits at least 15 minutes before trying again", async () => {
@@ -494,6 +525,31 @@ describe("push", () => {
 });
 
 describe("audit", () => {
+  it("state frames are rolled into one line a minute and one at the end of a connection; results stay one line each (review 3)", async () => {
+    let minute: (() => void) | null = null;
+    const timers: Timers = {
+      now: () => Date.now(),
+      set: (fn, ms) => (ms === STATE_AUDIT_EVERY_MS ? ((minute = fn), "minute") : realTimers.set(fn, ms)),
+      clear: (t) => (t === "minute" ? (minute = null) : realTimers.clear(t)),
+    };
+    const { r, bridge } = await pairedBridge({ timers });
+    const state = { at: 1, questions: [], now: { counts: { running: 0, needsYou: 0, stuck: 0 }, rows: [], truncated: false } };
+    const before = r.log.audits.length;
+    for (let i = 0; i < 50; i++) expect(bridge.state({ ...state, at: i })).toBe(true);
+    bridge.answerResult("a", true);
+    const strip = (a: { summary: string }) => a.summary.replace(/ \(\d+ bytes\)/, "");
+    expect(r.log.audits.slice(before).map(strip)).toEqual(["send answer_result"]);
+    expect(minute).not.toBeNull();
+    minute!();
+    expect(r.log.audits.at(-1)!.summary).toMatch(/^send state ×50 \(\d+ bytes\)$/);
+    bridge.state(state);
+    bridge.state(state);
+    bridge.stop();
+    const states = r.log.audits.filter((a) => a.summary.startsWith("send state"));
+    expect(states.map(strip)).toEqual(["send state ×50", "send state ×2"]);
+    expect(minute).toBeNull();
+  });
+
   it("every outgoing frame and HTTP request is audited", async () => {
     const { r, bridge } = await pairedBridge();
     bridge.answerResult("a", true);
@@ -520,5 +576,63 @@ describe("relayRequest", () => {
     await server!.close();
     server = null;
     expect(await relayRequest(url, "GET", "/v1/health")).toMatchObject({ ok: false, status: null, error: "network" });
+  });
+
+  it("reads at most MAX_HTTP_BODY_BYTES of a reply (review 7)", async () => {
+    const url = await startRelay();
+    // content-length 说太大：不读正文
+    server!.handle(() => ({ status: 200, raw: JSON.stringify({ ok: true, pad: "x".repeat(MAX_HTTP_BODY_BYTES) }) }));
+    expect(await relayRequest(url, "GET", "/v1/health")).toMatchObject({ ok: false, status: 200, error: "internal" });
+    // 没有 content-length、一块一块地来：读到上限就停、取消剩下的
+    let pulled = 0;
+    let cancelled = false;
+    const chunk = new Uint8Array(16 * 1024).fill(32);
+    const fetchStream: FetchLike = async () => ({
+      status: 200,
+      headers: { get: () => null },
+      text: async () => {
+        throw new Error("should not read the whole body");
+      },
+      body: new ReadableStream<Uint8Array>({
+        pull: (c) => void (pulled++, c.enqueue(chunk)),
+        cancel: () => void (cancelled = true),
+      }, { highWaterMark: 0 }),
+    });
+    expect(await relayRequest("https://relay.example.com", "GET", "/v1/health", { fetch: fetchStream })).toMatchObject({ ok: false, error: "internal" });
+    expect(cancelled).toBe(true);
+    expect(pulled).toBeLessThanOrEqual(MAX_HTTP_BODY_BYTES / chunk.byteLength + 2);
+    // 上限以内照常
+    const small: FetchLike = async () => ({ status: 200, headers: { get: () => null }, text: async () => '{"ok":true}' });
+    expect(await relayRequest("https://relay.example.com", "GET", "/v1/health", { fetch: small })).toMatchObject({ ok: true, body: { ok: true } });
+  });
+});
+
+describe("RelayLink frame size (review 7)", () => {
+  it("drops incoming WebSocket messages over MAX_FRAME_BYTES without parsing them", () => {
+    let sock: { onopen: ((e: unknown) => void) | null; onmessage: ((e: { data: unknown }) => void) | null } | null = null;
+    const frames: RelayFrame[] = [];
+    const link = new RelayLink({
+      relay: "https://relay.example.com", room: "r".repeat(22), hello: { t: "hello", v: 1, role: "desktop", token: "t" },
+      events: { connecting: () => {}, open: () => {}, down: () => {}, frame: (f) => frames.push(f) },
+      ws: () => {
+        const s = { readyState: 1, onopen: null, onmessage: null, onclose: null, onerror: null, send: () => {}, close: () => {} };
+        sock = s;
+        return s;
+      },
+    });
+    cleanups.push(() => link.stop());
+    link.start();
+    sock!.onopen?.({});
+    sock!.onmessage?.({ data: JSON.stringify({ t: "welcome", v: 1, peer: false }) });
+    const parse = vi.spyOn(JSON, "parse");
+    const big = JSON.stringify({ t: "peer", online: true, pad: "x".repeat(MAX_FRAME_BYTES) });
+    sock!.onmessage?.({ data: big });
+    // 字符数没超、字节数超了（多字节字符）
+    sock!.onmessage?.({ data: JSON.stringify({ t: "peer", online: true, pad: "汉".repeat(Math.ceil(MAX_FRAME_BYTES / 3)) }) });
+    expect(parse).not.toHaveBeenCalled();
+    parse.mockRestore();
+    expect(frames).toEqual([]);
+    sock!.onmessage?.({ data: JSON.stringify({ t: "peer", online: true }) });
+    expect(frames).toEqual([{ t: "peer", online: true }]);
   });
 });

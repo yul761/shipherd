@@ -41,7 +41,10 @@ export function serveMobileBridge(port: BridgePortLike, net: BridgeNet = realNet
       case "cancelPair":
         return bridge.cancelPairing(true);
       case "unpair":
-        return void bridge.unpair().finally(() => post({ t: "unpairDone", id: m.id }));
+        return void bridge.unpair().then(
+          (deleted) => post({ t: "unpairDone", id: m.id, deleted }),
+          () => post({ t: "unpairDone", id: m.id, deleted: false }),
+        );
       case "answerResult":
         return bridge.answerResult(m.reqId, m.ok, m.reason);
       case "sendResult":

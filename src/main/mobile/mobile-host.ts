@@ -2,7 +2,7 @@
 // 开关关着时：不起线程、不连网；这里只读一次开关设置。
 // 手机只是方便控制，不能给 Shipherd 带来任何限制：这里的失败（worker 崩了、中转连不上、额度用完）只改手机桥自己的状态。
 import type { AnswerFailure, MobileState, PushKind, SendFailure } from "../../shared/mobile-protocol";
-import { normalizeRelayUrl } from "../../shared/mobile-protocol";
+import { BACKOFF_RESET_AFTER_MS, normalizeRelayUrl } from "../../shared/mobile-protocol";
 import { OFF_STATUS, ORPHAN_ROOMS_MAX, parseOrphanRooms, parsePushLimits, parseStoredPairing, type BridgeProblem, type OrphanRoom, type BridgeStatus, type MobileBridgeView, type PairStartResult, type SetRelayResult, type StoredPairing } from "../../shared/mobile-bridge";
 import type { SecretsRepo } from "../db/secrets-repo";
 import type { SecretBox } from "../notify/secret-box";
@@ -57,6 +57,10 @@ export class MobileHost {
   private problem: BridgeProblem | null = null;
   private stopping = false;
   private crashes = 0;
+  /** 这个 worker 从什么时候起一直连着中转（审查 8：稳定 BACKOFF_RESET_AFTER_MS 才把重起次数清零）。 */
+  private onlineSince: number | null = null;
+  /** 处理 worker 消息出错的日志最多每分钟一行（审查 5）。 */
+  private msgErrLoggedAt = Number.NEGATIVE_INFINITY;
   private restartTimer: unknown = null;
   private stateTimer: unknown = null;
   private lastStateAt = 0;
@@ -69,12 +73,20 @@ export class MobileHost {
   private targets = new Set<string>();
   private nextId = 1;
   private readonly pairWaits = new Map<number, (r: PairStartResult) => void>();
-  private readonly unpairWaits = new Map<number, () => void>();
+  private readonly unpairWaits = new Map<number, (deleted: boolean) => void>();
 
   constructor(private readonly d: MobileHostDeps) {}
 
   get enabled(): boolean {
     return this.d.settings.get("mobileBridge") === "1";
+  }
+
+  /**
+   * 手机桥在跑（worker 起着）。只看内存、不读库（审查 6）：调用的地方要先读库才知道要不要 notify 的，先问它，
+   * 关着时一行库都不读。
+   */
+  get active(): boolean {
+    return this.worker !== null;
   }
 
   /** 应用启动时：开关开着才起 worker。 */
@@ -157,15 +169,16 @@ export class MobileHost {
    * 房间记到单子上（加密），下次打开手机桥时删掉，手机那时收到 4004 就知道解除了（第 9.6 节）。
    */
   async unpair(): Promise<MobileBridgeView> {
+    // 先读下存着的配对：worker 删房间没删成（中转连不上、超时、worker 没了）也照样解除，房间记到待删单子上（审查 4）。
+    const p = this.readPairing();
+    let deleted = false;
     if (this.worker) {
       const id = this.nextId++;
-      const done = new Promise<void>((resolve) => this.unpairWaits.set(id, resolve));
+      const done = new Promise<boolean>((resolve) => this.unpairWaits.set(id, resolve));
       this.post({ t: "unpair", id });
-      await done;
-    } else {
-      const p = this.readPairing();
-      if (p) this.writeOrphans([...this.readOrphans(), { relay: p.relay, room: p.room, deskToken: p.deskToken }]);
+      deleted = await done;
     }
+    if (!deleted && p) this.addOrphan({ relay: p.relay, room: p.room, deskToken: p.deskToken });
     this.forget();
     this.emit();
     return this.view();
@@ -196,7 +209,8 @@ export class MobileHost {
 
   /** 有一件该推给手机的事。手机在线、限流都由 worker 判断；这里只在 worker 在跑时转一下。 */
   notify(kind: PushKind): void {
-    if (!this.worker || this.status.peer) return;
+    // 没配对就推不了：连问题数都不数。
+    if (!this.worker || this.status.peer || !this.status.paired) return;
     const n = this.d.questionCount();
     const t = this.d.pushText(kind, n);
     this.post({ t: "push", event: { kind, title: t.title, body: t.body, badge: n } });
@@ -224,20 +238,26 @@ export class MobileHost {
     }
     this.worker = w;
     this.stopping = false;
-    w.on("message", (m) => {
-      if (this.worker === w) this.onMessage(m);
-      else this.onStaleMessage(m);
-    });
-    w.on("error", (e) => this.d.log(`mobile bridge: worker error: ${e.message}`));
-    w.on("exit", (code) => {
-      if (this.worker !== w) return;
-      this.worker = null;
-      this.settleWaits();
-      if (!this.stopping) {
-        this.d.log(`mobile bridge: worker exited (${code})`);
-        this.crashed();
-      }
-    });
+    this.onlineSince = null;
+    // worker 的事件都在主进程的事件循环里处理：存设置、写 secrets 出错（SQLite 坏了、满了）不能变成主进程的未捕获异常（审查 5）。
+    w.on("message", (m) =>
+      this.safely(() => {
+        if (this.worker === w) this.onMessage(m);
+        else this.onStaleMessage(m);
+      }),
+    );
+    w.on("error", (e) => this.safely(() => this.d.log(`mobile bridge: worker error: ${e.message}`)));
+    w.on("exit", (code) =>
+      this.safely(() => {
+        if (this.worker !== w) return;
+        this.worker = null;
+        this.settleWaits();
+        if (!this.stopping) {
+          this.d.log(`mobile bridge: worker exited (${code})`);
+          this.crashed();
+        }
+      }),
+    );
     this.post({ t: "start", cfg: this.config() });
   }
 
@@ -253,7 +273,30 @@ export class MobileHost {
     };
   }
 
+  /** 处理 worker 发来的东西：出错只记日志（每分钟最多一行），不往外抛。 */
+  private safely(fn: () => void): void {
+    try {
+      fn();
+    } catch (e) {
+      try {
+        const now = this.d.now();
+        if (now - this.msgErrLoggedAt < 60_000) return;
+        this.msgErrLoggedAt = now;
+        this.d.log(`mobile bridge: handling a worker message failed: ${e instanceof Error ? e.message : String(e)}`);
+      } catch {
+        // 连日志都写不了：只能算了
+      }
+    }
+  }
+
+  /** 连着中转稳定够久了：之前的崩溃不再算数（审查 8）。 */
+  private settleCrashes(): void {
+    if (this.onlineSince !== null && this.d.now() - this.onlineSince >= BACKOFF_RESET_AFTER_MS) this.crashes = 0;
+  }
+
   private crashed(): void {
+    this.settleCrashes();
+    this.onlineSince = null;
     this.status = { ...OFF_STATUS, paired: this.status.paired };
     this.problem = "worker_crashed";
     this.emit();
@@ -312,7 +355,8 @@ export class MobileHost {
 
   private settleWaits(): void {
     for (const r of this.pairWaits.values()) r({ ok: false, problem: "failed" });
-    for (const r of this.unpairWaits.values()) r();
+    // worker 没了：房间删没删掉不知道，按没删掉算（记到待删单子上，下次删）。
+    for (const r of this.unpairWaits.values()) r(false);
     this.pairWaits.clear();
     this.unpairWaits.clear();
   }
@@ -330,9 +374,12 @@ export class MobileHost {
       case "status": {
         const wasPeer = this.status.peer;
         this.status = m.status;
-        // worker 又在说话了：「崩了」不再是现在的问题。连上过中转才把重起次数清零。
+        // worker 又在说话了：「崩了」不再是现在的问题。
         if (this.problem === "worker_crashed") this.problem = null;
-        if (m.status.link === "online") this.crashes = 0;
+        // 连着中转稳定 60 秒才把重起次数清零（审查 8）：连上就崩的 worker 照样按退避越等越久，最后停下。
+        this.settleCrashes();
+        if (m.status.link === "online") this.onlineSince ??= this.d.now();
+        else this.onlineSince = null;
         if (!m.status.peer && wasPeer) this.lastStateJson = "";
         this.emitSoon();
         return;
@@ -354,7 +401,9 @@ export class MobileHost {
       case "answer":
         return this.onAnswer(m.reqId, m.questionId, m.text);
       case "send":
-        return void this.onSend(m.reqId, m.sessionId, m.text);
+        return void this.onSend(m.reqId, m.sessionId, m.text).catch((e: unknown) => this.safely(() => {
+          throw e;
+        }));
       case "audit":
         return this.d.audit(m.audit);
       case "log":
@@ -368,7 +417,7 @@ export class MobileHost {
       case "unpairDone": {
         const r = this.unpairWaits.get(m.id);
         this.unpairWaits.delete(m.id);
-        r?.();
+        r?.(m.deleted);
         return;
       }
     }
@@ -443,6 +492,10 @@ export class MobileHost {
       this.problem = "no_encryption";
     }
     this.emit();
+  }
+
+  private addOrphan(o: OrphanRoom): void {
+    this.writeOrphans([...this.readOrphans().filter((x) => x.room !== o.room), o]);
   }
 
   private readOrphans(): OrphanRoom[] {

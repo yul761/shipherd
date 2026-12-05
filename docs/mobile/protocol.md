@@ -180,7 +180,8 @@ shipherd://pair?v=1&relay=<中转地址>&room=<房间 id>&pk=<桌面公钥>&ps=<
 
 | code | 错误码 | 意思 | 客户端（`closeAction`） |
 | --- | --- | --- | --- |
-| 4000 | `bad_request`、`unsupported_version` | 帧格式不对、版本不支持 | retry |
+| 4000 | `bad_request` | 帧格式不对 | retry |
+| 4000 | `unsupported_version`（前面那帧 `error` 说的） | 中转不支持这个版本 | **stop**：不再重连，界面上提示升级 |
 | 4001 | `replaced` | 同一角色的新连接顶掉了这条 | slow |
 | 4003 | `auth_failed`、`pairing_expired`、`pairing_used` | token 不对、配对码过期或用过了 | **stop**：不再重连，界面上提示要重新配对 |
 | 4004 | `room_not_found` | 房间没了（另一边解除了配对） | **unpaired**：删掉本地的配对 |
@@ -212,7 +213,7 @@ shipherd://pair?v=1&relay=<中转地址>&room=<房间 id>&pk=<桌面公钥>&ps=<
 
 - `seq`：每个方向各自严格递增的正安全整数（`Number.isSafeInteger`）。推荐 `seq = max(上一个 + 1, Date.now() * 1000)`，这样发送方重启后不用记任何东西也一定比以前大。
 - `ts`：发送时的毫秒时间。
-- **防重放**：接收方持久化记下对方最后一个接受的 `seq`，收到 `seq ≤ 它` 的消息直接丢；`|ts − 本机时间| > 10 分钟`（`MAX_CLOCK_SKEW_MS`）也丢。丢的时候不回东西。配对时也一样（`pair_request` 的 seq 就是第一个记下的值）。
+- **防重放**：接收方持久化记下对方最后一个接受的 `seq`，收到 `seq ≤ 它` 的消息直接丢；`|ts − 本机时间| > 10 分钟`（`MAX_CLOCK_SKEW_MS`）也丢。丢的时候不回东西。格式不对的消息也先这样查：`seq`、`ts` 本身不对，或者旧了、过期了，都不回；过了才回 `error`（或 `*_result`），并记下它的 `seq`，所以重放同一条只会换来一次回复。配对时也一样（`pair_request` 的 seq 就是第一个记下的值）。
 - 版本：`v` 比自己支持的新 → 回 `error{code: "unsupported_version"}`；`type` 不认识 → **忽略**（对方比自己新），不回错误。
 - 参考实现：`parseEnvelope(明文, 发送方角色)` 只校验格式（不看 seq、ts 新旧），返回 `{ ok: true, env }` 或 `{ ok: false, code, type?, reqId? }`。
 - 对方不该发的种类（比如手机发来 `state`）→ `bad_request`。
@@ -292,6 +293,7 @@ interface MobileNowRow {
 
 - 任意一边在界面上点「解除配对」：发 `unpair`（对方在线时），然后 `DELETE /v1/rooms/:room`，再删掉本地的配对。
 - 对方不在线时只删房间也够了：它下次连上会收到 4004（unpaired）。
+- 桌面上手机桥开着时解除配对，但房间没删成（中转连不上、超时、手机桥中途退出）：本地的配对照样删掉，房间照下一条那样记下来，下次打开手机桥时再删。
 - 桌面上手机桥关着时解除配对：不连网，只删本地的配对，房间（中转地址、房间 id、桌面 token）加密记下来；下次打开手机桥时先删这些房间（删不掉就留到再下一次），手机那时收到 4004。
 - 收到 `unpair`：删掉本地的配对，关连接，不再重连。
 
@@ -311,7 +313,7 @@ interface MobileNowRow {
 | 中转 | 建房间按 IP；每个房间的消息、推送按额度 | WebSocket `error{rate_limited}` 或 4029；HTTP 429 + `Retry-After` |
 | 手机 | `answer`、`send` 按用户操作发，`sync` 只在连上时发 | — |
 
-桌面往外发的都记进审计页（种类「手机」）：每次连接、每个 HTTP 请求、每个带内容的帧各一行。连接里的 `hello` 和心跳 `ping` 不带内容，算在那次连接里，不单独记。
+桌面往外发的都记进审计页（种类「手机」）：每次连接、每个 HTTP 请求、每个带内容的帧各一行；`state` 帧例外，按连接、最多每分钟合并成一行「send state ×N（M bytes）」。连接里的 `hello` 和心跳 `ping` 不带内容，算在那次连接里，不单独记。这些行在审计页单独一节，不和其他种类混在一起排前 200 行；写入不触发界面刷新。
 
 ## 12. 版本和兼容
 

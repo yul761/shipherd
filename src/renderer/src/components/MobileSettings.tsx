@@ -7,6 +7,9 @@ import { S } from "../strings";
 import { fullTime } from "../time-text";
 import { useStateRefetch } from "./useStateRefetch";
 
+/** 手机桥的状态（mobile）之外照样听 data：页面读的表（settings、secrets）写了也要重取（page-reads.test 的约定）。 */
+const MOBILE_SCOPES = ["data", "mobile"] as const;
+
 /** 和主进程 relayUrlArg 一样的上限：输入框里就限制住，不在 IPC 里悄悄截断。 */
 const RELAY_URL_MAX = 500;
 
@@ -27,7 +30,8 @@ export function PairQr({ uri }: { uri: string }) {
 
 /** 设置 → 手机（BTL-302）：开关、中转地址、配对（二维码）、解除配对、桥的状态。 */
 export function MobileSettings() {
-  const fetched = useStateRefetch("mobile", api.mobileView);
+  // 桥的状态变了主进程只推 mobile（BTL-302 审查 2），只有这一页听它，别的页面不跟着重取。
+  const fetched = useStateRefetch("mobile", api.mobileView, { scopes: MOBILE_SCOPES });
   const [local, setLocal] = useState<MobileBridgeView | null>(null);
   const view = local ?? fetched;
   useEffect(() => setLocal(null), [fetched]);

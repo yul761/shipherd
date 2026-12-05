@@ -40,7 +40,7 @@ import { IPC } from "../../shared/ipc";
 import {
   FOLLOWUP_STATUSES, type AutostartState, type CiItemRef, type FollowupStatus, type InboxView, type JobStateView, type McpProbe, type MergeEvent, type DeliverNowResult, type MessageScope, type MessageView, type NowView, type OpenSessionRequest, type RefreshSessionResult, type TicketStatus, type ManualTicketStatus, type WatchedPr, type TicketView, type FeatureView,
 } from "../../shared/types";
-import type { ExternalActionEntry } from "../../shared/external";
+import { SEPARATE_AUDIT_KINDS, type ExternalActionEntry } from "../../shared/external";
 import type { ExternalAuditRepo } from "../db/external-audit-repo";
 import type { MemoryService } from "../memory/memory-service";
 import { JOB_NIGHTLY, type JobsRepo } from "../db/jobs-repo";
@@ -106,6 +106,7 @@ import type { UpdateCheckResult, UpdateView } from "../../shared/update";
 import { MOBILE_OFF_VIEW, type MobileBridgeView, type PairStartResult, type SetRelayResult } from "../../shared/mobile-bridge";
 import type { PtySubscriptions } from "../sessions/pty-subscriptions";
 import { attachSince, attachSnapshot } from "../sessions/pty-attach";
+import { recentMerges } from "../now/now-source";
 
 export interface IpcDeps {
   tickets: TicketsRepo;
@@ -232,7 +233,8 @@ export interface IpcDeps {
   /** 内存历史（WS-M A），since 以后的点。 */
   memoryHistory?: (since: number) => MemoryHistoryPoint[];
   /** 「现在」页：session、活动、PR、合并排队和「需要你」拼成的一份（buildNowView），merges 是“最近合并”。 */
-  nowView: (merges: MergeEvent[]) => NowView;
+  /** 当前的「现在」视图（合并记录在里面取，和手机桥共用同一个取法，见 now/now-source.ts）。 */
+  nowView: () => NowView;
   /** 「谁该动」看板（UI 重做第 1 层）；filter 为 null 是首页。 */
   turnBoard: (filter: TurnFilter | null) => TurnBoard;
   /** 单个 ticket 的概览（agent 最后说的话、上下文占用、链根）。 */
@@ -637,8 +639,7 @@ export function registerIpc(d: IpcDeps): void {
   });
 
   // 「现在」页的“最近合并”：最近 7 天、最多 20 条。
-  const recentMerges = (): MergeEvent[] => d.gateRepo.recentEvents(d.now() - 7 * 24 * 3600 * 1000, 20);
-  handle(IPC.mergeEvents, recentMerges);
+  handle(IPC.mergeEvents, (): MergeEvent[] => recentMerges(d.gateRepo, d.now()));
   handle(IPC.prWatchList, (raw: unknown): WatchedPr[] => d.prWatchList(raw));
   handle(IPC.prStages, (raw: unknown): PrStagesTicket[] => d.prStages.view(prStagesScopeArg(raw)));
   handle(IPC.prOpen, (raw: unknown): PrOpenResult => d.prOpen(prUrlArg(raw)));
@@ -884,7 +885,7 @@ export function registerIpc(d: IpcDeps): void {
     d.switcher.dismiss(sessionIdArg(id));
     d.notify();
   });
-  handle(IPC.nowView, (): NowView => d.nowView(recentMerges()));
+  handle(IPC.nowView, (): NowView => d.nowView());
   handle(IPC.ciResend, (raw: unknown): Promise<string> => d.ciResend(ciItemArg(raw)));
   handle(IPC.ticketsGlance, (raw: unknown): TicketGlance => d.ticketGlance(ticketKeyArg(raw)));
   handle(IPC.turnBoard, (raw: unknown): TurnBoard => d.turnBoard(turnFilterArg(raw)));
@@ -944,7 +945,9 @@ export function registerIpc(d: IpcDeps): void {
   handle(IPC.settingsFeaturePolicy, (): FeaturePolicyState => featureIpc.get());
   handle(IPC.settingsPolicyPatch, (raw: unknown): void => featureIpc.patch(raw));
 
-  handle(IPC.externalAuditList, (): ExternalActionEntry[] => d.externalAudit.list({ limit: 200 }));
+  // 手机桥的审计单独一栏（BTL-302 审查 3）：一天能有上千行，混在一起会把开 PR、webhook 挤出前 200 行。
+  handle(IPC.externalAuditList, (): ExternalActionEntry[] => d.externalAudit.list({ limit: 200, except: SEPARATE_AUDIT_KINDS }));
+  handle(IPC.mobileAudit, (): ExternalActionEntry[] => d.externalAudit.list({ limit: 200, kind: "mobile_bridge" }));
 
   // StateCore 记忆（设计文档 8.4）：只读。
   const mem = memoryHandlers({ tickets: d.tickets, memory: d.memory, enabled: () => memoryOn(d.settings) });

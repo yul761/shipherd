@@ -27,6 +27,7 @@ describe("SCOPE_INVALIDATES", () => {
 
   it("every scope drops the Now page, so a refetch after any state:changed builds it afresh (BTL-275)", () => {
     for (const s of STATE_SCOPES) {
+      if (s === "mobile") continue;
       const keys = SCOPE_INVALIDATES[s];
       if (keys !== undefined) expect(keys, s).toContain(VIEW_KEYS.now);
     }
@@ -52,5 +53,12 @@ describe("views scope (BTL-298 follow-up 3)", () => {
     expect(turnChangedBy(["data"])).toBe(true);
     expect(turnChangedBy(["activity"])).toBe(true);
     expect(turnChangedBy(["procs", "output", "messages"])).toBe(false);
+  });
+});
+
+describe("mobile scope (BTL-302 review 2)", () => {
+  it("the phone bridge's own status drops no cached view and does not refetch the board", () => {
+    expect(SCOPE_INVALIDATES.mobile).toEqual([]);
+    expect(turnChangedBy(["mobile"])).toBe(false);
   });
 });

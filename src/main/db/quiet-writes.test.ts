@@ -2,6 +2,7 @@
 // 每分钟的内存读数、PR / 分支轮询读到的东西没变只更新了 checked_at，这些都标成不响（loud: false）；真变了的照样响。
 import { describe, expect, it } from "vitest";
 import { BranchWatchRepo, type BranchWatchRow } from "./branch-watch-repo";
+import { ExternalAuditRepo } from "./external-audit-repo";
 import { openDatabase, type Db } from "./database";
 import { SessionsRepo } from "./sessions-repo";
 import { TableWatch } from "./table-watch";
@@ -101,6 +102,24 @@ describe("quiet writes (BTL-298)", () => {
     branches.upsert({ ...row, ci: "failing", headSha: "s1", failed: [{ name: "test", url: null }] as unknown as BranchWatchRow["failed"], checkedAt: 40 });
     await flush();
     expect(seen.map((s) => s.loud)).toEqual([true]);
+    db.close();
+  });
+
+  it("a phone bridge audit line is quiet; other audit lines are loud (BTL-302 review 3)", async () => {
+    const { db, seen } = await setup();
+    const audit = new ExternalAuditRepo(db);
+    const row = { ts: 1, repoSlug: null, ticketKey: null, target: "https://relay.example.com", summary: "connect", payload: null, outcome: "done" as const, error: null };
+    audit.insert({ ...row, kind: "mobile_bridge" }, { quiet: true });
+    await flush();
+    expect(seen).toEqual([{ tables: ["external_action_audit"], loud: false }]);
+    seen.length = 0;
+    audit.insert({ ...row, kind: "pr_open" });
+    await flush();
+    expect(seen.map((s) => s.loud)).toEqual([true]);
+    // 审计页：对外动作那一栏不含手机桥，手机桥单独取。
+    for (let i = 0; i < 250; i++) audit.insert({ ...row, ts: 10 + i, kind: "mobile_bridge" }, { quiet: true });
+    expect(audit.list({ limit: 200, except: ["mobile_bridge"] }).map((e) => e.kind)).toEqual(["pr_open"]);
+    expect(audit.list({ limit: 200, kind: "mobile_bridge" })).toHaveLength(200);
     db.close();
   });
 });

@@ -226,6 +226,7 @@ import { HealedTurns, IdleEvidence } from "./sessions/idle-evidence";
 import { isControllerOf } from "./mailbox/controller";
 import { deliveryNeedsYou, judgeNeedsYou, NeedsYouTracker, type NeedsYouHead } from "./sessions/needs-you";
 import { buildNowView } from "./now/now-view";
+import { nowSource, recentMerges } from "./now/now-source";
 import { TurnService } from "./turn/turn-service";
 import { turnCoordinators as turnCoordinatorsOf } from "./turn/coordinators";
 import { ReviewRequestsRepo } from "./db/review-requests-repo";
@@ -866,7 +867,8 @@ async function bootstrap(): Promise<void> {
     onChange: (scope) => {
       viewCache.invalidate(SCOPE_INVALIDATES[scope]);
       // 手机在线时 state 跟着变（合并、至少隔 2 秒、没变不发，见 MobileHost.changed）；内存采样和终端输出不算。
-      if (scope !== "procs" && scope !== "output") mobileHost?.changed();
+      // 手机桥自己的状态（mobile）也不算：不然它推一次就要一份新 state，自己绕圈。
+      if (scope !== "procs" && scope !== "output" && scope !== "mobile") mobileHost?.changed();
     },
     // 窗口藏着时不推（BTL-275）：攒着，窗口回来时 windowBackHook 补发一次。
     visible: windowVisible,
@@ -3320,8 +3322,8 @@ async function bootstrap(): Promise<void> {
       });
     },
     onCiSettled: (item) => {
-      // CI 挂了：PR 有了新结论、而且是 failing（推送由 worker 限流）。
-      if (item.kind === "pr" && ticketPrs.get(item.id)?.ci === "failing") mobileHost?.notify("ci_failed");
+      // CI 挂了：PR 有了新结论、而且是 failing（推送由 worker 限流）。手机桥没在跑时不读库（审查 6）。
+      if (item.kind === "pr" && mobileHost?.active && ticketPrs.get(item.id)?.ci === "failing") mobileHost.notify("ci_failed");
       void ciDelivery.settled(item).catch((e: unknown) => logger("ci delivery: handing over a CI result failed", e));
     },
     onPrRead: (rows, pr, where) => {
@@ -4196,8 +4198,8 @@ async function bootstrap(): Promise<void> {
     setStatus: (key: string, status: Parameters<typeof setTicketStatus>[2], source: TicketCloseSource) => setTicketStatus(ticketCloseDeps, key, status, source),
     preview: (key: string) => closePreview(ticketCloseDeps, key),
   };
-  // 「现在」页（「现在」页的 now:view 和手机桥的 state 共用，进视图缓存）。
-  const buildNow = (merges: MergeEvent[]): NowView => viewCache.getFor(VIEW_KEYS.now, JSON.stringify(merges), () => turnScope.run(() => {
+  // 「现在」页（now:view 和手机桥的 state 共用，进视图缓存）：两边都经 currentNow 取，同一份合并记录、同一个签名（BTL-302 审查 1）。
+  const buildNow = (merges: MergeEvent[]): NowView => turnScope.run(() => {
     // 分段计时（BTL-265）：导出诊断的 ops 里 now.* 是这一次 now:view 的各部分。
     const p = perfParts("now");
     try {
@@ -4237,7 +4239,12 @@ async function bootstrap(): Promise<void> {
     } finally {
       p.done();
     }
-  }));
+  });
+  const currentNow = nowSource({
+    merges: () => recentMerges(gateRepo, Date.now()),
+    cached: (sig, build) => viewCache.getFor(VIEW_KEYS.now, sig, build),
+    build: buildNow,
+  });
   // 手机桥（BTL-302）：手机上回答走卡片那条路（先答先得），捎话走信箱（和输入框、send_message 一样），往中转发的每一次都记审计。
   mobileHost = new MobileHost({
     spawn: spawnMobileWorker,
@@ -4246,7 +4253,7 @@ async function bootstrap(): Promise<void> {
     box: electronSecretBox,
     desktopName: () => hostname(),
     buildState: () =>
-      buildMobileState(inboxService.pendingDecisionViews(), buildNow([]), Date.now(), {
+      buildMobileState(inboxService.pendingDecisionViews(), currentNow(), Date.now(), {
         coordinator: (epic) => M().mobile.coordinator(epic), shipherd: M().mobile.shipherd, fix: M().mobile.fix,
       }),
     questionCount: () => openQuestions(inboxService.pendingDecisionViews()).length,
@@ -4257,8 +4264,10 @@ async function bootstrap(): Promise<void> {
       if (r.ok) return { ok: true, delivery: "queued" };
       return { ok: false, reason: r.reason === "not_found" ? "not_found" : "failed" };
     },
-    audit: (a) => void externalActions.record("mobile_bridge", { target: a.target, summary: M().mobile.audit(a.summary), outcome: a.outcome, error: a.error ?? null }),
-    emit: () => notify(),
+    // 安静的写（BTL-302 审查 3）：不作废视图、不推；审计页的手机一栏打开时取、跟着别的推送重取。
+    audit: (a) => void externalActions.record("mobile_bridge", { target: a.target, summary: M().mobile.audit(a.summary), outcome: a.outcome, error: a.error ?? null, quiet: true }),
+    // 只推 mobile（BTL-302 审查 2）：不作废视图，只有设置 → 手机重取。
+    emit: () => notify("mobile"),
     pushText: (kind, n) => ({ title: M().mobile.pushTitle, body: kind === "ask" ? M().mobile.push.ask(n) : M().mobile.push[kind] }),
     log: (msg) => logger(msg),
     now: Date.now,
@@ -4490,7 +4499,7 @@ async function bootstrap(): Promise<void> {
     turnHomeOpened: () => turnService.homeOpened(),
     viewsRefresh: () => invalidator.invalidateAll(),
     // 进视图缓存（BTL-275）：每种 notify 都作废它（view-scopes.ts），只省掉同一批变化之间重复的 now:view。
-    nowView: buildNow,
+    nowView: currentNow,
     rederive: (key) => {
       rederiveTicketStatus({ tickets, handoffs, followups, now: Date.now, linkedOpen, givenUpPrs, shipherdClosedPrs, foreignPr }, key);
       // followup 完成 / 忽略 / 恢复：StateCore 里对应的条目跟着 forget / 重写。

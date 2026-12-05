@@ -10,13 +10,27 @@ const formatTime = (ms: number) => fullTimeSec(ms);
 /** 审计页：只有 Shipherd 替你做过的对外动作（BTL-243 起 Shipherd 不再调用任何模型，没有模型调用的记录了）。 */
 export function AuditPage() {
   const external = useStateRefetch("externalAudit", () => api.externalAudit());
+  // 手机桥单独一栏（BTL-302 审查 3）：不和对外动作抢前 200 行；没有记录时不显示。
+  const mobile = useStateRefetch("mobileAudit", () => api.mobileAudit());
   return (
     <div className="page">
       <h2>{S.audit}</h2>
       <p className="muted">{S.lay.auditLede}</p>
-      {external !== null && auditIsEmpty(external.length) && <AuditEmptyNote />}
+      {external !== null && mobile !== null && auditIsEmpty(external.length + mobile.length) && <AuditEmptyNote />}
       <ExternalAudit entries={external} />
+      {mobile !== null && mobile.length > 0 && <MobileAudit entries={mobile} />}
     </div>
+  );
+}
+
+/** 手机桥往中转发的记录（BTL-302）：新的在前，最多 200 条。 */
+export function MobileAudit({ entries }: { entries: ExternalActionEntry[] }) {
+  return (
+    <section className="external-audit-section" data-testid="mobile-audit">
+      <h3>{S.mobile.auditKind}</h3>
+      <p className="muted">{S.mobile.auditNote}</p>
+      <ExternalAuditList entries={entries} />
+    </section>
   );
 }
 

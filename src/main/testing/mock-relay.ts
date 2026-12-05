@@ -59,6 +59,8 @@ export interface MockRelay {
   quota: boolean;
   /** 额度用完时回的 retryAfter（秒），默认 900。 */
   quotaRetryAfter: number;
+  /** 中转支持的最高 hello.v（默认 1）；比它新的 hello 回 error{unsupported_version} + 4000。 */
+  maxVersion: number;
   /** 把现有连接全断掉（模拟中转重启）。 */
   dropAll(code?: number): void;
   now: () => number;
@@ -83,7 +85,7 @@ export function createMockRelay(o: { now?: () => number } = {}): MockRelay {
   const now = o.now ?? Date.now;
   const rooms = new Map<string, MockRoom>();
   const relay: MockRelay = {
-    rooms, pushes: [], forwarded: [], conns: [], down: false, quota: false, quotaRetryAfter: 900, now,
+    rooms, pushes: [], forwarded: [], conns: [], down: false, quota: false, quotaRetryAfter: 900, maxVersion: 1, now,
     http: (req) => handleHttp(req),
     upgrade: (req, socket, head) => handleUpgrade(req, socket, head),
     dropAll: (code = 1012) => {
@@ -253,7 +255,7 @@ export function createMockRelay(o: { now?: () => number } = {}): MockRelay {
     const f = parseClientFrame(raw);
     if (conn.role === null) {
       if (!f || f.t !== "hello") return conn.close(4000, "bad_request");
-      if (f.v > 1) return conn.close(4000, "unsupported_version");
+      if (f.v > relay.maxVersion) return conn.close(4000, "unsupported_version");
       const room = rooms.get(conn.room);
       if (!room) return conn.close(4004, "room_not_found");
       if (f.pairToken !== undefined) {

@@ -86,6 +86,10 @@ describe("relay frames", () => {
 describe("what a client does when the relay closes the socket", () => {
   it("stops for good on auth failure and a deleted room, waits long on quota, backs off otherwise", () => {
     expect(closeAction(4003)).toBe("stop");
+    // 中转不支持这个版本：重连没用，停下、提示升级
+    expect(closeAction(4000, "unsupported_version")).toBe("stop");
+    expect(closeAction(4000, "bad_request")).toBe("retry");
+    expect(closeAction(1006, "unsupported_version")).toBe("retry");
     expect(closeAction(4004)).toBe("unpaired");
     expect(closeAction(4029)).toBe("slow");
     expect(closeAction(4001)).toBe("slow");

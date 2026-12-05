@@ -57,15 +57,18 @@ export class ExternalActions {
     return (v ?? this.d.setting(key)).trim() === "1";
   }
 
-  /** 记一笔审计；返回审计 id。写审计失败只记日志（返回 0），不影响调用方。update_check（BTL-253）只读，直接记。 */
-  record(kind: AuditKind, detail: ExternalDetail & { outcome: ExternalOutcome; error?: string | null }): number {
+  /**
+   * 记一笔审计；返回审计 id。写审计失败只记日志（返回 0），不影响调用方。update_check（BTL-253）只读，直接记。
+   * quiet：安静的写，不作废视图、不推（高频的手机桥审计，BTL-302 审查 3）。
+   */
+  record(kind: AuditKind, detail: ExternalDetail & { outcome: ExternalOutcome; error?: string | null; quiet?: boolean }): number {
     try {
       const now = this.d.now();
       this.prune(now);
       return this.d.repo.insert({
         ts: now, kind, repoSlug: detail.scope?.repoSlug ?? null, ticketKey: detail.scope?.ticketKey ?? null, target: detail.target ?? null,
         summary: detail.summary, payload: detail.payload ?? null, outcome: detail.outcome, error: detail.error ?? null,
-      });
+      }, { quiet: detail.quiet === true });
     } catch (e) {
       this.d.log?.(`external actions: recording ${kind} failed`, e);
       return 0;

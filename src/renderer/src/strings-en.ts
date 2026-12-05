@@ -2318,6 +2318,7 @@ export const EN: UiStrings = {
       unpaired_remotely: "The phone unpaired.",
       no_encryption: "This computer has no encrypted storage for the pairing, so it cannot pair.",
       worker_crashed: "The phone bridge stopped with an error and is restarting. Shipherd works as usual.",
+      upgrade_needed: "The relay does not support this version of Shipherd, so the bridge stopped connecting. Update Shipherd (or use another relay).",
     } as Record<BridgeProblem, string>,
     pairProblems: { paired: "A phone is already paired. To switch phones, unpair first.", failed: "Could not start pairing. Please try again." },
     pair: "Pair a phone",
@@ -2330,6 +2331,7 @@ export const EN: UiStrings = {
     unpair: "Unpair",
     offPaired: "The phone bridge is off: the pairing is kept, and it reconnects when you turn it back on.",
     auditKind: "Phone bridge",
+    auditNote: "Everything the phone bridge sent to the relay: one line per connection, request and reply; status snapshots are rolled into one line a minute.",
   },
   update: {
     auditKind: "Update check",

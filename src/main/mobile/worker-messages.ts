@@ -5,6 +5,12 @@ import type { AuditNote, BridgeConfig, PushEvent } from "./bridge-core";
 
 export type { PairStartResult };
 
+/**
+ * 手机桥 worker 的内存上限（审查 7）：桥出了毛病（中转塞来异常的东西、自己漏内存）最多吃掉这么多，
+ * 超了只是 worker 退出（ERR_WORKER_OUT_OF_MEMORY），主线程按崩溃处理、退避重起，Shipherd 本身不受影响。
+ */
+export const WORKER_RESOURCE_LIMITS = { maxOldGenerationSizeMb: 128, maxYoungGenerationSizeMb: 16, stackSizeMb: 4 } as const;
+
 export type ToWorker =
   | { t: "start"; cfg: BridgeConfig }
   | { t: "relay"; relay: string }
@@ -30,7 +36,8 @@ export type FromWorker =
   | { t: "audit"; audit: AuditNote }
   | { t: "log"; msg: string }
   | { t: "pairResult"; id: number; result: PairStartResult }
-  | { t: "unpairDone"; id: number };
+  /** deleted：中转上的房间删掉了（或者本来就没有）；false 时主线程把它记到待删单子上（审查 4）。 */
+  | { t: "unpairDone"; id: number; deleted: boolean };
 
 /** worker 线程（或测试里的 MessageChannel 一端）。 */
 export interface BridgeWorkerLike {

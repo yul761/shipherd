@@ -2338,6 +2338,7 @@ const ZH = {
       unpaired_remotely: "手机那边解除了配对。",
       no_encryption: "这台电脑上没有可用的加密存储，存不了配对信息，所以不能配对。",
       worker_crashed: "手机桥出错停了，正在重启。Shipherd 照常工作。",
+      upgrade_needed: "中转不支持这个版本的 Shipherd，已停止连接。请升级 Shipherd（或换一个中转）。",
     } as Record<BridgeProblem, string>,
     pairProblems: { paired: "已经配对了一部手机；要换手机，先解除配对。", failed: "开始配对失败，请重试。" },
     pair: "配对手机",
@@ -2350,6 +2351,7 @@ const ZH = {
     unpair: "解除配对",
     offPaired: "手机桥关着：配对信息留着，打开后自动重连。",
     auditKind: "手机桥",
+    auditNote: "手机桥往中转发的每一次：每次连接、每个请求、每条回复各一行，状态快照每分钟合成一行。",
   },
   /** 更新提示（BTL-253）：顶部提示条、设置 → 基本的开关、设置 → 关于。 */
   update: {

@@ -180,6 +180,8 @@ export class RelayLink {
 
   private message(data: unknown): void {
     if (typeof data !== "string") return;
+    // 超过帧上限的直接丢，不 parse（审查 7）：字符数超了字节一定超；字符数没超但可能超的再量一次字节。
+    if (data.length > MAX_FRAME_BYTES || (data.length * 3 > MAX_FRAME_BYTES && utf8Bytes(data) > MAX_FRAME_BYTES)) return;
     if (data === "pong") {
       this.t.clear(this.pongTimer);
       this.pongTimer = null;
@@ -227,8 +229,8 @@ export class RelayLink {
     this.openedAt = null;
     if (healthy) this.attempt = 0;
     if (this.stopped) return;
-    const action = closeAction(code);
     const error = this.lastError?.error ?? null;
+    const action = closeAction(code, error);
     if (action === "stop" || action === "unpaired") {
       this.stopped = true;
       this.o.events.down({ action, code, error });
@@ -258,7 +260,47 @@ export type FetchLike = (url: string, init: { method: string; headers: Record<st
   status: number;
   headers: { get(name: string): string | null };
   text(): Promise<string>;
+  /** 有就按块读，读到上限就停（真的 fetch 都有）。 */
+  body?: ReadableStream<Uint8Array> | null;
 }>;
+
+/** 中转 HTTP 回复正文的上限（审查 7）：中转的回复都是很短的 JSON，超了不读完、当出错。 */
+export const MAX_HTTP_BODY_BYTES = 64 * 1024;
+
+const utf8Bytes = (s: string): number => new TextEncoder().encode(s).length;
+
+/** 按上限读正文：先看 content-length，再边读边数，超了就停（取消剩下的）、返回 null。 */
+async function readCapped(res: Awaited<ReturnType<FetchLike>>, cap: number): Promise<string | null> {
+  const declared = Number(res.headers.get("content-length") ?? "");
+  if (Number.isFinite(declared) && declared > cap) {
+    await res.body?.cancel().catch(() => {});
+    return null;
+  }
+  const reader = res.body?.getReader();
+  if (!reader) {
+    const t = await res.text();
+    return utf8Bytes(t) > cap ? null : t;
+  }
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > cap) {
+      await reader.cancel().catch(() => {});
+      return null;
+    }
+    chunks.push(value);
+  }
+  const all = new Uint8Array(total);
+  let at = 0;
+  for (const c of chunks) {
+    all.set(c, at);
+    at += c.byteLength;
+  }
+  return new TextDecoder().decode(all);
+}
 
 const defaultFetch: FetchLike = (url, init) => fetch(url, init);
 
@@ -275,17 +317,18 @@ export async function relayRequest(
   if (o.token) headers.authorization = `Bearer ${o.token}`;
   if (o.body !== undefined) headers["content-type"] = "application/json";
   let res: Awaited<ReturnType<FetchLike>>;
-  let text: string;
+  let text: string | null;
   try {
     res = await (o.fetch ?? defaultFetch)(`${relay.replace(/\/+$/, "")}${path}`, {
       method, headers, redirect: "error", credentials: "omit", signal: AbortSignal.timeout(o.timeoutMs ?? HTTP_TIMEOUT_MS),
       ...(o.body !== undefined && { body: JSON.stringify(o.body) }),
     });
-    text = await res.text();
+    text = await readCapped(res, MAX_HTTP_BODY_BYTES);
   } catch (e) {
     const name = (e as { name?: string } | null)?.name;
     return { ok: false, status: null, error: name === "TimeoutError" || name === "AbortError" ? "timeout" : "network" };
   }
+  if (text === null) return { ok: false, status: res.status, error: "internal" };
   let body: unknown;
   try {
     body = text ? JSON.parse(text) : null;

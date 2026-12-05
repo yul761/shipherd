@@ -290,6 +290,8 @@ export const IPC = {
   mobilePair: "mobile:pair",
   mobileCancelPair: "mobile:cancelPair",
   mobileUnpair: "mobile:unpair",
+  /** 审计页上手机桥那一栏（BTL-302 审查 3）：不混进「对外动作」的前 200 行。 */
+  mobileAudit: "mobileAudit:list",
 } as const;
 
 /** 渲染进程 → 主进程，有返回值（ipcRenderer.invoke）。 */
@@ -324,7 +326,7 @@ export const INVOKE_CHANNELS: readonly string[] = [
   IPC.messagesDeliverNow,
   IPC.infoflowList, IPC.infoflowTurn, IPC.infoflowAct,
   IPC.workflowState, IPC.workflowSet, IPC.workflowTicket, IPC.workflowFeature,
-  IPC.mobileView, IPC.mobileSetEnabled, IPC.mobileSetRelay, IPC.mobilePair, IPC.mobileCancelPair, IPC.mobileUnpair,
+  IPC.mobileView, IPC.mobileSetEnabled, IPC.mobileSetRelay, IPC.mobilePair, IPC.mobileCancelPair, IPC.mobileUnpair, IPC.mobileAudit,
 ];
 /** 渲染进程 → 主进程，单向高频（键盘输入、尺寸变化）。 */
 export const SEND_CHANNELS: readonly string[] = [IPC.ptyWrite, IPC.ptyResize, IPC.ptyVisible, IPC.ptyDetach, IPC.diagRenderer];

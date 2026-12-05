@@ -46,6 +46,8 @@ export function partsFor(scopes: readonly StateScope[]): ReadonlySet<LivePart> {
   for (const s of scopes) {
     if (s === "activity") out.add("features").add("now");
     else if (s === "procs") out.add("now");
+    // 手机桥自己的状态（BTL-302 审查 2）：列表、「现在」页都不读它。
+    else if (s === "mobile") continue;
     else return ALL_PARTS;
   }
   return out;

@@ -329,6 +329,7 @@ export const api = {
   mobilePair: () => call<PairStartResult>(IPC.mobilePair),
   mobileCancelPair: () => call<void>(IPC.mobileCancelPair),
   mobileUnpair: () => call<MobileBridgeView>(IPC.mobileUnpair),
+  mobileAudit: () => call<ExternalActionEntry[]>(IPC.mobileAudit),
   /** 应用菜单点了要界面做的事（BTL-253 / 254）。 */
   onAppMenu: (cb: (action: AppMenuAction) => void) => window.shipherd.on(IPC.appMenu, cb),
   memoryWhy: (ticketKey: string, factId: string) => call<WhyEntry[] | null>(IPC.memoryWhy, ticketKey, factId),
