@@ -90,7 +90,7 @@ import type { InterruptsActResult, InterruptsState, ProfileScan } from "../../sh
 import {
   addRepoArg, automationLevelArg, closeRetryArg, closeTicketArg, backgroundActionArg, costSetArg, costSubjectArg, commentActionArg, flakyActionArg, loopSetArg, routingActionArg, switchModelArg, availabilityActionArg, boolArg, ciItemArg, turnFilterArg, turnSendArg, clipboardTextArg, createFeatureArg, createTicketArg, dirArg, featureIdArg, featureNameArg, inboxAnswerArg, inboxBehalfArg, inboxIdArg, inboxScopeArg, messageScopeArg, lessonActionArg, lessonRunIdArg, lessonSlugArg, prStagesScopeArg, prUrlArg,
   openShipherdArg, openFeatureArg, openFixArg, repoIdArg, sessionIdArg, sessionIdsArg, ticketKeyArg, updateRepoArg, updateTicketArg, batchIdArg, batchListArg, exportRequestArg, importApplyArg, importRetargetArg, policyScopeArg, policySetArg, checkScopeArg, checkKeyArg, checksActionArg, checkLessonIdArg, admissionScopeArg, wizardActionArg, calibrationSinceArg, calibrationActionArg, baselinesActionArg, legacyActionArg, legacyViolationsArg, checkExportActionArg,
-  versionArg, stacksFilterArg, stackIdArg, stackLayerModeArg, stackPolicySetArg, backtestActionArg, prIdArg, prPolicySetArg, intakeActionArg, intakeClassifyArg, intakePolicySetArg, reportsPageArg, feedbackOpenArg, linkUrlArg, preReviewStatusArg, preReviewQueueActionArg, messageIdArg, flowScopeArg, flowIdArg, flowActArg } from "./validate";
+  versionArg, relayUrlArg, stacksFilterArg, stackIdArg, stackLayerModeArg, stackPolicySetArg, backtestActionArg, prIdArg, prPolicySetArg, intakeActionArg, intakeClassifyArg, intakePolicySetArg, reportsPageArg, feedbackOpenArg, linkUrlArg, preReviewStatusArg, preReviewQueueActionArg, messageIdArg, flowScopeArg, flowIdArg, flowActArg } from "./validate";
 import type { BaselineSummary, BaselinesAction, BaselinesActResult, BaselinesView, CheckExportAction, CheckExportResult, CheckExportView, LegacyScanView, LegacyViolation, RuleRowView } from "../../shared/baselines";
 import { M } from "../strings";
 import type { ClaudeAvailability } from "../claude/availability";
@@ -103,6 +103,7 @@ import type { InfoflowService } from "../infoflow/infoflow-service";
 import type { FlowItemView, FlowTurnText } from "../../shared/infoflow";
 import { ipcHandler } from "./handle";
 import type { UpdateCheckResult, UpdateView } from "../../shared/update";
+import { MOBILE_OFF_VIEW, type MobileBridgeView, type PairStartResult, type SetRelayResult } from "../../shared/mobile-bridge";
 import type { PtySubscriptions } from "../sessions/pty-subscriptions";
 import { attachSince, attachSnapshot } from "../sessions/pty-attach";
 
@@ -285,6 +286,15 @@ export interface IpcDeps {
   keepAwake: { isOn(): boolean; set(on: boolean): void };
   /** 更新提示（BTL-253）。 */
   update: { view(): UpdateView; checkNow(): Promise<UpdateCheckResult>; skip(version: string): void; dismiss(version: string): void; openRelease(): void };
+  /** 手机桥（BTL-302）：设置页用。没有时（测试）这几个通道照样注册，读到的是关着。 */
+  mobile?: {
+    view(): MobileBridgeView;
+    setEnabled(on: boolean): MobileBridgeView;
+    setRelay(raw: string): SetRelayResult;
+    pair(): Promise<PairStartResult>;
+    cancelPairing(): void;
+    unpair(): Promise<MobileBridgeView>;
+  };
   /** followup 状态变化后重新推导 ticket 状态。 */
   rederive: (ticketKey: string) => void;
   /** 关掉 / 重新打开 ticket（tickets/ticket-close.ts，BTL-270）。来源记成 user。 */
@@ -968,6 +978,14 @@ export function registerIpc(d: IpcDeps): void {
   handle(IPC.updateSkip, (v: unknown) => d.update.skip(versionArg(v)));
   handle(IPC.updateDismiss, (v: unknown) => d.update.dismiss(versionArg(v)));
   handle(IPC.updateOpenRelease, () => d.update.openRelease());
+  // 手机桥（BTL-302）
+  const mobileOff = MOBILE_OFF_VIEW;
+  handle(IPC.mobileView, () => d.mobile?.view() ?? mobileOff);
+  handle(IPC.mobileSetEnabled, (on: unknown) => d.mobile?.setEnabled(boolArg(on)) ?? mobileOff);
+  handle(IPC.mobileSetRelay, (v: unknown): SetRelayResult => d.mobile?.setRelay(relayUrlArg(v)) ?? { ok: false });
+  handle(IPC.mobilePair, (): Promise<PairStartResult> => d.mobile?.pair() ?? Promise.resolve({ ok: false, problem: "failed" }));
+  handle(IPC.mobileCancelPair, () => d.mobile?.cancelPairing());
+  handle(IPC.mobileUnpair, () => d.mobile?.unpair() ?? mobileOff);
   handle(IPC.appKeepAwakeSet, (on: unknown) => {
     d.keepAwake.set(boolArg(on));
     return d.keepAwake.isOn();

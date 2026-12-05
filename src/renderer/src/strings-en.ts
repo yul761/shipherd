@@ -1,3 +1,4 @@
+import type { BridgeLink, BridgeProblem } from "../../shared/mobile-bridge";
 import type { DevSendBlock, ForkRefusal } from "../../shared/fork";
 import type { BacktestSkipReason, CheckLifecycleReason, PromotionBlocker } from "../../shared/backtest";
 import type { PrPolicyGroup, PrPolicyKey } from "../../shared/pr-policy";
@@ -51,7 +52,7 @@ export const EN: UiStrings = {
     openFeatureSettings: "To let it do more, choose Semi-automatic in Settings → Automation, or turn features on one by one under Advanced there",
   },
   set: {
-    tabs: { basic: "Basics", features: "Automation", workflow: "Workflow", advanced: "Advanced", health: "Health check", about: "About" } as Record<SettingsTabId, string>,
+    tabs: { basic: "Basics", features: "Automation", workflow: "Workflow", advanced: "Advanced", mobile: "Phone", health: "Health check", about: "About" } as Record<SettingsTabId, string>,
     groups: {
       schedule: "Schedule & status",
       sessions: "Sessions & memory",
@@ -2294,6 +2295,42 @@ export const EN: UiStrings = {
   externalAuditNone: "No outward actions recorded yet.",
   externalOutcome: { done: "Done", failed: "Failed", skipped: "Skipped (switch off)" } as Record<ExternalOutcome, string>,
   externalCols: { time: "Time", kind: "Action", where: "Where", target: "Target", summary: "What", outcome: "Result", payload: "Details" },
+  mobile: {
+    heading: "Phone",
+    intro: "Answer questions, see the Now page and pass messages to sessions from your phone, and get a push when Shipherd is waiting for you, CI fails or a PR can merge. Messages go through a relay server, end-to-end encrypted: the relay only sees ciphertext. Off by default; while off, no thread runs and nothing touches the network.",
+    enable: "Turn on the phone bridge",
+    relay: "Relay address",
+    relayPlaceholder: "https://relay.example.com",
+    relaySave: "Save",
+    relayBad: "The relay address must start with https:// (for local testing, http://127.0.0.1 works).",
+    relayNeeded: "Fill in the relay address before pairing.",
+    link: { off: "Not connected", connecting: "Connecting to the relay…", online: "Connected to the relay", retrying: "Cannot reach the relay; retrying later", stopped: "The relay no longer accepts this computer" } as Record<BridgeLink, string>,
+    peerOnline: "Phone online",
+    peerOffline: "Phone offline",
+    retryAt: (t: string) => `retrying at ${t}`,
+    problems: {
+      no_relay: "No relay address yet.",
+      relay_unreachable: "Cannot reach the relay. Shipherd works as usual; your phone gets nothing for now.",
+      quota: "The relay's quota is used up; trying again later. Shipherd works as usual.",
+      auth_failed: "The relay does not accept this computer's credentials. Unpair and pair again.",
+      pairing_expired: "The QR code expired. Click Pair a phone again.",
+      pairing_failed: "Pairing did not work. Please try again.",
+      unpaired_remotely: "The phone unpaired.",
+      no_encryption: "This computer has no encrypted storage for the pairing, so it cannot pair.",
+      worker_crashed: "The phone bridge stopped with an error and is restarting. Shipherd works as usual.",
+    } as Record<BridgeProblem, string>,
+    pairProblems: { paired: "A phone is already paired. To switch phones, unpair first.", failed: "Could not start pairing. Please try again." },
+    pair: "Pair a phone",
+    scanHint: "Scan this QR code with the Shipherd phone app.",
+    expires: (t: string) => `expires at ${t}`,
+    cancelPair: "Cancel",
+    pairLink: "Pairing link",
+    paired: (name: string, t: string) => `Paired: ${name} (${t})`,
+    notPaired: "No phone paired yet.",
+    unpair: "Unpair",
+    offPaired: "The phone bridge is off: the pairing is kept, and it reconnects when you turn it back on.",
+    auditKind: "Phone bridge",
+  },
   update: {
     auditKind: "Update check",
     checkEnabled: "Check for updates",

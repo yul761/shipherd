@@ -1,3 +1,4 @@
+import type { BridgeLink, BridgeProblem } from "../../shared/mobile-bridge";
 import type { DevSendBlock, ForkRefusal } from "../../shared/fork";
 import type { BacktestSkipReason, CheckLifecycleReason, PromotionBlocker } from "../../shared/backtest";
 import type { PrPolicyGroup, PrPolicyKey } from "../../shared/pr-policy";
@@ -55,7 +56,7 @@ const ZH = {
   },
   /** 设置页（UI 重做第 6 层）：六个 tab（基本、自动化、工作流程、高级、健康检查、关于）、高级里的分组。 */
   set: {
-    tabs: { basic: "基本", features: "自动化", workflow: "工作流程", advanced: "高级", health: "健康检查", about: "关于" } as Record<SettingsTabId, string>,
+    tabs: { basic: "基本", features: "自动化", workflow: "工作流程", advanced: "高级", mobile: "手机", health: "健康检查", about: "关于" } as Record<SettingsTabId, string>,
     groups: {
       schedule: "定时与状态",
       sessions: "Session 与内存",
@@ -2313,6 +2314,43 @@ const ZH = {
   externalAuditNone: "还没有对外动作的记录。",
   externalOutcome: { done: "做了", failed: "失败", skipped: "跳过（开关关着）" } as Record<ExternalOutcome, string>,
   externalCols: { time: "时间", kind: "动作", where: "位置", target: "目标", summary: "内容", outcome: "结果", payload: "详细内容" },
+  /** 手机桥（BTL-302）：设置 → 手机。 */
+  mobile: {
+    heading: "手机",
+    intro: "在手机上回答「待你决定」、看「现在」页、给 session 捎话，等你回答、CI 挂了、可以合并时收到推送。消息经中转服务器端到端加密送达，中转只看得到密文。默认关着；关着时不起线程、不连网络。",
+    enable: "打开手机桥",
+    relay: "中转地址",
+    relayPlaceholder: "https://relay.example.com",
+    relaySave: "保存",
+    relayBad: "中转地址要是 https://（本机测试可以用 http://127.0.0.1）。",
+    relayNeeded: "先填中转地址，才能配对。",
+    link: { off: "没在连", connecting: "正在连中转…", online: "已连上中转", retrying: "中转连不上，稍后重试", stopped: "中转不再接受这台电脑" } as Record<BridgeLink, string>,
+    peerOnline: "手机在线",
+    peerOffline: "手机不在线",
+    retryAt: (t: string) => `${t} 再试`,
+    problems: {
+      no_relay: "还没填中转地址。",
+      relay_unreachable: "连不上中转。Shipherd 照常工作，手机暂时收不到消息。",
+      quota: "中转的用量到上限了，过一会儿再试。Shipherd 照常工作。",
+      auth_failed: "中转不认这台电脑的凭据，请解除配对后重新配对。",
+      pairing_expired: "二维码过期了，再点一次「配对手机」。",
+      pairing_failed: "配对没成功，请重试。",
+      unpaired_remotely: "手机那边解除了配对。",
+      no_encryption: "这台电脑上没有可用的加密存储，存不了配对信息，所以不能配对。",
+      worker_crashed: "手机桥出错停了，正在重启。Shipherd 照常工作。",
+    } as Record<BridgeProblem, string>,
+    pairProblems: { paired: "已经配对了一部手机；要换手机，先解除配对。", failed: "开始配对失败，请重试。" },
+    pair: "配对手机",
+    scanHint: "用 Shipherd 手机 app 扫这个二维码。",
+    expires: (t: string) => `${t} 过期`,
+    cancelPair: "取消",
+    pairLink: "配对链接",
+    paired: (name: string, t: string) => `已配对：${name}（${t}）`,
+    notPaired: "还没有配对手机。",
+    unpair: "解除配对",
+    offPaired: "手机桥关着：配对信息留着，打开后自动重连。",
+    auditKind: "手机桥",
+  },
   /** 更新提示（BTL-253）：顶部提示条、设置 → 基本的开关、设置 → 关于。 */
   update: {
     auditKind: "检查更新",

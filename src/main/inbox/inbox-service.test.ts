@@ -135,6 +135,42 @@ describe("InboxService ask_user (BTL-190 2+3)", () => {
     expect(inbox.answer(999, "x")).toBe(false);
   });
 
+  it("a phone answer takes the card's path, first answer wins both ways (BTL-302)", async () => {
+    const s = session("s1", { ticketKey: "BTL-1" });
+    const events: { name: string; data: unknown }[] = [];
+    const recordEvent = ((name: string, e: { data?: unknown }) => void events.push({ name, data: e.data })) as unknown as RecordEvent;
+    const { inbox, repo, deliver, state, notify } = setup({ sessions: [s], recordEvent });
+    // 终端在忙：答案记下、等着送
+    state.answerGate = { ok: false, block: "busy" };
+    const a = inbox.ask(s, { question: "A or B?", options: ["A", "B"] });
+    const calls = notify.mock.calls.length;
+    expect(inbox.answerFirst(a, " B ")).toBe("ok");
+    expect(repo.get(a)).toMatchObject({ status: "pending", answer: "B" });
+    expect(notify.mock.calls.length).toBe(calls + 1);
+    expect(events.filter((e) => e.name === "needs_you_answer").map((e) => e.data)).toEqual([{ via: "phone", options: 2 }]);
+    // 手机先答了：手机再答不改；桌面卡片还能改（手机不给 Shipherd 加限制）
+    expect(inbox.answerFirst(a, "A")).toBe("already_answered");
+    expect(repo.get(a)?.answer).toBe("B");
+    expect(inbox.answer(a, "A")).toBe(true);
+    // 桌面先答了：手机来晚了
+    const b = inbox.ask(s, { question: "Again?" });
+    expect(inbox.answer(b, "yes")).toBe(true);
+    expect(inbox.answerFirst(b, "no")).toBe("already_answered");
+    expect(repo.get(b)?.answer).toBe("yes");
+    // 送进去了（answered）以后：already_answered；空的：invalid；不存在、被取代的：not_found
+    state.answerGate = null;
+    await inbox.flush();
+    expect(deliver).toHaveBeenCalled();
+    expect(repo.get(a)?.status).toBe("answered");
+    expect(inbox.answerFirst(a, "x")).toBe("already_answered");
+    const c = inbox.ask(s, { question: "Third?" });
+    expect(inbox.answerFirst(c, "   ")).toBe("invalid");
+    inbox.ask(s, { question: "Third?" });
+    expect(repo.get(c)?.status).toBe("superseded");
+    expect(inbox.answerFirst(c, "x")).toBe("not_found");
+    expect(inbox.answerFirst(999, "x")).toBe("not_found");
+  });
+
   it("keeps the answer queued while the session cannot take input, and delivers it on a later flush, to the new head after a refresh", async () => {
     const s = session("s1", { ticketKey: "BTL-1" });
     const { inbox, repo, deliver, state, replace } = setup({ sessions: [s] });

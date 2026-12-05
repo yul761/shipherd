@@ -95,6 +95,19 @@ const ZH = {
     closeWindow: "关掉窗口（session 在后台继续跑）",
     quit: "退出 Shipherd",
   },
+  /** 手机桥（BTL-302）：发给手机的推送（只说种类和数量，不带内容）、state 里的称呼、审计、出错。 */
+  mobile: {
+    pushTitle: "Shipherd",
+    push: {
+      ask: (n: number) => (n > 1 ? `有 ${n} 个问题等你回答` : "有问题等你回答"),
+      ci_failed: "有 PR 的 CI 没过",
+      mergeable: "有 PR 可以合并了",
+    },
+    coordinator: (epic: string) => `epic ${epic} 的总控`,
+    shipherd: "全局总控",
+    fix: "修复 session",
+    audit: (what: string) => `手机桥：${what}`,
+  },
   /** 更新检查（BTL-253）记进审计的摘要。 */
   update: {
     auditFound: (latest: string, newer: boolean) => (newer ? `GitHub 上的最新版本是 ${latest}，比当前新` : `GitHub 上的最新版本是 ${latest}，已是最新`),
@@ -978,6 +991,18 @@ const EN: MainStrings = {
     exportDiag: "Export Diagnostics…",
     closeWindow: "Close the Window (Sessions Keep Running)",
     quit: "Quit Shipherd",
+  },
+  mobile: {
+    pushTitle: "Shipherd",
+    push: {
+      ask: (n: number) => (n > 1 ? `${n} questions are waiting for you` : "A question is waiting for you"),
+      ci_failed: "CI failed on a PR",
+      mergeable: "A PR is ready to merge",
+    },
+    coordinator: (epic: string) => `coordinator of epic ${epic}`,
+    shipherd: "Global control",
+    fix: "fix session",
+    audit: (what: string) => `Phone bridge: ${what}`,
   },
   update: {
     auditFound: (latest: string, newer: boolean) => (newer ? `The latest version on GitHub is ${latest}, newer than this one` : `The latest version on GitHub is ${latest}; this one is up to date`),

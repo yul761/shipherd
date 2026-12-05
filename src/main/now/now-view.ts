@@ -136,7 +136,7 @@ function featureSessionRows(i: NowInput, f: FeatureView): NowRow[] {
 }
 
 /** active 只数正在干活的（思考中、跑工具、后台命令；BTL-190 第 7 点），停着等 PR、等你的不算。 */
-function countRows(rows: NowRow[]): NowCounts {
+export function countRows(rows: NowRow[]): NowCounts {
   return {
     active: rows.filter((r) => r.working).length,
     // 每条未决的「待你决定」算一件。

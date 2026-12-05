@@ -4,7 +4,7 @@ import { app, BrowserWindow, clipboard, dialog, Menu, nativeImage, powerMonitor,
 import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
-import { cpus, freemem, homedir, release as osRelease, tmpdir, totalmem, userInfo } from "node:os";
+import { cpus, freemem, homedir, hostname, release as osRelease, tmpdir, totalmem, userInfo } from "node:os";
 import { writeFile as writeFileAsync } from "node:fs/promises";
 import { DiagService } from "./diag/diag-service";
 import { PerfLog } from "./diag/log-files";
@@ -46,7 +46,7 @@ import { CostPolicyService } from "./cost/cost-policy";
 import { backgroundMetricEvents, costMetricEvents } from "./cost/metric-events";
 import { parseThresholds } from "./routing/spend";
 import { CostPolicyError, type CostBreakerView } from "../shared/cost";
-import type { NowNotice, NowTarget } from "../shared/types";
+import type { MergeEvent, NowNotice, NowTarget, NowView } from "../shared/types";
 import { AvailabilityRepo } from "./db/availability-repo";
 import type { Session, TicketCloseSource, TicketRepo, WatchedPr } from "../shared/types";
 import { effectiveStatus, ticketFinished } from "../shared/types";
@@ -88,6 +88,10 @@ import { PrWatcher } from "./prwatch/pr-watcher";
 import { makeWhoOf } from "./gate/who";
 import { autostartState } from "./autostart";
 import { electronSecretBox } from "./notify/secret-box";
+// 手机桥（BTL-302）：主线程只有这层薄转发；桥本身（协议、加解密、网络）在 worker 里，只在用户打开时经 spawnMobileWorker 起。
+import { MobileHost } from "./mobile/mobile-host";
+import { spawnMobileWorker } from "./mobile/mobile-worker-host";
+import { buildMobileState } from "./mobile/mobile-state";
 import { sendWebhook } from "./notify/webhook";
 import { auditCutoff } from "./external/retention";
 import { captureCommandHandoff, stopFromEnvelope } from "./handoff/capture";
@@ -859,7 +863,11 @@ async function bootstrap(): Promise<void> {
       if (turnChangedBy(scopes)) turnChanged?.();
     },
     // 按范围作废（BTL-265）：哪种范围作废哪些视图见 view-scopes.ts。
-    onChange: (scope) => viewCache.invalidate(SCOPE_INVALIDATES[scope]),
+    onChange: (scope) => {
+      viewCache.invalidate(SCOPE_INVALIDATES[scope]);
+      // 手机在线时 state 跟着变（合并、至少隔 2 秒、没变不发，见 MobileHost.changed）；内存采样和终端输出不算。
+      if (scope !== "procs" && scope !== "output") mobileHost?.changed();
+    },
     // 窗口藏着时不推（BTL-275）：攒着，窗口回来时 windowBackHook 补发一次。
     visible: windowVisible,
   });
@@ -909,11 +917,15 @@ async function bootstrap(): Promise<void> {
   const recordMetric = new Metrics({ repo: metricsRepo, now: Date.now, log: logger }).recordEvent;
   // 外部通知（ws-j 设计 7）：熔断（L）、高风险 / 就绪的 PR（G）都是度量事件；记下了（去重后）才推。notifier 在后面建好后才有。
   let notifier: Notifier | null = null;
+  // 手机桥（BTL-302）：后面建好；开关关着时它不起线程，notify / changed 什么都不做。
+  let mobileHost: MobileHost | null = null;
   const recordEvent: RecordEvent = (kind, refs) => {
     const recorded = recordMetric(kind, refs);
     if (recorded) {
       const n = notifyFromMetric(kind, refs);
       if (n) notifier?.emit(n.event, n.ref);
+      // 可以合并：和外部通知同一个信号（记下了、去过重的 pr_ready）。
+      if (kind === "pr_ready") mobileHost?.notify("mergeable");
     }
     return recorded;
   };
@@ -2518,6 +2530,7 @@ async function bootstrap(): Promise<void> {
     choices,
     onAsked: (q) => {
       notifier?.emit("decision_needed", { ticketKey: q.ticketKey });
+      mobileHost?.notify("ask");
       // 先 asked（又问一遍的那种同步就定了类别），再 sync：sync 会清掉已经结束的条目的类别，包括刚被顶掉的那条。
       const classified = interrupts.asked(q);
       waitTracker.sync();
@@ -3306,7 +3319,11 @@ async function bootstrap(): Promise<void> {
         rawText: null, sourceRef: next.sourceRef,
       });
     },
-    onCiSettled: (item) => void ciDelivery.settled(item).catch((e: unknown) => logger("ci delivery: handing over a CI result failed", e)),
+    onCiSettled: (item) => {
+      // CI 挂了：PR 有了新结论、而且是 failing（推送由 worker 限流）。
+      if (item.kind === "pr" && ticketPrs.get(item.id)?.ci === "failing") mobileHost?.notify("ci_failed");
+      void ciDelivery.settled(item).catch((e: unknown) => logger("ci delivery: handing over a CI result failed", e));
+    },
     onPrRead: (rows, pr, where) => {
       for (const r of rows) {
         try {
@@ -4179,6 +4196,78 @@ async function bootstrap(): Promise<void> {
     setStatus: (key: string, status: Parameters<typeof setTicketStatus>[2], source: TicketCloseSource) => setTicketStatus(ticketCloseDeps, key, status, source),
     preview: (key: string) => closePreview(ticketCloseDeps, key),
   };
+  // 「现在」页（「现在」页的 now:view 和手机桥的 state 共用，进视图缓存）。
+  const buildNow = (merges: MergeEvent[]): NowView => viewCache.getFor(VIEW_KEYS.now, JSON.stringify(merges), () => turnScope.run(() => {
+    // 分段计时（BTL-265）：导出诊断的 ops 里 now.* 是这一次 now:view 的各部分。
+    const p = perfParts("now");
+    try {
+      // 合并排队的等待者记的是 SHIPHERD_SESSION：换成 head 再对；「需要你」的理由一次取齐。
+      const queued = p.run("queued", () => new Set([...gateRepo.waitingSessionIds()].map((id) => turnHead(id)?.id ?? id)));
+      const reasons = p.run("needsYou", () => needsYou.reasons());
+      const tickets = p.run("views", () => views.tickets());
+      const features = p.run("views", () => views.features());
+      const decisions = p.run("decisions", () => inboxService.pendingDecisionViews());
+      const notices = p.run("notices", () => currentNotices());
+      // 所有 ticket 的 PR 状态一次读（BTL-275：原来每个 ticket 各查 PR 和分支）。
+      const prs = p.run("prs", () => prWatcher.statusOfMany([...tickets, ...features.flatMap((f) => f.tickets)].map((t) => t.key)));
+      const view = p.run("build", () => buildNowView({
+        tickets,
+        features,
+        // 休眠着的 Shipherd 总控照样算（WS-M B）。
+        shipherd: ((b) => (b ? { ...b, termId: sessionService.termIdOf(b.id), rootId: sessions.rootOf(b.id) ?? b.id, wakeHold: hibernator?.holdOf(b.id) ?? null } : null))(
+          sessionService.runningShipherd() ?? hibernatedHeads().find((h) => h.shipherd && h.ticketKey === null) ?? null,
+        ),
+        activity: (id) => activityMonitor.get(id),
+        needsYouReason: (id) => reasons.get(id) ?? null,
+        prs: (key) => prs.get(key) ?? [],
+        mergeQueued: (id) => queued.has(id),
+        refreshing: (id) => refresher.stepOf(id),
+        merges,
+        approvalText: M().nowApproval,
+        decisions,
+        recent: (id) => activityMonitor.recent(id),
+        memory: activityMonitor.memoryLog(),
+        notices,
+        sessionMemory: (id) => procServices.monitor.memoryOf(id),
+        memorySnapshot: procServices.monitor.snapshot(),
+        sharedMcp: sharedMcpOn(settings),
+      }));
+      const out = p.run("intake", () => (intake.active() ? { ...view, intake: intake.recent() } : view));
+      return out;
+    } finally {
+      p.done();
+    }
+  }));
+  // 手机桥（BTL-302）：手机上回答走卡片那条路（先答先得），捎话走信箱（和输入框、send_message 一样），往中转发的每一次都记审计。
+  mobileHost = new MobileHost({
+    spawn: spawnMobileWorker,
+    settings: { get: (k) => settings.get(k), set: (k, v) => settings.set(k, v) },
+    secrets: new SecretsRepo(db),
+    box: electronSecretBox,
+    desktopName: () => hostname(),
+    buildState: () =>
+      buildMobileState(inboxService.pendingDecisionViews(), buildNow([]), Date.now(), {
+        coordinator: (epic) => M().mobile.coordinator(epic), shipherd: M().mobile.shipherd, fix: M().mobile.fix,
+      }),
+    questionCount: () => inboxService.pendingDecisionViews().filter((d) => d.kind === "decision" && d.answer === null).length,
+    answer: (id, text) => inboxService.answerFirst(id, text),
+    send: async (sessionId, text) => {
+      const r = await devSender.send(sessionId, text);
+      if (r.ok) return { ok: true, delivery: r.state === "idle" ? "sent" : "queued" };
+      return { ok: false, reason: r.reason === "not_found" ? "not_found" : "failed" };
+    },
+    audit: (a) => void externalActions.record("mobile_bridge", { target: a.target, summary: M().mobile.audit(a.summary), outcome: a.outcome, error: a.error ?? null }),
+    emit: () => notify(),
+    pushText: (kind, n) => ({ title: M().mobile.pushTitle, body: kind === "ask" ? M().mobile.push.ask(n) : M().mobile.push[kind] }),
+    log: (msg) => logger(msg),
+    now: Date.now,
+    setTimer: (name, fn, ms) => setTimeout(() => perfTick(`tick.${name}`, fn), ms),
+    clearTimer: (t) => {
+      if (t) clearTimeout(t as ReturnType<typeof setTimeout>);
+    },
+  });
+  // 开关开着才起线程（关着时到此为止：没有线程、没有网络）。
+  mobileHost.init();
   registerIpc({
     diag: diag ?? undefined,
     ticketClose,
@@ -4198,6 +4287,7 @@ async function bootstrap(): Promise<void> {
     devSend: devSender,
     forkReady: () => healthReady,
     keepAwake: keepAwakeSwitch,
+    mobile: mobileHost,
     update: {
       view: () => updateChecker.view(),
       checkNow: () => updateChecker.checkNow(),
@@ -4399,47 +4489,7 @@ async function bootstrap(): Promise<void> {
     turnHomeOpened: () => turnService.homeOpened(),
     viewsRefresh: () => invalidator.invalidateAll(),
     // 进视图缓存（BTL-275）：每种 notify 都作废它（view-scopes.ts），只省掉同一批变化之间重复的 now:view。
-    nowView: (merges) => viewCache.getFor(VIEW_KEYS.now, JSON.stringify(merges), () => turnScope.run(() => {
-      // 分段计时（BTL-265）：导出诊断的 ops 里 now.* 是这一次 now:view 的各部分。
-      const p = perfParts("now");
-      try {
-        // 合并排队的等待者记的是 SHIPHERD_SESSION：换成 head 再对；「需要你」的理由一次取齐。
-        const queued = p.run("queued", () => new Set([...gateRepo.waitingSessionIds()].map((id) => turnHead(id)?.id ?? id)));
-        const reasons = p.run("needsYou", () => needsYou.reasons());
-        const tickets = p.run("views", () => views.tickets());
-        const features = p.run("views", () => views.features());
-        const decisions = p.run("decisions", () => inboxService.pendingDecisionViews());
-        const notices = p.run("notices", () => currentNotices());
-        // 所有 ticket 的 PR 状态一次读（BTL-275：原来每个 ticket 各查 PR 和分支）。
-        const prs = p.run("prs", () => prWatcher.statusOfMany([...tickets, ...features.flatMap((f) => f.tickets)].map((t) => t.key)));
-        const view = p.run("build", () => buildNowView({
-          tickets,
-          features,
-          // 休眠着的 Shipherd 总控照样算（WS-M B）。
-          shipherd: ((b) => (b ? { ...b, termId: sessionService.termIdOf(b.id), rootId: sessions.rootOf(b.id) ?? b.id, wakeHold: hibernator?.holdOf(b.id) ?? null } : null))(
-            sessionService.runningShipherd() ?? hibernatedHeads().find((h) => h.shipherd && h.ticketKey === null) ?? null,
-          ),
-          activity: (id) => activityMonitor.get(id),
-          needsYouReason: (id) => reasons.get(id) ?? null,
-          prs: (key) => prs.get(key) ?? [],
-          mergeQueued: (id) => queued.has(id),
-          refreshing: (id) => refresher.stepOf(id),
-          merges,
-          approvalText: M().nowApproval,
-          decisions,
-          recent: (id) => activityMonitor.recent(id),
-          memory: activityMonitor.memoryLog(),
-          notices,
-          sessionMemory: (id) => procServices.monitor.memoryOf(id),
-          memorySnapshot: procServices.monitor.snapshot(),
-          sharedMcp: sharedMcpOn(settings),
-        }));
-        const out = p.run("intake", () => (intake.active() ? { ...view, intake: intake.recent() } : view));
-        return out;
-      } finally {
-        p.done();
-      }
-    })),
+    nowView: buildNow,
     rederive: (key) => {
       rederiveTicketStatus({ tickets, handoffs, followups, now: Date.now, linkedOpen, givenUpPrs, shipherdClosedPrs, foreignPr }, key);
       // followup 完成 / 忽略 / 恢复：StateCore 里对应的条目跟着 forget / 重写。
@@ -4816,6 +4866,7 @@ async function bootstrap(): Promise<void> {
   app.on("will-quit", () => {
     // 正常情况下 before-quit 已经停过；没经过 before-quit 的退出也要在关数据库之前停下。
     refresher.stop();
+    mobileHost?.dispose();
     updateChecker.stop();
     hibernator?.stop();
     wakeQueue?.stop();

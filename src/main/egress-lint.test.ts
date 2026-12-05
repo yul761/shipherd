@@ -35,9 +35,10 @@ describe("egress lint rule (BTL-243: Shipherd sends nothing out on its own)", ()
     }
   }, 60_000);
 
-  it("gives the three allowed files only what each one needs", async () => {
-    // webhook.ts：Electron net（第 3 行）和全局 fetch（第 7 行）；loopback-http.ts、loopback-recorder.ts：都没有。
+  it("gives the four allowed files only what each one needs", async () => {
+    // webhook.ts：Electron net（第 3 行）和全局 fetch（第 7 行）；relay-link.ts：全局 fetch（第 7 行）；loopback-http.ts、loopback-recorder.ts：都没有。
     expect(new Set((await egressMessages("src/main/notify/webhook.ts")).map((m) => m.line))).toEqual(new Set([1, 2, 4, 5, 8, 9]));
+    expect(new Set((await egressMessages("src/main/mobile/relay-link.ts")).map((m) => m.line))).toEqual(new Set([1, 2, 3, 4, 5, 8, 9]));
     for (const file of ["memory-mcp/loopback-http.ts", "src/main/testing/loopback-recorder.ts"]) {
       expect(new Set((await egressMessages(file)).map((m) => m.line)), file).toEqual(new Set([1, 2, 3, 4, 5, 7, 8, 9]));
     }
@@ -129,10 +130,11 @@ async function egressCount(source: string, filePath: string): Promise<number> {
 
 describe("egress lint rule: every form", () => {
   for (const [name, source] of Object.entries(FORMS)) {
-    it(`${name}: flagged in src/main, src/main/gateway and the three allowed files`, async () => {
-      for (const file of ["src/main/brief/probe.ts", "src/main/gateway/probe.ts", "src/main/notify/webhook.ts", "memory-mcp/loopback-http.ts", "src/main/testing/loopback-recorder.ts"]) {
-        // webhook.ts 唯一放行的就是 electron 的具名 net。
+    it(`${name}: flagged in src/main, src/main/gateway and the four allowed files`, async () => {
+      for (const file of ["src/main/brief/probe.ts", "src/main/gateway/probe.ts", "src/main/notify/webhook.ts", "src/main/mobile/relay-link.ts", "memory-mcp/loopback-http.ts", "src/main/testing/loopback-recorder.ts"]) {
+        // webhook.ts 唯一放行的就是 electron 的具名 net；relay-link.ts 唯一放行的是全局 WebSocket（和裸 fetch，FORMS 里没有）。
         if (name === "electron net" && file.endsWith("webhook.ts")) continue;
+        if (name === "WebSocket" && file.endsWith("relay-link.ts")) continue;
         expect(await egressCount(source, file), file).toBeGreaterThan(0);
       }
     }, 60_000);
@@ -165,7 +167,7 @@ describe("egress lint rule: every source extension", () => {
   }
 });
 
-/** BTL-243：只有三个文件各有一小块放行，别的写法照样被拦。 */
+/** BTL-243：只有四个文件各有一小块放行，别的写法照样被拦。 */
 describe("egress lint rule: the per-file allowances stay narrow", () => {
   const lint = (source: string, file: string) => egressCount(source, file);
 
@@ -182,6 +184,31 @@ describe("egress lint rule: the per-file allowances stay narrow", () => {
       'export const x = new WebSocket("wss://x");',
       'navigator.sendBeacon("https://x");',
     ]) expect(await lint(bad, file), bad).toBeGreaterThan(0);
+  }, 60_000);
+
+  it("relay-link.ts (the phone bridge, BTL-302) may use the global WebSocket and fetch, nothing else", async () => {
+    const file = "src/main/mobile/relay-link.ts";
+    expect(await lint('export const w = new WebSocket("wss://x");\nexport const f = fetch("https://x");', file)).toBe(0);
+    for (const bad of [
+      'import { net } from "electron"; export default net;',
+      'import { session } from "electron"; export default session;',
+      'import https from "node:https"; export default https;',
+      'import { createServer } from "node:http"; export default createServer;',
+      'import W from "ws"; export default W;',
+      'import { fetch as f } from "undici"; export default f;',
+      "new XMLHttpRequest();",
+      'new EventSource("https://x");',
+      "new RTCPeerConnection();",
+      'navigator.sendBeacon("https://x");',
+      'import("node:net");',
+    ]) expect(await lint(bad, file), bad).toBeGreaterThan(0);
+  }, 60_000);
+
+  it("the rest of the phone bridge gets none of it", async () => {
+    for (const file of ["src/main/mobile/bridge-core.ts", "src/main/mobile/mobile-worker.ts", "src/main/mobile/mobile-host.ts", "src/main/mobile/relay-link.test.ts", "src/main/mobile/bridge-core.test.ts", "src/main/testing/mock-relay.ts"]) {
+      expect(await lint('export const w = new WebSocket("wss://x");', file), file).toBeGreaterThan(0);
+      expect(await lint('export const f = fetch("https://x");', file), file).toBeGreaterThan(0);
+    }
   }, 60_000);
 
   it("loopback-http.ts may take only createServer and two types from node:http", async () => {
@@ -235,6 +262,10 @@ describe("egress lint rule: the per-file allowances stay narrow", () => {
       'export * from "./loopback-recorder";',
       'import { postLoopback } from "./loopback-recorder.ts"; export default postLoopback;',
     ]) expect(await lint(source, "src/main/testing/fake-secret-box.ts"), source).toBeGreaterThan(0);
+    // Playwright 的 e2e spec 算测试（BTL-302：手机桥 e2e 要开本机假中转），出口规则照样管它。
+    expect(await lint('import { startLoopbackRecorder } from "../src/main/testing/loopback-recorder"; export default startLoopbackRecorder;', "e2e/mobile.spec.ts")).toBe(0);
+    expect(await lint('export const r = fetch("https://example.com");', "e2e/mobile.spec.ts")).toBeGreaterThan(0);
+    expect(await lint('import { createServer } from "node:http"; export default createServer;', "e2e/mobile.spec.ts")).toBeGreaterThan(0);
   }, 60_000);
 });
 

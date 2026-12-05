@@ -4,9 +4,10 @@ import tseslint from "typescript-eslint";
 /**
  * Shipherd 自己不往外发网络请求（BTL-243 拿掉了个人 LLM API 和 PrivacyGateway）。
  * 所有源码都不能用浏览器 / Node 的网络 API，也不能 import 网络模块、HTTP 客户端、LLM SDK 或 Electron 的 net。没有目录例外，
- * 只有三个文件各放开一小块（见 ALLOWANCES）。src/main/egress-lint.test.ts 用一段违规代码验证这些规则真的生效。
+ * 只有四个文件各放开一小块（见 ALLOWANCES）。src/main/egress-lint.test.ts 用一段违规代码验证这些规则真的生效。
  */
-const EGRESS_MESSAGE = "Shipherd 不往外发网络请求（BTL-243）。唯一的出口是 src/main/notify/webhook.ts（对外动作 push_notification）。";
+const EGRESS_MESSAGE =
+  "Shipherd 不往外发网络请求（BTL-243）。出口只有两个：src/main/notify/webhook.ts（对外动作 push_notification）和 src/main/mobile/relay-link.ts（手机桥，BTL-302）。";
 const NETWORK_BUILTINS = ["http", "https", "http2", "net", "tls", "dgram", "dns"];
 /** 能绕过静态检查去拿到任意模块的入口，同样禁止。 */
 const LOADER_BUILTINS = ["module"];
@@ -28,7 +29,8 @@ const LOADER_PROPS = "/^(mainModule|binding|_linkedBinding|getBuiltinModule|dlop
 const memberNamed = (names) => `:matches([computed=false][property.name=${names}], [computed=true][property.value=${names}])`;
 /** 规则覆盖的所有源码后缀。 */
 const SOURCE_FILES = ["**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}"];
-const TEST_FILES = ["**/*.test.{ts,tsx,mts,cts,js,jsx,mjs,cjs}"];
+/** 测试文件，包括 Playwright 的 e2e spec（它们跑在测试进程里，不进安装包）：可以 import src/main/testing/，出口规则照样管。 */
+const TEST_FILES = ["**/*.test.{ts,tsx,mts,cts,js,jsx,mjs,cjs}", "e2e/**/*.spec.ts"];
 
 /**
  * StateCore（statecore-mcp）自带联网的 http 后端，还会按环境变量（FEATURE_LLM / MODEL_*）直接调用模型。
@@ -166,6 +168,8 @@ function allowing(rules, { http = [], electron = [], globals = [] }) {
 const ALLOWANCES = [
   // 对外动作 push_notification 的 webhook：Electron 的 net.fetch（单元测试里退回全局 fetch）。开关默认关，每次都记审计。
   { files: ["src/main/notify/webhook.ts"], allow: { electron: ["net"], globals: ["fetch"] } },
+  // 手机桥连中转（BTL-302）：全局 WebSocket 和 fetch。开关默认关；关着时这个文件不加载（只在手机桥的 worker 里跑），每次往外发都记审计。
+  { files: ["src/main/mobile/relay-link.ts"], allow: { globals: ["WebSocket", "fetch"] } },
   // 共享 MCP 在 127.0.0.1 上的监听：只收本机 claude 的请求，不往外发。
   { files: ["memory-mcp/loopback-http.ts"], allow: { http: ["createServer", "IncomingMessage", "ServerResponse"] } },
   // 测试用的本机记录器：只在 127.0.0.1 上收发。只有测试能 import 它（productionRules）。

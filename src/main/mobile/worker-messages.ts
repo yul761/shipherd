@@ -1,0 +1,46 @@
+// 主线程和手机桥 worker 之间的消息（BTL-302）。只有类型：主线程这一侧（mobile-host.ts）只 import 这个文件，不碰协议层和网络。
+import type { AnswerFailure, MobileState, SendFailure } from "../../shared/mobile-protocol";
+import type { BridgeStatus, PairStartResult, StoredPairing } from "../../shared/mobile-bridge";
+import type { AuditNote, BridgeConfig, PushEvent } from "./bridge-core";
+
+export type { PairStartResult };
+
+export type ToWorker =
+  | { t: "start"; cfg: BridgeConfig }
+  | { t: "relay"; relay: string }
+  | { t: "state"; state: MobileState }
+  | { t: "push"; event: PushEvent }
+  | { t: "pair"; id: number }
+  | { t: "cancelPair" }
+  | { t: "unpair"; id: number }
+  | { t: "answerResult"; reqId: string; ok: boolean; reason?: AnswerFailure }
+  | { t: "sendResult"; reqId: string; ok: boolean; reason?: SendFailure; delivery?: "sent" | "queued" }
+  | { t: "stop" };
+
+export type FromWorker =
+  | { t: "status"; status: BridgeStatus }
+  | { t: "needState"; force: boolean }
+  | { t: "paired"; pairing: StoredPairing }
+  | { t: "unpaired" }
+  | { t: "peerSeq"; seq: number }
+  | { t: "answer"; reqId: string; questionId: number; text: string }
+  | { t: "send"; reqId: string; sessionId: string; text: string }
+  | { t: "audit"; audit: AuditNote }
+  | { t: "log"; msg: string }
+  | { t: "pairResult"; id: number; result: PairStartResult }
+  | { t: "unpairDone"; id: number };
+
+/** worker 线程（或测试里的 MessageChannel 一端）。 */
+export interface BridgeWorkerLike {
+  postMessage(m: ToWorker): void;
+  on(event: "message", fn: (m: FromWorker) => void): unknown;
+  on(event: "error", fn: (e: Error) => void): unknown;
+  on(event: "exit", fn: (code: number) => void): unknown;
+  terminate(): Promise<number>;
+}
+
+/** worker 里 parentPort 用到的那一块。 */
+export interface BridgePortLike {
+  postMessage(m: FromWorker): void;
+  on(event: "message", fn: (m: ToWorker) => void): unknown;
+}

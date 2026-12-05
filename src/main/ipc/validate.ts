@@ -55,6 +55,13 @@ export function versionArg(v: unknown): string {
   return v.trim();
 }
 
+/** 手机桥的中转地址（BTL-302）：格式由 MobileHost.setRelay 判断；这里只拦类型和过长（界面上 maxLength 一样，不悄悄截断）。 */
+export const RELAY_URL_MAX = 500;
+export function relayUrlArg(v: unknown): string {
+  if (typeof v !== "string" || v.length > RELAY_URL_MAX) throw new Error("invalid relay address");
+  return v;
+}
+
 export function boolArg(v: unknown): boolean {
   if (typeof v !== "boolean") throw new Error("invalid switch value");
   return v;

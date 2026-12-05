@@ -218,6 +218,12 @@ export const SETTING_DEFAULTS = {
   flowAutoApply: "1",
   /** BTL-272：抽要点最近 24 小时最多问模型几次（和 shared/infoflow 的 FLOW_DAILY_ASKS 一样）。 */
   flowDailyAsks: "300",
+  /** BTL-302：手机桥。默认关：关着时不起线程、不连网、手机桥的代码一行都不跑。只经设置页「手机」那一栏的专用 IPC 改。 */
+  mobileBridge: "0",
+  /** BTL-302：手机桥用的中转地址（https://…）；空 = 没设，不能配对。不在通用设置里。 */
+  mobileRelayUrl: "",
+  /** BTL-302：手机发来的最后一个接受的消息序号（防重放）。不在设置页上。 */
+  mobilePeerSeq: "0",
 } as const;
 
 export type SettingKey = keyof typeof SETTING_DEFAULTS;
