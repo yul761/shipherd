@@ -1,9 +1,11 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it } from "vitest";
-import { ADVANCED_GROUPS, SETTINGS_TABS } from "../../../shared/settings-layout";
+import { ADVANCED_GROUPS, SETTINGS_TABS, visibleSettingsTabs } from "../../../shared/settings-layout";
 import { S, setUiLang } from "../strings";
 import { AdvancedSettings } from "./AdvancedSettings";
+import { AuditBody } from "./AuditPage";
+import { SettingsPage } from "./SettingsPage";
 
 afterEach(() => setUiLang("zh"));
 
@@ -51,5 +53,32 @@ describe("settings › advanced", () => {
       for (const t of SETTINGS_TABS) expect(S.set.tabs[t], `${lang}:${t}`).toBeTruthy();
       if (lang === "en") for (const t of SETTINGS_TABS) expect(HAN.test(S.set.tabs[t])).toBe(false);
     }
+  });
+});
+
+describe("phone entry points behind the internal switch (BTL-307)", () => {
+  const settings = (section?: "mobile") => renderToStaticMarkup(createElement(SettingsPage, { onRerunWizard: () => {}, section }));
+  const entry = { id: 1, ts: 1, kind: "mobile_bridge", repoSlug: null, ticketKey: null, target: "relay", summary: "connect", payload: null, outcome: "done", error: null } as const;
+  const audit = (showMobile: boolean) => renderToStaticMarkup(createElement(AuditBody, { external: [], mobile: [{ ...entry }], showMobile }));
+
+  it("lists the phone tab only with the switch on", () => {
+    expect(visibleSettingsTabs(false)).toEqual(SETTINGS_TABS.filter((t) => t !== "mobile"));
+    expect(visibleSettingsTabs(true)).toEqual([...SETTINGS_TABS]);
+  });
+
+  it("settings has no phone tab, and a link to it lands on basics", () => {
+    for (const html of [settings(), settings("mobile")]) {
+      expect(html).not.toContain("settings-tab-mobile");
+      expect(html).not.toContain(S.set.tabs.mobile);
+    }
+    expect(settings("mobile")).toMatch(/data-testid="settings-tab-basic" aria-selected="true"/);
+  });
+
+  it("the audit page has no phone section, even with old records, and says it is empty", () => {
+    expect(audit(false)).not.toContain("mobile-audit");
+    expect(audit(false)).not.toContain(S.mobile.auditKind);
+    expect(audit(false)).toContain('data-testid="audit-empty-note"');
+    expect(audit(true)).toContain('data-testid="mobile-audit"');
+    expect(audit(true)).not.toContain('data-testid="audit-empty-note"');
   });
 });

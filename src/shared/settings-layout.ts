@@ -16,6 +16,11 @@ export const ADVANCED_GROUPS = [
 ] as const;
 export type AdvancedGroupId = (typeof ADVANCED_GROUPS)[number];
 
+/** 界面上列出的 tab：手机端的内部开关关着时没有「手机」（BTL-307）。 */
+export function visibleSettingsTabs(mobile: boolean): SettingsTabId[] {
+  return SETTINGS_TABS.filter((t) => mobile || t !== "mobile");
+}
+
 /** 路由里的 `section`：一个 tab，或者高级里的一个分组。旧值 health / routing / cost 仍然有效。 */
 export type SettingsSection = SettingsTabId | AdvancedGroupId;
 

@@ -86,7 +86,7 @@ function fakeWorker() {
   return w;
 }
 
-function makeHost(o: { enabled?: boolean; relay?: string; spawn?: () => BridgeWorkerLike; now?: () => number; setTimer?: MobileHostDeps["setTimer"] } = {}) {
+function makeHost(o: { allowed?: boolean; enabled?: boolean; relay?: string; spawn?: () => BridgeWorkerLike; now?: () => number; setTimer?: MobileHostDeps["setTimer"] } = {}) {
   const settings = new Map<string, string>([["mobileBridge", o.enabled ? "1" : "0"], ["mobileRelayUrl", o.relay ?? ""], ["mobilePeerSeq", "0"]]);
   const secrets = new Map<string, Uint8Array>();
   const box = fakeSecretBox();
@@ -96,6 +96,7 @@ function makeHost(o: { enabled?: boolean; relay?: string; spawn?: () => BridgeWo
   const timers = new Set<ReturnType<typeof setTimeout>>();
   const workers: ReturnType<typeof inProcessWorker>[] = [];
   const deps: MobileHostDeps = {
+    allowed: o.allowed ?? true,
     spawn: () => {
       calls.spawn++;
       if (o.spawn) return o.spawn();
@@ -692,5 +693,26 @@ describe("failures stay inside the bridge", () => {
     expect(h.host.setRelay("ftp://x")).toEqual({ ok: false });
     expect(h.host.setRelay("https://relay.example.com/")).toMatchObject({ ok: true, view: { relay: "https://relay.example.com" } });
     expect(h.host.setRelay("")).toMatchObject({ ok: true, view: { relay: "" } });
+  });
+});
+
+// BTL-307：4.4.5 不开放手机端。内部开关关着时，库里存着「已打开」也当成关。
+describe("phone bridge behind the internal switch (BTL-307)", () => {
+  it("switch off: a stored on setting does not start the bridge, and it cannot be turned on or paired", async () => {
+    const h = makeHost({ allowed: false, enabled: true });
+    h.host.init();
+    expect(h.calls.spawn).toBe(0);
+    expect(h.host.active).toBe(false);
+    expect(h.host.enabled).toBe(false);
+    expect(h.host.view()).toMatchObject({ enabled: false, status: null });
+    expect(() => h.host.setEnabled(true)).toThrow();
+    expect(() => h.host.setEnabled(false)).toThrow();
+    expect(await h.host.pair()).toEqual({ ok: false, problem: "failed" });
+    h.host.changed();
+    h.host.notify("ask");
+    expect(h.calls.spawn).toBe(0);
+    expect(h.calls.built + h.calls.counted).toBe(0);
+    // 存着的设置不动：以后开发时打开开关，还是原来的样子。
+    expect(h.settings.get("mobileBridge")).toBe("1");
   });
 });

@@ -26,6 +26,8 @@ export type AnswerOutcome = "ok" | "already_answered" | "not_found" | "invalid";
 export type SendOutcome = { ok: true; delivery: "sent" | "queued" } | { ok: false; reason: SendFailure };
 
 export interface MobileHostDeps {
+  /** 内部开关（shared/mobile-flag.ts，BTL-307）。false 时不管库里存的什么，都当手机桥关着。 */
+  allowed: boolean;
   spawn(): BridgeWorkerLike;
   settings: { get(key: MobileSettingKey): string; set(key: MobileSettingKey, value: string): void };
   secrets: Pick<SecretsRepo, "get" | "set" | "delete">;
@@ -81,7 +83,7 @@ export class MobileHost {
   constructor(private readonly d: MobileHostDeps) {}
 
   get enabled(): boolean {
-    return this.d.settings.get("mobileBridge") === "1";
+    return this.d.allowed && this.d.settings.get("mobileBridge") === "1";
   }
 
   /**
@@ -126,6 +128,7 @@ export class MobileHost {
   }
 
   setEnabled(on: boolean): MobileBridgeView {
+    if (!this.d.allowed) throw new Error("mobile bridge is not available in this version");
     if (on === this.enabled) return this.view();
     this.d.settings.set("mobileBridge", on ? "1" : "0");
     if (on) {

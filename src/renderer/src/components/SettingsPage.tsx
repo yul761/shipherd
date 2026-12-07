@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { isSettingsTab, sectionTarget, SETTINGS_TABS, type AdvancedGroupId, type SettingsSection, type SettingsTabId } from "../../../shared/settings-layout";
+import { isSettingsTab, sectionTarget, visibleSettingsTabs, type AdvancedGroupId, type SettingsSection, type SettingsTabId } from "../../../shared/settings-layout";
 import type { HealthReport } from "../../../shared/types";
-import { api } from "../api";
+import { api, mobileUi } from "../api";
 import { savedTab, saveTab } from "../local-prefs";
 import { S } from "../strings";
 import { AdvancedSettings } from "./AdvancedSettings";
@@ -15,9 +15,14 @@ import { reportError } from "../errors";
 
 /** 没有 section 时回到上次看的 tab；记录不对就是「基本」。 */
 function initialTab(section: SettingsSection | undefined): SettingsTabId {
-  if (section) return sectionTarget(section).tab;
+  if (section) return shownTab(sectionTarget(section).tab);
   const saved = savedTab("settings");
-  return isSettingsTab(saved) ? saved : "basic";
+  return isSettingsTab(saved) ? shownTab(saved) : "basic";
+}
+
+/** 链接或记录指着一个现在不列出的 tab（手机，BTL-307）：回「基本」。 */
+function shownTab(t: SettingsTabId): SettingsTabId {
+  return visibleSettingsTabs(mobileUi()).includes(t) ? t : "basic";
 }
 
 /** 设置页（UI 重做 spec §5.3）：基本 / 功能 / 高级 / 健康检查 / 关于（BTL-253）。 */
@@ -27,7 +32,7 @@ export function SettingsPage({ onRerunWizard, section, nonce, onOpenShipherd }: 
   useEffect(() => {
     if (!section) return;
     const t = sectionTarget(section);
-    setTab(t.tab);
+    setTab(shownTab(t.tab));
     setOpenGroup(t.group);
   }, [section, nonce]);
   const [report, setReport] = useState<HealthReport | null>(null);
@@ -77,7 +82,7 @@ export function SettingsPage({ onRerunWizard, section, nonce, onOpenShipherd }: 
   return (
     <div className="page">
       <div className="settings-tabs" role="tablist">
-        {SETTINGS_TABS.map((t) => (
+        {visibleSettingsTabs(mobileUi()).map((t) => (
           <button key={t} role="tab" data-testid={`settings-tab-${t}`} aria-selected={tab === t} className={tab === t ? "page-tab active" : "page-tab"} onClick={() => choose(t)}>
             {S.set.tabs[t]}
           </button>
