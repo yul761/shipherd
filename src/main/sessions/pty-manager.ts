@@ -72,6 +72,10 @@ interface Term {
    * 终端自己发的报告（焦点、鼠标、查询的回复）不暂存。
    */
   held: string[] | null;
+  /** 输出流到目前为止停在哪个解析状态（escapeStateAfter）：不是 GROUND 就是有一个控制序列被块边界切开了。 */
+  seq: EscState;
+  /** 等着补的 ESC[3J（clearScrollback 时输出流停在控制序列中间）：序列结束后紧跟着补；-1 = 没有，否则是等着期间又来了多少输出。 */
+  clearPendingFor: number;
 }
 
 /** 终端输出去掉 ANSI 控制序列后的纯文本（只用来认对话框）。 */
@@ -216,6 +220,58 @@ export interface DeliverOptions {
 /** blocked：recheck 在粘贴前说不行（用户刚输入过、别的自动输入在递、session 又忙了……），什么都没写。 */
 export type DeliverResult = "sent" | "exited" | "timeout" | "blocked";
 
+/** 清回滚区（ED3）：只清回滚区，不动看得见的那一屏和光标（BTL-306，见 PtyManager.clearScrollback）。 */
+export const CLEAR_SCROLLBACK = "\x1b[3J";
+/** 等控制序列结束最多等多少输出：坏掉的序列一直不结束时照样补上 ESC[3J，不能一直不清。 */
+const CLEAR_PENDING_LIMIT = 64 * 1024;
+
+/** 输出流的解析状态，只分到「能不能在这里插一段序列」需要的程度（和 xterm 的解析器一致：ESC 总是开始新序列，CAN/SUB 中止序列）。 */
+export const EscState = { Ground: 0, Esc: 1, EscInter: 2, Csi: 3, Osc: 4, Dcs: 5 } as const;
+export type EscState = (typeof EscState)[keyof typeof EscState];
+
+/**
+ * 接在 state 之后读完 data，输出流停在哪个状态（BTL-306）。node-pty 按读到的原样分块，一块可能停在 CSI、OSC 的中间，
+ * 这时插进别的字节会把那个序列弄坏。只有最后一个 ESC 之后的部分要逐字看：ESC 在任何状态下都开始一个新序列。
+ */
+export function escapeStateAfter(state: EscState, data: string): EscState {
+  const last = data.lastIndexOf("\x1b");
+  let i = 0;
+  if (last >= 0) {
+    state = EscState.Esc;
+    i = last + 1;
+  } else if (state === EscState.Ground) {
+    return state;
+  }
+  for (; i < data.length; i++) {
+    const c = data.charCodeAt(i);
+    if (c === 0x18 || c === 0x1a) {
+      state = EscState.Ground;
+      continue;
+    }
+    switch (state) {
+      case EscState.Esc:
+        if (c === 0x5b) state = EscState.Csi;
+        else if (c === 0x5d) state = EscState.Osc;
+        else if (c === 0x50 || c === 0x58 || c === 0x5e || c === 0x5f) state = EscState.Dcs;
+        else if (c >= 0x20 && c <= 0x2f) state = EscState.EscInter;
+        else if (c >= 0x30 && c <= 0x7e) state = EscState.Ground;
+        break;
+      case EscState.EscInter:
+        if (c >= 0x30 && c <= 0x7e) state = EscState.Ground;
+        break;
+      case EscState.Csi:
+        if (c >= 0x40 && c <= 0x7e) state = EscState.Ground;
+        break;
+      case EscState.Osc:
+        if (c === 0x07) state = EscState.Ground;
+        break;
+      default:
+        break;
+    }
+  }
+  return state;
+}
+
 /** 最多保留多少个已退出终端的记录（用于快速失败的 claude 也能看到退出码）。 */
 export const EXITED_LIMIT = 20;
 
@@ -331,7 +387,7 @@ export class PtyManager {
     const proc = this.factory(spec.file, spec.args, { cwd: opts.cwd, env: opts.env, cols: opts.cols ?? 120, rows: opts.rows ?? 32 });
     const cols = opts.cols ?? 120, rows = opts.rows ?? 32;
     const term: Term = {
-      proc, chunks: [], chunkLen: 0, written: 0, epoch: nextEpoch++, cutModes: new Map(), lastOutputAt: 0, exited: false, started: false, lastUserInputAt: 0, draft: "", typedSinceEmpty: false, submittedDraft: null, lastEscAt: 0, openedAt: this.now(),
+      proc, chunks: [], chunkLen: 0, written: 0, epoch: nextEpoch++, cutModes: new Map(), lastOutputAt: 0, exited: false, started: false, lastUserInputAt: 0, draft: "", typedSinceEmpty: false, submittedDraft: null, lastEscAt: 0, openedAt: this.now(), seq: EscState.Ground, clearPendingFor: -1,
       // 屏幕解析抛错时用回放缓冲重建（BTL-277）：和渲染进程挂终端时重放的是同一份。
       screen: new TermScreen(cols, rows, () => screenTail(term)), submittedAt: 0, held: null,
     };
@@ -343,6 +399,11 @@ export class PtyManager {
       pushOutput(term, data);
       this.guard(termId, "screen write", () => term.screen.write(data));
       this.events.data(termId, data);
+      term.seq = escapeStateAfter(term.seq, data);
+      if (term.clearPendingFor >= 0) {
+        term.clearPendingFor += data.length;
+        if (term.seq === EscState.Ground || term.clearPendingFor > CLEAR_PENDING_LIMIT) this.injectClear(termId, term);
+      }
     });
     proc.onExit(({ exitCode }) => {
       term.exited = true;
@@ -611,6 +672,34 @@ export class PtyManager {
     const done = this.exited.get(termId);
     if (done && done.mark.epoch === mark.epoch && done.mark.end === mark.end) return { data: "", exitCode: done.exitCode, mark: done.mark };
     return null;
+  }
+
+  /**
+   * 这个终端里的 claude 刚 /clear 过（SessionStart 的 source 是 clear，BTL-306）：把回滚区清掉。
+   * Claude Code 经典（非全屏）界面的 /clear 只逐行擦掉看得见的那一屏、从头重画（ESC[H 加一串 ESC[2K），不发 ESC[2J，也不发清回滚区的
+   * ESC[3J，旧的对话一直留在回滚区里，新 session 接在下面（Windows 上默认就是这种界面，macOS 上默认的全屏界面没有回滚区）。
+   * 做法是往这个终端的输出流里补一个 ESC[3J，和真正的输出走同一条路：渲染进程的 xterm、回放缓冲（重新挂上、切回来重放时一样）、
+   * since 的位置都对得上。ESC[3J 只清回滚区，不动看得见的那一屏和光标：hook 在 claude 重画之前到还是之后到，结果都一样。
+   * 主进程的屏幕（scrollback 0）、草稿、lastOutputAt 都不受影响：这不是 claude 的输出，也不是用户的输入。
+   * at 是 /clear 发生的时间（hook 的 receivedAt）：早于这个终端打开的（重开之前的、迟到的 hook）不清，免得清掉重开以后的内容。
+   * 输出流正停在一个控制序列中间（块边界切开了它）时不插进去，等这个序列结束、紧跟着补上。
+   * hook 晚到时，/clear 以后已经滚进回滚区的那点新输出也会一起清掉：比旧对话留着强，换新那条路接着做的话本来就等这个 hook。
+   * 返回清了（或者排上了）没有；终端不在了、已经退出返回 false。
+   */
+  clearScrollback(termId: string, at: number): boolean {
+    const t = this.terms.get(termId);
+    if (!t || t.exited || at < t.openedAt) return false;
+    if (t.seq === EscState.Ground) this.injectClear(termId, t);
+    else if (t.clearPendingFor < 0) t.clearPendingFor = 0;
+    return true;
+  }
+
+  /** 把 ESC[3J 当成这个终端的输出：回放缓冲、主进程的屏幕、渲染进程，和真正的输出同一条路。 */
+  private injectClear(termId: string, t: Term): void {
+    t.clearPendingFor = -1;
+    pushOutput(t, CLEAR_SCROLLBACK);
+    this.guard(termId, "screen write", () => t.screen.write(CLEAR_SCROLLBACK));
+    this.events.data(termId, CLEAR_SCROLLBACK);
   }
 
   /** claude 的 SessionStart hook 到了：启动对话框已经过去，可以交任务了。 */
