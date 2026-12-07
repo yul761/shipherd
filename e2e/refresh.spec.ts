@@ -203,13 +203,25 @@ test("a /clear clears the terminal's scrollback; a message that mentions /clear 
     for (let i = 0; i < 5; i++) await page.mouse.wheel(0, -5000);
     return terminalText(page);
   };
+  /**
+   * 回滚区最上面就是 label 那一块（一屏放不下）的第一行，前面的东西都清掉了：先看到第一行（这才证明滚到了顶、画面不是滚之前的），
+   * 再看没有旧内容。
+   */
+  const startsWith = async (label: string): Promise<void> => {
+    await expect.poll(async () => {
+      const top = await topText();
+      // 最下面那一屏只有 label 那一块的后半段：看到旧内容就是没清，看到第一行才是滚到了顶。
+      if (top.includes("flood line")) return "old content still above";
+      return top.includes(`${label} line 1 `) ? "clean" : "not at the top yet";
+    }).toBe("clean");
+  };
   await withLogs(s, async () => {
     await completeWizard(page, s);
     await newTicket(page, s, "CL-1");
     await openSession(page);
     await typeLine(page, "/fake-flood 80");
     await expect.poll(() => terminalText(page)).toContain("flood line 80");
-    // 滚轮真能滚到最上面：下面「没有旧内容」的判断才有意义。
+    // 滚轮真能滚到最上面：下面的判断才有意义。
     await expect.poll(topText).toContain("flood line 1 ");
 
     // 1. 普通消息里写着 /clear：不是 /clear，回滚区原样。
@@ -221,19 +233,16 @@ test("a /clear clears the terminal's scrollback; a message that mentions /clear 
     // 2. 用户自己敲 /clear：回滚区清掉，最上面就是新 session。
     await typeLine(page, "/clear");
     await expect.poll(() => terminalText(page)).toContain("fake claude cleared");
-    await expect.poll(topText).not.toContain("flood line");
-    expect(await topText()).toContain("fake claude cleared");
+    await typeLine(page, "/fake-flood 80 fresh");
+    await expect.poll(() => terminalText(page)).toContain("fresh line 80");
+    await startsWith("fresh");
     // 切到别的页签再回来（终端从回放缓冲重建）：旧内容不回来。
     await openTicketTab(page, "overview");
     await openTicketTab(page, "terminal");
-    await expect.poll(() => terminalText(page)).toContain("fake claude cleared");
-    expect(await topText()).not.toContain("flood line");
+    await expect.poll(() => terminalText(page)).toContain("fresh line 80");
+    await startsWith("fresh");
 
-    // 3. 换新（↻）发的 /clear 也清。
-    await typeLine(page, "/fake-flood 80");
-    await expect.poll(() => terminalText(page)).toContain("flood line 80");
-    await expect.poll(topText).toContain("flood line 1 ");
-    // 回一句话停下（Stop）：换新等的就是停着的 session。
+    // 3. 换新（↻）发的 /clear 也清。回一句话停下（Stop）：换新等的就是停着的 session。
     await typeLine(page, "hello");
     await expect.poll(() => terminalText(page)).toContain("收到：hello");
     await expect(async () => {
@@ -243,6 +252,13 @@ test("a /clear clears the terminal's scrollback; a message that mentions /clear 
     await expect.poll(() => steps(s), { timeout: 90_000 }).toContain("resume");
     await expect.poll(() => terminalText(page)).toContain(RESUME);
     expect(clearedIds(s)).toHaveLength(2);
-    await expect.poll(topText).not.toContain("flood line");
+    await typeLine(page, "/fake-flood 80 after");
+    await expect.poll(() => terminalText(page)).toContain("after line 80");
+    // 最上面是换新那次 /clear 画的 banner（接着做的话和 after 那一块把它推出了最下面那一屏），换新前的 fresh 那一块清掉了。
+    await expect.poll(async () => {
+      const top = await topText();
+      if (/(?:flood|fresh) line/.test(top)) return "old content still above";
+      return top.includes("fake claude cleared") ? "clean" : "not at the top yet";
+    }).toBe("clean");
   });
 });

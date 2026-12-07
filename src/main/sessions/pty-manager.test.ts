@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fakePtyFactory } from "../test-utils";
-import { BUFFER_LIMIT, nextDraftLength, PtyManager, pushOutput, trimBuffer } from "./pty-manager";
+import { BUFFER_LIMIT, EscState, escapeStateAfter, nextDraftLength, PtyManager, pushOutput, trimBuffer } from "./pty-manager";
 
 function setup() {
   const { factory, spawned } = fakePtyFactory();
@@ -702,6 +702,77 @@ describe("PtyManager.clearScrollback (BTL-306)", () => {
     expect(mgr.clearScrollback("t1", 2000)).toBe(false);
     expect(mgr.snapshot("t1").data).toBe("one");
     expect(data.filter(([id]) => id === "t1").map(([, d]) => d)).toEqual(["one"]);
+  });
+});
+
+describe("PtyManager.clearScrollback waits out a control sequence split across chunks (BTL-306 review)", () => {
+  async function render(data: string): Promise<string[]> {
+    const { Terminal } = await import("@xterm/headless");
+    const t = new Terminal({ cols: 80, rows: 10, scrollback: 100, allowProposedApi: true, logLevel: "off" });
+    await new Promise<void>((r) => t.write(data, r));
+    const out: string[] = [];
+    for (let i = 0; i < t.buffer.active.length; i++) {
+      const l = t.buffer.active.getLine(i)?.translateToString(true) ?? "";
+      if (l.trim() !== "") out.push(l);
+    }
+    t.dispose();
+    return out;
+  }
+
+  for (const [name, head, tail] of [
+    ["CSI", "old\r\n\x1b[", "1mworld"],
+    ["OSC ended by BEL", "old\r\n\x1b]0;tit", "le\x07world"],
+    ["OSC ended by ST, cut between ESC and \\", "old\r\n\x1b]0;title\x1b", "\\world"],
+    ["DCS", "old\r\n\x1bP1$r", "0m\x1b\\world"],
+  ] as const) {
+    it(`${name}: ESC[3J goes in right after the sequence ends, not inside it`, async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      const { mgr, spawned, data } = setup();
+      mgr.open("t1", spec, opts);
+      spawned[0].pty.emit(head);
+      expect(mgr.clearScrollback("t1", Date.now())).toBe(true);
+      // 还没补：序列还没结束。
+      expect(data.map(([, d]) => d)).toEqual([head]);
+      spawned[0].pty.emit(tail);
+      expect(data.map(([, d]) => d)).toEqual([head, tail, "\x1b[3J"]);
+      expect(mgr.snapshot("t1").data).toBe(`${head}${tail}\x1b[3J`);
+      // 画出来没有序列的残渣。
+      expect(await render(mgr.snapshot("t1").data)).toEqual(["old", "world"]);
+      // 补过一次就完了：之后的输出不再带 ESC[3J。
+      spawned[0].pty.emit("more");
+      expect(data.at(-1)?.[1]).toBe("more");
+      vi.useRealTimers();
+    });
+  }
+
+  it("a sequence that never ends does not hold the clear back forever, and two clears while waiting add one ESC[3J", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const { mgr, spawned, data } = setup();
+    mgr.open("t1", spec, opts);
+    spawned[0].pty.emit("\x1bP");
+    mgr.clearScrollback("t1", Date.now());
+    mgr.clearScrollback("t1", Date.now());
+    spawned[0].pty.emit("x".repeat(70 * 1024));
+    expect(data.filter(([, d]) => d === "\x1b[3J")).toHaveLength(1);
+    vi.useRealTimers();
+  });
+});
+
+describe("escapeStateAfter", () => {
+  it("knows where the stream stops", () => {
+    expect(escapeStateAfter(EscState.Ground, "plain text")).toBe(EscState.Ground);
+    expect(escapeStateAfter(EscState.Ground, "\x1b[2K\x1b[1B\x1b[H")).toBe(EscState.Ground);
+    expect(escapeStateAfter(EscState.Ground, "a\x1b")).toBe(EscState.Esc);
+    expect(escapeStateAfter(EscState.Ground, "a\x1b[38;5")).toBe(EscState.Csi);
+    expect(escapeStateAfter(EscState.Csi, "2;1m")).toBe(EscState.Ground);
+    expect(escapeStateAfter(EscState.Ground, "\x1b]8;;https://x")).toBe(EscState.Osc);
+    expect(escapeStateAfter(EscState.Osc, "still the url")).toBe(EscState.Osc);
+    expect(escapeStateAfter(EscState.Osc, "end\x07text")).toBe(EscState.Ground);
+    expect(escapeStateAfter(EscState.Osc, "\x1b\\")).toBe(EscState.Ground);
+    expect(escapeStateAfter(EscState.Ground, "\x1b(")).toBe(EscState.EscInter);
+    expect(escapeStateAfter(EscState.EscInter, "B")).toBe(EscState.Ground);
+    expect(escapeStateAfter(EscState.Ground, "\x1b[12\x18")).toBe(EscState.Ground);
+    expect(escapeStateAfter(EscState.Dcs, "q#0;2\x07more")).toBe(EscState.Dcs);
   });
 });
 
