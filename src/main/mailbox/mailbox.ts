@@ -256,6 +256,21 @@ const answersWait = (queued: readonly SessionMessage[]): boolean => queued.some(
 
 const EXPECTS_REPLY: ReadonlySet<MessageKind> = new Set(["instruction", "shipherd"]);
 
+/**
+ * 排给这个 head 的（收件人现在的 head 是它的），先排的在前（BTL-305）。信箱自己和 index.ts 里按 head 看信（叫醒、恢复、
+ * 等着回执的发件人）都用这一个：先看排着的有哪些收件人（只走 (status, to_session) 索引），挑出 head 是它的，再按这几个 id 读正文。
+ * 原来每处都把全部排着的读出来再按 head 过滤，几十个休眠的 head × 几百条，每个 tick 一两秒。
+ * recipients：同一段同步代码里已经读过的收件人（tick 派发各个 flush 时共用一份）；不给就现读。
+ */
+export function queuedForHead(
+  repo: Pick<SessionMessagesRepo, "queuedRecipients" | "queuedTo">, headOf: (id: string) => string, headId: string, recipients?: readonly string[],
+): SessionMessage[] {
+  // head 自己总在里面（recipients 是这一段开头读的，之后新排给它的也要看到）；它已经被接替了就不算（它的信归新的 head）。
+  const ids = new Set(headOf(headId) === headId ? [headId] : []);
+  for (const id of recipients ?? repo.queuedRecipients()) if (!ids.has(id) && headOf(id) === headId) ids.add(id);
+  return repo.queuedTo([...ids]);
+}
+
 /** 什么时候能送到（给 send_message、list_sessions 的那句话）：巡检按 PATROL_ETA_REASONS 换成它自己的一句。 */
 export const etaOf = (reason: MailboxBlockReason, kind?: string): string =>
   kind === "patrol" && PATROL_ETA_REASONS.has(reason) ? M().mailboxEtaPatrol : M().mailboxEta[reason];
@@ -264,11 +279,15 @@ export class Mailbox {
   /** 上次清旧消息的时间（BTL-275）。 */
   private prunedAt: number | null = null;
   /**
-   * tick 同步派发各个 flush 的那一段里记住「session → head」（BTL-299）：每个 head 的 queuedFor 都要给全部排队消息找 head，
-   * 真实库上 26 个 head × 51 条一轮要 1300 次链查找。链只在 hook 处理时变（接替），不会在这一段同步代码中间变；
-   * 消息本身照旧每次从库里实时读。只在那一段里有值，出了那一段就扔掉。
+   * tick 同步派发各个 flush 的那一段里记住「session → head」（BTL-299）：每个 head 的 queuedFor 都要给排着的收件人找 head。
+   * 链只在 hook 处理时变（接替），不会在这一段同步代码中间变；消息本身照旧每次从库里实时读。只在那一段里有值，出了那一段就扔掉。
    */
   private headMemo: Map<string, string> | null = null;
+  /**
+   * 同一段里记住排着的消息有哪些收件人（BTL-305）：queuedFor 要知道「哪些收件人现在的 head 是它」。这一段里新排的、改投的
+   * 都直接写 head 的 id（send、readdress），queuedFor 总会带上 head 自己，所以不会漏；消息本身照旧按收件人实时读。
+   */
+  private recipientsMemo: string[] | null = null;
   private readonly fs: MailboxFs;
   /** 正在直接输入的终端：同一个终端不同时送两段。 */
   private readonly inputting = new Set<string>();
@@ -396,10 +415,11 @@ export class Mailbox {
   pendingFor(sessionId: string): {
     queued: number; oldestQueuedAt: number; reason: MailboxBlockReason | null; since: number | null; kind: string; attempts: number; lastAttemptAt: number | null;
   } | null {
-    const mine = this.d.repo.queued().filter((m) => this.headOf(m.toSession) === this.headOf(sessionId));
+    const mine = this.queuedOf(sessionId);
     if (mine.length === 0) return null;
     const first = mine.reduce((a, b) => (b.queuedAt < a.queuedAt ? b : a));
-    const blocked = mine.find((m) => m.blockedReason !== null) ?? first;
+    // 挡着的看最早排的那条（queuedFor 把换新消息排在前面，不能直接取第一条）。
+    const blocked = mine.filter((m) => m.blockedReason !== null).reduce<SessionMessage | null>((a, b) => (a === null || b.queuedAt < a.queuedAt ? b : a), null) ?? first;
     // 次数看试得最多的那条（最早排的那条一般就是它），最后一次尝试看所有排着的里最近的（BTL-279）。
     const attempts = Math.max(...mine.map((m) => m.attempts));
     const last = mine.reduce<number | null>((a, m) => (m.lastAttemptAt !== null && (a === null || m.lastAttemptAt > a) ? m.lastAttemptAt : a), null);
@@ -434,12 +454,23 @@ export class Mailbox {
    */
   private block(head: string, list: SessionMessage[], reason: MailboxBlockReason, tried = false): void {
     if (list.length === 0) return;
-    const changed = this.d.repo.setBlocked(list.map((m) => m.id), reason, this.d.now());
+    // 原因没变的不写库（BTL-305）：list 是这一刻刚从库里读的，原因一样的 setBlocked 本来也不会改。休眠着、关着的 head
+    // 每个 tick 都照样挡着，几百条排着的原来每条一次 UPDATE。setBlocked 自己还会再按库里的原因比一次。
+    const stale = list.filter((m) => m.blockedReason !== reason);
+    if (stale.length === 0 && !tried) return;
+    const at = this.d.now();
+    const changed = this.d.repo.setBlocked(stale.map((m) => m.id), reason, at);
     const ids = new Set(changed);
     this.attempted(tried ? list : list.filter((m) => ids.has(m.id)), reason);
     if (changed.length === 0) return;
     // 之前的原因和是哪几条（BTL-299）：同一批消息反复「变了」时，看得出是被清掉了（none）还是换了原因、是不是新的一条。
     const was = [...new Set(list.filter((m) => ids.has(m.id)).map((m) => m.blockedReason ?? "none"))].join("/");
+    // 手上的这几条跟着库改（同一次 flush 后面还会看 blockedReason）。
+    for (const m of list) {
+      if (!ids.has(m.id)) continue;
+      m.blockedReason = reason;
+      m.blockedSince = at;
+    }
     // 每条带上种类和 ref 的前缀（ci、brain、review…）：看得出是哪个来源撤了又重发。
     const byId = new Map(list.map((m) => [m.id, m]));
     const which = changed.slice(0, 3).map((id) => {
@@ -456,9 +487,9 @@ export class Mailbox {
     this.d.notify();
   }
 
-  /** 还在排队、ref 以 prefix: 开头的那些 ref。 */
+  /** 还在排队、ref 以 prefix: 开头的那些 ref（BTL-305：只读 ref，不读全部排着的）。 */
   queuedRefs(prefix: string): string[] {
-    return this.d.repo.queued().flatMap((m) => (m.ref?.startsWith(`${prefix}:`) ? [m.ref] : []));
+    return this.d.repo.queuedRefs(prefix);
   }
 
   /** 撤回这个 ref 还在排队的那一条（hook 已经拿走的照样会送到）。撤回了一条为 true。 */
@@ -494,11 +525,19 @@ export class Mailbox {
     }
   }
 
-  /** 这个终端该在磁盘上有的消息（在排队、不在叫停里），先排的在前。 */
-  /** 排给这个 head 的，按排进来的先后；换新以后的「接着做」排最前：新上下文先 recall，再看换新期间来的。 */
+  /**
+   * 排给这个 head 的，按排进来的先后；换新以后的「接着做」排最前：新上下文先 recall，再看换新期间来的。
+   * 只读它自己的（BTL-305）：先看排着的有哪些收件人（只走索引），挑出现在的 head 是它的，再按这几个 id 读。
+   * 原来每个 head 都把全部排着的读一遍，几十个休眠的 head × 几百条，每个 tick 一两秒。
+   */
   private queuedFor(headId: string): SessionMessage[] {
-    const mine = this.d.repo.queued().filter((m) => this.headOf(m.toSession) === headId);
+    const mine = queuedForHead(this.d.repo, (id) => this.headOf(id), headId, this.recipientsMemo ?? undefined);
     return [...mine.filter((m) => m.kind === "refresh"), ...mine.filter((m) => m.kind !== "refresh")];
+  }
+
+  /** 排给这个 session（任何一个 id，按它现在的 head）、还没送到的，先排的在前（换新以后的「接着做」最前）。 */
+  queuedOf(sessionId: string): SessionMessage[] {
+    return this.queuedFor(this.headOf(sessionId));
   }
 
   private render(m: SessionMessage): string {
@@ -818,8 +857,9 @@ export class Mailbox {
       this.block(head, queued, gate.block === "busy" ? (gate.busy ?? "turn") : gate.block);
       return;
     }
-    if (held) this.block(head, queued.filter((m) => !list.includes(m)), held);
+    // 先写日志再记原因：block 会改手上这几条的 blockedReason，之后再算「挡了多久」就少算了。
     if (lenient) this.d.log(`mailbox: ${head} looked stopped for ${Math.round(this.blockedFor(queued, "unsure") / 1000)} s without the evidence settling; typing the messages in anyway`);
+    if (held) this.block(head, queued.filter((m) => !list.includes(m)), held);
     await this.input(head, gate.termId, list, this.d.recheckAfter(head, gate, { answer, lenient }), undefined, undefined, waiting, held !== null);
   }
 
@@ -1068,12 +1108,15 @@ export class Mailbox {
       let flushing: Promise<void>[];
       this.headMemo = new Map();
       try {
-        heads = new Set(this.d.repo.queued().map((m) => this.headOf(m.toSession)));
+        // 只读收件人（BTL-305）：不再为了找 head 把全部排着的正文读一遍。
+        this.recipientsMemo = this.d.repo.queuedRecipients();
+        heads = new Set(this.recipientsMemo.map((id) => this.headOf(id)));
         list = [...heads];
         flushing = list.map((h) => perfTick("mailbox.flush", () => this.flush(h)));
       } finally {
         // 各个 flush 第一次 await 之后的部分可能在 hook 接替了链以后才跑：从那里起不用记住的。
         this.headMemo = null;
+        this.recipientsMemo = null;
       }
       const done = await Promise.allSettled(flushing);
       done.forEach((r, i) => {
@@ -1141,7 +1184,8 @@ export class Mailbox {
    */
   private stuckReceipts(): void {
     const now = this.d.now();
-    const stuck = this.d.repo.queued().filter(
+    // 库里先按种类、发件人、有没有发过回执、有没有挡着筛一遍（BTL-305：不读全部排着的），下面照旧按原来的条件再判断一次。
+    const stuck = this.d.repo.queuedReceiptCandidates([...EXPECTS_REPLY]).filter(
       // 从现在这个原因开始的时间算（blockedSince），不从排队算：刚从「在干活」变成「在确认」的不马上发回执、紧接着又撤回。
       (m) => m.fromSession !== null && EXPECTS_REPLY.has(m.kind) && m.stuckReceiptAt === null && m.blockedReason !== null
         && now - (m.blockedSince ?? m.queuedAt) >= (m.blockedReason === "turn" ? STUCK_TURN_RECEIPT_MS : STUCK_RECEIPT_MS)
@@ -1183,7 +1227,7 @@ export class Mailbox {
    * 目标在回执排队期间换新了（head 变了），照样找得到。
    */
   private queuedStuckReceipts(ids: Set<string>): SessionMessage[] {
-    return this.d.repo.queued().filter((m) => m.ref?.startsWith("stuck:") === true && receiptIds(m).some((id) => ids.has(id)));
+    return this.d.repo.queuedWithRefPrefix("stuck").filter((m) => receiptIds(m).some((id) => ids.has(id)));
   }
 
   /** 这一条不排了（送到了、撤回了）：说到它的回执里的消息都不排了，回执就过时了，撤回（仓库规则 8）。 */

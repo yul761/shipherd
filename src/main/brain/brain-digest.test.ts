@@ -44,6 +44,7 @@ function world(o: { started?: boolean } = {}) {
   const roleOf = new Map([["lead7", "epic:7"], ["lead7-old", "epic:7"], ["ship", "shipherd"]]);
   const sent = new Map<string, string[]>();
   const box = new Map<string, { to: string; body: string; meta: BrainDigestMeta }>();
+  let queuedReads = 0;
   const digest = new BrainDigest({
     store,
     roles: () => roles,
@@ -51,7 +52,7 @@ function world(o: { started?: boolean } = {}) {
     sentTo: (origin, ref) => sent.get(`${origin}:${ref}`) ?? [],
     send: (m) => box.set(m.ref, { to: m.to, body: m.body, meta: m.meta }),
     withdraw: (ref) => box.delete(ref),
-    queued: () => [...box].map(([ref, m]) => ({ ref, to: m.to, body: m.body, meta: m.meta })),
+    queued: () => (queuedReads++, [...box].map(([ref, m]) => ({ ref, to: m.to, body: m.body, meta: m.meta }))),
     strings: () => MAIN_STRINGS.zh.brainDigest,
     en: () => false,
     now: () => t,
@@ -66,7 +67,7 @@ function world(o: { started?: boolean } = {}) {
     digest.delivered(m.meta);
     return m;
   };
-  return { db, store, digest, add, box, body, deliver, sent, tick: (ms: number) => (t += ms), now: () => t, setRoles: (r: DigestRole[]) => (roles = r) };
+  return { db, store, digest, add, box, body, deliver, sent, tick: (ms: number) => (t += ms), now: () => t, setRoles: (r: DigestRole[]) => (roles = r), queuedReads: () => queuedReads };
 }
 
 afterEach(() => vi.useRealTimers());
@@ -298,6 +299,25 @@ describe("digestRoles", () => {
 });
 
 describe("BrainDigest", () => {
+  it("reads the queued digests once per refresh, however many roles there are, and still sees what it rewrote in the same pass (BTL-305)", () => {
+    const w = world();
+    w.setRoles([
+      ...[7, 8, 9, 10, 11, 12].map((f) => ({ role: `epic:${f}`, caller: { featureId: f }, to: `lead${f}`, featureId: f, since: NOW - 60 * MIN })),
+      { role: "shipherd", caller: SHIPHERD, to: "ship", featureId: null, since: NOW - 60 * MIN },
+    ]);
+    w.add("global", "convention", "提交信息用中文");
+    w.digest.refresh();
+    expect(w.queuedReads()).toBe(1);
+    const queued = [...w.box.keys()].sort();
+    expect(queued).toContain(brainDigestRef("epic:7"));
+    // 再算一遍：说的没变，不重写（按这一遍读到的那份比）。
+    const before = new Map([...w.box].map(([k, v]) => [k, v.meta.seenAt]));
+    w.tick(MIN);
+    w.digest.refresh();
+    expect(w.queuedReads()).toBe(2);
+    expect(new Map([...w.box].map(([k, v]) => [k, v.meta.seenAt]))).toEqual(before);
+  });
+
   it("gives an epic coordinator its epic, products and global, rewrites the queued one in place, and moves on only past what was delivered", () => {
     const w = world();
     const login = w.add("ticket:A-1", "decision", "登录接口返回 session cookie");

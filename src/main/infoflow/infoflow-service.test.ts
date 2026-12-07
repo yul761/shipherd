@@ -19,7 +19,7 @@ import { closePreview, closeTicket, reopenTicket, retryClose, type ClosablePr, t
 import type { ActionWorld, CloseStep, TicketActions } from "./actions";
 import { infoflowTicketActions } from "./wiring";
 import type { ExtractedItem, ExtractOutcome } from "./extract";
-import { FLOW_KEEP_MS, FLOW_MAX_AGE_MS, FLOW_MAX_ATTEMPTS, FLOW_SETTLE_MS, InfoflowService, type InfoflowDeps } from "./infoflow-service";
+import { FACT_BACKLOG_KEEP, FLOW_WITHDRAW_PER_PASS, FLOW_KEEP_MS, FLOW_MAX_AGE_MS, FLOW_MAX_ATTEMPTS, FLOW_SETTLE_MS, InfoflowService, type InfoflowDeps } from "./infoflow-service";
 
 const T0 = 10_000_000;
 
@@ -1432,6 +1432,52 @@ describe("InfoflowService (BTL-272)", () => {
         // 别的 ticket 的照样排着。
         expect(t.sent.filter((x) => x.to === "t13").every((x) => t.msgs.get(x.id)?.status === "queued"), how).toBe(true);
       }
+    });
+
+    it("keeps only the newest FACT_BACKLOG_KEEP facts queued for a session that is not reading them; older ones are withdrawn on the next pass (BTL-305)", async () => {
+      const t = setup({ extract: decision() });
+      const queue = (to: string, i: number) =>
+        t.msgs.enqueue({ id: `b-${to}-${i}`, kind: "fact", fromSession: "c4", toSession: to, featureId: null, body: `fact ${i}`, ref: `flow:${9000 + i}:${to}`, meta: { item: 9000 + i, wake: false }, queuedAt: t.now() - 1000 + i });
+      for (let i = 0; i < FACT_BACKLOG_KEEP + 15; i++) queue("t12", i);
+      for (let i = 0; i < 3; i++) queue("t13", i);
+      await t.run();
+      const left = (to: string) => t.msgs.queued().filter((m) => m.toSession === to && m.kind === "fact").map((m) => m.body);
+      // 留下最新的那些，先排的撤回。
+      expect(left("t12")).toEqual(Array.from({ length: FACT_BACKLOG_KEEP }, (_, i) => `fact ${i + 15}`));
+      expect(t.withdrawn.filter((r) => r.endsWith(":t12"))).toHaveLength(15);
+      expect(left("t13")).toHaveLength(3);
+      // 再跑一遍不再撤。
+      const before = t.withdrawn.length;
+      await t.run();
+      expect(t.withdrawn.length).toBe(before);
+    });
+
+    it("withdraws at most FLOW_WITHDRAW_PER_PASS stale facts per pass and the rest on the next one (BTL-305 review)", async () => {
+      const t = setup({ extract: decision() });
+      const extra = FLOW_WITHDRAW_PER_PASS + 5;
+      for (let i = 0; i < FACT_BACKLOG_KEEP + extra; i++)
+        t.msgs.enqueue({ id: `p${i}`, kind: "fact", fromSession: "c4", toSession: "t12", featureId: null, body: `p${i}`, ref: `flow:${7000 + i}:t12`, meta: { item: 7000 + i, wake: false }, queuedAt: t.now() - 10_000 + i });
+      await t.run();
+      expect(t.withdrawn).toHaveLength(FLOW_WITHDRAW_PER_PASS);
+      await t.run();
+      expect(t.withdrawn).toHaveLength(extra);
+      const left = t.msgs.queued().filter((m) => m.toSession === "t12" && m.kind === "fact").map((m) => m.body);
+      expect(left).toEqual(Array.from({ length: FACT_BACKLOG_KEEP }, (_, i) => `p${i + extra}`));
+      await t.run();
+      expect(t.withdrawn).toHaveLength(extra);
+    });
+
+    it("counts the backlog per head: facts queued to a session that was refreshed count toward its successor (BTL-305)", async () => {
+      const t = setup({ extract: decision() });
+      t.sessions.set("t12b", { ...t.sessions.get("t12")!, id: "t12b" });
+      t.sessions.set("t12", { ...t.sessions.get("t12")!, replacedBy: "t12b" });
+      const head = t.d.head;
+      t.d.head = (id) => (id === "t12" ? t.sessions.get("t12b")! : head(id));
+      for (let i = 0; i < FACT_BACKLOG_KEEP; i++)
+        t.msgs.enqueue({ id: `o${i}`, kind: "fact", fromSession: "c4", toSession: i % 2 === 0 ? "t12" : "t12b", featureId: null, body: `f${i}`, ref: `flow:${8000 + i}:${i % 2 === 0 ? "t12" : "t12b"}`, meta: { item: 8000 + i, wake: false }, queuedAt: t.now() - 1000 + i });
+      t.msgs.enqueue({ id: "o-new", kind: "fact", fromSession: "c4", toSession: "t12b", featureId: null, body: "newest", ref: "flow:8999:t12b", meta: { item: 8999, wake: false }, queuedAt: t.now() });
+      await t.run();
+      expect(t.withdrawn).toEqual(["flow:8000:t12"]);
     });
 
     it("at the cap, holds every waiting turn past the page limit, looks only at new ones on later passes, and counts every one it drops", async () => {

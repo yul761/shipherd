@@ -1,6 +1,7 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { MonitorSample } from "./memory-monitor";
+import { perfOp } from "../diag/perf-stats";
 import { childrenIndex, compareStart, treeOf, type ProcInfo, type ProcReadOptions, type ProcTable } from "./proc-table";
 
 /**
@@ -89,17 +90,21 @@ export class OrphanSweeper {
   /** 每次采样：把每个开着的终端底下现在的进程加进记录，认回被收养走的，再去掉已经退出的。 */
   async onSample(s: MonitorSample): Promise<void> {
     if (!this.d.enabled()) return;
-    const open = new Set(s.terms.map((t) => t.termId));
-    for (const t of s.terms) {
-      const procs = this.owned.get(t.termId) ?? new Map<number, OwnedProc>();
-      for (const p of t.tree) procs.set(p.pid, record(p));
-      this.owned.set(t.termId, procs);
-    }
-    for (const [termId, procs] of this.owned) {
-      adopt(procs, s.table);
-      for (const [pid, p] of procs) if (!same(p, s.table.get(pid))) procs.delete(pid);
-      if (procs.size === 0 && !open.has(termId)) this.owned.delete(termId);
-    }
+    // 同步的这一段单独计时（BTL-305）：procs.sample.orphans 是 async 的墙钟时间，含下面写文件、等主线程空出来的时间，
+    // 主线程被别的活卡住时它跟着变长，看不出是不是这里卡的。
+    perfOp("procs.orphans.adopt", () => {
+      const open = new Set(s.terms.map((t) => t.termId));
+      for (const t of s.terms) {
+        const procs = this.owned.get(t.termId) ?? new Map<number, OwnedProc>();
+        for (const p of t.tree) procs.set(p.pid, record(p));
+        this.owned.set(t.termId, procs);
+      }
+      for (const [termId, procs] of this.owned) {
+        adopt(procs, s.table);
+        for (const [pid, p] of procs) if (!same(p, s.table.get(pid))) procs.delete(pid);
+        if (procs.size === 0 && !open.has(termId)) this.owned.delete(termId);
+      }
+    });
     await this.save();
   }
 

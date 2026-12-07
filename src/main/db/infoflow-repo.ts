@@ -461,7 +461,7 @@ export class InfoflowRepo {
 
   /** 还在排队的要点消息（ref 是 flow:…；「已撤销」那种 flowundo:… 不算：那是更正已经送到的话）。 */
   queuedFlowRefs(): string[] {
-    return (this.db.prepare(`SELECT ref FROM session_messages WHERE status = 'queued' AND ref LIKE 'flow:%' ORDER BY queued_at, id`).all() as { ref: string }[]).map((r) => r.ref);
+    return (this.db.prepare(`SELECT ref FROM session_messages WHERE status = 'queued' AND ref LIKE 'flow:%' ORDER BY queued_at, rowid`).all() as { ref: string }[]).map((r) => r.ref);
   }
 
   /**

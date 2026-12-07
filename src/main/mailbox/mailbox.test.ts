@@ -1877,3 +1877,68 @@ describe("Mailbox.tick finding heads (BTL-299)", () => {
     expect(queuedFor("a2")).toHaveLength(1);
   });
 });
+
+describe("Mailbox.tick with many sleeping heads (BTL-305)", () => {
+  /** 几十个关着、休眠着的 head，几百条排着的：Windows 4.4.4 上 44 个 head × 791 条，一个 tick 1～3 秒。 */
+  const crowded = (heads = 40, perHead = 20) => {
+    const repo = new SessionMessagesRepo(memDb());
+    const hibernated = new Set<string>();
+    const woken: string[] = [];
+    const mb = new Mailbox({
+      repo, root: mkdtempSync(join(tmpdir(), "mbox-")), head: (id) => ({ id }) as Session, termOf: () => null, openTerms: () => [],
+      check: () => ({ ok: false, block: "closed" }), recheckAfter: () => () => true, deliver: async () => "sent",
+      canInterrupt: () => false, interrupt: () => undefined, interruptRecheck: () => () => true, lastReply: () => null,
+      nameOf: (id) => String(id), notify: () => undefined, now: () => 1_000_000, log: () => undefined,
+      hibernated: (h) => hibernated.has(h), wake: (h) => woken.push(h),
+    });
+    for (let h = 0; h < heads; h++) {
+      const id = `s${h}`;
+      if (h % 2 === 0) hibernated.add(id);
+      for (let i = 0; i < perHead; i++) {
+        // 大多是不叫醒的 fact（infoflow 推的），每个 head 一条叫醒的指示。
+        if (i === 0) mb.send(msg(id, `do ${h}`));
+        else mb.send({ kind: "fact", from: null, to: id, featureId: 1, body: `fact ${h}.${i} ${"x".repeat(400)}`, ref: `flow:${h * 1000 + i}:${id}`, meta: { item: h * 1000 + i, wake: false } });
+      }
+    }
+    return { repo, mb, woken };
+  };
+
+  it("reads each queued message once per tick, and writes nothing when no head's state changed", async () => {
+    const w = crowded();
+    await w.mb.tick();
+    expect(w.repo.queued().filter((m) => m.blockedReason === null)).toHaveLength(0);
+    const read = vi.spyOn(w.repo, "queued");
+    const readTo = vi.spyOn(w.repo, "queuedTo");
+    const setBlocked = vi.spyOn(w.repo, "setBlocked");
+    const attempted = vi.spyOn(w.repo, "attempted");
+    w.woken.length = 0;
+    await w.mb.tick();
+    // 不再整表读；按 head 读的加起来正好是排着的条数（每条一次）。
+    expect(read).not.toHaveBeenCalled();
+    expect(readTo.mock.results.reduce((n, r) => n + (r.value as unknown[]).length, 0)).toBe(800);
+    // 原因没变的不写库。
+    expect(setBlocked).not.toHaveBeenCalled();
+    expect(attempted).not.toHaveBeenCalled();
+    // 叫醒照旧每个 tick 都试（叫不叫、排不排队由 wake 那边决定）。
+    expect(new Set(w.woken).size).toBe(40);
+  });
+
+  it("a tick over 40 closed or hibernated heads and 800 queued messages takes tens of milliseconds", async () => {
+    const w = crowded();
+    await w.mb.tick();
+    let best = Infinity;
+    for (let i = 0; i < 3; i++) {
+      const t0 = performance.now();
+      await w.mb.tick();
+      best = Math.min(best, performance.now() - t0);
+    }
+    expect(best).toBeLessThan(50);
+  });
+
+  it("a head whose reason changes is still updated in one go, and the blocked reason follows it", async () => {
+    const w = crowded(2, 5);
+    await w.mb.tick();
+    expect(new Set(w.repo.queued().filter((m) => m.toSession === "s0").map((m) => m.blockedReason))).toEqual(new Set(["hibernated"]));
+    expect(new Set(w.repo.queued().filter((m) => m.toSession === "s1").map((m) => m.blockedReason))).toEqual(new Set(["closed"]));
+  });
+});

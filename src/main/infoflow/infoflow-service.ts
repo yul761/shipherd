@@ -34,6 +34,14 @@ import {
 
 /** 结束超过这么久的轮不再处理（不补历史；模型一直没空时最多等这么久）。 */
 export const FLOW_MAX_AGE_MS = 2 * 3600_000;
+/**
+ * 一个 session（按 head 算）最多排着这么多条要点（BTL-305）：休眠着、关着的 session 一直不读，要点越积越多
+ * （Windows 上 44 个 session 积了 757 条，信箱每个 tick 都要过一遍）。要点也写进了记忆，醒来以后 recall 得到；
+ * 排着的只留最新的这些，更早的撤回。
+ */
+export const FACT_BACKLOG_KEEP = 20;
+/** 一遍最多撤回几条排着的要点（BTL-305 review）：升级后第一遍要清掉几百条，每条都要查库、删、通知，分几遍做，不一口气卡住主线程。 */
+export const FLOW_WITHDRAW_PER_PASS = 100;
 /** 最后一句话之后等这么久再处理：agent 停下来又接着说的，等它说完。 */
 export const FLOW_SETTLE_MS = 20_000;
 /** 去重看最近这么久抽出来的要点。 */
@@ -108,7 +116,7 @@ export interface InfoflowDeps {
   send(m: { from: string; to: string; body: string; ref: string; meta: { item: number; wake: boolean } }): { id: string };
   /** 撤回这个 ref 还在排队的那一条。 */
   withdraw(ref: string): void;
-  /** 这个 session 挂的 ticket 已经关了、做完了（或者归档了）：排队给它的要点不再送。 */
+  /** 这个 session 挂的 ticket 已经关了、做完了（或者归档了），或者 session 被隐藏了：排队给它的要点不再送。 */
   finished(sessionId: string): boolean;
   world: ActionWorld;
   act: TicketActions;
@@ -245,7 +253,7 @@ export class InfoflowService {
     // 不然排着的旧要点、「已替用户同步」照样会送出去。
     this.proposals(true);
     await this.recheckApplied();
-    this.withdrawToFinished();
+    this.withdrawStale();
     this.prune();
     // 等上限等到老化了的轮：记成丢掉了（「现在」页上说丢了几轮）。
     if (this.d.repo.expireCapped(d.now() - FLOW_MAX_AGE_MS, d.now()) > 0) d.notify();
@@ -634,7 +642,7 @@ export class InfoflowService {
       try {
         const ok = this.record(id, ["pending"], await applyChange(change, d.world, d.act, d.strings().closeReason), undo);
         // 关了 ticket：排队发给它的 session 的要点马上撤回，不等下一遍。
-        if (ok && change.op === "close_ticket") this.withdrawToFinished();
+        if (ok && change.op === "close_ticket") this.withdrawStale();
         return ok;
       } catch (e) {
         d.log(`infoflow: apply action ${id} failed`, e);
@@ -793,20 +801,43 @@ export class InfoflowService {
   }
 
   /**
-   * 排队发给已经关了、做完了的 ticket 的 session 的要点都撤回（ticket 是排上以后才关的：关 ticket 的时候、后台每一遍核对时）。
+   * 排着的要点里不该再送的都撤回（关 ticket 的时候、后台每一遍核对时；升级以后第一遍就把积下的清掉）：
+   * - 发给已经结束的 session 的：ticket 关了、做完了、归档了，或者 session 被隐藏了（ticket 是排上以后才关的）；
+   * - 一个 head 排着超过 FACT_BACKLOG_KEEP 条的，更早的那些（BTL-305）。
    * 「已撤销」的更正（flowundo:）不算：那是更正已经送到的话。
    */
-  private withdrawToFinished(): void {
+  private withdrawStale(): void {
     const d = this.d;
-    for (const ref of d.repo.queuedFlowRefs()) {
+    const refs = d.repo.queuedFlowRefs();
+    const perHead = new Map<string, number>();
+    const stale: string[] = [];
+    let backlog = 0;
+    // 从最新的往前数。
+    for (let i = refs.length - 1; i >= 0; i--) {
+      const ref = refs[i];
       const to = ref.split(":").slice(2).join(":");
-      if (!to || !d.finished(to)) continue;
+      if (!to) continue;
+      if (d.finished(to)) {
+        stale.push(ref);
+        continue;
+      }
+      const h = d.head(to)?.id ?? to;
+      const n = (perHead.get(h) ?? 0) + 1;
+      perHead.set(h, n);
+      if (n > FACT_BACKLOG_KEEP) {
+        stale.push(ref);
+        backlog++;
+      }
+    }
+    for (const ref of stale.slice(0, FLOW_WITHDRAW_PER_PASS)) {
       try {
         d.withdraw(ref);
       } catch (e) {
         d.log(`infoflow: withdraw ${ref} failed`, e);
       }
     }
+    if (backlog > 0) d.log(`infoflow: ${backlog} older queued fact(s) past ${FACT_BACKLOG_KEEP} per session to withdraw`);
+    if (stale.length > FLOW_WITHDRAW_PER_PASS) d.log(`infoflow: withdrew ${FLOW_WITHDRAW_PER_PASS} of ${stale.length} stale queued fact(s); the rest on the next pass`);
   }
 
   /** 这条要点还在排队的消息（要点、同步通知）都撤回：按记下的发送记录撤，不看接收者现在还在不在。 */
