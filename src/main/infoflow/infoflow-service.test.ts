@@ -19,7 +19,7 @@ import { closePreview, closeTicket, reopenTicket, retryClose, type ClosablePr, t
 import type { ActionWorld, CloseStep, TicketActions } from "./actions";
 import { infoflowTicketActions } from "./wiring";
 import type { ExtractedItem, ExtractOutcome } from "./extract";
-import { FACT_BACKLOG_KEEP, FLOW_KEEP_MS, FLOW_MAX_AGE_MS, FLOW_MAX_ATTEMPTS, FLOW_SETTLE_MS, InfoflowService, type InfoflowDeps } from "./infoflow-service";
+import { FACT_BACKLOG_KEEP, FLOW_WITHDRAW_PER_PASS, FLOW_KEEP_MS, FLOW_MAX_AGE_MS, FLOW_MAX_ATTEMPTS, FLOW_SETTLE_MS, InfoflowService, type InfoflowDeps } from "./infoflow-service";
 
 const T0 = 10_000_000;
 
@@ -1450,6 +1450,21 @@ describe("InfoflowService (BTL-272)", () => {
       const before = t.withdrawn.length;
       await t.run();
       expect(t.withdrawn.length).toBe(before);
+    });
+
+    it("withdraws at most FLOW_WITHDRAW_PER_PASS stale facts per pass and the rest on the next one (BTL-305 review)", async () => {
+      const t = setup({ extract: decision() });
+      const extra = FLOW_WITHDRAW_PER_PASS + 5;
+      for (let i = 0; i < FACT_BACKLOG_KEEP + extra; i++)
+        t.msgs.enqueue({ id: `p${i}`, kind: "fact", fromSession: "c4", toSession: "t12", featureId: null, body: `p${i}`, ref: `flow:${7000 + i}:t12`, meta: { item: 7000 + i, wake: false }, queuedAt: t.now() - 10_000 + i });
+      await t.run();
+      expect(t.withdrawn).toHaveLength(FLOW_WITHDRAW_PER_PASS);
+      await t.run();
+      expect(t.withdrawn).toHaveLength(extra);
+      const left = t.msgs.queued().filter((m) => m.toSession === "t12" && m.kind === "fact").map((m) => m.body);
+      expect(left).toEqual(Array.from({ length: FACT_BACKLOG_KEEP }, (_, i) => `p${i + extra}`));
+      await t.run();
+      expect(t.withdrawn).toHaveLength(extra);
     });
 
     it("counts the backlog per head: facts queued to a session that was refreshed count toward its successor (BTL-305)", async () => {

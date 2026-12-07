@@ -40,6 +40,8 @@ export const FLOW_MAX_AGE_MS = 2 * 3600_000;
  * 排着的只留最新的这些，更早的撤回。
  */
 export const FACT_BACKLOG_KEEP = 20;
+/** 一遍最多撤回几条排着的要点（BTL-305 review）：升级后第一遍要清掉几百条，每条都要查库、删、通知，分几遍做，不一口气卡住主线程。 */
+export const FLOW_WITHDRAW_PER_PASS = 100;
 /** 最后一句话之后等这么久再处理：agent 停下来又接着说的，等它说完。 */
 export const FLOW_SETTLE_MS = 20_000;
 /** 去重看最近这么久抽出来的要点。 */
@@ -827,14 +829,15 @@ export class InfoflowService {
         backlog++;
       }
     }
-    for (const ref of stale) {
+    for (const ref of stale.slice(0, FLOW_WITHDRAW_PER_PASS)) {
       try {
         d.withdraw(ref);
       } catch (e) {
         d.log(`infoflow: withdraw ${ref} failed`, e);
       }
     }
-    if (backlog > 0) d.log(`infoflow: withdrew ${backlog} older queued fact(s) past ${FACT_BACKLOG_KEEP} per session`);
+    if (backlog > 0) d.log(`infoflow: ${backlog} older queued fact(s) past ${FACT_BACKLOG_KEEP} per session to withdraw`);
+    if (stale.length > FLOW_WITHDRAW_PER_PASS) d.log(`infoflow: withdrew ${FLOW_WITHDRAW_PER_PASS} of ${stale.length} stale queued fact(s); the rest on the next pass`);
   }
 
   /** 这条要点还在排队的消息（要点、同步通知）都撤回：按记下的发送记录撤，不看接收者现在还在不在。 */

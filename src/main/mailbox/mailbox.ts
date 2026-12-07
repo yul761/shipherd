@@ -418,7 +418,8 @@ export class Mailbox {
     const mine = this.queuedOf(sessionId);
     if (mine.length === 0) return null;
     const first = mine.reduce((a, b) => (b.queuedAt < a.queuedAt ? b : a));
-    const blocked = mine.find((m) => m.blockedReason !== null) ?? first;
+    // 挡着的看最早排的那条（queuedFor 把换新消息排在前面，不能直接取第一条）。
+    const blocked = mine.filter((m) => m.blockedReason !== null).reduce<SessionMessage | null>((a, b) => (a === null || b.queuedAt < a.queuedAt ? b : a), null) ?? first;
     // 次数看试得最多的那条（最早排的那条一般就是它），最后一次尝试看所有排着的里最近的（BTL-279）。
     const attempts = Math.max(...mine.map((m) => m.attempts));
     const last = mine.reduce<number | null>((a, m) => (m.lastAttemptAt !== null && (a === null || m.lastAttemptAt > a) ? m.lastAttemptAt : a), null);
@@ -856,8 +857,9 @@ export class Mailbox {
       this.block(head, queued, gate.block === "busy" ? (gate.busy ?? "turn") : gate.block);
       return;
     }
-    if (held) this.block(head, queued.filter((m) => !list.includes(m)), held);
+    // 先写日志再记原因：block 会改手上这几条的 blockedReason，之后再算「挡了多久」就少算了。
     if (lenient) this.d.log(`mailbox: ${head} looked stopped for ${Math.round(this.blockedFor(queued, "unsure") / 1000)} s without the evidence settling; typing the messages in anyway`);
+    if (held) this.block(head, queued.filter((m) => !list.includes(m)), held);
     await this.input(head, gate.termId, list, this.d.recheckAfter(head, gate, { answer, lenient }), undefined, undefined, waiting, held !== null);
   }
 
