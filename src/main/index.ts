@@ -91,6 +91,7 @@ import { electronSecretBox } from "./notify/secret-box";
 // 手机桥（BTL-302）：主线程只有这层薄转发；桥本身（协议、加解密、网络）在 worker 里，只在用户打开时经 spawnMobileWorker 起。
 import { MobileHost } from "./mobile/mobile-host";
 import { spawnMobileWorker } from "./mobile/mobile-worker-host";
+import { mobileUiEnabled } from "../shared/mobile-flag";
 import { buildMobileState, openQuestions } from "./mobile/mobile-state";
 import { sendWebhook } from "./notify/webhook";
 import { auditCutoff } from "./external/retention";
@@ -4247,6 +4248,7 @@ async function bootstrap(): Promise<void> {
   });
   // 手机桥（BTL-302）：手机上回答走卡片那条路（先答先得），捎话走信箱（和输入框、send_message 一样），往中转发的每一次都记审计。
   mobileHost = new MobileHost({
+    allowed: mobileUiEnabled(process.env),
     spawn: spawnMobileWorker,
     settings: { get: (k) => settings.get(k), set: (k, v) => settings.set(k, v) },
     secrets: new SecretsRepo(db),

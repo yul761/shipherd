@@ -1,4 +1,5 @@
 import { S } from "../src/renderer/src/strings";
+import { IPC } from "../src/shared/ipc";
 import { startLoopbackRecorder } from "../src/main/testing/loopback-recorder";
 import { createMockRelay } from "../src/main/testing/mock-relay";
 import { fullTime } from "../src/renderer/src/time-text";
@@ -6,11 +7,26 @@ import { completeWizard, expect, openSettingsTab, test } from "./fixtures";
 
 // 手机桥（BTL-302）：设置 → 手机。真的 worker 线程（经 ?nodeWorker 打包的那个）连本机的假中转。
 test.describe("phone bridge", () => {
+  test("without the internal switch there is no phone tab or audit section, and the bridge cannot be turned on (BTL-307)", async ({ makeSandbox, launch }) => {
+    const s = makeSandbox();
+    const { page } = await launch(s);
+    await completeWizard(page, s);
+    await openSettingsTab(page, "about");
+    await expect(page.getByTestId("settings-tab-mobile")).toHaveCount(0);
+    const r = await page.evaluate((channel) => (window as unknown as { shipherd: { invoke(c: string, on: boolean): Promise<unknown> } }).shipherd.invoke(channel, true), IPC.mobileSetEnabled);
+    expect(r).toMatchObject({ ok: false });
+    await page.locator(".sidebar").getByRole("button", { name: S.audit, exact: true }).click();
+    await expect(page.getByTestId("external-audit")).toBeVisible();
+    await expect(page.getByTestId("mobile-audit")).toHaveCount(0);
+  });
+
   test("off by default; turned on it pairs through a local relay, shows the QR code, audits what it sends, and turns off cleanly", async ({ makeSandbox, launch }) => {
     const relay = createMockRelay();
     const server = await startLoopbackRecorder((r) => relay.http(r), (r, s, h) => relay.upgrade(r, s, h));
     try {
       const s = makeSandbox();
+      // 手机端的内部开关（BTL-307）：默认关，这条用例打开它跑。
+      s.env.SHIPHERD_MOBILE_UI = "1";
       const { page } = await launch(s);
       await completeWizard(page, s);
       await openSettingsTab(page, "mobile");

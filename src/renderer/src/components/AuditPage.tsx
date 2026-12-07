@@ -1,5 +1,5 @@
 import type { ExternalActionEntry } from "../../../shared/external";
-import { api } from "../api";
+import { api, mobileUi } from "../api";
 import { auditIsEmpty } from "../shipherd-self-view";
 import { S } from "../strings";
 import { useStateRefetch } from "./useStateRefetch";
@@ -10,15 +10,22 @@ const formatTime = (ms: number) => fullTimeSec(ms);
 /** 审计页：只有 Shipherd 替你做过的对外动作（BTL-243 起 Shipherd 不再调用任何模型，没有模型调用的记录了）。 */
 export function AuditPage() {
   const external = useStateRefetch("externalAudit", () => api.externalAudit());
-  // 手机桥单独一栏（BTL-302 审查 3）：不和对外动作抢前 200 行；没有记录时不显示。
-  const mobile = useStateRefetch("mobileAudit", () => api.mobileAudit());
+  const showMobile = mobileUi();
+  const mobile = useStateRefetch("mobileAudit", () => (showMobile ? api.mobileAudit() : Promise.resolve([])));
+  return <AuditBody external={external} mobile={mobile} showMobile={showMobile} />;
+}
+
+export function AuditBody({ external, mobile, showMobile }: { external: ExternalActionEntry[] | null; mobile: ExternalActionEntry[] | null; showMobile: boolean }) {
+  // 手机端的内部开关关着时（BTL-307），以前留下的手机桥记录也不显示、不算数。
+  const phone = showMobile ? mobile : [];
   return (
     <div className="page">
       <h2>{S.audit}</h2>
       <p className="muted">{S.lay.auditLede}</p>
-      {external !== null && mobile !== null && auditIsEmpty(external.length + mobile.length) && <AuditEmptyNote />}
+      {external !== null && phone !== null && auditIsEmpty(external.length + phone.length) && <AuditEmptyNote />}
       <ExternalAudit entries={external} />
-      {mobile !== null && mobile.length > 0 && <MobileAudit entries={mobile} />}
+      {/* 手机桥单独一栏（BTL-302 审查 3）：不和对外动作抢前 200 行；没有记录时不显示。 */}
+      {phone !== null && phone.length > 0 && <MobileAudit entries={phone} />}
     </div>
   );
 }
