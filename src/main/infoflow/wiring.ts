@@ -31,12 +31,15 @@ const CONTEXT_EPICS = 40;
 
 const norm = (s: string): string => s.trim().toLowerCase();
 
+/** 这个 head 收要点：没被隐藏、不是复盘分析的。挑收件人（heads）和撤回排着的（finished）同一个判断。 */
+const receives = (h: Session): boolean => !h.dismissed && h.lessonRunId === null;
+
 /** head 去重，不要隐藏的和复盘分析的。 */
 function heads(list: readonly Session[], head: (id: string) => Session | null): Session[] {
   const out = new Map<string, Session>();
   for (const s of list) {
     const h = s.replacedBy === null ? s : head(s.id);
-    if (h && !h.dismissed && h.lessonRunId === null) out.set(h.id, h);
+    if (h && receives(h)) out.set(h.id, h);
   }
   return [...out.values()];
 }
@@ -154,10 +157,11 @@ export function infoflowLookups(d: InfoflowLookupDeps): {
       blockOrder: (f) => d.blocks.list(f).map((b) => b.id),
     },
     blockName: (id) => d.blocks.get(id)?.name ?? null,
-    // 和 recipients 同一个判断（working）：挂的 ticket 关了、做完了、归档了。换新过的按最新那个算；不挂 ticket 的（总控）不算。
+    // 和 recipients 同一个判断（receives、working）：被隐藏了，或者挂的 ticket 关了、做完了、归档了（BTL-305：隐藏的也算，
+    // 挑收件人时本来就不挑它，排着的却一直留着）。换新过的按最新那个算；不挂 ticket 的总控只看隐藏没有。
     finished: (id) => {
       const h = head(id);
-      return h !== null && h.ticketKey !== null && !working(h.ticketKey);
+      return h !== null && (!receives(h) || (h.ticketKey !== null && !working(h.ticketKey)));
     },
   };
 }

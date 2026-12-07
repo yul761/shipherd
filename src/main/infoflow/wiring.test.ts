@@ -117,7 +117,7 @@ describe("infoflowLookups recipients (BTL-272: closed / done tickets get nothing
   });
   const tk = (key: string, o: Partial<Ticket> = {}): Ticket => ({ key, featureId: 4, blockId: null, title: null, status: "active", statusManual: null, archivedAt: null, ...o }) as Ticket;
 
-  function lookups(live: Set<string>) {
+  function lookups(live: Set<string>, extra: Session[] = []) {
     const tickets = new Map([
       ["BTL-12", tk("BTL-12")],
       ["BTL-13", tk("BTL-13", { statusManual: "closed" })],
@@ -125,7 +125,7 @@ describe("infoflowLookups recipients (BTL-272: closed / done tickets get nothing
     ]);
     const sessions = [
       s("t12", { ticketKey: "BTL-12" }), s("t13", { ticketKey: "BTL-13" }), s("t14", { ticketKey: "BTL-14" }),
-      s("c4", { featureId: 4, coordinator: true }), s("fix13", { featureId: 4, ticketKey: "BTL-13" }),
+      s("c4", { featureId: 4, coordinator: true }), s("fix13", { featureId: 4, ticketKey: "BTL-13" }), ...extra,
     ];
     const deps: InfoflowLookupDeps = {
       tickets: { get: (k) => tickets.get(k) ?? null, listByFeature: (f) => [...tickets.values()].filter((t) => t.featureId === f) },
@@ -142,8 +142,9 @@ describe("infoflowLookups recipients (BTL-272: closed / done tickets get nothing
       live: (id) => live.has(id),
       closed: (t) => (t.statusManual ?? t.status) === "closed",
     };
-    return infoflowLookups(deps).recipients;
+    return lookups2(deps);
   }
+  const lookups2 = (deps: InfoflowLookupDeps) => Object.assign(infoflowLookups(deps).recipients, { finished: infoflowLookups(deps).finished });
 
   it("sends nothing to the sessions of a closed or done ticket, open or not; open tickets still get it", () => {
     const all = new Set(["t12", "t13", "t14", "c4", "fix13"]);
@@ -155,5 +156,20 @@ describe("infoflowLookups recipients (BTL-272: closed / done tickets get nothing
     }
     // epic：只发开着的、还在做的 ticket 的 session 和总控；关掉的 ticket 的修复 session 也不发。
     expect(recipients([{ kind: "epic", featureId: 4 }], lookups(all), "x").sort()).toEqual(["c4", "t12"]);
+  });
+
+  it("counts a session as finished when its ticket is closed or done, or when the user hid it; the same sessions get nothing new (BTL-305)", () => {
+    const hidden = s("h12", { ticketKey: "BTL-12", dismissed: true });
+    const hiddenCoordinator = s("hc4", { featureId: 4, coordinator: true, dismissed: true });
+    const r = lookups(new Set(["t12", "t13", "t14", "c4", "fix13", "h12", "hc4"]), [hidden, hiddenCoordinator]);
+    expect(r.finished("t12")).toBe(false);
+    expect(r.finished("c4")).toBe(false);
+    expect(r.finished("t13")).toBe(true);
+    expect(r.finished("t14")).toBe(true);
+    expect(r.finished("h12")).toBe(true);
+    expect(r.finished("hc4")).toBe(true);
+    // 和发要点时挑收件人同一个判断：隐藏的不在收件人里。
+    expect(recipients([{ kind: "ticket", key: "BTL-12" }], r, "x")).toEqual(["t12"]);
+    expect(recipients([{ kind: "epic", featureId: 4 }], r, "x").sort()).toEqual(["c4", "t12"]);
   });
 });

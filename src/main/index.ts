@@ -102,7 +102,7 @@ import { ingestHandoff, rederiveTicketStatus, type IngestInput } from "./handoff
 import { cleanupIfMerged } from "./tickets/worktree-cleanup";
 import { FeatureHandoffsRepo } from "./db/feature-handoffs-repo";
 import { SessionMessagesRepo, type SessionMessage } from "./db/session-messages-repo";
-import { Mailbox, MAILBOX_BODY_LIMIT, type AwaitingUser } from "./mailbox/mailbox";
+import { Mailbox, MAILBOX_BODY_LIMIT, queuedForHead, type AwaitingUser } from "./mailbox/mailbox";
 import { broadcastConvention } from "./mailbox/broadcast";
 import { openBrainDb, type BrainDb } from "./brain/brain-db";
 import { BrainService } from "./brain/brain-service";
@@ -2390,9 +2390,10 @@ async function bootstrap(): Promise<void> {
   /** 排着等这个 head 的里有急的（wakesUrgently，和信箱叫醒时同一个判断，同一个总控判断）。 */
   const urgentMailFor = (id: string): boolean => {
     const head = headOf(id);
-    return messagesRepo.queued().some((m) => headOf(m.toSession) === head && wakesUrgently(m, (x) => mailboxFromController(x, head)));
+    return queuedForHead(messagesRepo, headOf, head).some((m) => wakesUrgently(m, (x) => mailboxFromController(x, head)));
   };
-  const hasSessionMail = (headId: string): boolean => sessionMailWakes(messagesRepo.queued(), headOf, headId);
+  // 只读这个 head 的（BTL-305）：叫醒判断在每个 tick 给每个关着的 head 跑一次。
+  const hasSessionMail = (headId: string): boolean => sessionMailWakes(queuedForHead(messagesRepo, headOf, headId), headOf, headId);
   /** 全局总控在做巡检那一轮（BTL-279 复核建议 3）：这一轮 send_message 发的不把用户点 × 关掉的 epic 总控拉起来。 */
   const patrolTurns = new PatrolTurns(Date.now);
   const mailbox = new Mailbox({
@@ -2562,11 +2563,8 @@ async function bootstrap(): Promise<void> {
         : [],
     send: (m) => mailbox.send({ kind: "brain", from: null, to: m.to, featureId: m.featureId, body: m.body, ref: m.ref, meta: m.meta }),
     withdraw: (ref) => mailbox.withdraw(ref),
-    queued: () =>
-      mailbox.queuedRefs(BRAIN_DIGEST_PREFIX).flatMap((ref) => {
-        const m = mailbox.queuedByRef(ref);
-        return m ? [{ ref, to: m.toSession, body: m.body, meta: m.meta }] : [];
-      }),
+    // 一条语句读出排着的摘要（BTL-305）。
+    queued: () => messagesRepo.queuedWithRefPrefix(BRAIN_DIGEST_PREFIX).flatMap((m) => (m.ref ? [{ ref: m.ref, to: m.toSession, body: m.body, meta: m.meta }] : [])),
     strings: () => M().brainDigest,
     en: () => currentLang() === "en",
     now: Date.now,
@@ -3881,7 +3879,7 @@ async function bootstrap(): Promise<void> {
     // 熔断压着的不恢复：排完队（可能等了几分钟）Resumer 会按这个再看一次（BTL-290）。
     resumable: (h, insisted) => !costBreaker?.sessionPaused(h.id) && resumable(h, resumableCtx, insisted),
     // 「关了的就打开」（BTL-279）：它自己的总控（全局总控 → epic 总控，epic 总控 → 它的 ticket / 修复 session）发来的指示。
-    controllerMailSince: (headId) => controllerMailSince(messagesRepo.queued(), headId, (id) => sessions.head(id)?.id ?? id, mailboxControls),
+    controllerMailSince: (headId) => controllerMailSince(queuedForHead(messagesRepo, headOf, headId), headId, headOf, mailboxControls),
     transcript: (id) => transcriptLocator.state(id),
     // 和休眠唤醒同一个排队（BTL-290）：名额一直占到它起来，内存和 start_session 同一个判断。
     admit: async (what, headId) => {
@@ -3892,9 +3890,8 @@ async function bootstrap(): Promise<void> {
     started: (termId) => pty.started(termId),
     isOpen: (termId) => pty.isOpen(termId),
     setWakeError: (id, error, at) => sessions.setWakeError(id, error, at),
-    waitingSenders: (headId) => messagesRepo.queued().flatMap((m) =>
-      m.fromSession !== null && (m.kind === "instruction" || m.kind === "shipherd") && (sessions.head(m.toSession)?.id ?? m.toSession) === headId
-        ? [{ id: m.id, from: m.fromSession, featureId: m.featureId }] : []),
+    waitingSenders: (headId) => queuedForHead(messagesRepo, headOf, headId).flatMap((m) =>
+      m.fromSession !== null && (m.kind === "instruction" || m.kind === "shipherd") ? [{ id: m.id, from: m.fromSession, featureId: m.featureId }] : []),
     receipt: (to, featureId, body) => void mailbox.send({ kind: "reply", from: null, to, featureId, body }),
     nameOf: mailboxName,
     notify,

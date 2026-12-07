@@ -132,9 +132,57 @@ export class SessionMessagesRepo {
     return r?.id ?? null;
   }
 
-  /** 全部在排队的，先排的在前。 */
+  /** 全部在排队的，先排的在前。读全部正文和 meta：只给诊断、一次性的对账用；定时跑的用下面按收件人、按 ref 前缀查的（BTL-305）。 */
   queued(): SessionMessage[] {
     return (this.db.prepare(`SELECT * FROM session_messages WHERE status = 'queued' ORDER BY queued_at, rowid`).all() as unknown as Row[]).map(toMessage);
+  }
+
+  /** 排着的消息的收件人（排队那一刻的 head），不重复（BTL-305：只走 (status, to_session) 索引，不读正文）。 */
+  queuedRecipients(): string[] {
+    return (this.db.prepare(`SELECT DISTINCT to_session FROM session_messages WHERE status = 'queued'`).all() as { to_session: string }[]).map((r) => r.to_session);
+  }
+
+  /** 排给这几个 session id 的，先排的在前（BTL-305：一个 head 只读它自己的）。 */
+  queuedTo(ids: readonly string[]): SessionMessage[] {
+    if (ids.length === 0) return [];
+    return (
+      this.db
+        .prepare(`SELECT * FROM session_messages WHERE status = 'queued' AND to_session IN (SELECT value FROM json_each(?)) ORDER BY queued_at, rowid`)
+        .all(JSON.stringify(ids)) as unknown as Row[]
+    ).map(toMessage);
+  }
+
+  /** 排着的、ref 以 prefix: 开头的那些 ref，先排的在前（只读 ref，走 ref 的索引）。 */
+  queuedRefs(prefix: string): string[] {
+    const lo = `${prefix}:`;
+    // ':' 的下一个字符是 ';'：[prefix:, prefix;) 正好是以 prefix: 开头的全部，不受 LIKE 通配符影响。
+    const hi = `${prefix};`;
+    return (
+      this.db
+        .prepare(`SELECT ref FROM session_messages WHERE ref >= ? AND ref < ? AND status = 'queued' ORDER BY queued_at, rowid`)
+        .all(lo, hi) as { ref: string }[]
+    ).map((r) => r.ref);
+  }
+
+  /** 排着的、ref 以 prefix: 开头的整条消息，先排的在前。 */
+  queuedWithRefPrefix(prefix: string): SessionMessage[] {
+    return (
+      this.db
+        .prepare(`SELECT * FROM session_messages WHERE ref >= ? AND ref < ? AND status = 'queued' ORDER BY queued_at, rowid`)
+        .all(`${prefix}:`, `${prefix};`) as unknown as Row[]
+    ).map(toMessage);
+  }
+
+  /** 排着的、有发件 session、种类在 kinds 里、还没发过「还没送到」回执、被挡着的（BTL-305：回执只看这些，不读全部）。 */
+  queuedReceiptCandidates(kinds: readonly MessageKind[]): SessionMessage[] {
+    return (
+      this.db
+        .prepare(
+          `SELECT * FROM session_messages WHERE status = 'queued' AND from_session IS NOT NULL AND stuck_receipt_at IS NULL AND blocked_reason IS NOT NULL
+             AND kind IN (SELECT value FROM json_each(?)) ORDER BY queued_at, rowid`,
+        )
+        .all(JSON.stringify(kinds)) as unknown as Row[]
+    ).map(toMessage);
   }
 
   /** 送到了，记下怎么送的和送到时目标最后一条回复的 id。只从 queued 改；改了返回 true。 */
@@ -150,39 +198,44 @@ export class SessionMessagesRepo {
    * 返回原因真的变了的那几条的 id。
    */
   setBlocked(ids: string[], reason: MailboxBlockReason | null, at: number): string[] {
-    const changed: string[] = [];
-    const stmt = this.db.prepare(
-      `UPDATE session_messages SET blocked_reason = ?, blocked_since = ? WHERE id = ? AND status = 'queued' AND blocked_reason IS NOT ? RETURNING id`,
-    );
-    for (const id of ids) {
-      const r = stmt.get(reason, reason === null ? null : at, id, reason) as { id: string } | undefined;
-      if (r) changed.push(r.id);
-    }
-    return changed;
+    if (ids.length === 0) return [];
+    // 一条语句改完（BTL-305：原来每条一次 UPDATE，几百条排着的每个 tick 都要跑一遍）。返回的顺序和传进来的一样。
+    const rows = this.db
+      .prepare(
+        `UPDATE session_messages SET blocked_reason = ?, blocked_since = ?
+           WHERE id IN (SELECT value FROM json_each(?)) AND status = 'queued' AND blocked_reason IS NOT ? RETURNING id`,
+      )
+      .all(reason, reason === null ? null : at, JSON.stringify(ids), reason) as { id: string }[];
+    const changed = new Set(rows.map((r) => r.id));
+    return ids.filter((id) => changed.has(id));
   }
 
   /** 这几条（还在排队的）试过一次送（BTL-279）：次数加一，记下时间和结果。已经送到的不动。 */
   attempted(ids: string[], at: number, result: MailboxAttempt): void {
-    const stmt = this.db.prepare(`UPDATE session_messages SET attempts = attempts + 1, last_attempt_at = ?, last_attempt = ? WHERE id = ? AND status = 'queued'`);
-    for (const id of ids) stmt.run(at, result, id);
+    if (ids.length === 0) return;
+    this.db
+      .prepare(`UPDATE session_messages SET attempts = attempts + 1, last_attempt_at = ?, last_attempt = ? WHERE id IN (SELECT value FROM json_each(?)) AND status = 'queued'`)
+      .run(at, result, JSON.stringify(ids));
   }
 
   /** 这几条（还排着的）改投给 to（BTL-279：收件的总控关了、另一个接替了它）：挡住的原因清掉，按新收件人重新判断。 */
   readdress(ids: string[], to: string): void {
-    const stmt = this.db.prepare(`UPDATE session_messages SET to_session = ?, blocked_reason = NULL, blocked_since = NULL WHERE id = ? AND status = 'queued'`);
-    for (const id of ids) stmt.run(to, id);
+    if (ids.length === 0) return;
+    this.db
+      .prepare(`UPDATE session_messages SET to_session = ?, blocked_reason = NULL, blocked_since = NULL WHERE id IN (SELECT value FROM json_each(?)) AND status = 'queued'`)
+      .run(to, JSON.stringify(ids));
   }
 
   /** 这几条（还排着的）的「还没送到」回执撤回了：清掉记号，按现在的原因重发。 */
   clearStuckReceipt(ids: string[]): void {
-    const stmt = this.db.prepare(`UPDATE session_messages SET stuck_receipt_at = NULL WHERE id = ? AND status = 'queued'`);
-    for (const id of ids) stmt.run(id);
+    if (ids.length === 0) return;
+    this.db.prepare(`UPDATE session_messages SET stuck_receipt_at = NULL WHERE id IN (SELECT value FROM json_each(?)) AND status = 'queued'`).run(JSON.stringify(ids));
   }
 
   /** 记下已经给这几条发过「还没送到」的回执。 */
   setStuckReceipt(ids: string[], at: number): void {
-    const stmt = this.db.prepare(`UPDATE session_messages SET stuck_receipt_at = ? WHERE id = ? AND stuck_receipt_at IS NULL`);
-    for (const id of ids) stmt.run(at, id);
+    if (ids.length === 0) return;
+    this.db.prepare(`UPDATE session_messages SET stuck_receipt_at = ? WHERE id IN (SELECT value FROM json_each(?)) AND stuck_receipt_at IS NULL`).run(at, JSON.stringify(ids));
   }
 
   /** 送到了、还在等回复的（送到不早于 since）。 */

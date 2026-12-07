@@ -1,7 +1,7 @@
 import type { BrainKind } from "../../shared/brain";
 import { brainAge, brainChangeRows, brainCursor, type BrainCaller, type BrainChangeRow, type BrainDirectory } from "./brain-search";
 import type { BrainStore } from "./brain-store";
-import { perfTick } from "../diag/perf-stats";
+import { perfParts, perfTick, type PerfParts } from "../diag/perf-stats";
 
 /**
  * 给总控的合并摘要（BTL-280 第 3 步，设计 §2.4）。每个总控角色一条信箱消息（kind brain，ref brain:<角色>），排队期间有新变化就原地改写。
@@ -75,12 +75,20 @@ export interface BrainDigestDeps {
   /** 这条（按来源）已经直接发给过哪些 session（infoflow 的要点发给过谁）。 */
   sentTo(origin: string, originRef: string): string[];
   /** 还在排队的 brain:* 消息。 */
-  queued(): { ref: string; to: string; body: string; meta?: unknown }[];
+  queued(): QueuedDigest[];
   strings(): DigestStrings;
   en(): boolean;
   now(): number;
   log(msg: string, err?: unknown): void;
   delayMs?: number;
+}
+
+/** 排着的一份摘要。 */
+export interface QueuedDigest {
+  ref: string;
+  to: string;
+  body: string;
+  meta?: unknown;
 }
 
 /** 算角色要用的 session 字段。 */
@@ -173,15 +181,28 @@ export class BrainDigest {
     try {
       // 起点在启动时就定下了（index.ts 打开账本以后）；没定的（测试、打开时出错）在这里定。
       if (!s.digestsStarted()) s.startDigests();
-      const roles = this.d.roles();
-      const live = new Set(roles.map((r) => brainDigestRef(r.role)));
-      for (const q of this.d.queued()) if (!live.has(q.ref)) this.d.withdraw(q.ref);
-      for (const r of roles) {
-        try {
-          this.refreshRole(s, r);
-        } catch (e) {
-          this.d.log(`brain: digest for ${r.role} failed`, e);
+      // 每一步各记一次时间（BTL-305：Windows 上一次最多 1.7 秒，要看得出花在哪）。
+      const p = perfParts("tick.brainDigest");
+      try {
+        const roles = p.run("roles", () => this.d.roles());
+        const live = new Set(roles.map((r) => brainDigestRef(r.role)));
+        // 排着的摘要这一遍只读一次（BTL-305：原来每个角色再读一遍，而读一次要把全部排着的消息过一遍）。
+        // 这一遍里自己 send、withdraw 的跟着改这一份；别处不会在这一段同步代码中间改 brain:* 的消息。
+        const queued = new Map(p.run("queued", () => this.d.queued()).map((q) => [q.ref, q] as const));
+        for (const ref of [...queued.keys()]) {
+          if (live.has(ref)) continue;
+          this.d.withdraw(ref);
+          queued.delete(ref);
         }
+        for (const r of roles) {
+          try {
+            this.refreshRole(s, r, queued, p);
+          } catch (e) {
+            this.d.log(`brain: digest for ${r.role} failed`, e);
+          }
+        }
+      } finally {
+        p.done();
       }
     } catch (e) {
       this.d.log("brain: digest refresh failed", e);
@@ -200,45 +221,48 @@ export class BrainDigest {
     this.soon();
   }
 
-  private refreshRole(s: BrainStore, r: DigestRole): void {
+  private refreshRole(s: BrainStore, r: DigestRole, queued: Map<string, QueuedDigest>, p: PerfParts): void {
     const now = this.d.now();
     const en = this.d.en();
     const ref = brainDigestRef(r.role);
     const cursor = s.cursor(r.role) ?? s.ensureCursor(r.role, { seq: s.baselineSeq(r.since), seenAt: now });
     const kinds = r.role === "shipherd" ? GLOBAL_DIGEST_KINDS : undefined;
     const filter = { kinds, excludeOrigins: ["archive", "report"] as const, excludeHistory: true };
-    const { rows, more, top, ahead } = s.read((db) => {
+    const { rows, more, top, ahead } = p.run("ledger", () => s.read((db) => {
       const page = brainChangeRows(db, r.caller, { afterSeq: cursor.seq, ...filter }, { now, en });
       // 一页装不下：后面的更正、撤回、重要的也先拿来（不然攒了 200 条普通变化，之后的更正永远叫不醒总控）。
       // 游标照样只推到这一页的末尾，它们下一份还会再出现一次。
       const last = page.rows.at(-1)?.row.seq;
       const later = page.more && last !== undefined ? brainChangeRows(db, r.caller, { afterSeq: last, ...filter, urgent: true }, { now, en }).rows.filter((x) => x.row.seq <= page.top) : [];
       return { ...page, ahead: later };
-    });
+    }));
     // 后面还有没取的：只算到取到的最后一条；否则到查的那一刻账本的末尾（这个角色看不到的变化不用再看）。
     const upTo = more && rows.length > 0 ? rows[rows.length - 1].row.seq : Math.max(top, cursor.seq);
     const mine = (session: string | null) => session !== null && this.d.roleOf(session) === r.role;
-    const shown = [...rows, ...ahead].filter((x) => {
+    const shown = p.run("filter", () => [...rows, ...ahead].filter((x) => {
       if (mine(x.row.sourceSession)) return false;
       const direct = this.d.sentTo(x.row.origin, x.row.originRef).some(mine);
       if (x.change.status === "active") return !direct;
       // 作废的：总控见过（信息流直接送到过它，或者记下时已经在送到的摘要里）才说。
       return x.change.kind !== "status" && (direct || x.row.storedAt <= cursor.seenAt);
-    });
+    }));
     if (shown.length === 0) {
       // 没有要说的（都是自己记的、或者还没见过就撤回了）：排着的旧摘要撤掉，游标直接往前走。
+      queued.delete(ref);
       this.d.withdraw(ref);
       if (upTo > cursor.seq) s.advanceCursor(r.role, { seq: upTo, seenAt: cursor.seenAt });
       return;
     }
     // 说的变化、收件人、语言都没变：不重写（重写会让正在送的那份对不上、送不算数，还会再叫醒一次）；只是隔久了才更新时间。
     const sig = `${en ? "en" : "zh"}|${more ? 1 : 0}|${shown.map((x) => x.row.seq).join(",")}`;
-    const old = this.d.queued().find((q) => q.ref === ref);
+    const old = queued.get(ref);
     const was = old && isDigestMeta(old.meta) ? old.meta : null;
     if (old && was && was.sig === sig && old.to === r.to && now - was.seenAt < DIGEST_STALE_MS) return;
     // 叫醒只看真正写进正文的（超长时裁掉的不算）；渲染时更正、撤回、重要的先占位置，不会被普通笔记挤掉。
-    const { body, wake } = this.render(s.directory(), shown, more, brainCursor(cursor.seq), now, en);
-    this.d.send({ to: r.to, featureId: r.featureId, body, ref, meta: { role: r.role, upTo, seenAt: now, wake, sig } });
+    const { body, wake } = p.run("render", () => this.render(s.directory(), shown, more, brainCursor(cursor.seq), now, en));
+    const meta: BrainDigestMeta = { role: r.role, upTo, seenAt: now, wake, sig };
+    this.d.send({ to: r.to, featureId: r.featureId, body, ref, meta });
+    queued.set(ref, { ref, to: r.to, body, meta });
   }
 
   private render(dir: BrainDirectory, shown: BrainChangeRow[], more: boolean, from: string, now: number, en: boolean): { body: string; wake: boolean } {

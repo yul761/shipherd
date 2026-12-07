@@ -14,6 +14,45 @@ describe("SessionMessagesRepo", () => {
     expect(repo.get("m1")).toMatchObject({ status: "delivered", blockedReason: null, blockedSince: null });
   });
 
+  it("reads queued messages by recipient and by ref prefix in queue order, the same as filtering the full list (BTL-305)", () => {
+    const repo = new SessionMessagesRepo(memDb());
+    const q = (id: string, to: string, at: number, ref: string | null = null) =>
+      repo.enqueue({ ...base, id, toSession: to, queuedAt: at, ref, expectsReply: false, interrupt: false, meta: null });
+    q("m1", "c", 30, "ci:1");
+    q("m2", "d", 10, "ci:2");
+    q("m3", "c", 20, "cix:3");
+    q("m4", "e", 40, "ci");
+    q("m5", "c", 50, "c%:5");
+    q("m6", "d", 60, "c_:6");
+    q("m7", "e", 70, "prereview-held:1");
+    repo.delivered("m1", { at: 80, via: "input", toSession: "c", baseReplyId: null });
+    expect(repo.queuedRecipients().sort()).toEqual(["c", "d", "e"]);
+    expect(repo.queuedTo(["c", "d"]).map((m) => m.id)).toEqual(["m2", "m3", "m5", "m6"]);
+    expect(repo.queuedTo([])).toEqual([]);
+    // 只认 prefix: 开头的；不受 LIKE 的 % 和 _ 影响，送到了的不算。
+    for (const prefix of ["ci", "cix", "c%", "c_", "c", "prereview-held"]) {
+      const want = repo.queued().filter((m) => m.ref?.startsWith(`${prefix}:`)).map((m) => m.ref);
+      expect(repo.queuedRefs(prefix), prefix).toEqual(want);
+      expect(repo.queuedWithRefPrefix(prefix).map((m) => m.ref), prefix).toEqual(want);
+    }
+    expect(repo.queuedRefs("ci")).toEqual(["ci:2"]);
+  });
+
+  it("changes a batch in one statement: only those whose reason differs, returned in the order given (BTL-305)", () => {
+    const repo = new SessionMessagesRepo(memDb());
+    for (const id of ["m1", "m2", "m3"]) repo.enqueue({ ...base, id, expectsReply: false, interrupt: false, meta: null });
+    repo.setBlocked(["m2"], "closed", 5);
+    expect(repo.setBlocked(["m3", "m2", "m1", "nope"], "closed", 9)).toEqual(["m3", "m1"]);
+    expect(repo.get("m2")).toMatchObject({ blockedReason: "closed", blockedSince: 5 });
+    expect(repo.setBlocked([], "closed", 9)).toEqual([]);
+    repo.readdress(["m1", "m2"], "z");
+    expect(repo.get("m1")).toMatchObject({ toSession: "z", blockedReason: null });
+    expect(repo.get("m3")).toMatchObject({ toSession: "c", blockedReason: "closed" });
+    repo.setStuckReceipt(["m1", "m3"], 11);
+    repo.clearStuckReceipt(["m3"]);
+    expect([repo.get("m1")?.stuckReceiptAt, repo.get("m3")?.stuckReceiptAt]).toEqual([11, null]);
+  });
+
   it("counts every attempt with its time and result, only while queued; the count stays after delivery (BTL-279)", () => {
     const repo = new SessionMessagesRepo(memDb());
     repo.enqueue({ ...base, id: "m1", kind: "instruction", expectsReply: true, interrupt: false, meta: null });
