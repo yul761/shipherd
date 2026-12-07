@@ -31,11 +31,28 @@ describe("applyHookEnvelope", () => {
     const { sessions, deps } = setup();
     applyHookEnvelope(env("SessionStart", "s1", { ticket: "PROJ-1", shipherdSession: "s1" }), deps);
     const eff = applyHookEnvelope(env("SessionStart", "s2", { ticket: null, shipherdSession: "s1" }, { source: "clear" }), deps);
-    expect(eff).toEqual({ kind: "session_started", sessionId: "s2", ticketKey: "PROJ-1", replaced: "s1" });
+    expect(eff).toEqual({ kind: "session_started", sessionId: "s2", ticketKey: "PROJ-1", replaced: "s1", cleared: true });
     expect(sessions.head("s1")?.id).toBe("s2");
     // 再 clear 一次，链继续延长
     applyHookEnvelope(env("SessionStart", "s3", { shipherdSession: "s1" }, { source: "clear" }), deps);
     expect(sessions.head("s1")?.id).toBe("s3");
+  });
+
+  it("only a /clear in a Shipherd terminal says the terminal was cleared (BTL-306: Shipherd wipes its scrollback)", () => {
+    const { deps } = setup();
+    applyHookEnvelope(env("SessionStart", "s1", { ticket: "PROJ-1", shipherdSession: "s1" }), deps);
+    // 用户自己在终端里敲的 /clear、Shipherd 换新发的 /clear，到这里都一样：SessionStart 的 source 是 clear。
+    expect(applyHookEnvelope(env("SessionStart", "s2", { shipherdSession: "s1" }, { source: "clear" }), deps)).toMatchObject({ cleared: true });
+    // compact、resume、全新启动都不算。
+    expect(applyHookEnvelope(env("SessionStart", "s3", { shipherdSession: "s1" }, { source: "compact" }), deps)).not.toHaveProperty("cleared");
+    expect(applyHookEnvelope(env("SessionStart", "s4", { shipherdSession: "s1" }, { source: "resume" }), deps)).not.toHaveProperty("cleared");
+    expect(applyHookEnvelope(env("SessionStart", "t1", { shipherdSession: "t1" }, { source: "startup" }), deps)).not.toHaveProperty("cleared");
+    // 普通消息里写着 /clear 只是一条 UserPromptSubmit，不是 SessionStart。
+    expect(applyHookEnvelope(env("UserPromptSubmit", "s4", { shipherdSession: "s1" }, { prompt: "please /clear the cache" }), deps)).not.toHaveProperty("cleared");
+    // 不在 Shipherd 终端里的 /clear（外面的终端）：没有 Shipherd 的终端可清。
+    expect(applyHookEnvelope(env("SessionStart", "x2", {}, { source: "clear" }), deps)).not.toHaveProperty("cleared");
+    // 终端里嵌套启动的 claude 不是这个终端的会话。
+    expect(applyHookEnvelope(env("SessionStart", "n1", { shipherdSession: "s1" }, { source: "startup" }), deps)).toEqual({ kind: "nested", sessionId: "n1" });
   });
 
   it("/clear leaves the new head waiting at an empty prompt (plan 16 R28: no Stop follows a /clear)", () => {
@@ -208,7 +225,8 @@ describe("applyHookEnvelope", () => {
     applyHookEnvelope(env("SessionStart", "A", { ticket: "PROJ-1", shipherdSession: "A" }), deps);
     sessions.delete("B");
     const eff = applyHookEnvelope(env("SessionStart", "B", { shipherdSession: "A" }, { source: "clear" }), deps);
-    expect(eff).toEqual({ kind: "session_started", sessionId: "B", ticketKey: "PROJ-1", replaced: null });
+    // 链没接上，终端里的旧内容照样要清（BTL-306）。
+    expect(eff).toEqual({ kind: "session_started", sessionId: "B", ticketKey: "PROJ-1", replaced: null, cleared: true });
     expect(sessions.get("B")).toBeNull();
     expect(sessions.head("A")?.id).toBe("A");
   });

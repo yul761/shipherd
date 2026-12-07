@@ -185,3 +185,64 @@ test("the refresh button works and a draft blocks it", { tag: "@smoke" }, async 
     await expectHandoffStored(page);
   });
 });
+
+/**
+ * 终端跟着 /clear 清屏（BTL-306）：Claude Code 经典界面的 /clear 只擦看得见的一屏，不清回滚区（假 claude 照样做），
+ * 旧对话留在新 session 上面。Shipherd 收到 SessionStart（source=clear）就清这个终端的回滚区：用户敲的 /clear、换新发的 /clear 都清；
+ * 普通消息里写着 /clear 不清；切走再回来（从回放重建）旧内容也不回来。
+ */
+test("a /clear clears the terminal's scrollback; a message that mentions /clear does not", async ({ makeSandbox, launch }) => {
+  const s = makeSandbox();
+  // 切走的终端不留着：回来时从回放缓冲重建。
+  s.env = { ...FAST, SHIPHERD_TERMINAL_CACHE: "0" };
+  const { page } = await launch(s);
+  /** 滚到回滚区最上面，读看得见的行（假 claude 不开鼠标上报，滚轮滚的是终端自己）。 */
+  const topText = async (): Promise<string> => {
+    const box = (await page.locator(".terminal-wrap:visible .xterm").boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    for (let i = 0; i < 5; i++) await page.mouse.wheel(0, -5000);
+    return terminalText(page);
+  };
+  await withLogs(s, async () => {
+    await completeWizard(page, s);
+    await newTicket(page, s, "CL-1");
+    await openSession(page);
+    await typeLine(page, "/fake-flood 80");
+    await expect.poll(() => terminalText(page)).toContain("flood line 80");
+    // 滚轮真能滚到最上面：下面「没有旧内容」的判断才有意义。
+    await expect.poll(topText).toContain("flood line 1 ");
+
+    // 1. 普通消息里写着 /clear：不是 /clear，回滚区原样。
+    await typeLine(page, "please /clear the cache");
+    await expect.poll(() => terminalText(page)).toContain("收到：please /clear the cache");
+    await page.waitForTimeout(1000);
+    await expect.poll(topText).toContain("flood line 1 ");
+
+    // 2. 用户自己敲 /clear：回滚区清掉，最上面就是新 session。
+    await typeLine(page, "/clear");
+    await expect.poll(() => terminalText(page)).toContain("fake claude cleared");
+    await expect.poll(topText).not.toContain("flood line");
+    expect(await topText()).toContain("fake claude cleared");
+    // 切到别的页签再回来（终端从回放缓冲重建）：旧内容不回来。
+    await openTicketTab(page, "overview");
+    await openTicketTab(page, "terminal");
+    await expect.poll(() => terminalText(page)).toContain("fake claude cleared");
+    expect(await topText()).not.toContain("flood line");
+
+    // 3. 换新（↻）发的 /clear 也清。
+    await typeLine(page, "/fake-flood 80");
+    await expect.poll(() => terminalText(page)).toContain("flood line 80");
+    await expect.poll(topText).toContain("flood line 1 ");
+    // 回一句话停下（Stop）：换新等的就是停着的 session。
+    await typeLine(page, "hello");
+    await expect.poll(() => terminalText(page)).toContain("收到：hello");
+    await expect(async () => {
+      await refreshButton(page).click();
+      await expect.poll(() => steps(s), { timeout: 2000 }).toContain("/handoff");
+    }).toPass({ timeout: 30_000 });
+    await expect.poll(() => steps(s), { timeout: 90_000 }).toContain("resume");
+    await expect.poll(() => terminalText(page)).toContain(RESUME);
+    expect(clearedIds(s)).toHaveLength(2);
+    await expect.poll(topText).not.toContain("flood line");
+  });
+});

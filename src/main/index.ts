@@ -3696,6 +3696,9 @@ async function bootstrap(): Promise<void> {
       // 终端按 SHIPHERD_SESSION 记：--resume 有时换 session id，唤醒（WS-M B）和交任务等的都是终端的 id。
       if (effect.kind === "session_started") {
         pty.markStarted(env.shipherdSession ?? effect.sessionId);
+        // /clear 过（Shipherd 换新发的、用户自己敲的）：claude 经典界面不清回滚区，旧对话会留在新 session 上面，替它清掉（BTL-306）。
+        // 按 hook 发生的时间判断：终端重开以前的 /clear（迟到的 hook）不清重开以后的内容。
+        if (effect.cleared) pty.clearScrollback(env.shipherdSession ?? effect.sessionId, env.receivedAt);
         // 信箱：/clear、resume 之后 head 换了，投影按新的 head 对一遍。
         mailbox.syncTerm(env.shipherdSession ?? effect.sessionId);
       }

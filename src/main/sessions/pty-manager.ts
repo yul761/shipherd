@@ -216,6 +216,9 @@ export interface DeliverOptions {
 /** blocked：recheck 在粘贴前说不行（用户刚输入过、别的自动输入在递、session 又忙了……），什么都没写。 */
 export type DeliverResult = "sent" | "exited" | "timeout" | "blocked";
 
+/** 清回滚区（ED3）：只清回滚区，不动看得见的那一屏和光标（BTL-306，见 PtyManager.clearScrollback）。 */
+export const CLEAR_SCROLLBACK = "\x1b[3J";
+
 /** 最多保留多少个已退出终端的记录（用于快速失败的 claude 也能看到退出码）。 */
 export const EXITED_LIMIT = 20;
 
@@ -611,6 +614,25 @@ export class PtyManager {
     const done = this.exited.get(termId);
     if (done && done.mark.epoch === mark.epoch && done.mark.end === mark.end) return { data: "", exitCode: done.exitCode, mark: done.mark };
     return null;
+  }
+
+  /**
+   * 这个终端里的 claude 刚 /clear 过（SessionStart 的 source 是 clear，BTL-306）：把回滚区清掉。
+   * Claude Code 经典（非全屏）界面的 /clear 只逐行擦掉看得见的那一屏、从头重画（ESC[H 加一串 ESC[2K），不发 ESC[2J，也不发清回滚区的
+   * ESC[3J，旧的对话一直留在回滚区里，新 session 接在下面（Windows 上默认就是这种界面，macOS 上默认的全屏界面没有回滚区）。
+   * 做法是往这个终端的输出流里补一个 ESC[3J，和真正的输出走同一条路：渲染进程的 xterm、回放缓冲（重新挂上、切回来重放时一样）、
+   * since 的位置都对得上。ESC[3J 只清回滚区，不动看得见的那一屏和光标：hook 在 claude 重画之前到还是之后到，结果都一样。
+   * 主进程的屏幕（scrollback 0）、草稿、lastOutputAt 都不受影响：这不是 claude 的输出，也不是用户的输入。
+   * at 是 /clear 发生的时间（hook 的 receivedAt）：早于这个终端打开的（重开之前的、迟到的 hook）不清，免得清掉重开以后的内容。
+   * 返回清了没有；终端不在了、已经退出返回 false。
+   */
+  clearScrollback(termId: string, at: number): boolean {
+    const t = this.terms.get(termId);
+    if (!t || t.exited || at < t.openedAt) return false;
+    pushOutput(t, CLEAR_SCROLLBACK);
+    this.guard(termId, "screen write", () => t.screen.write(CLEAR_SCROLLBACK));
+    this.events.data(termId, CLEAR_SCROLLBACK);
+    return true;
   }
 
   /** claude 的 SessionStart hook 到了：启动对话框已经过去，可以交任务了。 */

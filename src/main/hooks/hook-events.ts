@@ -7,8 +7,9 @@ export type HookEffect =
   /**
    * resumed：Shipherd 终端里 resume 起来的 session，停在输入框等着（BTL-190 第 2+3 点：马上递卡片上答好的回答）。
    * fresh：Shipherd 终端里全新启动（source startup）的 session，同样停在空输入框上（BTL-190 follow-up D）。
+   * cleared：Shipherd 终端里的 claude 刚 /clear 过（Shipherd 换新发的、用户自己敲的都算）：这个终端的回滚区要清掉（BTL-306）。
    */
-  | { kind: "session_started"; sessionId: string; ticketKey: string | null; replaced: string | null; resumed?: true; fresh?: true }
+  | { kind: "session_started"; sessionId: string; ticketKey: string | null; replaced: string | null; resumed?: true; fresh?: true; cleared?: true }
   | { kind: "nested"; sessionId: string }
   | { kind: "waiting"; sessionId: string; waiting: boolean }
   | { kind: "ended"; sessionId: string }
@@ -105,7 +106,13 @@ export function applyHookEnvelope(
       // 只管 Shipherd 终端里的（嵌套的 claude 上面已经返回）。
       const fresh = source === "startup" && env.shipherdSession === id && sessions.get(id) !== null;
       if (fresh) sessions.setWaiting(id, true, at);
-      return { kind: "session_started", sessionId: id, ticketKey, replaced, ...(resumed && { resumed: true as const }), ...(fresh && { fresh: true as const }) };
+      // /clear 过的 Shipherd 终端：claude 经典界面的 /clear 不清回滚区，旧对话留在新 session 上面，Shipherd 自己清（BTL-306）。
+      // 只看 hook 本身（SessionStart 的 source），不看链接没接上：终端里的旧内容不管库里怎么记都该清。普通消息里写着 /clear 不会有 SessionStart。
+      const cleared = source === "clear" && Boolean(env.shipherdSession);
+      return {
+        kind: "session_started", sessionId: id, ticketKey, replaced,
+        ...(resumed && { resumed: true as const }), ...(fresh && { fresh: true as const }), ...(cleared && { cleared: true as const }),
+      };
     }
     case "Stop":
       ensure();

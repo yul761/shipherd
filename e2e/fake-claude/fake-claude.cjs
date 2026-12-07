@@ -30,6 +30,7 @@
 //     输入 /fake-limit <文字> 时像 Claude Code 撞了额度：写一条它合成的 assistant 报错（isApiErrorMessage、model <synthetic>），
 //       再写 system / turn_duration 结束这一轮，不跑 Stop（真的 CLI 这时触发的是 StopFailure）；
 //     输入 /clear 时像 Claude Code：换一个新的 session id 和新的 transcript，跑 SessionStart（source=clear），停在空的输入框上（没有 Stop）；
+//       屏幕像经典界面那样只擦看得见的一屏（ESC[H 加逐行 ESC[2K），不清回滚区；
 //     每条 assistant 记录都带 usage：上下文是 FAKE_CLAUDE_CONTEXT_TOKENS（e2e 用它撑过换新的阈值），/clear 之后从头算，回到 CLEARED_CONTEXT；
 //     交互日志另有 interactive-allow <id> <JSON>：--settings 文件里 permissions.allow 的内容；
 //     交互日志 interactive new/resume 行末尾带 guide=<--append-system-prompt-file 的路径>（没有就是空）；
@@ -697,6 +698,10 @@ function interactive() {
       register();
       log(`clear ${sessionId}`);
       runHooks("SessionStart", { session_id: sessionId, cwd, source: "clear", transcript_path: transcript });
+      // 屏幕也像 Claude Code 经典（非全屏）界面那样清：回到左上角，逐行擦掉看得见的那一屏，再从头画。不发 ESC[2J、ESC[3J，
+      // 回滚区里的旧内容原样留着（BTL-306：Shipherd 自己清回滚区）。
+      const rows = process.stdout.rows || 24;
+      process.stdout.write(`\x1b[H${"\x1b[2K\x1b[1B".repeat(rows)}\x1b[H`);
       out(`fake claude cleared (${sessionId.slice(0, 8)})\n> `);
       return;
     }

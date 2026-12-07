@@ -605,6 +605,106 @@ describe("PtyManager screen reads (BTL-277 lazy parsing)", () => {
   });
 });
 
+describe("PtyManager.clearScrollback (BTL-306)", () => {
+  const ROWS = 30;
+  /** 一屏多的旧输出：最后一行 old 60，前面的早就滚进回滚区了。 */
+  const OLD = Array.from({ length: 60 }, (_, i) => `old ${i + 1}\r\n`).join("");
+  /**
+   * Claude Code 2.1.337 经典（非全屏）界面里 /clear 实际发出的字节（在 macOS 上用 pty 抓的）：ESC[H，逐行 ESC[2K ESC[1B 擦掉可见的那一屏，
+   * 再 ESC[H 从头画新的 banner。没有 ESC[2J，也没有清回滚区的 ESC[3J：回滚区里的旧内容一直留着。
+   */
+  const CLAUDE_CLEAR = `\x1b[H${"\x1b[2K\x1b[1B".repeat(ROWS)}\x1b[H`;
+  const BANNER = "Claude Code v2.1.337\r\n\r\n❯ /clear\r\n";
+
+  /** 用一个带回滚区的 xterm 把字节画出来（和渲染进程的 xterm 同一个解析器），返回全部行（回滚区加屏幕），去掉空行。 */
+  async function render(data: string): Promise<string[]> {
+    const { Terminal } = await import("@xterm/headless");
+    const t = new Terminal({ cols: 100, rows: ROWS, scrollback: 3000, allowProposedApi: true, logLevel: "off" });
+    await new Promise<void>((r) => t.write(data, r));
+    const b = t.buffer.active;
+    const out: string[] = [];
+    for (let i = 0; i < b.length; i++) {
+      const l = b.getLine(i)?.translateToString(true) ?? "";
+      if (l.trim() !== "") out.push(l);
+    }
+    t.dispose();
+    return out;
+  }
+
+  function opened(at = 1000) {
+    // 只假装时钟：xterm 画完的回调要靠真的定时器。
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(at);
+    const s = setup();
+    s.mgr.open("t1", { file: "/bin/claude", args: [] }, { cwd: "/w", env: {}, cols: 100, rows: ROWS });
+    return s;
+  }
+  afterEach(() => vi.useRealTimers());
+
+  it("root cause: Claude Code's /clear leaves the old output in the scrollback of the terminal", async () => {
+    const { mgr, spawned } = opened();
+    spawned[0].pty.emit(OLD);
+    spawned[0].pty.emit(CLAUDE_CLEAR + BANNER);
+    const lines = await render(mgr.snapshot("t1").data);
+    expect(lines).toContain("old 1");
+    expect(lines.at(-1)).toBe("❯ /clear");
+  });
+
+  it("appends ESC[3J to the terminal's output: the renderer gets it, and the replay buffer and since() keep it in order", () => {
+    const { mgr, spawned, data } = opened();
+    spawned[0].pty.emit(OLD);
+    const { mark } = mgr.snapshotAt("t1");
+    expect(mgr.clearScrollback("t1", 2000)).toBe(true);
+    spawned[0].pty.emit(CLAUDE_CLEAR + BANNER);
+    expect(data.map(([id, d]) => [id, d])).toEqual([["t1", OLD], ["t1", "\x1b[3J"], ["t1", CLAUDE_CLEAR + BANNER]]);
+    expect(mgr.snapshot("t1").data).toBe(`${OLD}\x1b[3J${CLAUDE_CLEAR}${BANNER}`);
+    expect(mgr.since("t1", mark)?.data).toBe(`\x1b[3J${CLAUDE_CLEAR}${BANNER}`);
+  });
+
+  it("whether the hook lands before or after Claude Code redraws, the replayed terminal shows only the new session", async () => {
+    for (const hookFirst of [true, false]) {
+      const { mgr, spawned } = opened();
+      spawned[0].pty.emit(OLD);
+      if (hookFirst) mgr.clearScrollback("t1", 2000);
+      spawned[0].pty.emit(CLAUDE_CLEAR + BANNER);
+      if (!hookFirst) mgr.clearScrollback("t1", 2000);
+      expect(await render(mgr.snapshot("t1").data)).toEqual(["Claude Code v2.1.337", "❯ /clear"]);
+      // 之后的输出照常接在后面。
+      spawned[0].pty.emit("new reply\r\n");
+      expect((await render(mgr.snapshot("t1").data)).at(-1)).toBe("new reply");
+    }
+  });
+
+  it("keeps the main-process screen, the draft and the output clock as they were", () => {
+    const { mgr, spawned } = opened();
+    spawned[0].pty.emit(`${OLD}❯ draft`);
+    const before = mgr.screenLines("t1");
+    const lastOutput = mgr.lastOutputAt("t1");
+    vi.setSystemTime(5000);
+    mgr.clearScrollback("t1", 5000);
+    expect(mgr.screenLines("t1")).toEqual(before);
+    expect(mgr.lastOutputAt("t1")).toBe(lastOutput);
+    expect(mgr.lastUserInputAt("t1")).toBe(0);
+  });
+
+  it("does nothing for another terminal, a closed one, or a /clear that happened before this terminal was opened", () => {
+    const { mgr, spawned, data } = opened(1000);
+    mgr.open("t2", { file: "/bin/claude", args: [] }, { cwd: "/w", env: {} });
+    spawned[0].pty.emit("one");
+    spawned[1].pty.emit("two");
+    expect(mgr.clearScrollback("t2", 2000)).toBe(true);
+    expect(mgr.snapshot("t1").data).toBe("one");
+    expect(mgr.snapshot("t2").data).toBe("two\x1b[3J");
+    // 终端重开以前的 /clear（迟到的 hook）：不能清掉重开以后的内容。
+    expect(mgr.clearScrollback("t1", 999)).toBe(false);
+    expect(mgr.clearScrollback("nope", 2000)).toBe(false);
+    spawned[0].pty.emitExit(0);
+    expect(mgr.clearScrollback("t1", 2000)).toBe(false);
+    expect(mgr.snapshot("t1").data).toBe("one");
+    expect(data.filter(([id]) => id === "t1").map(([, d]) => d)).toEqual(["one"]);
+  });
+});
+
 describe("trimBuffer", () => {
   it("keeps short buffers and cuts long ones at a line boundary", () => {
     expect(trimBuffer("abc")).toBe("abc");
