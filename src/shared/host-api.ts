@@ -134,8 +134,6 @@ export interface CoreInit {
   shellPid: number;
   /** 起来时窗口看得见没有（核心重启后不能当作藏着：藏着时推送会攒着不发）。之后的变化走 window.state 通知。 */
   windowVisible: boolean;
-  /** 登录时自动打开（app.getLoginItemSettings().openAtLogin）。 */
-  openAtLogin: boolean;
 }
 
 /** 核心进程启动失败（主进程弹框、退出；不重启）。 */

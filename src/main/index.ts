@@ -317,13 +317,6 @@ function coreInit(generation: number, skipBackupOnce: boolean): CoreInit {
     usingLegacyUserData,
     shellPid: process.pid,
     windowVisible: windowVisible(win),
-    openAtLogin: (() => {
-      try {
-        return app.getLoginItemSettings().openAtLogin;
-      } catch {
-        return false;
-      }
-    })(),
   };
 }
 

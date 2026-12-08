@@ -273,7 +273,7 @@ export interface IpcDeps {
   devSend: Pick<DevSender, "send">;
   /** 启动健康检查（healthReady）：分叉要用的 claude 路径和 shipherd-hook 在它之后才知道。 */
   forkReady: () => Promise<void>;
-  autostart: { get(): AutostartState; set(on: boolean): AutostartState };
+  autostart: { get(): Promise<AutostartState>; set(on: boolean): Promise<AutostartState> };
   /** 防休眠开关（只在内存里，启动时是关的）。 */
   keepAwake: { isOn(): boolean; set(on: boolean): void };
   /** 更新提示（BTL-253）。 */

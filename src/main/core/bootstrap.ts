@@ -46,7 +46,7 @@ import { CostPolicyService } from "../cost/cost-policy";
 import { backgroundMetricEvents, costMetricEvents } from "../cost/metric-events";
 import { parseThresholds } from "../routing/spend";
 import { CostPolicyError, type CostBreakerView } from "../../shared/cost";
-import type { MergeEvent, NowNotice, NowTarget, NowView } from "../../shared/types";
+import type { AutostartState, MergeEvent, NowNotice, NowTarget, NowView } from "../../shared/types";
 import { AvailabilityRepo } from "../db/availability-repo";
 import type { Session, TicketCloseSource, TicketRepo, WatchedPr } from "../../shared/types";
 import { effectiveStatus, ticketFinished } from "../../shared/types";
@@ -3763,11 +3763,17 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     pty.killAll();
   };
 
+  // 登录项每次都问主进程（BTL-310：用户可能在系统设置里改过，核心进程不留镜像）；设完再读一次真实的值。
   const autostart = {
-    get: () => autostartState({ packaged: app.isPackaged, platform: process.platform, openAtLogin: () => app.getLoginItemSettings().openAtLogin }),
-    set: (on: boolean) => {
-      if (!autostart.get().supported) throw new SettingError(M().autostartUnsupported);
-      app.setLoginItemSettings({ openAtLogin: on });
+    get: async (): Promise<AutostartState> => {
+      const o = { packaged: app.isPackaged, platform: process.platform };
+      if (!autostartState({ ...o, openAtLogin: () => false }).supported) return autostartState({ ...o, openAtLogin: () => false });
+      const { openAtLogin } = await app.getLoginItemSettings();
+      return autostartState({ ...o, openAtLogin: () => openAtLogin });
+    },
+    set: async (on: boolean): Promise<AutostartState> => {
+      if (!(await autostart.get()).supported) throw new SettingError(M().autostartUnsupported);
+      await app.setLoginItemSettings({ openAtLogin: on });
       return autostart.get();
     },
   };

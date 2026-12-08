@@ -36,7 +36,6 @@ export class CoreHost {
   private metrics: HostAppMetric[] = [];
   private idle = { idleSeconds: 0, locked: false, at: 0 };
   private visible = false;
-  private openAtLogin: boolean;
   private readonly power = new EventEmitter();
   private readonly windowEvents = new EventEmitter();
   private timers: ReturnType<typeof setInterval>[] = [];
@@ -52,7 +51,6 @@ export class CoreHost {
     this.call = typedCaller<HostRequests>(d.ep);
     this.notice = typedEmitter<HostNotices>(d.ep);
     this.onNotice = typedListener<CoreNotices>(d.ep);
-    this.openAtLogin = d.init.openAtLogin;
     this.visible = d.init.windowVisible;
     this.app.isPackaged = d.init.isPackaged;
     this.power.setMaxListeners(50);
@@ -126,10 +124,11 @@ export class CoreHost {
     getPreferredSystemLanguages: (): string[] => this.d.init.preferredSystemLanguages,
     getAppMetrics: (): AppMetricLike[] =>
       this.metrics.map((m) => ({ pid: m.pid, type: m.type, cpu: { percentCPUUsage: m.cpu, cumulativeCPUUsage: m.cumulativeCpu }, memory: { workingSetSize: m.memoryKb, peakWorkingSetSize: m.peakKb } })),
-    getLoginItemSettings: (): { openAtLogin: boolean } => ({ openAtLogin: this.openAtLogin }),
-    setLoginItemSettings: (s: { openAtLogin: boolean }): void => {
-      this.openAtLogin = s.openAtLogin;
-      this.fire(this.call("app.loginItem.set", { openAtLogin: s.openAtLogin }), "setting the login item");
+    /** 每次都问主进程（用户可能在系统设置里改了登录项），不留镜像。 */
+    getLoginItemSettings: (): Promise<{ openAtLogin: boolean }> => this.call("app.loginItem.get", null),
+    /** 等主进程真的设好了才算完；失败就抛给调用方。 */
+    setLoginItemSettings: async (s: { openAtLogin: boolean }): Promise<void> => {
+      await this.call("app.loginItem.set", { openAtLogin: s.openAtLogin });
     },
     quit: (): void => this.fire(this.call("app.quit", null), "quit"),
     /** bindFocusCatchUp 用：窗口拿到焦点。 */
