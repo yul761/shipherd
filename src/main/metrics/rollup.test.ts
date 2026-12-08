@@ -10,7 +10,7 @@ import { memDb } from "../test-utils";
 import type { RegistryModel } from "../../shared/model-routing";
 import { Metrics } from "./events";
 import { readAvoidable, readFacts, readRisk, type Facts, type PrFact, type SessionFact, type UsageFact } from "./facts";
-import { computeDaily, dayOf, isShipherdMade, MetricsRollup, prMetrics, ROLLUP_DAYS, startOfDay, ticketMetrics, UNRATED, usdOf, weightedOf } from "./rollup";
+import { computeDaily, computeRollup, dayOf, isShipherdMade, MetricsRollup, prMetrics, ROLLUP_DAYS, startOfDay, ticketMetrics, UNRATED, usdOf, weightedOf } from "./rollup";
 
 const H = 60 * 60_000;
 const T0 = new Date(2026, 9, 1, 9, 0, 0).getTime();
@@ -327,5 +327,106 @@ describe("MetricsRollup", () => {
     expect(r.run()).toBe(false);
     // 一直失败也不会每次都重算：按上次开始跑的时间算新旧。
     expect(r.runIfStale(10)).toBe(false);
+  });
+});
+
+describe("MetricsRollup off the main thread (BTL-301)", () => {
+  const seeded = () => {
+    const db = memDb();
+    const tickets = new TicketsRepo(db);
+    tickets.insert({ key: "T-1", title: null, status: "active", statusManual: null, createdAt: 1, archivedAt: null });
+    const repoId = tickets.addRepo({ ticketKey: "T-1", repoPath: "/r/app", workMode: "branch", worktreePath: null, branch: "feat/a", createdAt: 1 });
+    const prs = new TicketPrsRepo(db);
+    const link = (n: number, branch: string) =>
+      prs.link({ ticketKey: "T-1", url: `https://github.com/o/app/pull/${n}`, slug: "o/app", repoId, number: n, headBranch: branch, state: "merged", source: "branch", linkedAt: T0, openedAt: T0 + H, mergedAt: T0 + 10 * H }).pr;
+    const a = link(7, "feat/a");
+    const b = link(8, "feat/b");
+    new SessionsRepo(db).insertIfAbsent({ id: "s1", ticketKey: "T-1", cwd: "/r/app", origin: "shipherd", gitBranch: "feat/a", createdAt: T0 });
+    const gate = new MergeGateRepo(db);
+    const holdId = gate.addHold({ repoPath: "/r/app", branch: "feat/a", target: "main", kind: "pr", prUrl: a.url, sessionId: "s1", ticketKey: "T-1", createdAt: T0 + 9 * H });
+    gate.releaseHold(holdId, "merged", T0 + 10 * H);
+    const repo = new MetricsRepo(db);
+    const now = T0 + 20 * H;
+    const m = new Metrics({ repo, now: () => now });
+    return { db, repo, gate, a, b, now, record: m.recordEvent };
+  };
+  /** 和线程池一样：只读地算，结果过一遍 JSON（只能带能序列化的值）。 */
+  const viaJson = (db: ReturnType<typeof memDb>) => {
+    const calls: number[] = [];
+    const exec = async (input: Parameters<typeof computeRollup>[1]) => {
+      calls.push(input.now);
+      return JSON.parse(JSON.stringify(computeRollup({ db, repo: new MetricsRepo(db), holds: new MergeGateRepo(db) }, JSON.parse(JSON.stringify(input)))));
+    };
+    return { exec, calls };
+  };
+  const snapshot = (db: ReturnType<typeof memDb>, repo: MetricsRepo) => ({
+    made: (db.prepare(`SELECT id, shipherd_made FROM ticket_prs ORDER BY id`).all() as { id: number; shipherd_made: number }[]).map((x) => [Number(x.id), Number(x.shipherd_made)]),
+    events: repo.events(0).map((e) => [e.kind, e.prId]).sort(),
+    daily: repo.daily("2000-01-01"),
+  });
+
+  it("gives exactly what the main-thread run gives, the merges recorded in this run counted in its rollup", async () => {
+    const local = seeded();
+    new MetricsRollup({ db: local.db, repo: local.repo, holds: local.gate, registry: () => [], record: local.record, since: () => T0, now: () => local.now }).run();
+    const pooled = seeded();
+    const { exec, calls } = viaJson(pooled.db);
+    const r = new MetricsRollup({ db: pooled.db, repo: pooled.repo, holds: pooled.gate, registry: () => [], record: pooled.record, since: () => T0, now: () => pooled.now, exec });
+    await expect(r.runAsync()).resolves.toBe(true);
+    // 第一遍补记了两条合并：重算一遍，新记的合并事件算进去。
+    expect(calls).toHaveLength(2);
+    expect(snapshot(pooled.db, pooled.repo)).toEqual(snapshot(local.db, local.repo));
+    expect(find(pooled.repo.daily("2000-01-01"), "event:manual_merge")).toHaveLength(1);
+    expect(r.lastRun).toBe(pooled.now);
+    // 没有新合并：算一遍就写。
+    await r.runAsync();
+    expect(calls).toHaveLength(3);
+  });
+
+  it("shares one computation between callers that ask at the same time, and runIfStaleAsync waits for it", async () => {
+    const s = seeded();
+    const { exec, calls } = viaJson(s.db);
+    const r = new MetricsRollup({ db: s.db, repo: s.repo, holds: s.gate, registry: () => [], record: () => false, since: () => T0, now: () => s.now, exec });
+    const [x, y, z] = [r.runAsync(), r.runAsync(), r.runIfStaleAsync(60_000)];
+    expect(await Promise.all([x, y, z])).toEqual([true, true, true]);
+    expect(calls).toHaveLength(1);
+    await expect(r.runIfStaleAsync(60_000)).resolves.toBe(false);
+  });
+
+  it("writes shipherd_made against the stored value at write time, not the one the worker saw", async () => {
+    const s = seeded();
+    let release!: () => void;
+    const gate = new Promise<void>((res) => (release = res));
+    const exec = async (input: Parameters<typeof computeRollup>[1]) => {
+      const c = computeRollup({ db: s.db, repo: new MetricsRepo(s.db), holds: new MergeGateRepo(s.db) }, input);
+      await gate;
+      return c;
+    };
+    const r = new MetricsRollup({ db: s.db, repo: s.repo, holds: s.gate, registry: () => [], record: () => false, since: () => T0, now: () => s.now, exec });
+    const p = r.runAsync();
+    // 算完、写之前：a 被别处标成了 0、b 被删了。
+    s.db.prepare(`UPDATE ticket_prs SET shipherd_made = 0 WHERE id = ?`).run(s.a.id);
+    s.db.prepare(`DELETE FROM ticket_prs WHERE id = ?`).run(s.b.id);
+    release();
+    await expect(p).resolves.toBe(true);
+    const made = s.db.prepare(`SELECT id, shipherd_made FROM ticket_prs ORDER BY id`).all() as { id: number; shipherd_made: number }[];
+    expect(made.map((x) => [Number(x.id), Number(x.shipherd_made)])).toEqual([[s.a.id, 1]]);
+  });
+
+  it("a failed computation is not a run: false, logged, and not retried until it is stale again", async () => {
+    const s = seeded();
+    const logs: string[] = [];
+    let now = s.now;
+    const r = new MetricsRollup({
+      db: s.db, repo: s.repo, holds: s.gate, registry: () => [], record: () => false, since: () => T0, now: () => now, log: (m) => logs.push(m),
+      exec: async () => { throw new Error("worker crashed"); },
+    });
+    await expect(r.runAsync()).resolves.toBe(false);
+    expect(logs).toEqual(["metrics: rollup failed"]);
+    expect(r.lastRun).toBe(0);
+    expect(s.repo.daily("2000-01-01")).toEqual([]);
+    await expect(r.runIfStaleAsync(H)).resolves.toBe(false);
+    now += H;
+    await expect(r.runIfStaleAsync(H)).resolves.toBe(false);
+    expect(logs).toHaveLength(2);
   });
 });

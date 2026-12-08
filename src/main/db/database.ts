@@ -76,6 +76,34 @@ export function tuneReads(db: Db, file: string): void {
 }
 
 /**
+ * 线程池的只读连接（BTL-301）：写只在打开 openDatabase 的那个线程上做，worker 只读。
+ * 主连接已经把库设成 WAL（journal_mode 是持久的）：这里不是 WAL 就不用（WAL 下读不挡写、写不挡读，别的模式会互相锁住）。
+ * busy_timeout：主连接做 checkpoint、建索引时偶尔要等锁；query_only：连接本身就拒绝写（只读打开以外再加一道）。
+ * 读缓存比主连接小（每个线程一份）。schema：主线程迁移到的版本；对不上（主线程还在迁移、装回了旧版本）就不用这个连接。
+ */
+export function openReadOnly(file: string, o: { watch?: Pick<TableWatch, "attach">; schema?: number; busyMs?: number } = {}): Db {
+  const raw = new DatabaseSync(file, { readOnly: true });
+  const db = cacheStatements(o.watch ? o.watch.attach(raw) : raw);
+  try {
+    db.exec(`PRAGMA busy_timeout = ${Math.max(0, Math.floor(o.busyMs ?? READ_ONLY_BUSY_MS))}; PRAGMA query_only = ON;`);
+    const mode = (db.prepare("PRAGMA journal_mode").get() as { journal_mode: string }).journal_mode;
+    if (mode.toLowerCase() !== "wal") throw new Error(`the database is not in WAL mode (${mode})`);
+    if (o.schema !== undefined && userVersion(db) !== o.schema) throw new Error(`the database schema is ${userVersion(db)}, expected ${o.schema}`);
+    db.exec("PRAGMA cache_size = -8192; PRAGMA temp_store = MEMORY;");
+    if (file !== ":memory:") db.exec("PRAGMA mmap_size = 268435456;");
+  } catch (e) {
+    db.close();
+    throw e;
+  }
+  return db;
+}
+
+export const READ_ONLY_BUSY_MS = 5000;
+
+/** 库现在的 schema 版本（PRAGMA user_version）。 */
+export const schemaVersion = (db: Db): number => userVersion(db);
+
+/**
  * 不迁移、只读地看一眼某个设置（BTL-289）：启动时打开数据库之前先定界面语言，备份询问、数据比程序新这些对话框才用对语言。
  * 文件不在、没有 settings 表、打不开都返回 null（调用方按系统语言）。
  */
