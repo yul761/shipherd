@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { shouldItems, shouldLabel, type PrAssessmentView, type PreReviewView, type ReviewActResult } from "../../../shared/prereview";
-import { api } from "../api";
+import { shouldItems, shouldLabel, type PrAssessmentView, type PreReviewView, type ReviewActResult, type TicketAssessmentView } from "../../../shared/prereview";
+import { api, reviewLessonsUi } from "../api";
 import { reportError } from "../errors";
 import { assessmentTitle, riskPill } from "../review-view";
 import { S } from "../strings";
@@ -13,12 +13,16 @@ const R = () => S.rv;
 /** ticket 页「Review」标签（工作流 G）：每个 PR（和还没开 PR、交过证据的分支）的就绪、风险、预审、证据、简报。 */
 export function TicketReview({ ticketKey }: { ticketKey: string }) {
   const view = useStateRefetch(`review-${ticketKey}`, () => api.prAssessment(ticketKey));
-  if (view === null) return null;
+  return view === null ? null : <TicketReviewBody view={view} />;
+}
+
+/** TicketReview 的显示部分（只吃 props，测试直接渲染它）。 */
+export function TicketReviewBody({ view }: { view: TicketAssessmentView }) {
   const all = [...view.prs, ...view.branches];
   if (all.length === 0) return <p className="empty" data-testid="ticket-review-empty">{R().none}</p>;
   return (
     <div className="ticket-review" data-testid="ticket-review">
-      {!all[0]!.preReviewEnabled && <p className="muted">{R().off}</p>}
+      {reviewLessonsUi() && !all[0]!.preReviewEnabled && <p className="muted">{R().off}</p>}
       {all.map((a) => <Assessment key={a.prId ?? `b:${a.target?.repoSlug}:${a.target?.branch}`} a={a} />)}
     </div>
   );
@@ -34,8 +38,11 @@ function Assessment({ a }: { a: PrAssessmentView }) {
       .then((r) => setNote(r.ok ? { text: done, error: false } : { text: [R().actFail[r.reason] ?? r.reason, r.detail].filter(Boolean).join(": "), error: true }), reportError)
       .finally(() => setBusy(false));
   };
-  const copy = (text: string) => api.clipboardWrite(text).then(() => setNote({ text: R().copied, error: false }), reportError);
+  const copy = (text: string) => void api.clipboardWrite(text).then(() => setNote({ text: R().copied, error: false }), reportError);
   const prId = a.prId;
+  // 预审和复盘停用（BTL-308）：没有「重新预审」、「预审」这条就绪条件，也没有预审段和挂在预审上的证据、简报（简报、证据都出自一次预审）。
+  // 就绪和风险照旧。
+  const preReview = reviewLessonsUi();
   return (
     <div className="review-pr" data-testid={a.number !== null ? `review-pr-${a.number}` : "review-branch"}>
       <h4 className="policy-group">
@@ -46,28 +53,36 @@ function Assessment({ a }: { a: PrAssessmentView }) {
         {a.readiness && <span className={a.readiness.ready ? "pill approved" : "pill pending"} data-testid="review-ready-badge"> {a.readiness.ready ? R().ready : R().notReady}</span>}
       </h4>
       <div className="actions">
-        {prId !== null && <button data-testid="review-rerun" disabled={busy} onClick={() => act(() => api.preReviewRun(prId), R().rerunQueued)}>{R().rerun}</button>}
-        {prId !== null && <button data-testid="review-regenerate" disabled={busy} onClick={() => act(() => api.briefRegenerate(prId), R().regenerated)}>{R().regenerate}</button>}
+        {preReview && prId !== null && <button data-testid="review-rerun" disabled={busy} onClick={() => act(() => api.preReviewRun(prId), R().rerunQueued)}>{R().rerun}</button>}
+        {preReview && prId !== null && <button data-testid="review-regenerate" disabled={busy} onClick={() => act(() => api.briefRegenerate(prId), R().regenerated)}>{R().regenerate}</button>}
       </div>
       {note && <p className={note.error ? "error" : "muted"} role="status" data-testid="review-note">{note.text}</p>}
 
       <Readiness a={a} />
       <RiskBlock a={a} />
-      <PreReviewBlock a={a} />
-      <EvidenceBlock a={a} />
+      {preReview && <PreReviewBlock a={a} />}
+      {preReview && <EvidenceBlock a={a} />}
+      {preReview && <BriefBlock a={a} busy={busy} act={act} copy={copy} />}
+    </div>
+  );
+}
 
+function BriefBlock({ a, busy, act, copy }: { a: PrAssessmentView; busy: boolean; act: (fn: () => Promise<ReviewActResult>, done: string) => void; copy: (text: string) => void }) {
+  const prId = a.prId;
+  return (
+    <>
       <h5>{R().brief}</h5>
       {a.brief ? (
         <div data-testid="review-brief">
           <pre className="review-brief">{a.brief.markdown}</pre>
           <div className="actions">
-            <button data-testid="review-copy" onClick={() => void copy(a.brief!.markdown)}>{R().copy}</button>
+            <button data-testid="review-copy" onClick={() => copy(a.brief!.markdown)}>{R().copy}</button>
             {a.canPost && prId !== null && <button data-testid="review-post" disabled={busy} onClick={() => act(() => api.briefPost(prId), R().postedDone)}>{R().post}</button>}
             {a.brief.postedAt !== null && <span className="muted">{R().posted(shortTime(a.brief.postedAt))}</span>}
           </div>
         </div>
       ) : <p className="muted">{R().briefNone}</p>}
-    </div>
+    </>
   );
 }
 
@@ -77,7 +92,7 @@ function Readiness({ a }: { a: PrAssessmentView }) {
       <h5>{R().readiness}</h5>
       {!a.readiness ? <p className="muted">{R().notAssessed}</p> : (
         <ul className="review-conditions" data-testid="review-conditions">
-          {a.readiness.conditions.map((c) => (
+          {a.readiness.conditions.filter((c) => reviewLessonsUi() || c.key !== "pre_review").map((c) => (
             <li key={c.key} data-state={c.state}>
               {R().cond[c.key]}{R().colon}<span className={c.state === "fail" ? "error" : c.state === "pass" ? "" : "muted"}>{R().condState[c.state]}</span>
               {c.detail && <span className="muted"> · {c.detail}</span>}

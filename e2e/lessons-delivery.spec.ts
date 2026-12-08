@@ -9,6 +9,8 @@ import { completeWizard, expect, openLessonsAdvanced, test } from "./fixtures";
  */
 test("the lessons page shows how each lesson reaches a session, merges similar ones and turns one into a check", async ({ makeSandbox, launch }) => {
   const s = makeSandbox();
+  // 预审和复盘的内部开关（BTL-308）：默认关，这条用例要用预审、复盘的界面，打开它跑。
+  s.env.SHIPHERD_REVIEW_LESSONS = "1";
   const { page } = await launch(s);
   await completeWizard(page, s);
 

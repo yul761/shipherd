@@ -1,7 +1,7 @@
 import type { ControlResult } from "../../shared/control";
 import type { Feature, Session, Ticket } from "../../shared/types";
 import {
-  WORKFLOW_PRESETS, WORKFLOW_STEPS, hasStep, parseScopeRef, presetOf, presetWorkflow,
+  WORKFLOW_PRESETS, WORKFLOW_STEPS, hasStep, parseScopeRef, presetOf, presetWorkflow, withoutPreReview,
   type Workflow, type WorkflowLayerView, type WorkflowScope,
 } from "../../shared/workflow";
 import type { WorkflowCoordinatorOp, WorkflowTicketOp } from "../../shared/workflow-control";
@@ -13,6 +13,8 @@ import type { WorkflowService } from "./workflow-service";
  * 请求文件谁都能写：from 和作用域在这里重新核对。epic 总控只能改自己的 epic 和它的 ticket；全局总控什么层都能改。
  */
 export interface WorkflowControlDeps {
+  /** 预审能不能用（内部开关，BTL-308）：false 时给总控看的流程、预设、步骤表里都没有 pre_review。不给当作能用。 */
+  preReviewAllowed?: boolean;
   service: Pick<WorkflowService, "chain" | "layer" | "layers" | "setLayer" | "view" | "summary" | "markStep" | "label">;
   products(): { id: number; name: string }[];
   features: { get(id: number): Feature | null; list(): Feature[] };
@@ -30,7 +32,10 @@ export function workflowControl(d: WorkflowControlDeps) {
   /** 给总控看的层名：global、product:<名字>、repo:<slug>、epic:<名字>、ticket:<号>。 */
   const scopeText = (s: WorkflowScope): string => (s.kind === "global" ? "global" : `${s.kind === "feature" ? "epic" : s.kind}:${d.service.label(s)}`);
 
-  const layerOut = (l: WorkflowLayerView) => ({ scope: scopeText(l.scope), preset: presetOf(l.workflow), workflow: l.workflow, updatedAt: l.updatedAt });
+  const off = d.preReviewAllowed === false;
+  /** 给总控看的一份流程：预审停用时去掉 pre_review（库里那份不动）。 */
+  const shown = (w: Workflow | null): Workflow | null => (w && off ? withoutPreReview(w) : w);
+  const layerOut = (l: WorkflowLayerView) => ({ scope: scopeText(l.scope), preset: presetOf(l.workflow), workflow: shown(l.workflow), updatedAt: l.updatedAt });
 
   const findFeature = (ref: string): Feature | null => {
     const live = d.features.list().filter((f) => f.archivedAt === null);
@@ -99,7 +104,7 @@ export function workflowControl(d: WorkflowControlDeps) {
     if (typeof s === "string") return fail(s);
     if (s.kind === "ticket") return ok(ticketOut(s.ticketKey));
     const own = d.service.layer(s);
-    const out: Record<string, unknown> = { scope: scopeText(s), set: own !== null, preset: own ? presetOf(own.workflow) : null, workflow: own?.workflow ?? null, updatedAt: own?.updatedAt ?? null };
+    const out: Record<string, unknown> = { scope: scopeText(s), set: own !== null, preset: own ? presetOf(own.workflow) : null, workflow: shown(own?.workflow ?? null), updatedAt: own?.updatedAt ?? null };
     if (s.kind === "feature") {
       // epic：每个 ticket 实际用的哪一层、在哪一步。
       out.tickets = d.tickets.listByFeature(s.featureId).filter((t) => t.archivedAt === null).map((t) => ({ ticket: t.key, ...(d.service.summary(t.key) ?? { source: null }) }));
@@ -118,14 +123,14 @@ export function workflowControl(d: WorkflowControlDeps) {
     const note = !r.changed ? WF().ctlUnchanged : r.workflow ? WF().ctlSet(text) : WF().ctlCleared(text);
     // 没有合并这一步：由用户自己合，总控也不能合（闸门照这个拦），这里说清楚。
     const noMerge = r.workflow !== null && !hasStep(r.workflow, "merge");
-    return ok({ scope: text, changed: r.changed, workflow: r.workflow, preset: r.workflow ? presetOf(r.workflow) : null, note: noMerge ? `${note}${WF().noMergeStep}` : note });
+    return ok({ scope: text, changed: r.changed, workflow: shown(r.workflow), preset: r.workflow ? presetOf(r.workflow) : null, note: noMerge ? `${note}${WF().noMergeStep}` : note });
   };
 
   const presets = (): ControlResult => {
     const s = WF();
     return ok({
-      presets: WORKFLOW_PRESETS.map((id) => ({ id, workflow: presetWorkflow(id) as Workflow })),
-      steps: WORKFLOW_STEPS.map((id) => ({ id, name: s.step(id), what: s.stepHelp[id] })),
+      presets: WORKFLOW_PRESETS.map((id) => ({ id, workflow: shown(presetWorkflow(id)) as Workflow })),
+      steps: WORKFLOW_STEPS.filter((id) => !off || id !== "pre_review").map((id) => ({ id, name: s.step(id), what: off && id === "bot_review" ? s.botReviewHelpPlain : s.stepHelp[id] })),
       note: s.ctlPresetsNote,
     });
   };

@@ -56,11 +56,15 @@ export function prOverridesFromDraft(view: PrPolicyView, draft: PrDraft): { ok: 
 }
 
 /** 按分组排好的键（就绪、证据、风险）。 */
-export function prGroups(view: PrPolicyView): { group: PrPolicyGroup; keys: (PrKeyView & { def: PrPolicyKeyDef })[] }[] {
+/** 只和预审有关的策略键：预审和复盘停用（BTL-308 的内部开关关着）时不列。 */
+const PRE_REVIEW_POLICY_KEYS: readonly string[] = ["readiness.pre_review.enabled"];
+
+export function prGroups(view: PrPolicyView, preReview = true): { group: PrPolicyGroup; keys: (PrKeyView & { def: PrPolicyKeyDef })[] }[] {
   return PR_POLICY_GROUPS.map((group) => ({
     group,
     keys: view.keys.flatMap((k) => {
       const def = prKeyDef(k.key);
+      if (!preReview && PRE_REVIEW_POLICY_KEYS.includes(k.key)) return [];
       return def && def.group === group ? [{ ...k, def }] : [];
     }),
   })).filter((g) => g.keys.length > 0);

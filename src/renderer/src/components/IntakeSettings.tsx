@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { PolicyScope } from "../../../shared/admission-policy";
 import { INTAKE_SOURCES } from "../../../shared/intake";
 import type { EditableSettingKey, EditableSettings } from "../../../shared/settings";
-import { api, ShipherdError } from "../api";
+import { api, reviewLessonsUi, ShipherdError } from "../api";
 import { reportError } from "../errors";
 import { INTAKE_ENUMS, intakeInputValue, intakeOverridesFromDraft, intakeValueText, parseIntakeInput, type IntakeDraft } from "../intake-view";
 import { policyScopeFromKey, policyScopeKey } from "../policy-view";
@@ -110,7 +110,7 @@ function IntakePolicyEditor() {
   return (
     <div className="field" data-testid="intake-policy">
       <h3>{S.ik.policyTitle}</h3>
-      <p className="muted">{S.ik.policyIntro}</p>
+      <p className="muted">{reviewLessonsUi() ? S.ik.policyIntro : S.ik.policyIntroBare}</p>
       <label className="inline">
         {S.policyLayer}
         <select

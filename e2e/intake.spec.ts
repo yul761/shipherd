@@ -26,6 +26,8 @@ function interactiveModels(s: Sandbox): string[] {
  */
 test("intake: a file source is sorted, a complete ticket starts, a missing one only alerts, the rest queue", async ({ makeSandbox, launch }) => {
   const s = makeSandbox();
+  // 预审和复盘的内部开关（BTL-308）：默认关，这条用例要用预审、复盘的界面，打开它跑。
+  s.env.SHIPHERD_REVIEW_LESSONS = "1";
   const file = join(s.dir, "intake.json");
   writeFileSync(file, JSON.stringify({
     tickets: [

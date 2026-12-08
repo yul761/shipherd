@@ -70,6 +70,8 @@ const ZH = {
       lessons: "规矩与备份",
       external: "对外动作",
     } as Record<AdvancedGroupId, string>,
+    /** 预审和复盘停用（BTL-308）时这两组只剩就绪风险、备份，换个名字。 */
+    groupsBare: { review: "就绪和风险", lessons: "备份" } as Partial<Record<AdvancedGroupId, string>>,
     feat: {
       ci_triage: { title: "CI 失败分诊", desc: "CI 挂了先判断是环境抖动还是代码问题，代码问题把日志送回 session。重跑 CI 要另开「对外动作 → 重跑 CI」。" },
       review_comments: { title: "PR 评论转给 session", desc: "有人在 PR 上提意见，分类后转给 session 去改。不对外发任何东西：回复、标 resolved 要另开对外动作。" },
@@ -93,6 +95,8 @@ const ZH = {
         semi: { label: "半自动", desc: "PR 评论转给 session（不回复、不标 resolved）；不稳定的 CI 失败重跑一次；栈自动 rebase，并推送、强推、开 PR；开 PR 前预审；设了来源的自动接活直接开工。" },
         full: { label: "全自动（以后）", desc: "还没有。" },
       },
+      /** 预审和复盘停用（BTL-308）时半自动的说明：不提预审。 */
+      semiDescBare: "PR 评论转给 session（不回复、不标 resolved）；不稳定的 CI 失败重跑一次；栈自动 rebase，并推送、强推、开 PR；设了来源的自动接活直接开工。",
       custom: "自定义",
       customHint: (n: number) => `${n} 个开关和存的档位不一样。点一个档位，把开关恢复成它的预设。`,
       customLayers: (names: string) => `产品或仓库自己的设置也和档位不一样（${names}）。点档位只改全局，这些要到「高级」tab 对应的分组里改。`,
@@ -246,6 +250,8 @@ const ZH = {
     event: { warn: "提醒", downgrade: "降档", pause: "暂停", stop: "结束终端", takeover: "用户接手", resume: "解除", raise: "提高上限" } as Record<string, string>,
     open: "打开",
     bgTitle: "后台任务",
+    /** 预审和复盘停用（BTL-308）时的说明：不提复盘。 */
+    bgIntroBare: "回测、扫仓库这些后台任务排在你正在用的 session 后面：可以只在你空闲时跑，或者只在某些小时里跑；你一回来它们就让路，进度不丢，重启后接着跑。休眠的 session 不会被叫醒。",
     bgIntro: "复盘分析、补跑这些后台任务排在你正在用的 session 后面：可以只在你空闲时跑，或者只在某些小时里跑；你一回来它们就让路，进度不丢，重启后接着跑。休眠的 session 不会被叫醒。",
     bgWindow: "什么时候跑",
     window: { anytime: "随时", idle: "只在空闲时跑", hours: "这些小时内跑", idle_or_hours: "空闲时或这些小时内" } as Record<string, string>,
@@ -1480,6 +1486,8 @@ const ZH = {
   // ---- 设置 → 高级 → 规矩与备份（准入策略编辑器、备份）：标题和分组名一致（BTL-289）
   lessonsSettings: "规矩与备份",
   lessonsSettingsNote: "自动备份、导出提醒，以及复盘出来的规矩怎么评分、搁置和准入。",
+  lessonsSettingsBare: "备份",
+  lessonsSettingsNoteBare: "自动备份和导出提醒。",
   configBackupIntervalDays: "每隔几天自动备份一次全部配置（0 = 关）",
   configBackupKeep: "自动备份保留几个",
   configExportReminderDays: "多少天没导出就提醒（0 = 不提醒）",
@@ -1961,6 +1969,8 @@ const ZH = {
   externalHeading: "对外动作",
   externalAuditRetention: "审计保留天数",
   externalAuditRetentionHelp: "审计页上的对外动作记录和外部通知记录保留多少天，1 到 3650，默认 90。更早的记录在启动时和有新记录写入时清掉。",
+  /** 预审和复盘停用（BTL-308）时的说明：那一组叫「就绪和风险」。 */
+  externalIntroBare: "Shipherd 代你在 GitHub 或别的外部服务上留下东西的动作，每种一个开关，默认全关。关着时 Shipherd 不会做，只在审计页记一笔“跳过”。每个开关管哪件事，写在用到它的那一组设置里（评论与 CI、栈、自动接活等）。",
   externalIntro: "Shipherd 代你在 GitHub 或别的外部服务上留下东西的动作，每种一个开关，默认全关。关着时 Shipherd 不会做，只在审计页记一笔“跳过”。每个开关管哪件事，写在用到它的那一组设置里（评论与 CI、栈、预审和就绪、自动接活等）。",
   /** 栈式 PR（工作流 K）：全部工作页的「栈」区块、设置页「栈」标签、「现在」页的栈提醒。 */
   sk: {
@@ -2176,6 +2186,8 @@ const ZH = {
     enabled: "开启预审",
     enabledHint: "打开后，开发 session 的引导里会要求交证据；PR 开出来时也会自动预审一次。",
     off: "预审没开（设置 → 高级 → 预审和就绪）。就绪和风险照常算。",
+    titleBare: "就绪和风险",
+    introBare: "PR 开出来以后 Shipherd 算就绪和风险。",
     group: { readiness: "就绪条件", evidence: "证据", risk: "风险" } as Record<PrPolicyGroup, string>,
     key: {
       "readiness.checks.enabled": "看检查和 CI",
@@ -2402,6 +2414,8 @@ const ZH = {
     repoMapHint: "每行一条：「label:前端 => /路径」「component:文档 => /路径」「PROJ => /路径」（key 前缀）「* => /路径」。从上往下，先匹配的算。",
     policyTitle: "策略",
     policyIntro: "全局、产品、仓库三层，下层覆盖上层。自动开工还要求预审开着。",
+    /** 预审和复盘停用（BTL-308）时：自动开工不再要求预审。 */
+    policyIntroBare: "全局、产品、仓库三层，下层覆盖上层。",
     key: {
       enabled: "总开关", autoStart: "满足条件自动开工", maxSize: "自动开工的最大规模", maxRisk: "自动开工的最高风险", maxParallel: "同时开着的最多几个",
       conflictAction: "同仓库同路径", clarifyMode: "缺信息时", uncertainBelow: "把握低于这个算拿不准（0–1）", stackSubtasks: "大 ticket 按子任务拆成栈",
@@ -2829,6 +2843,8 @@ const ZH = {
     noTargets: "没有可选的",
     startFrom: "从预设开始：",
     preset: { fast: "快速：写完开 PR，CI 过了就合", strict: "严格：自我 review、预审、Copilot review、改完再合" } as Record<WorkflowPresetId, string>,
+    /** 预审和复盘停用（BTL-308）时预设的说明：不提预审（那一步跳过）。 */
+    presetBare: { fast: "快速：写完开 PR，CI 过了就合", strict: "严格：自我 review、Copilot review、改完再合" } as Record<WorkflowPresetId, string>,
     presetName: { fast: "快速", strict: "严格" } as Record<WorkflowPresetId, string>,
     custom: "自定义",
     steps: {

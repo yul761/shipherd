@@ -29,7 +29,7 @@ const pr = (o: Partial<TicketPr> & { id: number; ticketKey: string; repoId: numb
 
 const session = (o: Partial<Session> & { id: string }): Session => ({ ticketKey: null, coordinator: false, featureId: null, fixesSession: null, shipherd: false, repoId: null, gitBranch: null, ...o }) as Session;
 
-function setup(o: { tickets?: Ticket[]; level?: AutomationLevel } = {}) {
+function setup(o: { tickets?: Ticket[]; level?: AutomationLevel; preReviewAllowed?: boolean } = {}) {
   const db = memDb();
   const repo = new WorkflowRepo(db);
   let now = 1_000_000;
@@ -49,6 +49,7 @@ function setup(o: { tickets?: Ticket[]; level?: AutomationLevel } = {}) {
   let held: string | null = null;
   const mk = () =>
     new WorkflowService({
+      ...(o.preReviewAllowed !== undefined && { preReviewAllowed: o.preReviewAllowed }),
       repo,
       tickets: { get: (k) => tickets.find((t) => t.key === k) ?? null, list: () => tickets },
       featureName: (id) => (id === 4 ? "4.3.0" : null),
@@ -491,6 +492,33 @@ describe("WorkflowService: telling the coordinator a PR can merge (BTL-282)", ()
 
 describe("WorkflowService: gate", () => {
   const strictUpToPr = { steps: ["implement", "self_review", "pre_review", { id: "open_pr", draft: true }, "ci_green", "merge"] };
+
+  it("pre-review switched off (BTL-308): the pre_review step counts as skipped everywhere, the stored layer is unchanged", async () => {
+    const t = setup({ preReviewAllowed: false });
+    t.svc.setLayer({ kind: "global" }, presetWorkflow("strict"));
+    // 库里存的整份不动（打开开关后照旧）
+    expect(t.repo.layer({ kind: "global" })?.workflow.steps.some((x) => x.id === "pre_review")).toBe(true);
+    // 生效的流程、看板、说明里都没有这一步；预设照样认得出是 strict
+    expect(t.svc.workflowFor("X-1")?.steps.map((x) => x.id)).not.toContain("pre_review");
+    const v = t.svc.view("X-1");
+    expect(v.steps.map((x) => x.id)).not.toContain("pre_review");
+    expect(v.preset).toBe("strict");
+    expect(t.svc.guideLines("X-1").join("\n")).not.toMatch(/预审|submit_evidence/);
+    // 开 PR 不等预审
+    t.svc.setLayer({ kind: "global" }, strictUpToPr);
+    t.svc.markStep("X-1", "self_review", null);
+    t.heads.set("/r/a-wt|feature/X-1", "s2");
+    expect(await t.svc.prCreate({ ticketKey: "X-1", repoPath: "/r/a", dir: "/r/a-wt", branch: "feature/X-1", draft: true })).toBeNull();
+    // 只剩预审这一步也不拦合并（总控合的流程，CI 绿）
+    t.svc.setLayer({ kind: "global" }, { steps: ["implement", "pre_review", "open_pr", "ci_green", { id: "merge", mergeBy: "coordinator" }] });
+    t.sessions.set("coord-4", session({ id: "coord-4", featureId: 4 }));
+    t.prs.push(pr({ id: 1, ticketKey: "X-1", repoId: 1, ci: "passing" }));
+    await t.svc.evaluate("X-1");
+    expect(t.svc.merge({ ticketKey: "X-1", sessionId: "coord-4" })).toBeNull();
+    // 只有预审一步的流程：等于没有流程
+    t.svc.setLayer({ kind: "global" }, { steps: ["pre_review"] });
+    expect(t.svc.workflowFor("X-1")).toBeNull();
+  });
 
   it("blocks gh pr create until the steps before it are done and the commit passed pre-review", async () => {
     const t = setup();

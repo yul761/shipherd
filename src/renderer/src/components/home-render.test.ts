@@ -1,6 +1,6 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { FeatureView, NowNotice, NowView, TicketView } from "../../../shared/types";
 import type { ScopeTurnRow, Turn, TurnBoard, TurnItem } from "../../../shared/turn";
 import { buildTurnBoard } from "../../../main/turn/turn-board";
@@ -15,6 +15,7 @@ import { HomeBody, type HomeBodyProps } from "./HomePage";
 import { Notice, noticeKey } from "./Notice";
 import { Sidebar } from "./Sidebar";
 import { TurnCard } from "./TurnCard";
+import { stubReviewLessons } from "../review-lessons-switch.testkit";
 
 // UI 重做第 2 层：侧栏、卡片、首页、全部工作的渲染测试（renderToStaticMarkup，不调 api）。
 
@@ -32,7 +33,10 @@ describe("Sidebar", () => {
       tickets, features, youCount, dots, route: { page: "home" }, onNavigate: () => {}, keepAwake: false, onKeepAwake: () => {},
     }));
 
+  afterEach(() => vi.unstubAllGlobals());
+
   it("lists the entries in order and drops the old ones", () => {
+    stubReviewLessons(true);
     const html = render(null);
     const order = [S.home, S.allWork, "Feature 11", "BTL-11", "Feature 12", "BTL-12", "BTL-9", S.shipherdNav, S.selfGroup, S.lessons, S.effectNav, S.audit, S.settings, S.keepAwake];
     let at = -1;
@@ -45,6 +49,17 @@ describe("Sidebar", () => {
     // 没有 feature 上面的一层了：每个 feature 直接列在树的第一层。
     expect(html).not.toContain("epic-group");
     expect(html.split('class="feature-group"').length - 1).toBe(2);
+  });
+
+  it("has no lessons entry with pre-review and lessons switched off (BTL-308); the rest of the group stays", () => {
+    stubReviewLessons(false);
+    const html = render(null);
+    expect(html).not.toContain('data-testid="lessons-nav"');
+    expect(html).not.toContain('data-testid="nav-prereview"');
+    expect(html).not.toContain(S.lessons);
+    for (const s of [S.selfGroup, S.effectNav, S.audit, S.settings]) expect(html).toContain(s);
+    stubReviewLessons(true);
+    expect(render(null)).toContain('data-testid="lessons-nav"');
   });
 
   it("shows the your-turn badge only above zero, with the count described for screen readers", () => {
@@ -75,6 +90,19 @@ describe("Notice (moved out of the Now page)", () => {
   it("keeps the notice keys", () => {
     expect(noticeKey({ kind: "lessons_paused" } as NowNotice)).toBe("lessons_paused");
     expect(noticeKey({ kind: "cost", breaker: { subjectKind: "ticket", subjectId: "BTL-1" } } as unknown as NowNotice)).toBe("cost:ticket:BTL-1");
+  });
+
+  it("a lessons-queue notice shows nothing with pre-review and lessons switched off (BTL-308); a check notice loses its look-at-checks button", () => {
+    const render = (notice: NowNotice) => renderToStaticMarkup(createElement(Notice, { notice, now: 0, onOpen: () => {}, onGo: () => {} }));
+    const paused = { kind: "lessons_paused" } as NowNotice;
+    const promoted = { kind: "check_promoted", eventId: 1, batchId: 5, names: ["a"], at: 1 } as NowNotice;
+    stubReviewLessons(false);
+    expect(render(paused)).toBe("");
+    expect(render(promoted)).not.toContain(`>${S.bt.open}<`);
+    stubReviewLessons(true);
+    expect(render(paused)).toContain(S.noticeLessonsPaused);
+    expect(render(promoted)).toContain(`>${S.bt.open}<`);
+    vi.unstubAllGlobals();
   });
 
   it("an approval notice has a Take-a-look button", () => {
@@ -285,10 +313,20 @@ describe("TurnCard", () => {
   });
 
   it("a Shipherd card renders the notice with its own buttons", () => {
+    stubReviewLessons(true);
     const html = render(item({ owner: "you", kind: "shipherd", notice: { kind: "lessons_paused" } }, { ticketKey: null, featureId: null }));
     expect(html).toContain('data-testid="now-notice-lessons_paused"');
     expect(html).toContain(S.hm.kind.shipherd);
     expect(html).not.toContain(S.hm.act.look);
+    vi.unstubAllGlobals();
+  });
+
+  it("a Shipherd card for a lessons-queue notice is not drawn with pre-review and lessons switched off (BTL-308)", () => {
+    stubReviewLessons(false);
+    expect(render(item({ owner: "you", kind: "shipherd", notice: { kind: "lessons_paused" } }, { ticketKey: null, featureId: null }))).toBe("");
+    const other = render(item({ owner: "you", kind: "shipherd", notice: { kind: "shared_mcp_failed", error: "x" } }, { ticketKey: null, featureId: null }));
+    expect(other).toContain('data-testid="turn-card"');
+    vi.unstubAllGlobals();
   });
 
   it("puts the full location in a title", () => {

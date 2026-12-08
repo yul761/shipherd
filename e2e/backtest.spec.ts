@@ -28,6 +28,8 @@ const modeOf = (s: Sandbox, id: number): string => {
  */
 test("backtest: a shadow check that passed its backtest is promoted by the review, and undo puts it back", async ({ makeSandbox, launch }) => {
   const s = makeSandbox();
+  // 预审和复盘的内部开关（BTL-308）：默认关，这条用例要用预审、复盘的界面，打开它跑。
+  s.env.SHIPHERD_REVIEW_LESSONS = "1";
   const first = await launch(s);
   await completeWizard(first.page, s);
 

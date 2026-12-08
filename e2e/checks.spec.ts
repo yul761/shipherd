@@ -47,6 +47,8 @@ const snapshotChecks = (s: Sandbox): { name: string; mode: string; type: string 
  */
 test("checks: an enforced pattern blocks the edit and is recorded, shadow only records, a failing push check denies git push", async ({ makeSandbox, launch }) => {
   const s = makeSandbox();
+  // 预审和复盘的内部开关（BTL-308）：默认关，这条用例要用预审、复盘的界面，打开它跑。
+  s.env.SHIPHERD_REVIEW_LESSONS = "1";
   const fakeLog = () => (existsSync(s.fakeLog) ? readFileSync(s.fakeLog, "utf8") : "");
   const { page } = await launch(s);
   await completeWizard(page, s);

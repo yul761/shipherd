@@ -8,7 +8,7 @@ const oldDirs = { BUTLER_CONTROL_REQUESTS: "/c/req", BUTLER_CONTROL_RESULTS: "/c
 describe("sessionsOptionsFromEnv with pre-rename variables", () => {
   it("reads the controller scope, ticket, feature, session and language from BUTLER_*", () => {
     expect(sessionsOptionsFromEnv({ ...oldDirs, BUTLER_SCOPE: "butler", BUTLER_SESSION: "s1", BUTLER_LANG: "en" })).toEqual({
-      scope: { shipherd: true }, lang: "en", from: "s1", requestsDir: "/c/req", resultsDir: "/c/res",
+      scope: { shipherd: true }, lang: "en", from: "s1", requestsDir: "/c/req", resultsDir: "/c/res", reviewLessons: false,
     });
     expect(sessionsOptionsFromEnv({ ...oldDirs, BUTLER_TICKET: "T-1" })?.scope).toEqual({ ticketKey: "T-1" });
     expect(sessionsOptionsFromEnv({ ...oldDirs, BUTLER_FEATURE: "7" })?.scope).toEqual({ featureId: 7 });

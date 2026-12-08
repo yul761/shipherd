@@ -4,10 +4,10 @@ import {
   type FeatureWorkflowView, type TicketWorkflowView, type Workflow, type WorkflowLayerView, type WorkflowScope, type WorkflowScopeKind,
   type WorkflowSettingsView, type WorkflowStep, type WorkflowStepId, workflowWantsComments,
 } from "../../../shared/workflow";
-import { api } from "../api";
+import { api, reviewLessonsUi } from "../api";
 import { reportError } from "../errors";
 import { S } from "../strings";
-import { addableSteps, insertStep, layerTitle, moveStep, removeStep, scopeFor, setStepOption } from "../workflow-edit";
+import { addableSteps, insertStep, layerTitle, moveStep, removeStep, scopeFor, setStepOption, stepShown } from "../workflow-edit";
 import { useStateRefetch } from "./useStateRefetch";
 import { fullTimeSec } from "../time-text";
 
@@ -15,12 +15,13 @@ import { fullTimeSec } from "../time-text";
  * 工作流程（BTL-273）的界面：步骤条（ticket 首页、epic 页）、设置页的分层编辑器。
  */
 
-/** 一排步骤：做完的打勾，当前这一步高亮。 */
+/** 一排步骤：做完的打勾，当前这一步高亮。预审和复盘停用（BTL-308）时预审这一步不画。 */
 export function WorkflowSteps({ steps, current }: { steps: { id: WorkflowStepId; state?: "done" | "current" | "todo"; doneAt?: number | null; rounds?: number }[]; current?: WorkflowStepId | null }) {
   const t = S.workflow;
+  const preReview = reviewLessonsUi();
   return (
     <ol className="workflow-steps" data-testid="workflow-steps">
-      {steps.map((s) => {
+      {steps.filter((s) => stepShown(s.id, preReview)).map((s) => {
         const state = s.state ?? (s.id === current ? "current" : "todo");
         const title = [s.doneAt ? t.doneAt(fullTimeSec(s.doneAt)) : null, s.rounds ? t.rounds_(s.rounds) : null].filter(Boolean).join(" · ");
         return (
@@ -145,31 +146,37 @@ export function WorkflowEditor({ initial, busy, error, onSave, onCancel }: { ini
   const [steps, setSteps] = useState<WorkflowStep[]>(initial.steps);
   const [notes, setNotes] = useState(initial.notes);
   const preset = presetOf({ steps, notes: "" });
-  const addable = addableSteps(steps);
+  // 预审和复盘停用（BTL-308）：预审这一步不列、不能加；存着的那份保存时原样留着（主进程跳过它）。
+  const preReview = reviewLessonsUi();
+  const addable = addableSteps(steps, preReview);
+  const shown = steps.flatMap((s, i) => (stepShown(s.id, preReview) ? [i] : []));
   const tooLong = notes.length > NOTES_LIMIT || steps.some((s) => (s.note ?? "").length > NOTE_LIMIT);
   return (
     <div className="workflow-editor" data-testid="workflow-editor">
       <div className="row">
         <span className="muted">{t.startFrom}</span>
         {WORKFLOW_PRESETS.map((p) => (
-          <button key={p} className={preset === p ? "active" : ""} title={t.preset[p]} data-testid={`workflow-preset-${p}`} onClick={() => setSteps(presetWorkflow(p).steps)}>
+          <button key={p} className={preset === p ? "active" : ""} title={preReview ? t.preset[p] : t.presetBare[p]} data-testid={`workflow-preset-${p}`} onClick={() => setSteps(presetWorkflow(p).steps)}>
             {t.presetName[p]}
           </button>
         ))}
         {preset === null && <span className="muted">{t.custom}</span>}
       </div>
       <ol className="workflow-edit-steps">
-        {steps.map((s, i) => (
+        {shown.map((i, k) => {
+          const s = steps[i]!;
+          return (
           <li key={s.id} data-step={s.id}>
             <strong>{t.steps[s.id]}</strong>
             <StepOptions step={s} onChange={(p) => setSteps(setStepOption(steps, i, p))} />
             <input className="workflow-note" placeholder={t.note} value={s.note ?? ""} onChange={(e) => setSteps(setStepOption(steps, i, { note: e.target.value }))} />
             <LengthHint text={s.note ?? ""} max={NOTE_LIMIT} testId="workflow-note-length" />
-            <button className="icon" title={t.up} aria-label={t.up} disabled={i === 0} onClick={() => setSteps(moveStep(steps, i, -1))}>↑</button>
-            <button className="icon" title={t.down} aria-label={t.down} disabled={i === steps.length - 1} onClick={() => setSteps(moveStep(steps, i, 1))}>↓</button>
+            <button className="icon" title={t.up} aria-label={t.up} disabled={k === 0} onClick={() => setSteps(moveStep(steps, i, -1, preReview))}>↑</button>
+            <button className="icon" title={t.down} aria-label={t.down} disabled={k === shown.length - 1} onClick={() => setSteps(moveStep(steps, i, 1, preReview))}>↓</button>
             <button className="icon" title={t.remove} aria-label={t.remove} onClick={() => setSteps(removeStep(steps, i))}>×</button>
           </li>
-        ))}
+          );
+        })}
       </ol>
       {addable.length > 0 && (
         <div className="row">

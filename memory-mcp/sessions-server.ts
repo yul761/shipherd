@@ -39,6 +39,11 @@ export interface SessionsServerOptions {
   resultsDir: string;
   /** 大脑账本 brain.db 的路径（SHIPHERD_BRAIN_DB，BTL-280 第 2 步）：有才列 brain_search、brain_why、brain_remember。查询在这个进程里只读打开它。 */
   brainDb?: string;
+  /**
+   * 预审和复盘与规矩开着没有（BTL-308，SHIPHERD_REVIEW_LESSONS=1 才开）。关着时不列、不收预审和规矩的工具（REVIEW_LESSONS_TOOLS），
+   * 别的工具说明里也不提预审。不给算开着（测试和旧调用方）；sessionsOptionsFromEnv 总是给。
+   */
+  reviewLessons?: boolean;
   timeoutMs?: number;
   pollMs?: number;
   version?: string;
@@ -52,6 +57,43 @@ interface JsonRpcMessage {
 }
 
 const SERVER_NAME = "shipherd-sessions";
+
+/** 预审和复盘与规矩的工具（BTL-308）：停用时既不列出，也不收。 */
+export const REVIEW_LESSONS_TOOLS: ReadonlySet<string> = new Set([
+  "submit_evidence", "pre_review_result", "pre_review_respond", "lessons",
+  "pre_review_status", "pre_review_run", "pre_review_queue", "pre_review_queue_act",
+]);
+
+/**
+ * 停用预审时从别的工具说明里拿掉的提法（BTL-308）：每一项是说明里原样的一段和换成的文字。
+ * 测试断言停用时整张工具表里没有「预审」「pre-review」「preReview」：说明改了、这里没跟上，测试会红。
+ */
+const REVIEW_TEXT_OFF: readonly (readonly [string, string])[] = [
+  ["别的步骤（预审、开 PR、CI、bot review、合并）", "别的步骤（开 PR、CI、bot review、合并）"],
+  ["(pre-review, opening the PR, CI, bot review, merge)", "(opening the PR, CI, bot review, merge)"],
+  ["「要预审、Copilot review、改完再 review」", "「要 Copilot review、改完再 review」"],
+  ["\"pre-review, Copilot review, fix, review again\"", "\"Copilot review, fix, review again\""],
+  ["strict：自审、预审、开 PR", "strict：自审、开 PR"],
+  ["strict: self-review, pre-review, PR", "strict: self-review, PR"],
+  ["preReview 是它现在的预审状态（state：none、queued、paused、running、clean、violations、error；详情用 pre_review_status）。", ""],
+  ["preReview 是这个 session 最近一次预审（state 是 queued / paused / running 时它在等预审，不是在等 CI；没有为 null）。", ""],
+  ["preReview is its pre-review state now (state: none, queued, paused, running, clean, violations or error; use pre_review_status for the details).", ""],
+  ["preReview is this session's latest pre-review (when state is queued, paused or running it is waiting on pre-review, not on CI; null when there is none).", ""],
+  ["是否就绪（ready、missing）和最近一次预审（preReview）。", "是否就绪（ready、missing）。"],
+  [", whether it is ready (ready, missing) and the latest pre-review (preReview).", " and whether it is ready (ready, missing)."],
+  ["最近一次预审（preReview：结论、违规、证据核实结果、缺的证据）和 ", ""],
+  ["the latest pre-review (preReview: verdict, violations, how the evidence was verified, missing evidence) and ", ""],
+  ["详情用 pr_assessment。preReview 是它最近一次预审（详情用 pre_review_status）。", "详情用 pr_assessment。"],
+  ["use pr_assessment for the details. preReview is its latest pre-review (use pre_review_status for the details).", "use pr_assessment for the details."],
+];
+
+/** 停用预审时的工具表（BTL-308）：说明里的提法按 REVIEW_TEXT_OFF 换掉，步骤的 enum 里去掉 pre_review。 */
+function withoutReviewText<T>(v: T): T {
+  if (typeof v === "string") return REVIEW_TEXT_OFF.reduce((t, [from, to]) => t.split(from).join(to), v as string).replace(/ {2,}/g, " ") as T;
+  if (Array.isArray(v)) return v.filter((x) => x !== "pre_review").map(withoutReviewText) as T;
+  if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, withoutReviewText(x)])) as T;
+  return v;
+}
 const DEFAULT_PROTOCOL = "2025-06-18";
 
 /** end_session（feature 总控结束它下面已经做完的 session）。 */
@@ -1813,6 +1855,12 @@ export class SessionsServer {
   }
 
   private tools(): readonly object[] {
+    const all = this.allTools();
+    if (this.o.reviewLessons !== false) return all;
+    return all.filter((t) => !REVIEW_LESSONS_TOOLS.has((t as { name: string }).name)).map(withoutReviewText);
+  }
+
+  private allTools(): readonly object[] {
     const scope = this.o.scope;
     const inbox = this.en ? INBOX_TOOLS_EN : INBOX_TOOLS;
     const stacks = this.en ? STACK_TOOLS_EN : STACK_TOOLS;
@@ -1836,6 +1884,8 @@ export class SessionsServer {
       "shipherd" in scope ? { v: CONTROL_VERSION, shipherd: true, from: this.o.from } as const
       : "featureId" in scope ? { v: CONTROL_VERSION, featureId: scope.featureId, from: this.o.from } as const
       : { v: CONTROL_VERSION, ticketKey: scope.ticketKey, from: this.o.from } as const;
+    // 预审和规矩停用（BTL-308）：不列的工具也不收，当场答没有这个工具，不发给 Shipherd。
+    if (this.o.reviewLessons === false && typeof params.name === "string" && REVIEW_LESSONS_TOOLS.has(params.name)) return toolError(this.text.noTool(params.name));
     if (this.o.brainDb && (params.name === "brain_search" || params.name === "brain_why" || params.name === "brain_changes")) return this.brainRead(this.o.brainDb, params.name, args);
     const req =
       this.brainRemember(base, params.name, args)

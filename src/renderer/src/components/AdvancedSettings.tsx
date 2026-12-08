@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ComponentType } from "react";
 import { ADVANCED_GROUPS, type AdvancedGroupId } from "../../../shared/settings-layout";
+import { reviewLessonsUi } from "../api";
 import { S } from "../strings";
 import { CostBackgroundSettings } from "./CostBackgroundSettings";
 import { ExternalActionSettings } from "./ExternalActionSettings";
@@ -27,6 +28,11 @@ const GROUP_BODY: Record<AdvancedGroupId, ComponentType> = {
   lessons: LessonsSettings,
   external: ExternalActionSettings,
 };
+
+/** 分组的名字：预审和复盘停用（BTL-308）时「预审和就绪」「规矩与备份」只剩就绪风险、备份，用不提预审复盘的名字。 */
+export function advancedGroupTitle(id: AdvancedGroupId, reviewLessons: boolean): string {
+  return (reviewLessons ? undefined : S.set.groupsBare[id]) ?? S.set.groups[id];
+}
 
 /**
  * 一个分组：默认收起，收起时只画头部，展开才挂载里面的组件（免得进页面就发十几个读设置的请求）。
@@ -58,7 +64,7 @@ function AdvancedGroup({ id, forced }: { id: AdvancedGroupId; forced: boolean })
         onClick={onClick}
       >
         <span className="adv-group-caret" aria-hidden="true">{open ? "▾" : "▸"}</span>
-        {S.set.groups[id]}
+        {advancedGroupTitle(id, reviewLessonsUi())}
       </button>
       {open && (
         <div className="adv-group-body" id={`adv-body-${id}`} data-testid={`adv-body-${id}`}>

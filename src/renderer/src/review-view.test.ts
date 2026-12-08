@@ -41,6 +41,15 @@ describe("pre-review policy editor", () => {
     expect(pathClassOf("risk.paths.publicApi")).toBe("publicApi");
     expect(pathClassOf("risk.paths.auth.builtin")).toBeNull();
   });
+
+  it("leaves out 'look at the pre-review verdict' with pre-review and lessons switched off (BTL-308)", () => {
+    const v = view({});
+    v.keys = [...v.keys, { ...v.keys[0]!, key: "readiness.pre_review.enabled" } as PrPolicyView["keys"][number]];
+    const keys = (on: boolean) => prGroups(v, on).flatMap((g) => g.keys.map((k) => k.key));
+    expect(keys(true)).toContain("readiness.pre_review.enabled");
+    expect(keys(false)).not.toContain("readiness.pre_review.enabled");
+    expect(keys(false)).toHaveLength(keys(true).length - 1);
+  });
 });
 
 describe("review queue and effect helpers", () => {

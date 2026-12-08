@@ -2,8 +2,8 @@
 import { useState } from "react";
 import type { NowNotice, NowTarget } from "../../../shared/types";
 import { CONTEXT_LIMIT } from "../../../shared/control";
-import { api } from "../api";
-import { ciReasonText, noticeText, openCommentsNotice, type NoticeAction } from "../availability-view";
+import { api, reviewLessonsUi } from "../api";
+import { ciReasonText, noticeShown, noticeText, openCommentsNotice, type NoticeAction } from "../availability-view";
 import { btError } from "../backtest-view";
 import { costAmount } from "../cost-view";
 import { reportError } from "../errors";
@@ -17,7 +17,9 @@ export { noticeKey };
 
 /** 顶上的一条提醒：一句话加几个按钮；恢复、重试都是让复盘队列重新开始。 */
 export function Notice({ notice: n, now, onOpen, onGo }: { notice: NowNotice; now: number; onOpen: (t: NowTarget) => void; onGo: (r: Route) => void }) {
-  const { text, actions } = noticeText(n, S, now);
+  // 预审和复盘停用（BTL-308）：复盘队列的提醒不显示，别的提醒不带去复盘页的按钮（noticeText）。
+  const reviewLessons = reviewLessonsUi();
+  const { text, actions } = noticeText(n, S, now, reviewLessons);
   // 权限确认（第 1 层补的 approval）的按钮叫「去看看」，落到那个 session 的终端。
   const label: Record<NoticeAction, string> = { correct: S.noticeBehalfCorrect, resume: S.noticeResume, retry: S.noticeRetry, health: S.noticeHealth, lessons: S.noticeLessons, open: n.kind === "approval" ? S.hm.act.look : S.noticeOpen, routing: S.rt.nowOpen, resend: S.noticeResend, raise: S.cs.raise, comments: S.lp.noticeOpen, stacks: S.sk.noticeOpen, undo: S.bt.undo, checks: S.bt.open, dismiss: S.bt.dismiss,
     intake: S.ik.noticeOpen, intakeStart: S.ik.actions.start, intakeSkip: S.ik.actions.skip, intakeParallel: S.ik.actions.allowParallel,
@@ -79,6 +81,7 @@ export function Notice({ notice: n, now, onOpen, onGo }: { notice: NowNotice; no
     else if (n.kind === "stack" && n.target) onOpen(n.target);
     else if (n.kind === "cost" && n.target) onOpen(n.target);
   };
+  if (!noticeShown(n, reviewLessons)) return null;
   return (
     <div className="notice" data-testid={`now-notice-${n.kind}`}>
       <p>{text}</p>

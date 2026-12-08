@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { IntakeItemView, IntakePolicyView } from "../../shared/intake";
-import { intakeItemActions, intakeNoticeActions, intakeNoticeText, intakeOverridesFromDraft, intakeRecentText, intakeStateText, parseIntakeInput } from "./intake-view";
+import { intakeItemActions, intakePreReviewOffShown, intakeNoticeActions, intakeNoticeText, intakeOverridesFromDraft, intakeRecentText, intakeStateText, parseIntakeInput } from "./intake-view";
 import { S, setUiLang } from "./strings";
 
 afterEach(() => setUiLang("zh"));
@@ -57,5 +57,14 @@ describe("intake notices and rows", () => {
     expect(intakeStateText({ state: "waiting", waitReason: "parallel" }, S)).toBe("等着 · 名额满了");
     expect(intakeRecentText({ at: 1, key: "A-1", what: "started", detail: "high" }, S)).toBe("A-1 · 自动开工 · 高");
     expect(intakeRecentText({ at: 1, key: "A-1", what: "queued", detail: null }, S)).toBe("A-1 · 排队");
+  });
+});
+
+describe("intake pre-review-off note (BTL-308)", () => {
+  it("shows only while intake runs with pre-review off, and never with pre-review and lessons switched off", () => {
+    expect(intakePreReviewOffShown({ active: true, preReviewOn: false }, true)).toBe(true);
+    expect(intakePreReviewOffShown({ active: true, preReviewOn: true }, true)).toBe(false);
+    expect(intakePreReviewOffShown({ active: false, preReviewOn: false }, true)).toBe(false);
+    expect(intakePreReviewOffShown({ active: true, preReviewOn: false }, false)).toBe(false);
   });
 });

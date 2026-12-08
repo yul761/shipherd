@@ -1,6 +1,7 @@
 // shipherd-sessions 的作用域和控制目录：Shipherd 写进 mcp 配置的环境变量（stdio 时）或共享 MCP 的路由（WS-M H）里的同一组变量。
 import { HEADLESS_SESSION_PREFIX } from "../src/shared/hook-envelope";
 import { envValue } from "../src/shared/legacy-env";
+import { reviewLessonsEnabled } from "../src/shared/review-lessons-flag";
 import type { SessionsServerOptions } from "./sessions-server";
 
 /**
@@ -23,5 +24,9 @@ export function sessionsOptionsFromEnv(env: Record<string, string | undefined>, 
   const scope = shipherd ? { shipherd: true as const } : featureId !== null ? { featureId } : { ticketKey };
   // 大脑账本（BTL-280 第 2 步）：改名之后才有，没有旧名字。
   const brainDb = env.SHIPHERD_BRAIN_DB?.trim() || undefined;
-  return { scope, lang, from: from && !from.startsWith(HEADLESS_SESSION_PREFIX) ? from : null, requestsDir, resultsDir, ...(brainDb && { brainDb }) };
+  // 预审和复盘与规矩（BTL-308）：Shipherd 只在 SHIPHERD_REVIEW_LESSONS=1 时把它写进配置，没有就是停用。
+  return {
+    scope, lang, from: from && !from.startsWith(HEADLESS_SESSION_PREFIX) ? from : null, requestsDir, resultsDir, ...(brainDb && { brainDb }),
+    reviewLessons: reviewLessonsEnabled(env),
+  };
 }

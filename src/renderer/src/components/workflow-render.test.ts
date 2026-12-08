@@ -5,12 +5,13 @@ import { NOTE_LIMIT, NOTES_LIMIT, presetWorkflow, type Workflow, type FeatureWor
 import { S, setUiLang } from "../strings";
 import { FeatureWorkflowStrip, TicketWorkflowStrip, WorkflowEditor, WorkflowSettingsView } from "./WorkflowParts";
 
-const h = vi.hoisted(() => ({ open: vi.fn(), errors: [] as unknown[] }));
-vi.mock("../api", () => ({ api: { openShipherdSession: h.open } }));
+const h = vi.hoisted(() => ({ open: vi.fn(), errors: [] as unknown[], reviewLessons: true }));
+vi.mock("../api", () => ({ api: { openShipherdSession: h.open }, reviewLessonsUi: () => h.reviewLessons }));
 vi.mock("../errors", () => ({ reportError: (e: unknown) => h.errors.push(e) }));
 
 afterEach(() => {
   setUiLang("zh");
+  h.reviewLessons = true;
   h.open.mockReset();
   h.errors.length = 0;
 });
@@ -134,6 +135,37 @@ describe("workflow settings (BTL-273)", () => {
     expect(near).toContain(S.workflow.count(NOTE_LIMIT, NOTE_LIMIT));
     expect(saveDisabled(near)).toBe(false);
     expect(render({ steps: [{ id: "implement", note: "短" }, { id: "merge" }], notes: "" })).not.toContain("workflow-length");
+  });
+});
+
+describe("workflow with pre-review and lessons switched off (BTL-308)", () => {
+  const editor = () => renderToStaticMarkup(createElement(WorkflowEditor, { initial: presetWorkflow("strict"), busy: false, error: null, onSave: () => {}, onCancel: () => {} }));
+  const strip = () => renderToStaticMarkup(createElement(TicketWorkflowStrip, {
+    view: ticketView({ steps: [
+      { id: "implement", state: "done", doneAt: 1, detail: null },
+      { id: "pre_review", state: "todo", doneAt: null, detail: null },
+      { id: "open_pr", state: "current", doneAt: null, detail: null },
+    ] as TicketWorkflowView["steps"] }),
+  }));
+
+  it("the strip and the editor show no pre-review step, the editor cannot add one, and the strict preset does not name it", () => {
+    h.reviewLessons = false;
+    expect(strip()).not.toContain('data-step="pre_review"');
+    expect(strip()).toContain('data-step="open_pr"');
+    const html = editor();
+    expect(html).not.toContain('data-step="pre_review"');
+    expect(html).not.toContain('data-testid="workflow-add-pre_review"');
+    expect(html).toContain('data-step="self_review"');
+    expect(html).toContain(`title="${S.workflow.presetBare.strict}"`);
+    expect(html).not.toContain(S.workflow.preset.strict);
+    // 存着的严格预设还是它：仍然认得是「严格」，不显示「自定义」。
+    expect(html).not.toContain(S.workflow.custom);
+  });
+
+  it("with the switch on they show it as before", () => {
+    expect(strip()).toContain('data-step="pre_review"');
+    expect(editor()).toContain('data-step="pre_review"');
+    expect(editor()).toContain(`title="${S.workflow.preset.strict}"`);
   });
 });
 

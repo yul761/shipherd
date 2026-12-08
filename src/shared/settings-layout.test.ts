@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { FEATURE_IDS, FEATURES } from "./feature-rows";
 import { EDITABLE_SETTINGS } from "./settings";
-import { ADVANCED_GROUPS, SETTING_PLACEMENT, sectionTarget } from "./settings-layout";
+import { ADVANCED_GROUPS, REVIEW_LESSONS_SETTING_KEYS, SETTING_PLACEMENT, sectionTarget, settingShown } from "./settings-layout";
 
 /** 设置键很少、主要靠三层策略的分组：没有设置键也可以。 */
 const POLICY_GROUPS = ["cost", "loop", "review", "stacks"];
@@ -41,5 +41,20 @@ describe("settings layout", () => {
     expect(sectionTarget("cost")).toEqual({ tab: "advanced", group: "cost" });
     expect(sectionTarget("features")).toEqual({ tab: "features", group: null });
     expect(sectionTarget("advanced")).toEqual({ tab: "advanced", group: null });
+  });
+});
+
+describe("pre-review and lessons settings behind the internal switch (BTL-308)", () => {
+  it("hides only the pre-review and lessons switches, and only with the switch off", () => {
+    for (const k of REVIEW_LESSONS_SETTING_KEYS) {
+      expect(settingShown(k, false), k).toBe(false);
+      expect(settingShown(k, true), k).toBe(true);
+    }
+    // 同组里不属于预审复盘的：就绪的 review 范围、备份。
+    for (const k of ["reviewRequestScope", "configBackupIntervalDays", "configBackupKeep", "configExportReminderDays"] as const) expect(settingShown(k, false), k).toBe(true);
+  });
+
+  it("every hidden key sits in the review or lessons group", () => {
+    for (const k of REVIEW_LESSONS_SETTING_KEYS) expect(SETTING_PLACEMENT[k], k).toMatchObject({ tab: "advanced", group: k.startsWith("preReview") ? "review" : "lessons" });
   });
 });

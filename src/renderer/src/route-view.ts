@@ -6,6 +6,14 @@ const PAGES: Record<Route["page"], true> = {
   home: true, ticket: true, feature: true, shipherd: true, effect: true, all: true, unclaimed: true, archived: true, settings: true, audit: true, lessons: true, prereview: true,
 };
 
+/** 预审和复盘停用（BTL-308 的内部开关关着）时没有的页面。 */
+const REVIEW_LESSONS_PAGES: ReadonlySet<Route["page"]> = new Set(["lessons", "prereview"]);
+
+/** 要显示的那一页：开关关着时预审队列、「复盘与规矩」不显示，回首页（路由可能来自提醒的按钮、旧的跳转）。 */
+export function shownRoute(route: Route, reviewLessons: boolean): Route {
+  return !reviewLessons && REVIEW_LESSONS_PAGES.has(route.page) ? { page: "home" } : route;
+}
+
 /**
  * 这一页的对象已经不在列表里（归档了，可能是跟着上一层归档的）：页面没东西可显示。
  * 这一版没有的页面也算（回首页，不留空白）。别的没有对象的页面永远不算。

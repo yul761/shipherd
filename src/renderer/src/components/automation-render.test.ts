@@ -1,12 +1,17 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AutomationState } from "../../../shared/automation";
 import { S, setUiLang } from "../strings";
 import { EpicLevelPicker } from "./EpicLevel";
 import { AutomationLevelView } from "./FeatureSettings";
 
-afterEach(() => setUiLang("zh"));
+import { stubReviewLessons } from "../review-lessons-switch.testkit";
+
+afterEach(() => {
+  setUiLang("zh");
+  vi.unstubAllGlobals();
+});
 
 const state = (p: Partial<AutomationState> = {}): AutomationState => ({ level: "manual", display: "manual", differs: [], intakeSourceSet: false, ...p });
 const level = (s: AutomationState, busy = false) => renderToStaticMarkup(createElement(AutomationLevelView, { state: s, busy, onPick: () => undefined }));
@@ -68,3 +73,14 @@ describe("epic level dropdown (BTL-247)", () => {
     expect(picker("manual", "semi")).toMatch(/<option value="manual" selected="">/);
   });
 });
+
+describe("settings › automation level with pre-review and lessons switched off (BTL-308)", () => {
+  it("semi-automatic does not promise a pre-review; with the switch on it does", () => {
+    stubReviewLessons(false);
+    expect(option(level(state()), "semi")).toContain(S.set.auto.semiDescBare);
+    expect(option(level(state()), "semi")).not.toContain("预审");
+    stubReviewLessons(true);
+    expect(option(level(state()), "semi")).toContain(S.set.auto.levels.semi.desc);
+  });
+});
+

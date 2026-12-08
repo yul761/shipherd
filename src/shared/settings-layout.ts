@@ -21,6 +21,19 @@ export function visibleSettingsTabs(mobile: boolean): SettingsTabId[] {
   return SETTINGS_TABS.filter((t) => mobile || t !== "mobile");
 }
 
+/**
+ * 只和预审、复盘有关的设置项：内部开关（SHIPHERD_REVIEW_LESSONS，BTL-308）关着时界面上不列。
+ * 它们所在的分组（review、lessons）还在：就绪和风险、简报、备份不属于预审复盘。
+ */
+export const REVIEW_LESSONS_SETTING_KEYS: readonly EditableSettingKey[] = [
+  "preReviewEnabled", "preReviewConcurrency", "lessonsAutoAdmit", "lessonsPrinciples", "lessonsCoreGuide", "lessonsMergeAuto",
+];
+
+/** 这个设置项在界面上列不列：预审复盘的项只在开关打开时列。 */
+export function settingShown(key: EditableSettingKey, reviewLessons: boolean): boolean {
+  return reviewLessons || !REVIEW_LESSONS_SETTING_KEYS.includes(key);
+}
+
 /** 路由里的 `section`：一个 tab，或者高级里的一个分组。旧值 health / routing / cost 仍然有效。 */
 export type SettingsSection = SettingsTabId | AdvancedGroupId;
 

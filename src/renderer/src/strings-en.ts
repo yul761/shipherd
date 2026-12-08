@@ -66,6 +66,7 @@ export const EN: UiStrings = {
       lessons: "Lessons & backups",
       external: "Outward actions",
     } as Record<AdvancedGroupId, string>,
+    groupsBare: { review: "Readiness & risk", lessons: "Backups" } as Partial<Record<AdvancedGroupId, string>>,
     feat: {
       ci_triage: { title: "CI failure triage", desc: "When CI fails, decide whether it is a flaky environment or a code problem, and send code problems back to the session with the log. Rerunning CI needs its own outward action (Rerun CI)." },
       review_comments: { title: "PR comments to the session", desc: "When someone comments on a PR, sort the comments and pass them to the session to fix. It does not post anything outside: replying and resolving need their own outward actions." },
@@ -88,6 +89,7 @@ export const EN: UiStrings = {
         semi: { label: "Semi-automatic", desc: "PR comments go to the session (no replies, nothing resolved); a flaky CI failure is rerun once; stacks rebase on their own and are pushed, force-pushed and opened as PRs; PRs are pre-reviewed; intake with a source set starts work on its own." },
         full: { label: "Fully automatic (later)", desc: "Not available yet." },
       },
+      semiDescBare: "PR comments go to the session (no replies, nothing resolved); a flaky CI failure is rerun once; stacks rebase on their own and are pushed, force-pushed and opened as PRs; intake with a source set starts work on its own.",
       custom: "Custom",
       customHint: (n: number) => (n === 1 ? "1 switch differs from the saved level. Pick a level to put the switches back to its preset." : `${n} switches differ from the saved level. Pick a level to put the switches back to its preset.`),
       customLayers: (names: string) => `Settings of a product or repo also differ from the level (${names}). Picking a level changes only the global switches; change these in the matching group on the Advanced tab.`,
@@ -239,6 +241,7 @@ export const EN: UiStrings = {
     event: { warn: "Warned", downgrade: "Downgraded", pause: "Paused", stop: "Ended terminal", takeover: "User took over", resume: "Cleared", raise: "Raised cap" } as Record<string, string>,
     open: "Open",
     bgTitle: "Background work",
+    bgIntroBare: "Background work such as backtests and repo scans comes after the sessions you are using. It can run only while you're idle, or only in certain hours. It yields as soon as you come back, keeps its progress, and picks up again after a restart. Hibernated sessions are never woken.",
     bgIntro: "Background work such as lesson analysis and backfills comes after the sessions you are using. It can run only while you're idle, or only in certain hours. It yields as soon as you come back, keeps its progress, and picks up again after a restart. Hibernated sessions are never woken.",
     bgWindow: "When to run",
     window: { anytime: "Any time", idle: "Only while I'm idle", hours: "Only in these hours", idle_or_hours: "While idle or in these hours" } as Record<string, string>,
@@ -1466,6 +1469,8 @@ export const EN: UiStrings = {
   // ---- Settings: lessons (admission policy editor, backups)
   lessonsSettings: "Lessons & backups",
   lessonsSettingsNote: "Automatic backups, the export reminder, and how lessons from reviews are scored, shelved and admitted.",
+  lessonsSettingsBare: "Backups",
+  lessonsSettingsNoteBare: "Automatic backups and the export reminder.",
   configBackupIntervalDays: "Back up all configuration automatically every this many days (0 = off)",
   configBackupKeep: "Automatic backups to keep",
   configExportReminderDays: "Remind me to export after this many days (0 = off)",
@@ -1940,6 +1945,7 @@ export const EN: UiStrings = {
   externalHeading: "Outward actions",
   externalAuditRetention: "Keep audit records (days)",
   externalAuditRetentionHelp: "How many days to keep the outward-action records on the Audit page and the outside notification log, 1 to 3650, 90 by default. Older records are cleared at startup and as new records come in.",
+  externalIntroBare: "Actions where Shipherd leaves something on GitHub or another outside service on your behalf. Each has its own switch, all off by default. While a switch is off Shipherd does not act and only records a skip on the Audit page. Each switch's use is described in the settings group that relies on it (Comments & CI, Stacks, Automatic intake and so on).",
   externalIntro: "Actions where Shipherd leaves something on GitHub or another outside service on your behalf. Each has its own switch, all off by default. While a switch is off Shipherd does not act and only records a skip on the Audit page. Each switch's use is described in the settings group that relies on it (Comments & CI, Stacks, Pre-review & readiness, Automatic intake and so on).",
   sk: {
     title: "Stacks",
@@ -2157,6 +2163,8 @@ export const EN: UiStrings = {
     enabled: "Turn on pre-review",
     enabledHint: "When on, dev sessions are asked to hand in evidence, and each new PR gets a pre-review.",
     off: "Pre-review is off (Settings → Advanced → Pre-review & readiness). Readiness and risk are still worked out.",
+    titleBare: "Readiness & risk",
+    introBare: "Once a PR is open, Shipherd works out readiness and risk.",
     group: { readiness: "Readiness", evidence: "Evidence", risk: "Risk" } as Record<PrPolicyGroup, string>,
     key: {
       "readiness.checks.enabled": "Look at checks and CI",
@@ -2381,6 +2389,7 @@ export const EN: UiStrings = {
     repoMapHint: "One rule per line: \"label:frontend => /path\", \"component:Docs => /path\", \"PROJ => /path\" (key prefix), \"* => /path\". Top to bottom, the first match wins.",
     policyTitle: "Policy",
     policyIntro: "Global, product and repo layers; a lower layer overrides the one above. Starting automatically also needs pre-review on.",
+    policyIntroBare: "Global, product and repo layers; a lower layer overrides the one above.",
     key: {
       enabled: "Master switch", autoStart: "Start automatically when allowed", maxSize: "Largest size to start automatically", maxRisk: "Highest risk to start automatically", maxParallel: "At most this many open at once",
       conflictAction: "Same repo, same paths", clarifyMode: "When information is missing", uncertainBelow: "Uncertain below this confidence (0–1)", stackSubtasks: "Split large tickets into a stack by subtask",
@@ -2795,6 +2804,7 @@ export const EN: UiStrings = {
     noTargets: "Nothing to pick",
     startFrom: "Start from a preset:",
     preset: { fast: "Fast: write it, open a PR, merge once CI passes", strict: "Strict: self-review, pre-review, Copilot review, fix, then merge" } as Record<WorkflowPresetId, string>,
+    presetBare: { fast: "Fast: write it, open a PR, merge once CI passes", strict: "Strict: self-review, Copilot review, fix, then merge" } as Record<WorkflowPresetId, string>,
     presetName: { fast: "Fast", strict: "Strict" } as Record<WorkflowPresetId, string>,
     custom: "Custom",
     steps: {

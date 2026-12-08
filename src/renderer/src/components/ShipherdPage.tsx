@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import type { ShipherdView, OpenSessionResult } from "../../../shared/types";
-import { api, ShipherdError } from "../api";
+import { api, reviewLessonsUi, ShipherdError } from "../api";
 import { reportError } from "../errors";
 import { S } from "../strings";
 import { defaultConvRoot } from "../ticket-view";
@@ -115,7 +115,8 @@ function ShipherdArea({ view, focusSession }: Props & { view: ShipherdView }) {
           error={error}
           onError={(e) => setError(errorText(e))}
         >
-          {view.lessonSessions.length > 0 && (
+          {/* 复盘 session：预审和复盘停用（BTL-308）时不列。 */}
+          {reviewLessonsUi() && view.lessonSessions.length > 0 && (
             <section className="lesson-sessions">
               <h3>{S.lessonSessionsHeading}</h3>
               <div className="sessions-bar">

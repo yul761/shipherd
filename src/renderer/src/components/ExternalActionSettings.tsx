@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { EXTERNAL_ACTIONS, EXTERNAL_ACTION_SETTINGS } from "../../../shared/external";
 import type { EditableSettings } from "../../../shared/settings";
-import { api } from "../api";
+import { api, reviewLessonsUi } from "../api";
 import { reportError } from "../errors";
 import { S } from "../strings";
 import { useSettingsForm } from "./useSettingsForm";
@@ -41,7 +41,7 @@ export function ExternalActionSettings() {
   return (
     <section className="external-actions" data-testid="external-actions">
       <h2>{S.externalHeading}</h2>
-      <p className="muted">{S.externalIntro}</p>
+      <p className="muted">{reviewLessonsUi() ? S.externalIntro : S.externalIntroBare}</p>
       {EXTERNAL_ACTIONS.map((kind) => {
         const key = EXTERNAL_ACTION_SETTINGS[kind];
         return (

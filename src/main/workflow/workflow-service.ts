@@ -2,7 +2,7 @@ import type { AutomationLevel } from "../../shared/automation";
 import type { PreReviewVerdict, ReviewTarget } from "../../shared/prereview";
 import { ticketFinished, type Session, type Ticket, type TicketRepo } from "../../shared/types";
 import {
-  botOf, hasStep, maxRoundsOf, mergeByOf, parseWorkflow, pendingBefore, preReviewGatesPr, presetOf, progressOf, scopeKey, stepOf,
+  botOf, hasStep, maxRoundsOf, mergeByOf, parseWorkflow, pendingBefore, preReviewGatesPr, presetOf, progressOf, scopeKey, stepOf, withoutPreReview,
   type MergeBy, type ReviewBot, type TicketWorkflowView, type Workflow, type WorkflowLayerView, type WorkflowProblem, type WorkflowScope, type WorkflowStep,
   type WorkflowStepId,
   WORKFLOW_SCOPE_KINDS,
@@ -51,6 +51,11 @@ const MERGE_NOTICE = (key: string) => `${key}#merge`;
 type WorkflowHolder = { workflow: Workflow | null };
 
 export interface WorkflowServiceDeps {
+  /**
+   * 预审能不能用（内部开关，BTL-308）：false 时生效的流程里去掉 pre_review（当作跳过），开 PR、合并、看板、说明都不再等预审。
+   * 不给当作能用。
+   */
+  preReviewAllowed?: boolean;
   repo: WorkflowRepo;
   tickets: { get(key: string): Ticket | null; list(): Ticket[] };
   featureName(id: number): string | null;
@@ -93,6 +98,8 @@ export interface WorkflowServiceDeps {
 
 export interface EffectiveWorkflow {
   workflow: Workflow;
+  /** 这一层存的那份（预审停用时 workflow 去掉了 pre_review，预设按这份认）。 */
+  stored: Workflow;
   scope: WorkflowScope;
   label: string;
 }
@@ -215,7 +222,9 @@ export class WorkflowService {
   effective(ticketKey: string): EffectiveWorkflow | null {
     const c = this.chain(ticketKey);
     const last = c[c.length - 1];
-    return last ? { workflow: last.workflow, scope: last.scope, label: last.label } : null;
+    if (!last) return null;
+    const workflow = this.d.preReviewAllowed === false ? withoutPreReview(last.workflow) : last.workflow;
+    return workflow ? { workflow, stored: last.workflow, scope: last.scope, label: last.label } : null;
   }
 
   /** 某一层自己（不往上找）。 */
@@ -443,7 +452,7 @@ export class WorkflowService {
       if (hasStep(eff.workflow, "re_review")) rounds.re_review = Math.max(0, max - 1);
     }
     const p = progressOf(eff.workflow, done, rounds);
-    return { ticketKey, workflow: eff.workflow, source: { scope: eff.scope, label: eff.label }, preset: presetOf(eff.workflow), steps: p.steps, current: p.current };
+    return { ticketKey, workflow: eff.workflow, source: { scope: eff.scope, label: eff.label }, preset: presetOf(eff.stored), steps: p.steps, current: p.current };
   }
 
   /** list_tickets 里的一项：用的哪份流程、现在在哪一步、做完几步。 */
@@ -460,7 +469,7 @@ export class WorkflowService {
     const eff = this.effective(ticketKey);
     if (!eff) return { ok: false, message: WF().noWorkflow };
     if (!hasStep(eff.workflow, step)) return { ok: false, message: WF().stepNotInWorkflow(step) };
-    if (!SESSION_STEPS.includes(step)) return { ok: false, message: WF().stepAuto(step) };
+    if (!SESSION_STEPS.includes(step)) return { ok: false, message: WF().stepAuto(step, this.d.preReviewAllowed !== false) };
     const text = note?.trim() || null;
     if (text !== null && text.length > STEP_NOTE_MAX) return { ok: false, message: WF().stepNoteTooLong(STEP_NOTE_MAX) };
     // 前面还有 Shipherd 按实际情况判断的步骤没做完（例如 bot 还没 review 就标「处理意见」）：不收，不然那一轮的意见会被跳过。

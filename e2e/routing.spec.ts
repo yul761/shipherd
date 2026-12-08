@@ -46,7 +46,7 @@ test("model routing: register models in settings, then switch a limited session 
   await addModel(page, "claude-fake-high", "high");
   await addModel(page, "claude-fake-mid", "mid");
   await expect(page.getByTestId("routing-status")).toHaveText(S.rt.configured);
-  await expect(page.getByTestId("task-pr_brief")).toContainText("claude-fake-mid");
+  await expect(page.getByTestId("task-comment_classify")).toContainText("claude-fake-mid");
   await expect(page.getByTestId("health-pill").first()).toHaveText(S.rt.health.ok);
 
   // 3. 开一个 Shipherd 总控 session（没指定模型：不带 --model），让它撞限。

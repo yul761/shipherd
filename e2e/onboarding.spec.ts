@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { STRINGS } from "../src/renderer/src/strings";
 import { EXTERNAL_ACTIONS } from "../src/shared/external";
-import { FEATURE_IDS } from "../src/shared/feature-rows";
+import { FEATURE_IDS, REVIEW_LESSONS_FEATURES } from "../src/shared/feature-rows";
 import { completeWizard, expect, openAutomationAdvanced, openSettingsGroup, openSettingsTab, test, type Sandbox } from "./fixtures";
 
 /**
@@ -30,8 +30,10 @@ test("a fresh install has every feature off", async ({ makeSandbox, launch }) =>
   const { page } = await launch(s);
   await completeWizard(page, s);
   await openSettingsTab(page, "features");
-  await expect(page.locator('[data-testid^="feature-row-"]')).toHaveCount(FEATURE_IDS.length);
-  for (const id of FEATURE_IDS) await expect(row(page, id)).toHaveAttribute("data-state", "off");
+  // 预审和复盘的内部开关（BTL-308）默认关：那两行不列，其余每行都关着。
+  const shown = FEATURE_IDS.filter((id) => !REVIEW_LESSONS_FEATURES.includes(id));
+  await expect(page.locator('[data-testid^="feature-row-"]')).toHaveCount(shown.length);
+  for (const id of shown) await expect(row(page, id)).toHaveAttribute("data-state", "off");
 });
 
 test("turning on a feature writes the setting, leaves outward actions off, and survives a language switch", async ({ makeSandbox, launch }) => {
@@ -73,6 +75,8 @@ test("turning on a feature writes the setting, leaves outward actions off, and s
 
 test("a half-enabled row is shown as partial", async ({ makeSandbox, launch }) => {
   const s = makeSandbox();
+  // 预审和复盘的内部开关（BTL-308）：默认关，这条用例要用预审、复盘的界面，打开它跑。
+  s.env.SHIPHERD_REVIEW_LESSONS = "1";
   const { page } = await launch(s);
   await completeWizard(page, s);
   const db = new DatabaseSync(join(s.shipherdHome, "app.db"));

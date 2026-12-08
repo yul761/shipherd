@@ -22,6 +22,8 @@ const loopGlobal = (s: Sandbox): Record<string, unknown> =>
 
 test("manual by default; semi writes its preset; touching a managed switch shows custom until semi is picked again", async ({ makeSandbox, launch }) => {
   const s = makeSandbox();
+  // 预审和复盘的内部开关（BTL-308）：默认关，这条用例要用预审、复盘的界面，打开它跑。
+  s.env.SHIPHERD_REVIEW_LESSONS = "1";
   const { page } = await launch(s);
   await completeWizard(page, s);
   await openSettingsTab(page, "features");

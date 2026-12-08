@@ -34,6 +34,11 @@ export interface PreReviewServiceDeps {
   };
   /** 这一次预审现在排第几、为什么停着（PreReviewStatusService.placeOf）；submit_evidence 的回复里说。 */
   placeOf?(preReviewId: number): QueuePlace | null;
+  /**
+   * 预审和复盘的内部开关（shared/review-lessons-flag.ts，BTL-308）。false 时不管设置、档位、流程，哪个入口都不排预审
+   * （交证据、PR 新提交、手动重跑、按 ticket 重跑）；已有的记录照留。
+   */
+  allowed: boolean;
   /** preReviewEnabled；给了 ticket 时它所在 epic 自己选的自动化档位优先（BTL-247）。 */
   enabled(ticketKey?: string | null): boolean;
   /** session 在哪（worktree、ticket、仓库 slug）；不认识的 session 为 null。 */
@@ -195,7 +200,7 @@ export class PreReviewService {
   async submitEvidence(sessionId: string, raw: unknown): Promise<SubmitResult> {
     const m = this.m();
     const place = this.d.place(sessionId);
-    if (!this.d.enabled(place?.ticketKey)) return { ok: false, message: m.off };
+    if (!this.d.allowed || !this.d.enabled(place?.ticketKey)) return { ok: false, message: m.off };
     const args = parseSubmitEvidence(raw);
     if (!args) return { ok: false, message: m.bad };
     if (!place || !place.slug) return { ok: false, message: m.unknown };
@@ -248,6 +253,22 @@ export class PreReviewService {
     return { ok: true };
   }
 
+  /**
+   * 预审停用了（内部开关关着，BTL-308）：启动时把信箱里没送的预审消息撤回，排着、跑着的预审都撤掉，和手动取消走同一条路（行记成 skipped / cancelled 留作历史，
+   * 任务撤出队列，等结果的 session 收到「不用等了」）。返回撤了几个。
+   */
+  withdrawAll(): number {
+    // 信箱里还没送出的旧结果、栈卡住提醒先撤回（不再有人等它们）；下面取消时给等结果的 session 的「不用等了」再排进去。
+    for (const prefix of [PRE_REVIEW_REF, PRE_REVIEW_HELD_REF]) {
+      for (const ref of this.d.mailbox.queuedRefs(prefix.slice(0, -1))) this.d.mailbox.withdraw(ref);
+    }
+    let n = 0;
+    // stale(before) 只取 created_at < before 的：不设时间界限，时钟往回拨过、刚排上的也都算进来。
+    for (const row of this.d.repo.stale(Number.MAX_SAFE_INTEGER)) if (this.cancel(row.id).ok) n++;
+    if (n > 0) this.d.log(`pre-review: withdrew ${n} queued or running pre-review(s): pre-review is switched off`);
+    return n;
+  }
+
   /** 队列页、总控把排队的一次预审提到最前；within 给了时只提到这些 ticket 的最前（epic 总控越不过别的 epic）。 */
   moveToFront(id: number, within?: (ticketKey: string | null) => boolean): PreReviewQueueActResult {
     const row = this.d.repo.get(id);
@@ -268,7 +289,7 @@ export class PreReviewService {
     if (!pr.headSha || !pr.headBranch) return null;
     const target: ReviewTarget = { repoSlug: pr.slug, branch: pr.headBranch, headSha: pr.headSha };
     if (this.d.repo.attachPr(pr.id, target) > 0) this.d.changed();
-    if (!this.d.enabled(pr.ticketKey) || pr.state !== "open" || pr.isDraft || !this.d.isShipherdPr(pr)) return null;
+    if (!this.d.allowed || !this.d.enabled(pr.ticketKey) || pr.state !== "open" || pr.isDraft || !this.d.isShipherdPr(pr)) return null;
     if (this.d.repo.latestFor(target)) return null;
     // 超出的这次不记账：这个提交还没预审过，下一轮读到时再试，等于把积压的 PR 摊开排。
     const now = this.d.now();
@@ -285,7 +306,7 @@ export class PreReviewService {
    * （同一份代码挂在别的 ticket 上时不拿那边的：结果会送到别的 epic 的 session）。
    */
   manual(pr: TicketPr): number | null {
-    if (!pr.headSha || !pr.headBranch) return null;
+    if (!this.d.allowed || !pr.headSha || !pr.headBranch) return null;
     const target: ReviewTarget = { repoSlug: pr.slug, branch: pr.headBranch, headSha: pr.headSha };
     const prev = this.d.repo.latestForTicket(pr.ticketKey, target);
     const sessionId = prev?.sessionId ?? this.d.recipient(pr);
@@ -298,6 +319,7 @@ export class PreReviewService {
    * session、worktree、base、证据都沿用。找不到这一次返回 null。
    */
   rerun(preReviewId: number): number | null {
+    if (!this.d.allowed) return null;
     const prev = this.d.repo.get(preReviewId);
     if (!prev) return null;
     const latest = this.d.repo.latestForTicket(prev.ticketKey, prev.target) ?? prev;
@@ -467,6 +489,8 @@ export class PreReviewService {
 
   /** roundDone、启动时：还没送到的再送一次（24 小时为止）。 */
   async flush(): Promise<void> {
+    // 预审停用（BTL-308）：不再送任何结果（启动时 withdrawAll 已经把排着的撤了）。
+    if (!this.d.allowed) return;
     // 排了 24 小时还没送到（目标一直关着）：撤回，打开时不再送过期的结论。
     for (const ref of this.d.mailbox.queuedRefs("prereview")) {
       const row = this.d.repo.get(Number(ref.slice(PRE_REVIEW_REF.length)));

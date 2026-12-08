@@ -1,6 +1,6 @@
 // 待 review（工作流 G，设计 §10）：原来在进度页上，UI 重做第 3 层放进全部工作页的「更多」，挨着栈和 intake。
 import type { ReviewQueueItem } from "../../../shared/prereview";
-import { api } from "../api";
+import { api, reviewLessonsUi } from "../api";
 import { reportError } from "../errors";
 import { riskPill } from "../review-view";
 import { S } from "../strings";
@@ -19,6 +19,12 @@ export function ReviewBadges({ item }: { item: ReviewQueueItem | undefined }) {
   );
 }
 
+/** 还缺的就绪条件；预审和复盘停用（BTL-308）时不提「预审」。 */
+function missingText(i: ReviewQueueItem): string {
+  const keys = i.missing.map((m) => m.key).filter((k) => reviewLessonsUi() || k !== "pre_review");
+  return keys.length > 0 ? S.rv.missing(keys.map((k) => S.rv.cond[k]).join(", ")) : "";
+}
+
 /** 未就绪在前 → 风险高在前 → 等得久在前（主进程排好）。items 为 null = 还没取到，只显示标题。 */
 export function ReviewQueueList({ items, onOpenTicket }: { items: ReviewQueueItem[] | null; onOpenTicket: (key: string) => void }) {
   return (
@@ -34,7 +40,7 @@ export function ReviewQueueList({ items, onOpenTicket }: { items: ReviewQueueIte
                 <td>{i.title ?? ""}</td>
                 <td><button className="chip" onClick={() => onOpenTicket(i.ticketKey)}>{i.ticketKey}</button></td>
                 <td><ReviewBadges item={i} /></td>
-                <td className="muted">{i.missing.length > 0 ? S.rv.missing(i.missing.map((m) => S.rv.cond[m.key]).join(", ")) : ""}</td>
+                <td className="muted">{missingText(i)}</td>
               </tr>
             ))}
           </tbody>

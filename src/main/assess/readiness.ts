@@ -8,6 +8,8 @@ export interface ReadinessInput {
   blockFailures: number;
   /** 预审开着吗（关着时 pre_review 和 evidence 两条为 off）。 */
   preReviewEnabled: boolean;
+  /** 预审整体停用了（内部开关关着，BTL-308）：pre_review 和 evidence 两条不列（不是 off，是没有）。 */
+  preReviewRetired?: boolean;
   /** 最新一次预审：对应哪个 sha、状态和结论、违规级别统计。 */
   preReview: { headSha: string; status: "queued" | "running" | "done" | "failed" | "skipped"; verdict: "clean" | "violations" | "error" | null; should: number; /** 还没答复的建议项（BTL-296）；不给就按 should 算。 */ shouldOpen?: number } | null;
   headSha: string | null;
@@ -93,7 +95,9 @@ export function computeReadiness(input: ReadinessInput, policy: ResolvedPrPolicy
 
   // 2. pre_review
   const pr = input.preReview;
-  if (!input.preReviewEnabled) conditions.push(cond("pre_review", "off", t.prOff));
+  if (input.preReviewRetired) {
+    // 不列
+  } else if (!input.preReviewEnabled) conditions.push(cond("pre_review", "off", t.prOff));
   else if (!pr) conditions.push(cond("pre_review", "unknown", t.prNone));
   else if (input.headSha && pr.headSha !== input.headSha) conditions.push(cond("pre_review", "fail", t.prOld));
   else if (pr.status === "queued" || pr.status === "running") conditions.push(cond("pre_review", "unknown", t.prRunning));
@@ -104,7 +108,9 @@ export function computeReadiness(input: ReadinessInput, policy: ResolvedPrPolicy
   else conditions.push(cond("pre_review", "fail", t.prViolations));
 
   // 3. evidence
-  if (!input.preReviewEnabled) conditions.push(cond("evidence", "off", t.evOff));
+  if (input.preReviewRetired) {
+    // 不列
+  } else if (!input.preReviewEnabled) conditions.push(cond("evidence", "off", t.evOff));
   else if (input.evidenceGaps === null) conditions.push(cond("evidence", "unknown", t.evUnknown));
   else if (input.evidenceGaps.length === 0) conditions.push(cond("evidence", "pass", t.evOk));
   else conditions.push(cond("evidence", "fail", input.evidenceGaps.map(t.gap).join(lang === "zh" ? "；" : "; ")));

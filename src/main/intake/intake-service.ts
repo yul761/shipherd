@@ -45,6 +45,8 @@ export interface IntakeDeps {
   lang: () => "zh" | "en";
   /** G 的预审开着（自动开工的前提：开出来的 session 要过预审和证据）。 */
   preReviewOn: () => boolean;
+  /** 预审整体停用了（内部开关关着，BTL-308）：自动开工不再以预审开着为前提。 */
+  preReviewRetired?: boolean;
   /** 调度器的闸门（手动暂停、额度）：关着时不拉。 */
   gateOpen: () => boolean;
   enqueue: (key: string) => void;
@@ -261,7 +263,7 @@ export class IntakeService {
     this.d.repo.update(key, { tier });
     if (!r.forceStart) {
       const hold: IntakeWaitReason | null =
-        !p.autoStart ? "auto_off" : !sizeAtMost(size, p.maxSize) ? "too_large" : !riskAtMost(risk, p.maxRisk) ? "too_risky" : !preReviewOn(level, this.d.preReviewOn()) ? "prereview_off" : null;
+        !p.autoStart ? "auto_off" : !sizeAtMost(size, p.maxSize) ? "too_large" : !riskAtMost(risk, p.maxRisk) ? "too_risky" : !this.d.preReviewRetired && !preReviewOn(level, this.d.preReviewOn()) ? "prereview_off" : null;
       if (hold) return this.setState(r, "held", hold, null);
     }
     if (size === "large" && r.parentKey === null && p.stackSubtasks && this.splittable(r)) return this.split(r);

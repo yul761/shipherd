@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AUTOMATION_LEVELS, type AutomationLevel, type AutomationState } from "../../../shared/automation";
-import { applyFeatureToggle, type FeatureId, type FeaturePolicyState, type FeatureRow } from "../../../shared/feature-rows";
+import { applyFeatureToggle, visibleFeatureRows, type FeatureId, type FeaturePolicyState, type FeatureRow } from "../../../shared/feature-rows";
 import type { EditableSettings } from "../../../shared/settings";
 import type { AdvancedGroupId } from "../../../shared/settings-layout";
-import { api } from "../api";
+import { api, reviewLessonsUi } from "../api";
 import { reportError } from "../errors";
 import { featuresView, runFeatureWrites } from "../feature-toggle";
 import { S } from "../strings";
@@ -51,7 +51,7 @@ function FeatureRowView({ row, busy, onToggle, onOpenAdvanced }: { row: FeatureR
   );
 }
 
-/** 功能页的纯视图（测试直接渲染它）。busyId：正在写的那一行；写的期间所有行的控件都禁用，免得别的行点了弹回原样。 */
+/** 功能页的纯视图（测试直接渲染它）。预审和复盘停用（BTL-308 的内部开关关着）时不列它们的行。busyId：正在写的那一行；写的期间所有行的控件都禁用，免得别的行点了弹回原样。 */
 export function FeatureList({ rows, busyId, locked = false, onToggle, onOpenAdvanced }: {
   rows: FeatureRow[];
   busyId: FeatureId | null;
@@ -62,7 +62,7 @@ export function FeatureList({ rows, busyId, locked = false, onToggle, onOpenAdva
 }) {
   return (
     <div className="feature-list">
-      {rows.map((r) => (
+      {visibleFeatureRows(rows, reviewLessonsUi()).map((r) => (
         <FeatureRowView key={r.id} row={r} busy={locked || busyId !== null} onToggle={onToggle} onOpenAdvanced={onOpenAdvanced} />
       ))}
     </div>
@@ -85,7 +85,7 @@ export function AutomationLevelView({ state, busy, onPick }: { state: Automation
           <label key={l} className="automation-option" data-testid={`automation-${l}`}>
             <input type="radio" name="automation-level" checked={!custom && state.level === l} disabled={busy} onChange={() => onPick(l)} />
             <span className="automation-label">{t.levels[l].label}</span>
-            <span className="muted">{t.levels[l].desc}</span>
+            <span className="muted">{l === "semi" && !reviewLessonsUi() ? t.semiDescBare : t.levels[l].desc}</span>
           </label>
         ))}
         <label className="automation-option disabled" data-testid="automation-full">

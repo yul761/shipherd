@@ -1,10 +1,11 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { noPreReview, type PreReviewBadge, type PreReviewQueueItem, type PreReviewQueueView } from "../../../shared/prereview";
 import { S } from "../strings";
-import { PreReviewChip, TicketChip } from "./PreReviewChip";
+import { PreReviewChip, PrPreReviewChip, SessionPreReviewChip, TicketChip, TicketPreReviewChip } from "./PreReviewChip";
 import { PreReviewQueueBody } from "./PreReviewQueuePage";
+import { stubReviewLessons } from "../review-lessons-switch.testkit";
 
 const b = (o: Partial<PreReviewBadge>): PreReviewBadge => ({ ...noPreReview("T-1"), id: 1, ...o });
 const item = (o: Partial<PreReviewQueueItem> & { id: number }): PreReviewQueueItem => ({ ...b(o), jobId: o.id, prNumber: null, prUrl: null, ending: null, ...o });
@@ -12,6 +13,9 @@ const page = (q: PreReviewQueueView) =>
   renderToStaticMarkup(createElement(PreReviewQueueBody, { q, now: 10 * 60_000, onOpenTicket: () => {}, onOpenSettings: () => {} }));
 
 describe("pre-review chip (BTL-271)", () => {
+  beforeEach(() => stubReviewLessons(true));
+  afterEach(() => vi.unstubAllGlobals());
+
   it("shows the state, and hides 'not reviewed' where asked (session and PR rows)", () => {
     const html = renderToStaticMarkup(createElement(PreReviewChip, { badge: b({ state: "violations", violations: 2 }) }));
     expect(html).toContain('data-testid="prereview-chip"');
@@ -81,5 +85,23 @@ describe("pre-review queue page (BTL-271)", () => {
     expect(html).not.toContain(S.prq.running(5));
     expect(html).not.toContain('data-testid="prereview-cancel-4"');
     expect(html).not.toContain('data-testid="prereview-running"');
+  });
+});
+
+describe("pre-review chips with pre-review switched off (BTL-308)", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("show nothing, not even a result from before, unless SHIPHERD_REVIEW_LESSONS turns it on", () => {
+    const badge = b({ state: "violations", violations: 2 });
+    const ticket = () => renderToStaticMarkup(createElement(TicketChip, { status: { ticketKey: "T-1", overall: badge, items: [], enabled: true } }));
+    stubReviewLessons(false);
+    expect(renderToStaticMarkup(createElement(PreReviewChip, { badge }))).toBe("");
+    expect(ticket()).toBe("");
+    expect(renderToStaticMarkup(createElement(TicketPreReviewChip, { ticketKey: "T-1" }))).toBe("");
+    expect(renderToStaticMarkup(createElement(SessionPreReviewChip, { sessionId: "s-1" }))).toBe("");
+    expect(renderToStaticMarkup(createElement(PrPreReviewChip, { prId: 1 }))).toBe("");
+    stubReviewLessons(true);
+    expect(renderToStaticMarkup(createElement(PreReviewChip, { badge }))).toContain('data-testid="prereview-chip"');
+    expect(ticket()).toContain(S.prq.violations(2));
   });
 });

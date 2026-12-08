@@ -3,7 +3,7 @@ import type { FeatureView, TicketView } from "../../../shared/types";
 import type { Route } from "../App";
 import { dotKey, youBadge, type Dot } from "../sidebar-view";
 import { useCollapsed } from "./useCollapsed";
-import { api } from "../api";
+import { api, reviewLessonsUi } from "../api";
 import { S } from "../strings";
 import { useStateRefetch } from "./useStateRefetch";
 import { preReviewSidebarText } from "../prereview-view";
@@ -48,9 +48,8 @@ function DotMark({ dot }: { dot: Dot | null }) {
 
 /** 侧栏（BTL-242 起 memo）：App 每次刷新都重画，列表没变时这里不跟着画。 */
 export const Sidebar = memo(function Sidebar({ tickets, features, youCount, dots, route, onNavigate, keepAwake, onKeepAwake }: Props) {
-  const lessonsPending = useStateRefetch("lessons-pending", api.lessonsPending) ?? 0;
-  const preQueue = useStateRefetch("prereview-queue", api.preReviewQueue);
-  const preText = preQueue ? preReviewSidebarText(preQueue, S) : null;
+  // 预审和复盘停用（BTL-308 的内部开关关着）时没有预审队列、「复盘与规矩」两个入口，也不去取它们的数据。
+  const reviewLessons = reviewLessonsUi();
   const badge = youCount !== null && youCount > 0 ? youCount : 0;
   const activeKey = route.page === "ticket" ? route.key : null;
   const activeFeature = route.page === "feature" ? route.id : null;
@@ -80,16 +79,9 @@ export const Sidebar = memo(function Sidebar({ tickets, features, youCount, dots
         {tickets.map((t) => <TicketButton key={t.key} ticket={t} active={activeKey === t.key} dot={dots.get(dotKey("ticket", t.key)) ?? null} onNavigate={onNavigate} />)}
       </div>
       <button className={cls("nav shipherd", route.page === "shipherd")} onClick={() => onNavigate({ page: "shipherd" })}>{S.shipherdNav}</button>
-      {/* 预审队列（BTL-271）：有在跑、在排的才显示；正在看队列页时也留着（不然点进去它就没了）。 */}
-      {(preText !== null || route.page === "prereview") && (
-        <button className={cls("nav prq-nav", route.page === "prereview")} data-testid="nav-prereview" onClick={() => onNavigate({ page: "prereview" })}>
-          {preText ?? S.prq.title}
-        </button>
-      )}
+      {reviewLessons && <PreReviewNav active={route.page === "prereview"} onNavigate={onNavigate} />}
       <h3 className="nav-group">{S.selfGroup}</h3>
-      <button className={cls("nav", route.page === "lessons")} data-testid="lessons-nav" title={lessonsPending > 0 ? S.lessonsNavCount(lessonsPending) : undefined} onClick={() => onNavigate({ page: "lessons" })}>
-        {S.lessons}{lessonsPending > 0 ? ` · ${lessonsPending}` : ""}
-      </button>
+      {reviewLessons && <LessonsNav active={route.page === "lessons"} onNavigate={onNavigate} />}
       <button className={cls("nav effect", route.page === "effect")} data-testid="nav-effect" onClick={() => onNavigate({ page: "effect" })}>{S.effectNav}</button>
       <button className={cls("nav", route.page === "audit")} onClick={() => onNavigate({ page: "audit" })}>{S.audit}</button>
       <button className={cls("nav", route.page === "settings")} onClick={() => onNavigate({ page: "settings" })}>{S.settings}</button>
@@ -100,6 +92,28 @@ export const Sidebar = memo(function Sidebar({ tickets, features, youCount, dots
     </nav>
   );
 });
+
+/** 预审队列（BTL-271）：有在跑、在排的才显示；正在看队列页时也留着（不然点进去它就没了）。 */
+function PreReviewNav({ active, onNavigate }: { active: boolean; onNavigate: (r: Route) => void }) {
+  const preQueue = useStateRefetch("prereview-queue", api.preReviewQueue);
+  const preText = preQueue ? preReviewSidebarText(preQueue, S) : null;
+  if (preText === null && !active) return null;
+  return (
+    <button className={cls("nav prq-nav", active)} data-testid="nav-prereview" onClick={() => onNavigate({ page: "prereview" })}>
+      {preText ?? S.prq.title}
+    </button>
+  );
+}
+
+/** 「复盘与规矩」：有待处理的规矩时带个数。 */
+function LessonsNav({ active, onNavigate }: { active: boolean; onNavigate: (r: Route) => void }) {
+  const lessonsPending = useStateRefetch("lessons-pending", api.lessonsPending) ?? 0;
+  return (
+    <button className={cls("nav", active)} data-testid="lessons-nav" title={lessonsPending > 0 ? S.lessonsNavCount(lessonsPending) : undefined} onClick={() => onNavigate({ page: "lessons" })}>
+      {S.lessons}{lessonsPending > 0 ? ` · ${lessonsPending}` : ""}
+    </button>
+  );
+}
 
 /** 侧栏里的一个 ticket。memo（BTL-277）：只有它自己的名字、点、选中状态变了才重画。 */
 const TicketButton = memo(function TicketButton({ ticket: t, active, dot, onNavigate }: { ticket: SidebarTicket; active: boolean; dot: Dot | null; onNavigate: (r: Route) => void }) {

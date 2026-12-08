@@ -3,7 +3,7 @@ import { EXTERNAL_ACTION_SETTINGS } from "../../../shared/external";
 import { PRE_REVIEW_CONCURRENCY } from "../../../shared/prereview";
 import type { PrPolicyKey, PrPolicyOverrides, PrScope, RiskPathClass } from "../../../shared/pr-policy";
 import type { EditableSettings } from "../../../shared/settings";
-import { api, ShipherdError } from "../api";
+import { api, reviewLessonsUi, ShipherdError } from "../api";
 import { reportError } from "../errors";
 import { policyScopeFromKey, policyScopeKey } from "../policy-view";
 import { parsePrInput, pathClassOf, prGroups, prInputValue, prOverridesFromDraft, type PrDraft } from "../review-view";
@@ -14,13 +14,17 @@ const R = () => S.rv;
 /** 预审并发数能选的值（设置 preReviewConcurrency）。 */
 const CONCURRENCY_OPTIONS = Array.from({ length: PRE_REVIEW_CONCURRENCY.max - PRE_REVIEW_CONCURRENCY.min + 1 }, (_, i) => PRE_REVIEW_CONCURRENCY.min + i);
 
-/** 设置 →「预审和就绪」（工作流 G）：预审总开关、自动贴简报、三层策略。 */
+/**
+ * 设置 →「预审和就绪」（工作流 G）：预审总开关、自动贴简报、三层策略。
+ * 预审和复盘停用（BTL-308 的内部开关关着）时只剩就绪和风险的策略：预审开关、并发和自动贴简报（简报出自预审）都不列。
+ */
 export function ReviewSettings() {
+  const preReview = reviewLessonsUi();
   return (
     <section className="review-settings" data-testid="review-settings">
-      <h2>{R().title}</h2>
-      <p className="muted">{R().intro}</p>
-      <Switches />
+      <h2>{preReview ? R().title : R().titleBare}</h2>
+      <p className="muted">{preReview ? R().intro : R().introBare}</p>
+      {preReview && <Switches />}
       <PrPolicyEditor />
     </section>
   );
@@ -137,7 +141,7 @@ function PrPolicyEditor() {
               </ul>
             </div>
           )}
-          {prGroups(current).map((g) => (
+          {prGroups(current, reviewLessonsUi()).map((g) => (
             <div key={g.group}>
               <h4 className="policy-group">{R().group[g.group]}</h4>
               {g.group === "risk" && <p className="muted">{R().pathsHint} {R().typesHint}</p>}
