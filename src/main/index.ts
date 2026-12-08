@@ -457,11 +457,15 @@ async function smokeCore(): Promise<number> {
   await app.whenReady();
   return new Promise<number>((resolve) => {
     const child = utilityProcess.fork(join(__dirname, "core.js"), ["--smoke"], { serviceName: "Shipherd Core", stdio: "inherit" });
-    const timer = setTimeout(() => {
-      console.log("core-fail timeout");
-      child.kill();
-      resolve(1);
-    }, 60_000);
+    const timer = setTimeout(
+      () =>
+        perfTick("core smoke timeout", () => {
+          console.log("core-fail timeout");
+          child.kill();
+          resolve(1);
+        }),
+      60_000,
+    );
     child.on("message", (m: unknown) => {
       if (!m || typeof m !== "object" || (m as { type?: unknown }).type !== "smoke") return;
       clearTimeout(timer);

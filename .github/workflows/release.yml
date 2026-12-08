@@ -157,8 +157,9 @@ jobs:
         shell: bash
         run: |
           if [ -n "${APPLE_API_KEY:-}" ]; then rm -rf "$(dirname "$APPLE_API_KEY")"; fi
-      - name: Verify the package contents (hook, memory MCP, node-pty prebuilds)
-        run: node scripts/verify-package.mjs dist
+      # On Windows also runs the packaged Shipherd.exe --smoke: the main-process checks (pty-ok) and the core process (core-ok).
+      - name: Verify the package contents (hook, memory MCP, node-pty prebuilds) and run the Windows package
+        run: node scripts/verify-package.mjs dist --smoke
       # Signatures of every Mach-O inside, the zip and the dmg, Gatekeeper and the stapled tickets (Developer ID), and a
       # smoke run of the packaged app, the ELECTRON_RUN_AS_NODE memory MCP runtime and shipherd-hook.
       - name: Verify the macOS signature and run the packaged app
