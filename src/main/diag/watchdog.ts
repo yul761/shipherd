@@ -1,14 +1,26 @@
 // 主线程看门狗（BTL-299）：主线程这边的心跳和「整个进程停过没有」的判断，worker 那边的循环。
 // worker 本身（watchdog-worker.ts）只是把 runWatchdogLoop 跑起来；起 worker 的 ?nodeWorker 引用在 watchdog-host.ts（vitest 不认识）。
+// BTL-309：心跳 100ms 一次，晚了 200ms 以上就是一次阻塞，交给 onBlock（记进当前 perf 窗口，带当时在跑什么）。
+// 这个文件不 import electron：核心进程、终端宿主（utilityProcess）里也能照样跑一份，logFile 和 label 换成自己的。
 import { appendFileSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
-import { setActivitySink } from "./perf-stats";
-import { MAIN_BEAT_MS, monotonicMs, PAUSE_MS, StallDetector, stallLine, WatchdogMemory, wholeProcessPaused, WORKER_TICK_MS } from "./watchdog-shared";
+import { setActivitySink, setSpanTracking, takeLongestSpan } from "./perf-stats";
+import { BLOCK_MS, MAIN_BEAT_MS, monotonicMs, PAUSE_MS, StallDetector, stallLine, WatchdogMemory, wholeProcessPaused, WORKER_TICK_MS } from "./watchdog-shared";
 
 export interface WatchdogData {
   sab: SharedArrayBuffer;
   /** 卡住的记录追加到这个文件（main.log：用户导出的诊断里就有）。 */
   logFile: string;
+  /** 不是应用主进程时：进程名（core、terminal-host），写进每一行。 */
+  label?: string;
+}
+
+/** BTL-309：一次阻塞。doing：worker 卡着时看到的在做什么，没看到就是最长那段计时的活；都没有为 null（没计时的活）。 */
+export interface BlockReport {
+  ms: number;
+  doing: string | null;
+  /** 这段时间里最长的一段计时的同步活（可能和 doing 不同：doing 是卡着那一刻的）。 */
+  span: { text: string; ms: number } | null;
 }
 
 /**
@@ -24,7 +36,7 @@ export function runWatchdogLoop(
   const mem = new WatchdogMemory(data.sab);
   const det = new StallDetector(mem);
   const tick = () => {
-    for (const e of det.tick(now())) write(stallLine(e, wallNow()));
+    for (const e of det.tick(now())) write(stallLine(e, wallNow(), data.label));
   };
   tick();
   const timer = setInterval(tick, WORKER_TICK_MS);
@@ -62,7 +74,11 @@ export interface WatchdogDeps {
   spawn: (data: WatchdogData) => WorkerLike | null;
   /** 主线程发现自己和 worker 一起停了 ms（整个进程停了）：DiagService.pause。 */
   onPause: (ms: number) => void;
+  /** BTL-309：一次阻塞（心跳晚了 BLOCK_MS 以上）：DiagService.block，或者子进程里的 LoopMonitor.block。 */
+  onBlock?: (b: BlockReport) => void;
   log: (msg: string) => void;
+  /** 不是应用主进程时：进程名（写进 worker 的日志行）。 */
+  label?: string;
 }
 
 export class Watchdog {
@@ -76,9 +92,10 @@ export class Watchdog {
 
   start(): void {
     if (this.timer) return;
+    setSpanTracking(true);
     this.check();
     try {
-      this.worker = this.d.spawn({ sab: this.mem.sab, logFile: this.d.logFile });
+      this.worker = this.d.spawn({ sab: this.mem.sab, logFile: this.d.logFile, ...(this.d.label ? { label: this.d.label } : {}) });
     } catch (e) {
       this.d.log(`watchdog: could not start the worker: ${e instanceof Error ? e.message : String(e)}`);
       this.worker = null;
@@ -104,6 +121,7 @@ export class Watchdog {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
     setActivitySink(null);
+    setSpanTracking(false);
     this.alive = false;
     void this.worker?.terminate().catch(() => undefined);
     this.worker = null;
@@ -111,14 +129,24 @@ export class Watchdog {
 
   /**
    * 心跳；离上次心跳很久、worker 也一样没醒，就是整个进程停了（睡眠），交给 onPause。
-   * worker 一直醒着的话是主线程自己卡住了：那是真的卡顿，worker 已经写了日志，这里不管。
+   * worker 一直醒着的话是主线程自己卡住了：那是真的卡顿（≥1 秒的 worker 已经写了日志）；
+   * BTL-309：心跳晚了 BLOCK_MS 以上都算一次阻塞，交给 onBlock。
    */
   check(): void {
     const now = this.d.now();
     const last = this.lastBeat;
     this.lastBeat = now;
     this.mem.beat(now);
-    if (last === null || now - last < PAUSE_MS || !this.alive) return;
-    if (wholeProcessPaused(this.mem.worker(), last, now)) this.d.onPause(now - last);
+    const span = takeLongestSpan();
+    if (last === null) return;
+    const gap = now - last;
+    if (gap >= PAUSE_MS && this.alive && wholeProcessPaused(this.mem.worker(), last, now)) {
+      this.d.onPause(gap);
+      return;
+    }
+    const late = gap - MAIN_BEAT_MS;
+    if (late < BLOCK_MS || !this.d.onBlock) return;
+    const seen = this.alive ? this.mem.blockDoing(last) : null;
+    this.d.onBlock({ ms: Math.round(late), doing: seen || span?.text || null, span });
   }
 }

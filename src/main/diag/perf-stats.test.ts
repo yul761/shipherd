@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
-import { diagMode, PerfStats, perfActivity, perfOp, perfOpAsync, perfParts, perfTick, setActivitySink, setPerfStats } from "./perf-stats";
+import { performance } from "node:perf_hooks";
+import { describe, expect, it, vi } from "vitest";
+import { diagMode, LONG_SPAN_MIN_MS, PerfStats, perfActivity, perfOp, perfOpAsync, perfParts, perfTick, setActivitySink, setPerfStats, setSpanTracking, takeLongestSpan } from "./perf-stats";
 
 function make(mode: "on" | "verbose" = "on") {
   let t = 0;
@@ -239,5 +240,118 @@ describe("activity (BTL-299)", () => {
       for (const l of prior) process.on("unhandledRejection", l);
       setActivitySink(null);
     }
+  });
+});
+
+// BTL-309：看门狗量到一次 200ms 以上的阻塞时要知道是谁：最长的那段计时的同步活（perfTick、perfOp、IPC handler、perfParts 的部分）。
+describe("longest span (BTL-309)", () => {
+  const clock = () => {
+    let t = 1000;
+    const spy = vi.spyOn(performance, "now").mockImplementation(() => t);
+    return { advance: (ms: number) => (t += ms), restore: () => spy.mockRestore() };
+  };
+
+  it("remembers the longest sync span since the last take, with the nesting it ran in", () => {
+    const c = clock();
+    setSpanTracking(true);
+    try {
+      takeLongestSpan();
+      perfActivity("ipc turn:board", () => {
+        perfOp("views.tickets.all", () => c.advance(300));
+        c.advance(20);
+      });
+      perfTick("tick.mailbox", () => c.advance(LONG_SPAN_MIN_MS + 10));
+      expect(takeLongestSpan()).toEqual({ text: "ipc turn:board", ms: 320 });
+      expect(takeLongestSpan()).toBeNull();
+      // 太短的不记。
+      perfOp("tiny", () => c.advance(LONG_SPAN_MIN_MS - 1));
+      expect(takeLongestSpan()).toBeNull();
+      perfOp("inner", () => c.advance(LONG_SPAN_MIN_MS));
+      expect(takeLongestSpan()).toEqual({ text: "inner", ms: LONG_SPAN_MIN_MS });
+    } finally {
+      setSpanTracking(false);
+      c.restore();
+    }
+  });
+
+  it("records nothing while tracking is off, and a throw still closes the span", () => {
+    const c = clock();
+    try {
+      perfOp("off", () => c.advance(500));
+      expect(takeLongestSpan()).toBeNull();
+      setSpanTracking(true);
+      expect(() => perfOp("boom", () => {
+        c.advance(400);
+        throw new Error("x");
+      })).toThrow("x");
+      expect(takeLongestSpan()).toEqual({ text: "boom", ms: 400 });
+    } finally {
+      setSpanTracking(false);
+      c.restore();
+    }
+  });
+
+  it("keeps the activity sink working alongside tracking", () => {
+    const c = clock();
+    const seen: string[] = [];
+    setActivitySink((t) => seen.push(t));
+    setSpanTracking(true);
+    try {
+      perfOp("a", () => perfOp("b", () => c.advance(100)));
+      expect(seen).toEqual(["a", "a > b", "a", ""]);
+      expect(takeLongestSpan()).toEqual({ text: "a", ms: 100 });
+    } finally {
+      setSpanTracking(false);
+      setActivitySink(null);
+      c.restore();
+    }
+  });
+});
+
+describe("blocks and other processes in the window (BTL-309)", () => {
+  it("adds main-thread blocks to the window, marks it busy and writes them in the perf line", () => {
+    const { s, lines, at } = make();
+    at(5000);
+    s.block({ ms: 850, doing: "tick.mailbox > mailbox.flush" });
+    s.block({ ms: 240, doing: null });
+    const w = s.roll(null);
+    expect(w.blocks).toMatchObject({ n: 2, totalMs: 1090, maxMs: 850 });
+    expect(w.blocks?.top[0]).toEqual({ at: 5000, ms: 850, doing: "tick.mailbox > mailbox.flush" });
+    const line = lines.find((l) => l.startsWith("perf:")) ?? "";
+    expect(line).toContain("blocks n=2 t=1090 max=850 top 850ms tick.mailbox > mailbox.flush");
+    // 下一个窗口从零开始。
+    expect(s.roll(null).blocks).toBeUndefined();
+  });
+
+  it("keeps each process's event loop under its name and merges two reports from the same process", () => {
+    const { s, lines } = make();
+    s.loop("core", { kind: "utility", eld: { p50: 2, p99: 40, max: 90 } });
+    s.loop("core", { kind: "utility", eld: { p50: 3, p99: 30, max: 400 }, blocks: { n: 1, totalMs: 400, maxMs: 400, top: [{ at: 1, ms: 400, doing: "db.query" }], by: { "db.query": { n: 1, totalMs: 400, maxMs: 400 } } } });
+    s.loop("pool-1", { kind: "worker", eld: null });
+    const w = s.roll(null);
+    expect(w.procs?.core).toEqual({ kind: "utility", eld: { p50: 3, p99: 40, max: 400 }, blocks: expect.objectContaining({ n: 1, maxMs: 400 }), reports: 2 });
+    expect(w.procs?.["pool-1"]).toEqual({ kind: "worker", eld: null, reports: 1 });
+    const line = lines.find((l) => l.startsWith("perf:")) ?? "";
+    expect(line).toContain("core p99=40 max=400 blocks=1");
+  });
+
+  it("ignores reports it cannot use and caps how many processes one window holds", () => {
+    const { s } = make();
+    s.loop("", { kind: "utility", eld: null });
+    s.loop("x".repeat(200), { kind: "utility", eld: null });
+    s.loop("bad", { kind: "nope" as never, eld: null });
+    s.loop("bad-eld", { kind: "worker", eld: { p50: "a", p99: -1, max: Infinity } as never });
+    for (let i = 0; i < 100; i++) s.loop(`pool-${i}`, { kind: "worker", eld: { p50: 1, p99: 1, max: 1 } });
+    const procs = s.roll(null).procs ?? {};
+    expect(procs[""]).toBeUndefined();
+    expect(procs.bad).toBeUndefined();
+    expect(procs["bad-eld"]).toEqual({ kind: "worker", eld: null, reports: 1 });
+    expect(Object.keys(procs).length).toBeLessThanOrEqual(32);
+  });
+
+  it("the renderer's event loop delay goes under procs.renderer", () => {
+    const { s } = make();
+    s.renderer({ longTasks: 0, totalMs: 0, maxMs: 0, eld: { p50: 4, p99: 20, max: 60 } });
+    expect(s.roll(null).procs?.renderer).toEqual({ kind: "renderer", eld: { p50: 4, p99: 20, max: 60 }, reports: 1 });
   });
 });

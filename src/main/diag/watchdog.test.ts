@@ -1,10 +1,14 @@
 import { readFileSync, rmSync } from "node:fs";
+import { performance } from "node:perf_hooks";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { tempDir } from "../test-utils";
 import { perfOp } from "./perf-stats";
-import { runWatchdogLoop, Watchdog, type WorkerLike } from "./watchdog";
-import { MAIN_BEAT_MS, monotonicMs, WatchdogMemory, WORKER_TICK_MS } from "./watchdog-shared";
+import { runWatchdogLoop, Watchdog, type BlockReport, type WorkerLike } from "./watchdog";
+import { BLOCK_MS, MAIN_BEAT_MS, monotonicMs, STALL_MS, WatchdogMemory, WORKER_TICK_MS } from "./watchdog-shared";
+
+/** worker 醒几次才到 STALL_MS。 */
+const TICKS_TO_STALL = Math.ceil(STALL_MS / WORKER_TICK_MS);
 
 const T = 1_000_000;
 
@@ -35,7 +39,7 @@ describe("runWatchdogLoop", () => {
     main.beat(T);
     main.setActivity("op procs.sample");
     const stop = runWatchdogLoop({ sab: main.sab, logFile: file }, () => now);
-    for (let i = 0; i < 8; i++) {
+    for (let i = 0; i < TICKS_TO_STALL + 2; i++) {
       now += WORKER_TICK_MS;
       vi.advanceTimersByTime(WORKER_TICK_MS);
     }
@@ -63,7 +67,7 @@ describe("runWatchdogLoop clocks and file", () => {
     }
     expect(lines).toEqual([]);
     // 主线程真卡住：照常报，时刻用墙钟。
-    for (let i = 0; i < 7; i++) {
+    for (let i = 0; i < TICKS_TO_STALL + 2; i++) {
       mono += WORKER_TICK_MS;
       vi.advanceTimersByTime(WORKER_TICK_MS);
     }
@@ -88,7 +92,7 @@ describe("runWatchdogLoop clocks and file", () => {
     main.beat(T);
     const stop = runWatchdogLoop({ sab: main.sab, logFile: file }, () => now);
     const stallOnce = () => {
-      for (let i = 0; i < 6; i++) {
+      for (let i = 0; i < TICKS_TO_STALL + 1; i++) {
         now += WORKER_TICK_MS;
         vi.advanceTimersByTime(WORKER_TICK_MS);
       }
@@ -174,5 +178,80 @@ describe("Watchdog (main side)", () => {
     failing.start();
     failing.stop();
     expect(lines.at(-1)).toBe("watchdog: could not start the worker: no workers");
+  });
+});
+
+// BTL-309：心跳晚了 BLOCK_MS 以上就是一次阻塞：交给 onBlock，带上 worker 当时看到的在做什么，没看到就用最长的那段计时的活。
+describe("Watchdog blocks (BTL-309)", () => {
+  const setup = () => {
+    let now = T;
+    const blocks: BlockReport[] = [];
+    const pauses: number[] = [];
+    const dog = new Watchdog({ now: () => now, logFile: "/nope", spawn: () => fakeWorker(), onPause: (ms) => void pauses.push(ms), onBlock: (b) => void blocks.push(b), log: () => undefined });
+    dog.start();
+    return { dog, blocks, pauses, at: (t: number) => (now = t), worker: new WatchdogMemory(dog.mem.sab) };
+  };
+
+  it("an on-time beat is not a block; a beat late by BLOCK_MS or more is, timed without the beat interval", () => {
+    const { dog, blocks, at } = setup();
+    try {
+      at(T + MAIN_BEAT_MS + BLOCK_MS - 1);
+      dog.check();
+      expect(blocks).toEqual([]);
+      const last = T + MAIN_BEAT_MS + BLOCK_MS - 1;
+      at(last + MAIN_BEAT_MS + 850);
+      dog.check();
+      expect(blocks).toEqual([{ ms: 850, doing: null, span: null }]);
+    } finally {
+      dog.stop();
+    }
+  });
+
+  it("names what the worker saw during the block, else the longest timed span", () => {
+    const { dog, blocks, at, worker } = setup();
+    try {
+      worker.setBlockDoing(T, "tick.mailbox > mailbox.flush");
+      at(T + MAIN_BEAT_MS + 400);
+      dog.check();
+      expect(blocks.at(-1)?.doing).toBe("tick.mailbox > mailbox.flush");
+      // worker 没看到这一次（它记的是上一次）：用这段时间里最长的那段同步活。
+      const busy = T + MAIN_BEAT_MS + 400;
+      const spy = vi.spyOn(performance, "now");
+      let p = 0;
+      spy.mockImplementation(() => p);
+      perfOp("ipc turn:board", () => void (p += 380));
+      spy.mockRestore();
+      at(busy + MAIN_BEAT_MS + 380);
+      dog.check();
+      expect(blocks.at(-1)).toEqual({ ms: 380, doing: "ipc turn:board", span: { text: "ipc turn:board", ms: 380 } });
+    } finally {
+      dog.stop();
+    }
+  });
+
+  it("a whole-process pause is not a block", () => {
+    const { dog, blocks, pauses, at, worker } = setup();
+    try {
+      worker.workerTick(T);
+      at(T + 900_000);
+      dog.check();
+      expect(pauses).toEqual([900_000]);
+      expect(blocks).toEqual([]);
+    } finally {
+      dog.stop();
+    }
+  });
+
+  it("the beat itself costs next to nothing on the main thread", () => {
+    const dog = new Watchdog({ now: monotonicMs, logFile: "/nope", spawn: () => fakeWorker(), onPause: () => undefined, onBlock: () => undefined, log: () => undefined });
+    dog.start();
+    try {
+      const t0 = performance.now();
+      for (let i = 0; i < 10_000; i++) dog.check();
+      // 一秒十次：一万次是 1000 秒的量。宽松的上限（CI 慢机器），实际在 Mac 上约 2ms。
+      expect(performance.now() - t0).toBeLessThan(100);
+    } finally {
+      dog.stop();
+    }
   });
 });

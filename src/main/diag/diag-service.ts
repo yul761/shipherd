@@ -4,6 +4,8 @@ import { monitorEventLoopDelay } from "node:perf_hooks";
 type IntervalHistogram = ReturnType<typeof monitorEventLoopDelay>;
 import { buildDiagnostics, readLogTail, type DiagnosticsFile } from "./diag-export";
 import type { DiagSnapshot } from "../../shared/diag";
+import { eldOf } from "./loop-report";
+import type { BlockReport } from "./watchdog";
 import { PerfStats, setPerfStats, type DiagMode, type EventLoopDelay, type RendererReport } from "./perf-stats";
 
 export type { DiagSnapshot };
@@ -39,8 +41,6 @@ export interface DiagServiceDeps {
 /** 直方图量的是定时器实际的间隔，里面包含采样间隔本身：减掉它，剩下的才是事件循环被占住的时间。 */
 const WINDOW_RESOLUTION_MS = 20;
 const MEASURE_RESOLUTION_MS = 10;
-
-const ms = (ns: number, minus: number): number => (Number.isFinite(ns) ? Math.max(0, Math.round(ns / 1e5 - minus * 10) / 10) : 0);
 
 export class DiagService {
   readonly stats: PerfStats | null;
@@ -85,8 +85,7 @@ export class DiagService {
   }
 
   private eld(h: IntervalHistogram | null = this.hist, resolution = WINDOW_RESOLUTION_MS): EventLoopDelay | null {
-    if (!h || h.count === 0) return null;
-    return { p50: ms(h.percentile(50), resolution), p99: ms(h.percentile(99), resolution), max: ms(h.max, resolution) };
+    return eldOf(h, resolution);
   }
 
   /** register.ts 的 handle 包装里调：invoke 的同步时间（也算进当前测量段）。 */
@@ -133,6 +132,16 @@ export class DiagService {
       `perf: the whole app stopped for ${Math.round(ms / 1000)}s, the watchdog thread too, with no system sleep reported: ` +
         "either an unannounced sleep, or the OS starved the process (memory pressure, paging); kept in the event-loop stats",
     );
+  }
+
+  /**
+   * BTL-309：看门狗量到主线程的一次阻塞（心跳晚了 200ms 以上）。睡着的时候（suspend 之后还没 resume）不算；
+   * 刚醒、这段晚到的时间盖住了醒来的时刻的，是睡眠本身，也不算。
+   */
+  block(b: BlockReport): void {
+    if (!this.stats || this.suspendedAt !== null) return;
+    if (this.resumedAt !== null && this.d.now() - this.resumedAt <= b.ms) return;
+    this.stats.block(b);
   }
 
   /** 系统要睡了（powerMonitor suspend）：先把这个窗口结了，睡着的时候不量。 */
@@ -227,7 +236,8 @@ export class DiagService {
     return buildDiagnostics({
       ...this.d.info(),
       now, mode: this.d.mode,
-      current: this.stats?.current() ?? { start: now, end: now, eld: null, sends: {}, invokes: {}, ops: {}, renderer: { longTasks: 0, totalMs: 0, maxMs: 0, xterm: null } },
+      // 还没结束的这一分钟也带上到现在为止的事件循环延迟（BTL-309：perf.eventLoop 的最后一项）。
+      current: this.stats ? { ...this.stats.current(), eld: this.eld() } : { start: now, end: now, eld: null, sends: {}, invokes: {}, ops: {}, renderer: { longTasks: 0, totalMs: 0, maxMs: 0, xterm: null } },
       history: this.stats?.history() ?? [],
       rendererEvents: this.d.rendererEvents?.() ?? [],
       mailbox: this.mailboxState(),

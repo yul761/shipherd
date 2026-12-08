@@ -3,9 +3,10 @@ import { envValue } from "../../shared/legacy-env";
 // 窗口不闲（有 long task、事件循环 p99 高、有慢操作）时往 main.log 写一行 perf:，「导出诊断」把整个环导出去。
 import { performance } from "node:perf_hooks";
 
-import type { DiagMode, EventLoopDelay, PerfWindow, Timing } from "../../shared/diag";
+import type { BlockSummary, DiagMode, EventLoopDelay, PerfWindow, ProcKind, ProcLoop, Timing } from "../../shared/diag";
+import { addBlock, emptyBlocks, mergeBlocks } from "./blocks";
 
-export type { DiagMode, EventLoopDelay, PerfWindow, Timing };
+export type { BlockSummary, DiagMode, EventLoopDelay, PerfWindow, ProcKind, ProcLoop, Timing };
 
 /** SHIPHERD_PERF_DIAG：0 / off 关掉；verbose 每个窗口都写一行；其余（默认）开着、闲的窗口不写。 */
 export function diagMode(env: Record<string, string | undefined>): DiagMode {
@@ -21,6 +22,28 @@ export interface RendererReport {
   maxMs: number;
   /** 终端用的是哪种渲染器（webgl / dom）；没有终端时不报。 */
   xterm?: string | null;
+  /** BTL-309：渲染进程这一分钟的事件循环延迟（定时器晚了多久）。 */
+  eld?: EventLoopDelay | null;
+}
+
+/** BTL-309：别的进程报上来的一个窗口（loop-report.ts 的消息去掉信封）。 */
+export interface LoopReport {
+  kind: ProcKind;
+  eld: EventLoopDelay | null;
+  blocks?: BlockSummary;
+}
+
+/** 一个窗口里最多记这么多个进程（线程池再大也不让窗口无限长）；进程名最长这么多字。 */
+const MAX_PROCS = 32;
+const MAX_PROC_NAME = 64;
+const PROC_KINDS: readonly ProcKind[] = ["renderer", "utility", "worker"];
+
+/** 别的进程报来的 eld：每个数都得是非负的有限数，不然当没有。 */
+function cleanEld(e: unknown): EventLoopDelay | null {
+  if (!e || typeof e !== "object") return null;
+  const { p50, p99, max } = e as Record<string, unknown>;
+  const ok = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0;
+  return ok(p50) && ok(p99) && ok(max) ? { p50: round(p50), p99: round(p99), max: round(max) } : null;
 }
 
 export interface PerfStatsDeps {
@@ -100,6 +123,33 @@ export class PerfStats {
     if (ok(r.totalMs)) w.totalMs = round(w.totalMs + r.totalMs);
     if (ok(r.maxMs)) w.maxMs = Math.max(w.maxMs, round(r.maxMs));
     if (typeof r.xterm === "string" && r.xterm.length <= 16) w.xterm = r.xterm;
+    if (r.eld) this.loop("renderer", { kind: "renderer", eld: r.eld });
+  }
+
+  /** BTL-309：主线程的一次阻塞（看门狗量到心跳晚了 BLOCK_MS 以上）：多久、当时在跑什么。 */
+  block(e: { ms: number; doing: string | null }): void {
+    addBlock((this.win.blocks ??= emptyBlocks()), { at: this.d.now(), ms: e.ms, doing: e.doing });
+  }
+
+  /**
+   * BTL-309：别的进程（渲染进程、终端宿主、核心进程、worker）这一分钟的事件循环。两边的分钟没对齐、一个窗口收到同一个进程两份时，
+   * 合起来取大的（宁可报高，不把卡顿藏起来）。
+   */
+  loop(name: string, r: LoopReport): void {
+    if (typeof name !== "string" || !name || name.length > MAX_PROC_NAME || !r || !PROC_KINDS.includes(r.kind)) return;
+    const procs = (this.win.procs ??= {});
+    const eld = cleanEld(r.eld);
+    const cur = procs[name];
+    if (!cur) {
+      if (Object.keys(procs).length >= MAX_PROCS) return;
+      const p: ProcLoop = { kind: r.kind, eld, reports: 1 };
+      if (r.blocks) mergeBlocks((p.blocks = emptyBlocks()), r.blocks);
+      procs[name] = p;
+      return;
+    }
+    cur.reports += 1;
+    cur.eld = cur.eld && eld ? { p50: Math.max(cur.eld.p50, eld.p50), p99: Math.max(cur.eld.p99, eld.p99), max: Math.max(cur.eld.max, eld.max) } : (cur.eld ?? eld);
+    if (r.blocks) mergeBlocks((cur.blocks ??= emptyBlocks()), r.blocks);
   }
 
   /** BTL-299：这个窗口里整个进程停过（系统睡眠等）：停了多久、几次。 */
@@ -140,6 +190,8 @@ export class PerfStats {
   private busy(w: PerfWindow): boolean {
     if (w.renderer.longTasks > 0) return true;
     if (w.eld && w.eld.p99 >= BUSY_ELD_P99_MS) return true;
+    if (w.blocks && w.blocks.n > 0) return true;
+    if (Object.values(w.procs ?? {}).some((p) => (p.eld && p.eld.p99 >= BUSY_ELD_P99_MS) || (p.blocks?.n ?? 0) > 0)) return true;
     return Object.values(w.ops).some((t) => t.maxMs >= this.slowOpMs) || Object.values(w.invokes).some((t) => t.maxMs >= this.slowIpcMs);
   }
 
@@ -161,6 +213,9 @@ export class PerfStats {
       .map(([c, t]) => `${c} n=${t.n} t=${Math.round(t.totalMs)} max=${Math.round(t.maxMs)}`)
       .join(", ");
     const r = w.renderer;
+    const b = w.blocks;
+    const blocks = b && b.n > 0 ? [`blocks n=${b.n} t=${Math.round(b.totalMs)} max=${Math.round(b.maxMs)} top ${b.top.slice(0, 3).map((t) => `${t.ms}ms ${t.doing ?? "-"}`).join(", ")}`] : [];
+    const procs = Object.entries(w.procs ?? {}).map(([name, p]) => `${name} ${p.eld ? `p99=${round(p.eld.p99)} max=${round(p.eld.max)}` : "eld -"}${p.blocks?.n ? ` blocks=${p.blocks.n}` : ""}`);
     return [
       `perf: ${secs}s ${eld}`,
       `send ${sends || "-"}`,
@@ -168,6 +223,8 @@ export class PerfStats {
       `ops ${ops || "-"}`,
       `renderer longtask n=${r.longTasks} t=${Math.round(r.totalMs)} max=${Math.round(r.maxMs)} xterm=${r.xterm ?? "-"}`,
       ...(w.paused ? [`paused ${Math.round(w.paused.ms / 1000)}s n=${w.paused.n}`] : []),
+      ...blocks,
+      ...(procs.length ? [`procs ${procs.join(", ")}`] : []),
     ].join(" | ");
   }
 }
@@ -189,12 +246,35 @@ export function perfStats(): PerfStats | null {
  */
 let activitySink: ((text: string) => void) | null = null;
 const syncStack: string[] = [];
+/** 和 syncStack 一一对应：每一层开始的时刻（BTL-309 量最长的一段）。 */
+const syncStart: number[] = [];
 const asyncRunning = new Map<string, number>();
 
 export function setActivitySink(fn: ((text: string) => void) | null): void {
   activitySink = fn;
   syncStack.length = 0;
+  syncStart.length = 0;
   asyncRunning.clear();
+}
+
+/** BTL-309：短于这个的同步活不记成「最长的一段」（看门狗只关心 200ms 以上的阻塞）。 */
+export const LONG_SPAN_MIN_MS = 50;
+let spanTracking = false;
+let longest: { text: string; ms: number } | null = null;
+
+/** BTL-309：看门狗开着时打开：每段计时的同步活结束时比一下长短，留下最长的一段（和它所在的那一串）。 */
+export function setSpanTracking(on: boolean): void {
+  spanTracking = on;
+  longest = null;
+  syncStack.length = 0;
+  syncStart.length = 0;
+}
+
+/** BTL-309：上次取之后结束的最长一段同步活（至少 LONG_SPAN_MIN_MS），取完清空。看门狗每次心跳取一次。 */
+export function takeLongestSpan(): { text: string; ms: number } | null {
+  const l = longest;
+  longest = null;
+  return l;
 }
 
 function publishActivity(): void {
@@ -204,16 +284,23 @@ function publishActivity(): void {
 }
 
 function enter(name: string): boolean {
-  if (!activitySink) return false;
+  if (!activitySink && !spanTracking) return false;
   syncStack.push(name);
-  publishActivity();
+  syncStart.push(performance.now());
+  if (activitySink) publishActivity();
   return true;
 }
 
 function leave(entered: boolean): void {
   if (!entered) return;
+  const t0 = syncStart.pop();
+  if (spanTracking && t0 !== undefined) {
+    const ms = performance.now() - t0;
+    // 外层包着内层，一样长时外层后结束、留外层（同一次阻塞里最外面那个名字最好认）。
+    if (ms >= LONG_SPAN_MIN_MS && (!longest || ms >= longest.ms)) longest = { text: syncStack.join(" > "), ms: round(ms) };
+  }
   syncStack.pop();
-  publishActivity();
+  if (activitySink) publishActivity();
 }
 
 /** 只报名字、不计时（IPC handler 有自己的计时）。 */
@@ -262,7 +349,7 @@ const namedParts = (prefix: string): PerfParts => ({ run: (part, fn) => perfActi
  */
 export function perfParts(prefix: string): PerfParts {
   const s = active;
-  if (!s) return activitySink ? namedParts(prefix) : NO_PARTS;
+  if (!s) return activitySink || spanTracking ? namedParts(prefix) : NO_PARTS;
   const totals = new Map<string, number>();
   return {
     run(part, fn) {

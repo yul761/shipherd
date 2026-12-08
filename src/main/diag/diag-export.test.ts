@@ -69,3 +69,26 @@ describe("buildDiagnostics", () => {
     expect(d.mailbox).toEqual(mailbox);
   });
 });
+
+// BTL-309：每个进程每分钟的事件循环（p50 / p99 / max）单独排成一列，主进程、渲染进程和报上来的子进程、worker 都在。
+describe("perf.eventLoop (BTL-309)", () => {
+  it("lists every process's event loop per minute, main and renderer included, oldest first", () => {
+    let t = 0;
+    const s = new PerfStats({ now: () => t, log: () => undefined, mode: "on" });
+    s.renderer({ longTasks: 0, totalMs: 0, maxMs: 0, eld: { p50: 3, p99: 9, max: 20 } });
+    s.block({ ms: 400, doing: "tick.mailbox" });
+    t = 60_000;
+    s.roll({ p50: 1, p99: 50, max: 400 });
+    s.loop("core", { kind: "utility", eld: { p50: 2, p99: 8, max: 30 } });
+    t = 90_000;
+    const d = buildDiagnostics({
+      now: t, version: "4.5.0", versions: {}, platform: "darwin", arch: "arm64", osRelease: "x", cpus: { model: "m", count: 8 },
+      memory: { totalMb: 1, freeMb: 1 }, appMetrics: [], mainMemory: {}, mode: "on", current: s.current(), history: s.history(), logTail: [],
+    });
+    expect(d.perf.eventLoop).toEqual({
+      main: [{ start: 0, end: 60_000, p50: 1, p99: 50, max: 400, blocks: 1, blockMaxMs: 400 }],
+      renderer: [{ start: 0, end: 60_000, p50: 3, p99: 9, max: 20 }],
+      core: [{ start: 60_000, end: 90_000, p50: 2, p99: 8, max: 30 }],
+    });
+  });
+});

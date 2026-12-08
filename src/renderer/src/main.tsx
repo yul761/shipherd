@@ -14,12 +14,13 @@ migrateLegacyPrefs();
 // 拖文件进窗口时浏览器默认会导航到该文件，整个界面被替换；全局禁止。
 for (const type of ["dragover", "drop"]) document.addEventListener(type, (e) => e.preventDefault());
 
-// 性能诊断（BTL-242）：long task 每分钟报一次给主进程。
+// 性能诊断（BTL-242）：long task 每分钟报一次给主进程；BTL-309 起带上渲染进程的事件循环延迟。
 startLongTaskReporter({
   observe: browserLongTaskObserver,
   send: (t) => api.diagReport(t),
   setInterval: (fn, ms) => window.setInterval(fn, ms),
   clearInterval: (h) => window.clearInterval(h as number),
+  hidden: () => document.visibilityState === "hidden",
 });
 
 // 滚动时推送触发的重取往后放（scroll-quiet）。
