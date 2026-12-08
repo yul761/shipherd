@@ -78,8 +78,9 @@ test("terminal output and typing keep flowing through the terminal host while th
     expect(p95).toBeLessThan(50);
     expect(max).toBeLessThan(150);
   }
-  // 清掉这一行（不提交）：Ctrl+U。
-  await page.keyboard.press("Control+U");
+  // 把这一行提交掉，等它回完再往下：不用 Ctrl+U 清行，Windows 的 ConPTY 不把它当删整行，字母会和下面的命令连成一行。
+  await page.keyboard.press("Enter");
+  await expect.poll(() => terminalText(page)).toContain(`收到：${letters}`);
 
   // 每 100ms 一行输出，持续 12 秒；中间把主进程的 JS 线程卡 5 秒。
   await page.keyboard.type("/fake-tick-lines 120 100");
@@ -99,20 +100,28 @@ test("terminal output and typing keep flowing through the terminal host while th
   await typed;
   await page.keyboard.press("Enter");
 
-  // ① 卡住期间宿主的输出照样经 port 到了页面；③ 宿主的事件循环没被拖住：到达的间隔不超过 1 秒。
+  // ① 卡住期间宿主的输出照样经 port 到了页面；③ 宿主的事件循环没被拖住：到达的间隔不超过 500ms。
+  // Windows CI 只记数字不卡时间（验收标准）：卡住期间有输出到达照样要求，丢字、乱序照样失败。
+  const strict = process.platform !== "win32";
   const during = (await probe(page)).data.filter((d) => d.data.includes("tick") && d.at > start + 200 && d.at < end - 200).map((d) => d.at);
-  expect(during.length).toBeGreaterThanOrEqual(30);
   const gaps = during.slice(1).map((t, i) => t - during[i]);
-  expect(Math.max(...gaps)).toBeLessThan(1_000);
+  const maxGap = gaps.length > 0 ? Math.max(...gaps) : Infinity;
+  console.log(`main blocked 5s (${process.platform}): ${during.length} output chunk(s) arrived, max gap ${maxGap}ms`);
+  expect(during.length).toBeGreaterThanOrEqual(strict ? 30 : 1);
+  if (strict) expect(maxGap).toBeLessThan(500);
 
   // ② 卡住时打的字在放开后 1 秒内按顺序到了终端（回显回来），claude 收到的是完整的一行。
   await expect.poll(async () => (await probe(page)).data.some((d) => d.data.includes("blocked")), { timeout: 5_000 }).toBe(true);
   const p = await probe(page);
   const typedAt = p.writes.find((w) => w.data.includes("typed-while-main-blocked"));
   expect(typedAt).toBeDefined();
-  expect(typedAt!.at - end).toBeLessThan(1_000);
   const echoedAt = p.data.find((d) => d.at >= typedAt!.at && d.data.includes("blocked"));
-  expect(echoedAt!.at - end).toBeLessThan(1_000);
+  expect(echoedAt).toBeDefined();
+  console.log(`keys typed while blocked (${process.platform}): written ${typedAt!.at - end}ms, echoed ${echoedAt!.at - end}ms after release`);
+  if (strict) {
+    expect(typedAt!.at - end).toBeLessThan(1_000);
+    expect(echoedAt!.at - end).toBeLessThan(1_000);
+  }
   const fakeLog = () => (existsSync(s.fakeLog) ? readFileSync(s.fakeLog, "utf8") : "");
   await expect.poll(fakeLog).toContain('prompt "typed-while-main-blocked"');
 });
