@@ -126,6 +126,14 @@ describe("index.ts terminal-host crash wiring (BTL-300 pre-review S1)", () => {
     expect(indexSource).toContain('host.onNotice("termHost.lost", () => termHostLost?.());');
     expect(indexSource.match(/new LostTerminals\(sessions\)/g)).toHaveLength(1);
   });
+
+  it("revive re-hands a port when the host is running (the core may have none), and otherwise goes through the crash guard", () => {
+    const from = mainSource.indexOf("function reviveTermHost(): void {");
+    const revive = mainSource.slice(from, mainSource.indexOf("\n}", from));
+    expect(revive).toContain("  if (termHost.running) {\n    sendTermHostPort(false);\n    return;\n  }");
+    expect(revive).toContain("if (!termHost.restartNow() && termHost.gaveUp) promptTermHostGaveUp();");
+    expect(mainSource).toContain("  termHostRevive: reviveTermHost,\n");
+  });
 });
 
 describe("index.ts terminal-host stall hook (BTL-309 typing stress)", () => {

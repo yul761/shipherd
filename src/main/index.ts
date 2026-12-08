@@ -444,8 +444,15 @@ function promptTermHostGaveUp(): void {
     });
 }
 
-/** 核心要开终端、宿主却没在跑（PtyHostClient 的 revive）：从没起来过就起；崩太多次放弃了的不越过保护，再问一次用户。 */
+/**
+ * 核心要开终端、却没接着宿主（PtyHostClient 的 revive）。宿主在跑：核心手里没有能用的 port（上次转交失败了），再交一条；
+ * 没在跑：从没起来过就起（起来后 onRestart 交 port）；崩太多次放弃了的不越过保护，再问一次用户。
+ */
 function reviveTermHost(): void {
+  if (termHost.running) {
+    sendTermHostPort(false);
+    return;
+  }
   if (!termHost.restartNow() && termHost.gaveUp) promptTermHostGaveUp();
 }
 
