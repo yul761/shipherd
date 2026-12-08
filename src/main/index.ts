@@ -24,6 +24,7 @@ import { collectRedactTerms } from "./diag/redact";
 import { FeedbackService, osName } from "./feedback/feedback-service";
 import { Invalidator, windowBackHook as makeWindowBackHook } from "./diag/invalidator";
 import { PtyHostClient, HOST_LOST_EXIT_CODE } from "./term-host/client";
+import { LostTerminals } from "./term-host/lost-terminals";
 import { TermHostSupervisor } from "./term-host/supervisor";
 import { TERM_HOST_ENTRY } from "./term-host/entry-path";
 import { TERM_OPEN_FAILED_EXIT } from "../shared/term-port";
@@ -1009,8 +1010,8 @@ async function bootstrap(): Promise<void> {
   let intakeEnded: (() => void) | null = null;
   /** 用户在终端里按了键（宿主节流过的通知）：恢复优先级、记对话框按键。下面的服务建好才接上。 */
   let onTermInput: ((termId: string, key?: string) => void) | null = null;
-  /** 终端宿主崩了以后要 --resume 回来的终端（BTL-300，设计 §8.3）。 */
-  let lostToHostCrash: string[] = [];
+  /** 终端宿主崩了以后要 --resume 回来的终端（BTL-300，设计 §8.3）：库里的「终端开着」标记留到真的交出去恢复时才清。 */
+  const lostToHostCrash = new LostTerminals(sessions);
   const pty = new PtyHostClient({
     // 每次起终端时读（BTL-294），宿主照这个决定用不用自带的 conpty.dll。
     bundledConpty: () => winBundledConptyOn(settings),
@@ -1031,8 +1032,7 @@ async function bootstrap(): Promise<void> {
       // 平常的退出由宿主经 port 告诉渲染进程（排在最后一段输出后面）；宿主没了、起不来时宿主说不了，这里补一条（起不来的带上原因）。
       if (code === HOST_LOST_EXIT_CODE || code === TERM_OPEN_FAILED_EXIT) safeSend(IPC.ptyExit, id, code, reason ?? null);
       if (closing) return;
-      if (code === HOST_LOST_EXIT_CODE && !quitState.quitting) lostToHostCrash.push(id);
-      if (!quitState.quitting) sessions.clearTermOpen(id);
+      lostToHostCrash.exited(id, code, { quitting: quitState.quitting });
       procs?.terminalExited(id);
       // 共享 MCP（WS-M H）：撤掉这个终端的路由，删掉它的配置文件。
       mcpHub.removeTerminal(id);
@@ -1071,9 +1071,7 @@ async function bootstrap(): Promise<void> {
     onLost: () => pty.hostLost(),
     onRestart: () => {
       pty.connect(termHost!.backendPort());
-      const ids = lostToHostCrash;
-      lostToHostCrash = [];
-      resumeAfterHostCrash?.(ids);
+      resumeAfterHostCrash?.(lostToHostCrash.take());
     },
     onGaveUp: () => {
       gaveUpPromptAt = null;

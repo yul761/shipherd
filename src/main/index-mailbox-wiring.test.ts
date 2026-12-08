@@ -101,3 +101,19 @@ describe("index.ts mail-wakes-a-session wiring (BTL-272 rebase review suggestion
     expect(indexSource).not.toMatch(/["'`]convention["'`]\s*[!=]==?\s*\w*\.?kind/);
   });
 });
+
+describe("index.ts terminal-host crash wiring (BTL-300 pre-review S1)", () => {
+  it("terminal exits go through LostTerminals, which keeps the term-open mark for ones the host took down", () => {
+    const exit = block("    exit: (id, code, reason) => {", "\n    },");
+    expect(exit).toContain("      lostToHostCrash.exited(id, code, { quitting: quitState.quitting });\n");
+    // 不在这里自己清标记：那样宿主带走的终端也被清掉，放弃重启后退出 Shipherd 就找不回来了。
+    expect(exit).not.toContain("clearTermOpen");
+    expect(exit.indexOf("lostToHostCrash.exited")).toBeGreaterThan(exit.indexOf("if (closing) return;"));
+  });
+
+  it("the host restarting hands the lost terminals over once, through take()", () => {
+    const restart = block("    onRestart: () => {", "\n    },");
+    expect(restart).toContain("resumeAfterHostCrash?.(lostToHostCrash.take());");
+    expect(indexSource.match(/new LostTerminals\(sessions\)/g)).toHaveLength(1);
+  });
+});
