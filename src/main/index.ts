@@ -4857,7 +4857,7 @@ async function bootstrap(): Promise<void> {
     // 整窗重算交给线程池（BTL-301：主线程上一次约 230 ms），这里只写回。
     exec: (input) => work.run("metrics.rollup", input),
   });
-  const rollupFirst = setTimeout(() => perfTick("tick.metricsRollup", () => void metricsRollup.runAsync()), 60_000);
+  const rollupFirst = setTimeout(() => void perfTick("tick.metricsRollup", () => metricsRollup.runAsync()), 60_000);
   // 改名改写了按仓库分的汇总（并进新名字时是相加的）：马上整窗重算一遍。
   afterRename = () => {
     // 正在算的那一次可能是改名之前读的：等它写完再算一次。
@@ -4866,7 +4866,7 @@ async function bootstrap(): Promise<void> {
   if (rerollPending) afterRename();
   const renameScan = setTimeout(() => void perfTick("tick.renameScan", () => repoRenames.scan()), 30_000);
   const renameVerify = setInterval(() => void perfTick("tick.renameVerify", () => repoRenames.verifyRecorded()), RENAME_RETRY_MS);
-  const rollupTimer = setInterval(() => perfTick("tick.metricsRollup", () => void metricsRollup.runAsync()), 60 * 60_000);
+  const rollupTimer = setInterval(() => void perfTick("tick.metricsRollup", () => metricsRollup.runAsync()), 60 * 60_000);
   const METRICS_VIEW_STALE_MS = 10 * 60_000;
   const metricsCutoff = () => baselineCutoffOf(settings, () => sessions.firstShipherdCreatedAt(), metricsSince(settings) ?? Date.now());
   /** 「效果」页和总控 metrics_overview 的数据：上次汇总超过 10 分钟就先汇总一次。 */
@@ -4970,8 +4970,18 @@ async function bootstrap(): Promise<void> {
     } catch (e) {
       logger("brain: closing brain.db failed", e);
     }
+    // 线程池的线程停得是异步的，关库时它们的只读连接可能还开着，主线程的连接就不是最后一个，SQLite 不会在 close 时
+    // 把 WAL 写回主库。线程空闲时不占读快照，这里先手动写回一次（审查 3）。
+    const poolWorkers = workPool?.stats().workers ?? 0;
     workPool?.stop();
     workPool = null;
+    if (poolWorkers > 0) {
+      try {
+        db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+      } catch (e) {
+        logger("worker pool: checkpoint before closing the database failed", e);
+      }
+    }
     db.close();
     flushLogSync();
   });

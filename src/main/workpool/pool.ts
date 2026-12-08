@@ -8,8 +8,10 @@
 //   - 多出来的线程空闲 idleMs 后回收，留下 min 个；
 //   - 每个活在线程里最多跑 timeoutMs（从线程开始做它算，不算排队）：超时就 reject，这个线程停掉换新的；
 //   - 排队最多 queueWaitMs，队列最多 queueMax 个：满了或等太久都 reject，不会把调用方挂住；
-//   - 线程崩了（error / exit）：它手上的活 reject，排着的交给新起的线程；接连 giveUpAfter 次一个活都没做成就崩，
-//     这段时间（coolDownMs）里报 unavailable，调用方自己在本线程上跑（见 client.ts）。
+//   - 线程崩了（error / exit）：它手上的活 reject（crashed），排着的交给新起的线程；接连 giveUpAfter 次一个活都没做成就崩，
+//     这段时间（coolDownMs）里报 unavailable，调用方自己在本线程上跑（见 client.ts），排着的也一样；
+//   - 还一次都没回过话就崩了（线程文件加载不了）、或者连不上库（回 code "open"）：是线程起不来，不是这个活的问题，
+//     报 unavailable（调用方自己跑），算一次接连失败，线程换掉。
 
 /**
  * 发给线程的一个活。形状照进程间 RPC 信封（src/shared/rpc.ts，大脑账本 #2498）：{t:"req", id, method, params}，
@@ -35,6 +37,8 @@ export interface PoolWorkerLike {
   on(event: "message", fn: (m: PoolReply) => void): unknown;
   on(event: "error", fn: (e: Error) => void): unknown;
   on(event: "exit", fn: (code: number) => void): unknown;
+  /** 回复在这一边读不出来（反序列化失败）。 */
+  on(event: "messageerror", fn: (e: Error) => void): unknown;
   terminate(): Promise<number>;
   unref?(): void;
 }
@@ -122,6 +126,8 @@ interface Slot {
   job: Job | null;
   runTimer: ReturnType<typeof setTimeout> | null;
   idleTimer: ReturnType<typeof setTimeout> | null;
+  /** 回过至少一个活：之后再崩才是「跑这个活时崩了」，之前崩是线程根本起不来。 */
+  served: boolean;
 }
 
 export interface PoolStats {
@@ -209,6 +215,11 @@ export class WorkerPool {
   /** 把排着的活交给空着的线程；没有空的、又还能加，就加一个。 */
   private pump(): void {
     while (this.queue.length > 0 && !this.stopped) {
+      // 停用期间不再起线程（审查 1）：排着的交回调用方自己跑。
+      if (this.down()) {
+        this.rejectQueued("unavailable", "the worker pool is unavailable (its workers kept failing)");
+        return;
+      }
       let slot = this.idleSlot();
       if (!slot) {
         if (!this.canGrow()) return;
@@ -247,13 +258,14 @@ export class WorkerPool {
       return null;
     }
     this.s.spawned += 1;
-    const slot: Slot = { w, job: null, runTimer: null, idleTimer: null };
+    const slot: Slot = { w, job: null, runTimer: null, idleTimer: null, served: false };
     this.slots.push(slot);
     this.s.peak = Math.max(this.s.peak, this.slots.length);
     w.unref?.();
     w.on("message", (m) => this.onReply(slot, m));
     w.on("error", (e) => this.crashed(slot, `it failed: ${errText(e)}`));
     w.on("exit", (code) => this.crashed(slot, `it exited (code ${code})`));
+    w.on("messageerror", (e) => this.unreadable(slot, e));
     return slot;
   }
 
@@ -287,6 +299,14 @@ export class WorkerPool {
     const job = slot.job;
     // 不在池子里了（超时换掉的）或者对不上手上的活：晚到的回复，不认。
     if (!this.slots.includes(slot) || !job || m?.t !== "res" || job.id !== m.id) return;
+    if (!m.ok && m.code === "open") {
+      // 线程连不上库（审查 2）：留着它每个活都白跑一趟。换掉，算一次接连失败；这个活交回调用方。
+      this.drop(slot, new PoolError("unavailable", `a worker could not open the database: ${m.message}`));
+      this.fail(`a worker could not open the database: ${m.message}`);
+      this.pump();
+      return;
+    }
+    slot.served = true;
     this.finish(slot);
     this.failures = 0;
     this.s.done += 1;
@@ -320,11 +340,24 @@ export class WorkerPool {
     slot.idleTimer.unref?.();
   }
 
+  /** 回复读不出来：这个活按查询出错 reject（调用方自己跑），线程本身没事，留着。 */
+  private unreadable(slot: Slot, e: unknown): void {
+    const job = slot.job;
+    if (!this.slots.includes(slot) || !job) return;
+    this.finish(slot);
+    job.reject(new PoolError("query", `could not read the reply to ${job.name}: ${errText(e)}`, "messageerror"));
+    this.pump();
+  }
+
   private crashed(slot: Slot, why: string): void {
     if (!this.slots.includes(slot)) return;
     this.s.crashed += 1;
     const busy = slot.job !== null;
-    this.drop(slot, new PoolError("crashed", `the worker running it stopped: ${why}`));
+    // 一次都没回过话就崩了：线程起不来（文件加载失败之类），不是这个活的错（审查 1），交回调用方自己跑。
+    const err = slot.served
+      ? new PoolError("crashed", `the worker running it stopped: ${why}`)
+      : new PoolError("unavailable", `a worker stopped before it answered anything: ${why}`);
+    this.drop(slot, err);
     // 空着时退出（比如被系统回收）不算接连失败；手上有活时崩了才算。
     if (busy) this.fail(`a worker stopped: ${why}`);
     else this.o.log?.(`worker pool: an idle worker stopped: ${why}`);

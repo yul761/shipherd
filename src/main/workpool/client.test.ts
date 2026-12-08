@@ -41,7 +41,7 @@ describe("WorkClient (BTL-301)", () => {
   });
 
   it("runs the same query here when there is no pool, the pool is down or full, or the query failed in the worker", async () => {
-    for (const kind of ["unavailable", "stopped", "busy", "queue_timeout", "query"] as const) {
+    for (const kind of ["unavailable", "busy", "queue_timeout", "query"] as const) {
       const s = setup(async () => {
         throw new PoolError(kind, "x");
       });
@@ -53,8 +53,9 @@ describe("WorkClient (BTL-301)", () => {
     await expect(none.client.run("usage.summary", { since: 0 })).resolves.toEqual(usageSummaryOf(none.db, 0));
   });
 
-  it("reports a timeout or a crash to the caller instead of running it here", async () => {
-    for (const kind of ["timeout", "crashed"] as const) {
+  it("reports a timeout, a crash or a stopped pool to the caller instead of running it here", async () => {
+    // stopped：只在退出时，连接马上就关了，在这里跑也只会撞上关掉的连接（审查 3）。
+    for (const kind of ["timeout", "crashed", "stopped"] as const) {
       const s = setup(async () => {
         throw new PoolError(kind, "x");
       });
@@ -73,17 +74,24 @@ describe("WorkClient (BTL-301)", () => {
     expect(s.calls).toEqual([]);
   });
 
-  it("fresh: recomputes here when a table the worker read was written while it ran, and not for other tables", async () => {
-    let wrote: () => void = () => undefined;
+  it("a table it read was written while it ran: asks the worker again; written again: runs here (审查 6)", async () => {
+    const answers: (() => void)[] = [];
     const s = setup(async () => {
-      wrote();
-      return { value: "stale", reads: ["session_usage"], ms: 1 };
+      answers.shift()?.();
+      return { value: "worker", reads: ["session_usage"], ms: 1 };
     });
-    wrote = () => s.seq.note(["tickets"]);
-    await expect(s.client.run("usage.summary", { since: 0 }, { fresh: true })).resolves.toBe("stale");
-    wrote = () => s.seq.note(["session_usage"]);
-    await expect(s.client.run("usage.summary", { since: 0 }, { fresh: true })).resolves.toEqual(usageSummaryOf(s.db, 0));
-    // 不要求 fresh：交出去那一刻的结果照用。
-    await expect(s.client.run("usage.summary", { since: 0 })).resolves.toBe("stale");
+    // 写的是它没读的表：照用。
+    answers.push(() => s.seq.note(["tickets"]));
+    await expect(s.client.run("usage.summary", { since: 0 })).resolves.toBe("worker");
+    expect(s.calls).toHaveLength(1);
+    // 跑的时候写了它读的表：再交一次，第二次没被写过就用第二次的。
+    answers.push(() => s.seq.note(["session_usage"]));
+    await expect(s.client.run("usage.summary", { since: 0 })).resolves.toBe("worker");
+    expect(s.calls).toHaveLength(3);
+    // 第二次也被写了：在这里跑，结果是现在的库。
+    new UsageRepo(s.db).record([use("a", 1)]);
+    answers.push(() => s.seq.note(["session_usage"]), () => s.seq.note(["session_usage"]));
+    await expect(s.client.run("usage.summary", { since: 0 })).resolves.toEqual(usageSummaryOf(s.db, 0));
+    expect(s.calls).toHaveLength(5);
   });
 });

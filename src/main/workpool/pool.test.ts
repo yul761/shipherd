@@ -12,6 +12,7 @@ interface FakeWorker extends PoolWorkerLike {
   reply(m: { id: number; ok: true; value: unknown; reads: string[] } | { id: number; ok: false; code: string; message: string }): void;
   crash(e?: Error): void;
   exit(code: number): void;
+  messageError(e: Error): void;
 }
 
 function fakeWorker(): FakeWorker {
@@ -33,6 +34,7 @@ function fakeWorker(): FakeWorker {
     reply: (m) => fire("message", { t: "res", ms: 1, ...m }),
     crash: (e = new Error("boom")) => fire("error", e),
     exit: (code) => fire("exit", code),
+    messageError: (e) => fire("messageerror", e),
   };
   return w;
 }
@@ -203,6 +205,9 @@ describe("WorkerPool (BTL-301)", () => {
   it("a crash rejects the job that worker was running, and a new worker takes the queue", async () => {
     const s = spawner();
     const pool = new WorkerPool({ spawn: s.spawn, max: 1 });
+    const first = pool.run("q", 0);
+    ok(s.made[0]!, 0, 0);
+    await first;
     const a = pool.run("q", 1).catch((e: unknown) => e);
     const b = pool.run("q", 2);
     s.made[0]!.crash(new Error("segfault-ish"));
@@ -211,6 +216,56 @@ describe("WorkerPool (BTL-301)", () => {
     expect(String((e as Error).message)).toContain("segfault-ish");
     expect(s.made).toHaveLength(2);
     ok(s.made[1]!, 0, 2);
+    await expect(b).resolves.toMatchObject({ value: 2 });
+  });
+
+  it("a worker that fails before it ever answered (it could not load) rejects its job as unavailable, so the caller runs it itself (审查 1)", async () => {
+    const s = spawner();
+    const pool = new WorkerPool({ spawn: s.spawn, max: 1 });
+    const a = pool.run("q", 1).catch((e: unknown) => e);
+    s.made[0]!.crash(new Error("Cannot find module"));
+    expect(((await a) as PoolError).kind).toBe("unavailable");
+  });
+
+  it("once it gives up, jobs already queued are rejected as unavailable instead of starting more failing workers (审查 1)", async () => {
+    const s = spawner();
+    const pool = new WorkerPool({ spawn: s.spawn, max: 1, giveUpAfter: 1, coolDownMs: 60_000 });
+    const a = pool.run("q", 1).catch((e: unknown) => e);
+    const b = pool.run("q", 2).catch((e: unknown) => e);
+    s.made[0]!.crash();
+    expect(((await a) as PoolError).kind).toBe("unavailable");
+    expect(((await b) as PoolError).kind).toBe("unavailable");
+    expect(s.made).toHaveLength(1);
+  });
+
+  it("a worker whose connection could not be opened is replaced and counts as a failure, not a served job (审查 2)", async () => {
+    const s = spawner();
+    const pool = new WorkerPool({ spawn: s.spawn, max: 1, giveUpAfter: 2, coolDownMs: 60_000 });
+    for (let i = 0; i < 2; i++) {
+      const p = pool.run("q", i).catch((e: unknown) => e);
+      s.made[i]!.reply({ id: s.made[i]!.jobs[0]!.id, ok: false, code: "open", message: "database is not in WAL mode" });
+      const e = (await p) as PoolError;
+      expect(e.kind).toBe("unavailable");
+      expect(e.message).toContain("WAL");
+      expect(s.made[i]!.terminated).toBe(true);
+    }
+    // 接连两次打不开：停用一段时间，不再每次都起线程、来回一趟。
+    expect(((await pool.run("q", 9).catch((e: unknown) => e)) as PoolError).kind).toBe("unavailable");
+    expect(s.made).toHaveLength(2);
+    expect(pool.stats().done).toBe(0);
+  });
+
+  it("a reply that cannot be read on this side rejects the job as a query error right away and keeps the worker (审查 8)", async () => {
+    const s = spawner();
+    const pool = new WorkerPool({ spawn: s.spawn, max: 1 });
+    const a = pool.run("q", 1).catch((e: unknown) => e);
+    s.made[0]!.messageError(new Error("could not deserialize"));
+    const e = (await a) as PoolError;
+    expect(e.kind).toBe("query");
+    expect(e.code).toBe("messageerror");
+    expect(s.made[0]!.terminated).toBe(false);
+    const b = pool.run("q", 2);
+    ok(s.made[0]!, 1, 2);
     await expect(b).resolves.toMatchObject({ value: 2 });
   });
 
