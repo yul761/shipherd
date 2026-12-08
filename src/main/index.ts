@@ -19,6 +19,7 @@ import { peekSetting, startupErrorText } from "./db/database";
 import { isLoopReport, startLoopReporter } from "./diag/loop-report";
 import { perfTick } from "./diag/perf-stats";
 import { installTestHooks, stallMessage, stallTargets, testHooksEnabled } from "./diag/test-stall";
+import { TEST_HOOKS_ARG } from "../shared/test-hooks-flag";
 import { RELOAD_WINDOW_MS, RendererHealth } from "./diag/renderer-health";
 import { Watchdog } from "./diag/watchdog";
 import { spawnWatchdogWorker } from "./diag/watchdog-host";
@@ -179,7 +180,14 @@ function createWindow(): BrowserWindow {
     minHeight: 600,
     show: false,
     title: "Shipherd",
-    webPreferences: { preload: join(__dirname, "../preload/index.js"), contextIsolation: true, nodeIntegration: false, sandbox: true },
+    webPreferences: {
+      preload: join(__dirname, "../preload/index.js"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      // e2e 测试钩子开着时告诉页面（打字压测要在渲染进程里量终端字节什么时候到）；正式版没有这个参数。
+      additionalArguments: TEST_HOOKS ? [TEST_HOOKS_ARG] : [],
+    },
   });
   const contentsId = w.webContents.id;
   // 自动化测试（e2e）在后台开窗口：不抢焦点。

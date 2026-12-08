@@ -64,6 +64,8 @@ declare global {
       terminalCacheMax?: number | null;
       mobileUi?: boolean;
       reviewLessons?: boolean;
+      /** e2e 测试钩子开着（BTL-310）；正式版是 false。 */
+      testHooks?: boolean;
       pathForFile(file: File): string;
       invoke(channel: string, ...args: unknown[]): Promise<unknown>;
       send(channel: string, ...args: unknown[]): void;
