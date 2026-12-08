@@ -3,7 +3,7 @@
 // 核心要用 Electron 的能力（对话框、剪贴板、空闲时间……）经 RPC 回来问这里（shell/host-service.ts）。
 // 核心崩了自动重启（shell/core-supervisor.ts），界面重新拿 port，终端不受影响（BTL-300 起在终端宿主进程里）。
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, MessageChannelMain, nativeImage, powerMonitor, powerSaveBlocker, shell, Tray, utilityProcess } from "electron";
-import { appendFileSync, existsSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { APP_PATH_NAMES, type AppPathName, type CoreFatal, type CoreInit, type WindowEventKind } from "../shared/host-api";
@@ -37,8 +37,6 @@ import { openExternalLink } from "./util/external-link";
 
 /** 核心进程收尾最多等多久（关数据库、停定时器），超时就直接结束它。 */
 const CORE_SHUTDOWN_TIMEOUT_MS = 5000;
-/** 核心进程崩了、正在重启：merge gate 的 hook 最多等这么久再放行（hook/gate.ts 读 restarting.json）。 */
-const GATE_RESTART_GRACE_MS = 15_000;
 /** 核心进程起来之前攒着的日志行最多这么多条（起来以后一起写进 main.log）。 */
 const PENDING_LOG_MAX = 2000;
 
@@ -285,10 +283,6 @@ function installAppMenu(): void {
 // ---- 核心进程 ----
 const mainEp = new RpcEndpoint(null, { queueWhileDetached: true, log: (m, e) => logger(m, e) });
 
-function gateRestartingFile(): string {
-  return join(resolvePaths().home, "gate", "restarting.json");
-}
-
 function coreInit(generation: number, skipBackupOnce: boolean): CoreInit {
   const appPaths = {} as Record<AppPathName, string>;
   for (const name of APP_PATH_NAMES) {
@@ -314,6 +308,7 @@ function coreInit(generation: number, skipBackupOnce: boolean): CoreInit {
     skipBackupOnce,
     generation,
     usingLegacyUserData,
+    shellPid: process.pid,
     openAtLogin: (() => {
       try {
         return app.getLoginItemSettings().openAtLogin;
@@ -340,22 +335,12 @@ const supervisor: CoreSupervisor = new CoreSupervisor({
   onFatal: (f) => void coreFatal(f),
   onGaveUp: () => {
     flushPendingLogToFile();
-    dialog.showErrorBox(M().startupFailed, "The Shipherd core process keeps crashing. Your terminals keep running; restart Shipherd to try again.");
+    dialog.showErrorBox(M().startupFailed, "The Shipherd core process keeps crashing. Restart Shipherd to try again; main.log has the details.");
   },
   onDown: () => {
     coreLogReady = false;
-    try {
-      writeFileSync(gateRestartingFile(), JSON.stringify({ until: Date.now() + GATE_RESTART_GRACE_MS }), { mode: 0o600 });
-    } catch {
-      // gate 目录没有：hook 本来也不来问。
-    }
   },
   onReady: (generation) => {
-    try {
-      rmSync(gateRestartingFile(), { force: true });
-    } catch {
-      // 没有就算了。
-    }
     flushPendingLog();
     if (generation > 1) logger(`core: the core process is back (start ${generation})`);
     if (!startupDone) {
@@ -392,6 +377,16 @@ async function coreFatal(f: CoreFatal): Promise<void> {
   flushPendingLogToFile();
   if (f.kind === "startup-failed") dialog.showErrorBox(M().startupFailed, f.text);
   app.exit(1);
+}
+
+// e2e（未打包且 SHIPHERD_TEST_HOOKS=1）：从主进程看核心进程（pid、第几次启动、起来没有），让它卡一会儿。
+if (!app.isPackaged && process.env.SHIPHERD_TEST_HOOKS === "1") {
+  (globalThis as unknown as { shipherdCore: unknown }).shipherdCore = {
+    pid: () => supervisor.pid ?? null,
+    generation: () => supervisor.generationCount,
+    ready: () => supervisor.isReady,
+    stall: (ms: number) => supervisor.call("test.stall", { ms }),
+  };
 }
 
 registerHostServices(mainEp, {

@@ -6,7 +6,7 @@ import { CoreHost } from "./host";
 const init: CoreInit = {
   version: "9.9.9", isPackaged: false, resourcesPath: null,
   appPaths: { userData: "/u", temp: "/t", downloads: "/d", documents: "/doc", desktop: "/desk", exe: "/exe", appData: "/ad", home: "/h" },
-  preferredSystemLanguages: ["en-US"], secretKeyB64: null, skipBackupOnce: false, generation: 1, usingLegacyUserData: false, openAtLogin: true,
+  preferredSystemLanguages: ["en-US"], secretKeyB64: null, skipBackupOnce: false, generation: 1, usingLegacyUserData: false, shellPid: 1, openAtLogin: true,
 };
 const flush = () => new Promise((r) => setTimeout(r, 0));
 

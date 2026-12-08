@@ -106,6 +106,8 @@ export interface CoreRequests {
   "core.ping": { params: null; result: { at: number } };
   /** 崩溃对话框里的「导出诊断」：核心弹保存框、写文件。 */
   "diag.export": { params: null; result: null };
+  /** 只给 e2e（未打包且 SHIPHERD_TEST_HOOKS=1）：核心进程的线程忙等 ms 毫秒。 */
+  "test.stall": { params: { ms: number }; result: null };
 }
 
 /** 核心进程启动时主进程给的东西（第一条消息）。 */
@@ -125,6 +127,11 @@ export interface CoreInit {
   generation: number;
   /** 打开数据库以前就确定的 legacy userData（BTL-260）。 */
   usingLegacyUserData: boolean;
+  /**
+   * Electron 主进程的 pid：merge gate 的 alive.json 写它（BTL-310）。核心进程崩了重启时主进程还在，
+   * hook 照常排请求、等结果（最多 GATE_WAIT_MS），核心起来接着处理；写核心自己的 pid 的话这段时间 hook 一律放行。
+   */
+  shellPid: number;
   /** 登录时自动打开（app.getLoginItemSettings().openAtLogin）。 */
   openAtLogin: boolean;
 }

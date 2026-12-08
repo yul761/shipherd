@@ -89,6 +89,16 @@ async function start(init: CoreInit): Promise<void> {
     await exportDiagnostics();
     return null;
   });
+  // e2e 的验收（BTL-310）：核心进程卡住几秒，界面照常。只在未打包、打开测试钩子时装。
+  if (!init.isPackaged && process.env.SHIPHERD_TEST_HOOKS === "1") {
+    handle("test.stall", ({ ms }) => {
+      const end = Date.now() + Math.min(ms, 30_000);
+      while (Date.now() < end) {
+        // 占住核心进程的线程。
+      }
+      return null;
+    });
+  }
   host.onNotice("quit.begin", () => beginQuit());
   host.onNotice("log", ({ line }) => coreLog(`[main] ${line}`));
   try {

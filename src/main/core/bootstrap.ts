@@ -4519,8 +4519,9 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
   controlInbox.start();
   gateInbox.start();
   // hook 看到 alive.json（并且 pid 还活着）才来问；写不了就当 Shipherd 没开着，hook 一律放行。
+  // 写的是主进程的 pid（BTL-310）：核心进程重启的那几秒 hook 照常排请求、等结果，不会一律放行。
   try {
-    writeFileSync(paths.gateAlive, JSON.stringify({ pid: process.pid }), { mode: 0o600 });
+    writeFileSync(paths.gateAlive, JSON.stringify({ pid: H.init.shellPid }), { mode: 0o600 });
   } catch (e) {
     logger("merge gate: could not write alive.json; merges are not checked", e);
   }
