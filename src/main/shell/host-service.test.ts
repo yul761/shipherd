@@ -28,6 +28,7 @@ function setup() {
   registerHostServices(main, {
     electron: () => electron, window: () => null, showWindow: () => calls.push(["show"]), quit: () => calls.push(["quit"]),
     keepAwake: (on) => on, legacyBox: box, rendererEvents: () => [{ kind: "gone" }],
+    termHostRevive: () => void calls.push(["revive"]),
   });
   return { call: typedCaller<HostRequests>(new RpcEndpoint(b)), calls, box };
 }
@@ -46,6 +47,12 @@ describe("registerHostServices", () => {
     await expect(call("clipboard.read", null)).resolves.toBe("clip");
     await call("shell.openExternal", { url: "https://github.com/x" });
     expect(calls).toContainEqual(["open", "https://github.com/x"]);
+  });
+
+  it("asks main to start the terminal host when the core needs it (BTL-310: only main forks the host)", async () => {
+    const { call, calls } = setup();
+    await expect(call("termHost.revive", null)).resolves.toBeNull();
+    expect(calls).toContainEqual(["revive"]);
   });
 
   it("decrypts older safeStorage values and gives null for the ones it cannot", async () => {

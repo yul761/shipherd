@@ -66,6 +66,11 @@ export interface HostRequests {
   "secrets.decryptLegacy": { params: { cipherB64: string[] }; result: (string | null)[] };
   /** 渲染进程健康的事件（导出诊断用）。 */
   "renderer.events": { params: null; result: HostRendererEvent[] };
+  /**
+   * 要开终端、终端宿主却没在跑（BTL-300 的 revive）：请主进程起。从没起来过就起；崩太多次放弃了的不越过保护，再问一次用户。
+   * 起来以后新的 port 经 term-host-port 交过来。
+   */
+  "termHost.revive": { params: null; result: null };
 }
 
 /** 核心 → 主进程的推送。 */
@@ -90,8 +95,6 @@ export interface CoreNotices {
   "menu.action": { action: AppMenuAction };
   /** 托盘菜单的防休眠开关。 */
   "tray.keepAwake": { on: boolean };
-  /** 渲染进程整页重新加载或崩了：之前挂的终端都不在了。 */
-  "renderer.reset": null;
   /** 开始退出（before-quit）：不再发起新任务，结束终端。 */
   "quit.begin": null;
   /** 主进程的日志行（写进同一份 main.log，诊断导出看得到）。 */
@@ -101,6 +104,8 @@ export interface CoreNotices {
    * 内容不信，核心用 acceptLoopReport 再查一遍。
    */
   "loop.report": { report: unknown };
+  /** 终端宿主没了（崩了、卡死被杀了）：它的 pty 都跟着没了，核心把开着的终端按退出处理，等重启后恢复（BTL-300）。 */
+  "termHost.lost": null;
 }
 
 /** 主进程 → 核心的请求。 */
@@ -150,8 +155,11 @@ export type CoreControl =
   | { type: "init"; init: CoreInit }
   /** 一个渲染进程的 port：id 是 webContents id。 */
   | { type: "renderer-port"; id: number }
-  /** 终端宿主的 backend port（BTL-300）。 */
-  | { type: "term-host-port" }
+  /**
+   * 终端宿主的 backend port（BTL-300 / BTL-310）：主进程每次起核心、每次（重新）起宿主时交一条，核心只认最后一条。
+   * restarted：宿主是崩了以后重启的，核心要把它崩时带走的终端 --resume 回来。
+   */
+  | { type: "term-host-port"; restarted: boolean }
   | { type: "fatal"; fatal: CoreFatal }
   /** --smoke：核心进程里 sqlite、node-pty 能不能用（0 = 能）。 */
   | { type: "smoke"; code: number };

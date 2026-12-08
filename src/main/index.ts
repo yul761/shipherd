@@ -16,7 +16,7 @@ import { APP_ID, shouldSetAppId } from "./app-id";
 import { appMenuTemplate } from "./app-menu";
 import { CSP_VIOLATION_LOG_PREFIX, isCspViolationMessage } from "./csp-log";
 import { peekSetting, startupErrorText } from "./db/database";
-import { startLoopReporter } from "./diag/loop-report";
+import { isLoopReport, startLoopReporter } from "./diag/loop-report";
 import { perfTick } from "./diag/perf-stats";
 import { installTestHooks, stallMessage, stallTargets, testHooksEnabled } from "./diag/test-stall";
 import { RELOAD_WINDOW_MS, RendererHealth } from "./diag/renderer-health";
@@ -35,6 +35,8 @@ import { CoreSupervisor, type CoreChild } from "./shell/core-supervisor";
 import { DATA_KEY_FILE, loadDataKey } from "./shell/data-key";
 import { registerHostServices, type ElectronLike } from "./shell/host-service";
 import { M } from "./strings";
+import { TermHostSupervisor } from "./term-host/supervisor";
+import { TERM_HOST_ENTRY } from "./term-host/entry-path";
 import { TRAY_ICONS } from "./tray-icons";
 import { openExternalLink } from "./util/external-link";
 
@@ -205,12 +207,8 @@ function createWindow(): BrowserWindow {
     openExternalLink(url, { openExternal: (u) => shell.openExternal(u), log: logger });
     return { action: "deny" };
   });
-  // 整页重新加载（或者崩了）：之前挂的终端都不在了（BTL-242）；新页面的 preload 会再要一条 port。
-  w.webContents.on("did-start-navigation", (e) => {
-    if (e.isMainFrame && !e.isSameDocument) supervisor.notice("renderer.reset", null);
-  });
+  // （终端的订阅在宿主里跟着 port 走：重新加载后渲染进程要新的 port，宿主丢掉旧的那条和它挂着的终端，BTL-300。）
   w.webContents.on("render-process-gone", (_e, details) => {
-    supervisor.notice("renderer.reset", null);
     rendererHealth.gone({ reason: details.reason, exitCode: details.exitCode });
   });
   w.on("unresponsive", () => rendererHealth.unresponsive());
@@ -358,7 +356,16 @@ const supervisor: CoreSupervisor = new CoreSupervisor({
     if (powerBlockerId !== null) powerSaveBlocker.stop(powerBlockerId);
     powerBlockerId = null;
   },
-  onSpawn: (post) => (TEST_HOOKS ? stallTargets.register("core", (ms) => post(stallMessage(ms))) : undefined),
+  onSpawn: (post) => {
+    // 新的核心进程：终端宿主的后端 port 交给它（BTL-310；宿主还开着的终端它接上以后收下）。
+    corePost = post;
+    sendTermHostPort(false);
+    const offStall = TEST_HOOKS ? stallTargets.register("core", (ms) => post(stallMessage(ms))) : undefined;
+    return () => {
+      if (corePost === post) corePost = null;
+      offStall?.();
+    };
+  },
   onReady: (generation) => {
     flushPendingLog();
     if (generation > 1) {
@@ -372,6 +379,75 @@ const supervisor: CoreSupervisor = new CoreSupervisor({
     }
   },
 });
+
+/** 往当前这个核心子进程发控制消息（带 port）；核心没在跑时是 null。 */
+let corePost: ((m: unknown, transfer?: unknown[]) => void) | null = null;
+
+/** 终端宿主放弃自动重启以后，再问用户的最短间隔（BTL-300）。 */
+const TERM_HOST_PROMPT_EVERY_MS = 10 * 60_000;
+
+/**
+ * 终端宿主（BTL-300）：pty 都在这个 utilityProcess 里，终端的字节和按键经它和渲染进程之间的 MessagePort 直接走，
+ * 不经过主进程，也不经过核心进程。宿主只能由主进程 fork（BTL-310）：它的后端 port 由这里交给核心进程（term-host-port），
+ * 核心那边的 PtyHostClient 拿它开终端、收宿主算好的终端状态。
+ */
+const termHost: TermHostSupervisor = new TermHostSupervisor({
+  entry: TERM_HOST_ENTRY,
+  log: (m, e) => logger(m, e),
+  // 卡死了（不回 ping）就 kill，走崩了重启那条路。经 parentPort 直接问宿主：核心卡住、重启时不误杀宿主。
+  ping: () => termHost.ping(),
+  // 宿主没了：它的 pty 都跟着没了，核心把开着的终端按退出处理（HOST_LOST_EXIT_CODE），记下来等它重启后恢复。
+  onLost: () => supervisor.notice("termHost.lost", null),
+  // 重启好了：新的 port 交给核心，核心把崩时带走的终端恢复回来（notice 和这条控制消息走同一条通道，lost 一定先到）。
+  onRestart: () => sendTermHostPort(true),
+  onGaveUp: () => {
+    gaveUpPromptAt = null;
+    promptTermHostGaveUp();
+  },
+  // 宿主每分钟的事件循环报告（BTL-309）转给核心进程，记进它的 perf 窗口（procs["terminal-host"]）。
+  acceptLoopReport: (m) => {
+    if (!isLoopReport(m)) return false;
+    supervisor.notice("loop.report", { report: m });
+    return true;
+  },
+  // BTL-309 打字压测的卡住钩子：只在测试钩子开着时登记成 term-host。
+  stallTargets: TEST_HOOKS ? stallTargets : undefined,
+});
+
+/** 把一条接到宿主的新 port 交给核心（宿主或核心没在跑就不交：哪边起来时再交）。 */
+function sendTermHostPort(restarted: boolean): void {
+  const post = corePost;
+  if (!post || !termHost.running) return;
+  try {
+    post({ type: "term-host-port", restarted }, [termHost.backendPort()]);
+  } catch (e) {
+    logger("handing the terminal host port to the core process failed", e);
+  }
+}
+
+/** 上一次问用户「终端宿主停了，要不要重新启动」的时间：放弃以后有终端要开时再问，最多十分钟一次。 */
+let gaveUpPromptAt: number | null = null;
+let gaveUpPromptOpen = false;
+function promptTermHostGaveUp(): void {
+  const now = Date.now();
+  if (!win || win.isDestroyed() || gaveUpPromptOpen || (gaveUpPromptAt !== null && now - gaveUpPromptAt < TERM_HOST_PROMPT_EVERY_MS)) return;
+  gaveUpPromptOpen = true;
+  gaveUpPromptAt = now;
+  void dialog
+    .showMessageBox(win, { type: "error", message: M().termHostGaveUp, buttons: [M().termHostRestart, M().termHostLater], defaultId: 0, cancelId: 1 })
+    .then((r) => {
+      if (r.response === 0) termHost.restartNow({ user: true });
+    })
+    .catch((e: unknown) => logger("asking about the terminal host failed", e))
+    .finally(() => {
+      gaveUpPromptOpen = false;
+    });
+}
+
+/** 核心要开终端、宿主却没在跑（PtyHostClient 的 revive）：从没起来过就起；崩太多次放弃了的不越过保护，再问一次用户。 */
+function reviveTermHost(): void {
+  if (!termHost.restartNow() && termHost.gaveUp) promptTermHostGaveUp();
+}
 
 supervisor.onNotice("tray.state", (s) => {
   trayState = s;
@@ -429,6 +505,7 @@ registerHostServices(mainEp, {
   },
   legacyBox: electronSecretBox,
   rendererEvents: () => rendererHealth.events(),
+  termHostRevive: reviveTermHost,
   log: (m, e) => logger(m, e),
 });
 
@@ -444,6 +521,12 @@ function registerMainOnlyIpc(): void {
     const options = { properties: ["openDirectory" as const] };
     const r = win && !win.isDestroyed() ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options);
     return r.canceled ? null : (r.filePaths[0] ?? null);
+  });
+  // 页面（每次加载）要一条直连终端宿主的 port（BTL-300）：只给自己的窗口；宿主没在跑就先试着起（不越过崩溃保护）。
+  ipcMain.on(IPC.termPortRequest, (e) => {
+    if (!win || win.isDestroyed() || e.sender !== win.webContents) return;
+    termHost.restartNow();
+    termHost.attachRenderer(e.sender);
   });
   // 页面（每次加载）要一条直连核心进程的 port。
   const watched = new WeakSet<object>();
@@ -523,6 +606,8 @@ async function shutdown(): Promise<void> {
   // 收尾这几秒的日志（包括「核心没按时收尾」）直接写文件，不交给正在退出的核心。
   coreLogReady = false;
   await supervisor.stop(CORE_SHUTDOWN_TIMEOUT_MS);
+  // 宿主收到 quit 时自己结束所有 pty（term-host-entry.ts）；之后它的退出不算崩溃，开着的终端标记留到下次启动（BTL-256）。
+  termHost.stop();
   flushPendingLogToFile();
   tray?.destroy();
   tray = null;
@@ -589,6 +674,12 @@ if (process.argv.includes("--smoke")) {
       forwardPowerEvents();
       startMainWatchdog();
       await readDataKeyOnce();
+      // 终端宿主先起（BTL-300）：核心一起来就能拿到它的 port。起不来也不挡启动：开终端时（revive）、页面要 port 时再试。
+      try {
+        termHost.start();
+      } catch (e) {
+        logger("starting the terminal host failed", e);
+      }
       supervisor.start();
     })
     .catch((e: unknown) => {

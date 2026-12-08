@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from "electron";
-import { CORE_DOWN, CORE_PORT, CORE_PORT_REQUEST, EVENT_CHANNELS, INVOKE_CHANNELS, MAIN_ONLY_INVOKE, SEND_CHANNELS } from "../shared/ipc";
+import { CORE_DOWN, CORE_PORT, CORE_PORT_REQUEST, EVENT_CHANNELS, INVOKE_CHANNELS, MAIN_ONLY_INVOKE, MAIN_ONLY_SEND, SEND_CHANNELS } from "../shared/ipc";
 import { mobileUiEnabled } from "../shared/mobile-flag";
 import { reviewLessonsEnabled } from "../shared/review-lessons-flag";
 import { CoreBridge, domPort } from "./core-bridge";
@@ -39,6 +39,8 @@ contextBridge.exposeInMainWorld("shipherd", {
   },
   send(channel: string, ...args: unknown[]): void {
     assertAllowed(SEND_CHANNELS, channel);
+    // 要终端宿主的 port 问主进程（宿主归它管）。
+    if (MAIN_ONLY_SEND.includes(channel)) return ipcRenderer.send(channel, ...args);
     core.send(channel, args);
   },
   on(channel: string, cb: (...args: unknown[]) => void): () => void {

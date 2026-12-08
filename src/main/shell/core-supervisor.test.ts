@@ -18,7 +18,7 @@ class FakeChild extends EventEmitter implements CoreChild {
   }
 }
 
-function setup(o: { queueWhileDetached?: boolean } = {}) {
+function setup(o: { queueWhileDetached?: boolean; onSpawn?: (post: (m: unknown, transfer?: unknown[]) => void) => (() => void) | void } = {}) {
   const children: FakeChild[] = [];
   const timers: { fn: () => void; ms: number }[] = [];
   let now = 0;
@@ -38,6 +38,7 @@ function setup(o: { queueWhileDetached?: boolean } = {}) {
     onFatal: (f) => events.push(`fatal:${f.kind}`),
     onGaveUp: () => events.push("gaveUp"),
     onDown: () => events.push("down"),
+    onSpawn: o.onSpawn,
   });
   const page: RendererTarget & { posted: unknown[]; sends: string[] } = {
     id: 9, posted: [], sends: [],
@@ -212,5 +213,25 @@ describe("CoreSupervisor", () => {
       timers[0].fn();
       expect(children[0].sent).toHaveLength(before);
     });
+  });
+
+  it("onSpawn runs after init for every core it starts, posts to that core (with ports), and is cleaned up when it exits (BTL-310)", () => {
+    const cleaned: number[] = [];
+    let spawned = 0;
+    const { sup, children, timers } = setup({
+      onSpawn: (post) => {
+        const n = ++spawned;
+        post({ type: "term-host-port", restarted: false }, [`host-${n}`]);
+        return () => cleaned.push(n);
+      },
+    });
+    sup.start();
+    expect(children[0].sent[0].msg).toMatchObject({ type: "init" });
+    expect(children[0].sent[1]).toEqual({ msg: { type: "term-host-port", restarted: false }, transfer: ["host-1"] });
+    children[0].emit("exit", 1);
+    expect(cleaned).toEqual([1]);
+    timers[timers.length - 1].fn();
+    expect(children[1].sent[0].msg).toMatchObject({ type: "init" });
+    expect(children[1].sent[1]).toEqual({ msg: { type: "term-host-port", restarted: false }, transfer: ["host-2"] });
   });
 });

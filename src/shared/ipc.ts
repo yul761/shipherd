@@ -334,6 +334,8 @@ export const CORE_PORT = "core:port";
 export const CORE_DOWN = "core:down";
 
 export const SEND_CHANNELS: readonly string[] = [IPC.ptyVisible, IPC.termPortRequest, IPC.diagRenderer];
+/** 只有主进程收的 send（BTL-310）：终端宿主由主进程管，要宿主的 port 得问主进程，不能走核心的 port。 */
+export const MAIN_ONLY_SEND: readonly string[] = [IPC.termPortRequest];
 /** 主进程 → 渲染进程。 */
 export const EVENT_CHANNELS: readonly string[] = [IPC.ptyExit, IPC.stateChanged, IPC.activityEvent, IPC.memoryChanged, IPC.appKeepAwakeChanged, IPC.convAppended, IPC.turnChanged, IPC.forkChanged, IPC.appMenu];
 

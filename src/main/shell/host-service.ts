@@ -38,6 +38,8 @@ export interface HostServiceDeps {
   /** 旧版 safeStorage 密文的解密（electronSecretBox）。 */
   legacyBox: SecretBox;
   rendererEvents: () => unknown[];
+  /** 核心要开终端、终端宿主却没在跑（BTL-300 / BTL-310）：主进程按崩溃保护决定起不起、要不要问用户。 */
+  termHostRevive: () => void;
   log?: (m: string, e?: unknown) => void;
 }
 
@@ -121,4 +123,8 @@ export function registerHostServices(ep: RpcEndpoint, d: HostServiceDeps): void 
     }),
   );
   handle("renderer.events", () => d.rendererEvents());
+  handle("termHost.revive", () => {
+    d.termHostRevive();
+    return null;
+  });
 }

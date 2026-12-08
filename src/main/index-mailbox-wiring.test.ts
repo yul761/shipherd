@@ -7,6 +7,8 @@ import { describe, expect, it } from "vitest";
 // 判断本身抽成了纯函数（PatrolTurns.messageDelivered、wakeStateFor、startupErrorText），各自有单测；这里守着 index.ts 真的把它们接上。
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const indexSource = readFileSync(join(root, "src", "main", "core", "bootstrap.ts"), "utf8");
+/** 主进程（BTL-310 之后只管窗口、托盘、菜单、生命周期，和终端宿主的守护）。 */
+const mainSource = readFileSync(join(root, "src", "main", "index.ts"), "utf8");
 
 /** index.ts 里从 start 开始到 close 为止的那一段。 */
 function block(start: string, close: string): string {
@@ -116,14 +118,19 @@ describe("index.ts terminal-host crash wiring (BTL-300 pre-review S1)", () => {
   });
 
   it("the host restarting hands the lost terminals over once, through take()", () => {
-    const restart = block("    onRestart: () => {", "\n    },");
-    expect(restart).toContain("resumeAfterHostCrash?.(lostToHostCrash.take());");
+    // BTL-310：宿主由主进程守护，重启好了把新的 port 标成 restarted 交给核心；核心接上后恢复崩时带走的终端。
+    expect(mainSource).toContain("  onRestart: () => sendTermHostPort(true),\n");
+    expect(mainSource).toContain("  onLost: () => supervisor.notice(\"termHost.lost\", null),\n");
+    const connect = block("  termHostSlot.bind((port, restarted) => {", "\n  });");
+    expect(connect).toContain("    pty.connect(port);\n    if (restarted) resumeAfterHostCrash?.(lostToHostCrash.take());");
+    expect(indexSource).toContain('host.onNotice("termHost.lost", () => termHostLost?.());');
     expect(indexSource.match(/new LostTerminals\(sessions\)/g)).toHaveLength(1);
   });
 });
 
 describe("index.ts terminal-host stall hook (BTL-309 typing stress)", () => {
   it("the host supervisor gets the shared stallTargets only when test hooks are on", () => {
-    expect(indexSource).toContain("    stallTargets: testHooksEnabled(process.env, app.isPackaged) ? stallTargets : undefined,\n");
+    expect(mainSource).toContain("const TEST_HOOKS = testHooksEnabled(process.env, app.isPackaged);");
+    expect(mainSource).toContain("  stallTargets: TEST_HOOKS ? stallTargets : undefined,\n");
   });
 });

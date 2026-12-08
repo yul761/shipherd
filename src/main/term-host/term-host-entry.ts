@@ -36,9 +36,11 @@ const loop = startLoopReporter({ name: "terminal-host", kind: "utility", post: (
 parentPort.on("message", (e) => {
   // BTL-309 打字压测：让宿主的 JS 线程卡一会儿（只在 SHIPHERD_TEST_HOOKS=1 时真卡，主进程也只在那时才发）。
   if (handleTestStall(e.data)) return;
-  const msg = e.data as { kind?: string; replace?: boolean } | null;
+  const msg = e.data as { kind?: string; replace?: boolean; id?: unknown } | null;
   // 退出 Shipherd：先自己把 pty 都结束掉再走（Windows 上 kill 是直接终止，来不及收尾）。
   if (msg?.kind === "quit") return quit();
+  // 主进程的健康检查（BTL-310）：直接经 parentPort 回，不经过后端（核心进程）那条，核心卡住时不会误判宿主卡死。
+  if (msg?.kind === "ping") return parentPort.postMessage({ kind: "pong", id: msg.id });
   const port = e.ports?.[0];
   if (!msg || !port) return;
   if (msg.kind === "backend") core.connectBackend(port);

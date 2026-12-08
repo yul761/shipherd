@@ -359,4 +359,49 @@ describe("TermHostSupervisor loop reports (BTL-309)", () => {
     h.last().emit("message", report);
     expect(got).toEqual([report]);
   });
+
+  describe("direct ping over parentPort (BTL-310: not through the core process)", () => {
+    it("answers when the host replies pong with the same id, and ignores other ids", async () => {
+      const h = setup();
+      h.sup.start();
+      let done = false;
+      const p = h.sup.ping().then(() => (done = true));
+      const sent = h.last().sent.find((x) => (x.msg as { kind?: string }).kind === "ping")!.msg as { id: number };
+      h.last().emit("message", { kind: "pong", id: sent.id + 100 });
+      await Promise.resolve();
+      expect(done).toBe(false);
+      h.last().emit("message", { kind: "pong", id: sent.id });
+      await p;
+      expect(done).toBe(true);
+    });
+
+    it("fails a ping that is out when the host exits, and fails at once when no host is running", async () => {
+      const h = setup();
+      await expect(h.sup.ping()).rejects.toThrow(/not running/);
+      h.sup.start();
+      const p = h.sup.ping();
+      h.last().die(1);
+      await expect(p).rejects.toThrow(/exited/);
+    });
+
+    it("a pong is not passed on as a loop report", () => {
+      const got: unknown[] = [];
+      const h = setup({ acceptLoopReport: (m) => (got.push(m), true) });
+      h.sup.start();
+      void h.sup.ping();
+      h.last().emit("message", { kind: "pong", id: 1 });
+      expect(got).toEqual([]);
+    });
+
+    it("kills a host that stops answering the direct ping, and the crash path restarts it", async () => {
+      const h = setup({ ping: () => h.sup.ping() });
+      h.sup.start();
+      const first = h.last();
+      for (let i = 0; i <= HEALTH_MISSES; i++) {
+        h.advance(HEALTH_EVERY_MS);
+        await Promise.resolve();
+      }
+      expect(first.killed).toBe(true);
+    });
+  });
 });

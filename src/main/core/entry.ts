@@ -1,6 +1,7 @@
 // 核心进程（Electron utilityProcess）的入口（BTL-310）。主进程 fork 它，经 parentPort：
 // 1) 先收 {type:"init"}（版本、路径、数据密钥……），再装 host 替身和渲染进程路由，跑 bootstrapCore；
-// 2) 之后收 {type:"renderer-port", id} + port（每个窗口一条），其余消息是 rpc.ts 信封（host-api.ts 的方法表）。
+// 2) 之后收 {type:"renderer-port", id} + port（每个窗口一条）、{type:"term-host-port"} + port（终端宿主的后端那条），
+//    其余消息是 rpc.ts 信封（host-api.ts 的方法表）。
 // 启动失败报 {type:"fatal"} 给主进程（它弹框、决定重试还是退出），自己不弹任何东西。
 import type { MessagePortMain } from "electron";
 import { isCoreControl, type CoreControl, type CoreInit } from "../../shared/host-api";
@@ -13,7 +14,7 @@ import { acceptLoopReport } from "../diag/loop-report";
 import { perfTick } from "../diag/perf-stats";
 import { handleTestStall } from "../diag/test-stall";
 import { runSmoke } from "../smoke";
-import { beginQuit, bootstrapCore, coreFlushLog, coreLog, exportDiagnostics, shutdownCore } from "./bootstrap";
+import { beginQuit, bootstrapCore, coreFlushLog, coreLog, exportDiagnostics, shutdownCore, termHostPort } from "./bootstrap";
 import { CoreHost } from "./host";
 import { RendererHub } from "./renderer-hub";
 
@@ -53,6 +54,10 @@ function control(m: CoreControl, ports: MessagePortMain[]): void {
     if (!port) return;
     hub.attach(m.id, port as unknown as PortLike);
     port.start();
+  } else if (m.type === "term-host-port") {
+    // 终端宿主的后端 port（BTL-310）：PtyHostClient 接上它（还没建好就先记着），它自己 start。
+    const port = ports[0];
+    if (port) termHostPort(port as unknown as PortLike, m.restarted === true);
   }
 }
 

@@ -23,8 +23,11 @@ import { NativeTableWorker } from "../procs/native-worker";
 import { collectRedactTerms } from "../diag/redact";
 import { FeedbackService, osName } from "../feedback/feedback-service";
 import { Invalidator, windowBackHook as makeWindowBackHook } from "../diag/invalidator";
-import { PtySubscriptions } from "../sessions/pty-subscriptions";
-import { OutputBatcher } from "../sessions/output-batcher";
+import { PtyHostClient, HOST_LOST_EXIT_CODE } from "../term-host/client";
+import { LostTerminals } from "../term-host/lost-terminals";
+import { TERM_OPEN_FAILED_EXIT } from "../../shared/term-port";
+import type { PortLike } from "../../shared/rpc";
+import { TermHostSlot } from "./term-host-slot";
 import { ViewCache } from "../diag/view-cache";
 import { TableWatch, type WriteInfo } from "../db/table-watch";
 import { throttle } from "../diag/throttle";
@@ -214,15 +217,13 @@ import { autoRefreshNeedsYou, refreshKindOf, SessionRefresher, startRefresh } fr
 import { SessionCleanup, working } from "../sessions/session-cleanup";
 import { Hibernator } from "../sessions/hibernator";
 import { WakeQueue } from "../sessions/wake-queue";
-import { Resumer, controllerMailSince, restartOrder, resumable, resumeStartOfWake, wakeStateFor } from "../sessions/resumer";
+import { Resumer, controllerMailSince, crashResumable, restartOrder, resumable, resumeStartOfWake, wakeStateFor } from "../sessions/resumer";
 import { childrenWorking } from "../sessions/managed-by";
 import { needsDiscovery, scanClaudeProjects, syncDiscovered, TranscriptLocator, UNCLAIMED_WINDOW_MS, type HeadCache } from "../sessions/discovery";
 import { fillBranchFromCwd, outsideSessionsOn } from "../sessions/outside-sessions";
 import { defaultReadDeps, memorySnapshotLine, readAvailableMemory } from "../sessions/available-memory";
 import { measuredOpenSessionsKb, MemoryAdmission } from "../sessions/memory-admission";
-import { PtyManager } from "../sessions/pty-manager";
 import { execText } from "../util/exec";
-import { createNodePtyFactory } from "../sessions/pty-node";
 import { SessionService } from "../sessions/session-service";
 import { judgeStuck } from "../sessions/stuck-judge";
 import { markTurnEndedWithoutStop, onTurnEndedWithoutStop } from "../sessions/turn-end";
@@ -440,10 +441,17 @@ let workPool: WorkerPool | null = null;
 let diag: DiagService | null = null;
 /** 诊断导出里的信箱状态（BTL-279）：信箱建好之后才接上。 */
 let mailboxDiagnostics: (() => unknown) | null = null;
-/** 渲染进程挂着的终端（BTL-242）：pty:data 只发给它们。 */
-const ptySubs = new PtySubscriptions();
-/** 终端输出攒一下再发（BTL-277）：每个终端最多每 OUTPUT_BATCH_MS 一条 pty:data。 */
-const ptyOutput = new OutputBatcher((id, data) => safeSend(IPC.ptyData, id, data));
+/**
+ * 终端宿主（BTL-300）的后端 port：主进程每次（重新）起宿主、或者起了新的核心进程时交过来（entry.ts 的 term-host-port）。
+ * 终端的字节和按键不经过这里（渲染进程和宿主直连）；这里只有控制命令和宿主推来的终端状态。
+ * port 可能比 bootstrapCore 建好 PtyHostClient 先到：TermHostSlot 先记着，建好时接上。
+ */
+const termHostSlot = new TermHostSlot();
+export function termHostPort(port: PortLike, restarted: boolean): void {
+  termHostSlot.offer(port, restarted);
+}
+/** 主进程说宿主没了（崩了、被杀了）：它的 pty 都跟着没了。 */
+let termHostLost: (() => void) | null = null;
 
 /** 推给界面（原来的 webContents.send）：发给所有窗口的 port。 */
 function safeSend(channel: string, ...args: unknown[]): void {
@@ -841,22 +849,30 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
   const isHibernated = (id: string): boolean => hibernator?.isHibernated(id) ?? false;
   /** 自动接活建好以后才接上（session 结束时让它再试排着的）。 */
   let intakeEnded: (() => void) | null = null;
-  const pty = new PtyManager(createNodePtyFactory({ bundledConpty: () => winBundledConptyOn(settings), log: (m, e) => logger(m, e) }), {
-    // 攒 OUTPUT_BATCH_MS 再发（BTL-277）：只攒挂着的终端；发的时候已经摘下也照发，渲染进程那边不在 ready 状态会丢掉。
-    data: (id, data) => {
-      if (ptySubs.has(id)) ptyOutput.push(id, data);
-    },
+  /** 用户在终端里按了键（宿主节流过的通知）：恢复优先级、记对话框按键。下面的服务建好才接上。 */
+  let onTermInput: ((termId: string, key?: string) => void) | null = null;
+  /** 终端宿主崩了以后要 --resume 回来的终端（BTL-300，设计 §8.3）：库里的「终端开着」标记留到真的交出去恢复时才清。 */
+  const lostToHostCrash = new LostTerminals(sessions);
+  const pty = new PtyHostClient({
+    // 每次起终端时读（BTL-294），宿主照这个决定用不用自带的 conpty.dll。
+    bundledConpty: () => winBundledConptyOn(settings),
+    // 宿主没在跑时开终端：请主进程起（BTL-310：宿主只能由主进程 fork）。主进程那边从没起来过就起；崩太多次放弃了的不越过保护，
+    // 再问一次用户。起来以后 port 异步交过来，所以这一次开终端仍然失败（「终端宿主没在跑」），下一次就好了。
+    revive: () => void H.call("termHost.revive", null).catch((e: unknown) => logger("asking main to start the terminal host failed", e)),
+    now: Date.now,
+    log: (m, e) => logger(m, e),
+    events: {
+    input: (id, _at, key) => onTermInput?.(id, key),
     opened: (id) => {
       procs?.terminalOpened(id);
       // 重启后自动恢复（BTL-256）：记下终端开着；Shipherd 运行时退出才清，退出 Shipherd 时留着，下次启动看得到。
       sessions.markTermOpen(id, Date.now());
     },
-    exit: (id, code) => {
-      // 攒着的输出先发：退出提示排在最后一段输出后面。
-      ptyOutput.forget(id);
-      safeSend(IPC.ptyExit, id, code);
+    exit: (id, code, reason) => {
+      // 平常的退出由宿主经 port 告诉渲染进程（排在最后一段输出后面）；宿主没了、起不来时宿主说不了，这里补一条（起不来的带上原因）。
+      if (code === HOST_LOST_EXIT_CODE || code === TERM_OPEN_FAILED_EXIT) safeSend(IPC.ptyExit, id, code, reason ?? null);
       if (closing) return;
-      if (!quitState.quitting) sessions.clearTermOpen(id);
+      lostToHostCrash.exited(id, code, { quitting: quitState.quitting });
       procs?.terminalExited(id);
       // 共享 MCP（WS-M H）：撤掉这个终端的路由，删掉它的配置文件。
       mcpHub.removeTerminal(id);
@@ -872,7 +888,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
       const exitedHead = sessions.head(id);
       const exitedTicket = exitedHead?.ticketKey ?? null;
       try {
-        sessionService.handleExit(id);
+        sessionService.handleExit(id, { hostLost: code === HOST_LOST_EXIT_CODE });
       } catch (e) {
         logger("handleExit failed", e);
       }
@@ -883,7 +899,16 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
       intakeEnded?.();
       notify();
     },
-  }, Date.now, logger);
+    },
+  });
+  /** 宿主崩了重启以后，把当时开着的终端用 --resume 开回来（不看 autoResumeAfterRestart：不是用户重启的）。恢复服务建好才接上。 */
+  let resumeAfterHostCrash: ((ids: string[]) => void) | null = null;
+  // 主进程交来的宿主 port（BTL-310）：每次都换成新的那条；宿主是重启过的，就把它崩时带走的终端恢复回来。
+  termHostLost = () => pty.hostLost();
+  termHostSlot.bind((port, restarted) => {
+    pty.connect(port);
+    if (restarted) resumeAfterHostCrash?.(lostToHostCrash.take());
+  });
   // 共享 MCP（WS-M H）：上次留下的终端配置都失效了（token 是上一个 hub 的）。
   try {
     pruneTerminalMcpConfigs(paths.mcp);
@@ -1969,9 +1994,10 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
   };
   // BTL-269 B：记录说在干活（Stop hook 没来、transcript 没写结束）、屏幕上看已经停着的，凭屏幕、输出、transcript 的证据放行。
   const idleEvidence = new IdleEvidence({
-    screen: (termId) => pty.screenLines(termId, { dropDim: true }),
-    // 输入框空不空和草稿保护同一个判断（听写的暗字、NO_COLOR 的提示，审查疑点 i/ii）。
-    boxEmpty: (termId, lines) => pty.inputBoxEmpty(termId, lines),
+    // 宿主推过来的屏幕已经去掉了暗字（BTL-300）。
+    screen: (termId) => pty.screenLines(termId),
+    // 输入框空不空和草稿保护同一个判断（听写的暗字、NO_COLOR 的提示，审查疑点 i/ii）：宿主用同一份屏幕算好的。
+    boxEmpty: (termId) => pty.inputBoxEmpty(termId),
     lastOutputAt: (termId) => pty.lastOutputAt(termId),
     // 这一轮自己的输出（BTL-279）：后台任务的输出不算（dev server 一直在写日志，轮次早结束了）。
     // 活动没读到（没找到 transcript、没在跟踪）就只看屏幕和终端输出：之前当它「刚动过」，这样的 session 永远送不进去。
@@ -2559,7 +2585,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
   const meterTerminalKeys = (termId: string, data: string): void => {
     if (!isDialogKey(data)) return;
     waitTracker.sync();
-    if (terminalMeter.keys(termId, data)) setTimeout(() => waitTracker.sync(), 1500).unref?.();
+    if (terminalMeter.keys(termId, data)) setTimeout(() => perfTick("meterTerminalKeys.sync", () => waitTracker.sync()), 1500).unref?.();
   };
   // Shipherd 总控的每日巡检（BTL-190 第 5 点）：到点打开（或接着用）Shipherd 总控，发巡检消息。BTL-248 起排进它的信箱。
   const shipherdPatrol = new ShipherdPatrol({
@@ -3630,6 +3656,11 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     changed: () => notify("procs"),
   });
   const procServices = procs;
+  // 终端里的按键（宿主节流过的通知，BTL-300）：原来 pty:write 经主进程时在这里做的事。
+  onTermInput = (id, key) => {
+    procServices.terminalActive(id);
+    if (key) meterTerminalKeys(id, key);
+  };
   // e2e（后台窗口模式下才算数）：SHIPHERD_HIBERNATE_AFTER_MS 把四种等待的分钟数都换成这么多毫秒，安静期也一起缩短。
   const hibernateAfterMs = BACKGROUND_WINDOWS ? Number(process.env.SHIPHERD_HIBERNATE_AFTER_MS) || 0 : 0;
   const shipherdTerminals = () =>
@@ -3768,6 +3799,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     running: (id) => gateTerm(id) !== null,
     // 熔断压着的不恢复：排完队（可能等了几分钟）Resumer 会按这个再看一次（BTL-290）。
     resumable: (h, insisted) => !costBreaker?.sessionPaused(h.id) && resumable(h, resumableCtx, insisted),
+    crashResumable: (h) => !costBreaker?.sessionPaused(h.id) && crashResumable(h),
     // 「关了的就打开」（BTL-279）：它自己的总控（全局总控 → epic 总控，epic 总控 → 它的 ticket / 修复 session）发来的指示。
     controllerMailSince: (headId) => controllerMailSince(queuedForHead(messagesRepo, headOf, headId), headId, headOf, mailboxControls),
     transcript: (id) => transcriptLocator.state(id),
@@ -3807,6 +3839,25 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
       if (r.waitingMemory.length > 0) logger(`resume after restart: memory ran short, left closed: ${r.waitingMemory.join(", ")}`);
     }).catch((e: unknown) => logger("resume after restart failed", e));
   }
+  resumeAfterHostCrash = (ids) => {
+    const seen = new Set<string>();
+    const heads = ids.flatMap((id) => {
+      const h = sessions.head(id);
+      if (!h || seen.has(h.id)) return [];
+      seen.add(h.id);
+      return !h.hibernatedAt && h.userEndedAt == null && crashResumable(h) ? [h] : [];
+    });
+    if (heads.length === 0) return;
+    const mail = headsWithWakingMail(messagesRepo.queued(), (id) => sessions.head(id)?.id ?? id);
+    const order = restartOrder(heads, (id) => mail.has(id), (h) => h.ticketKey !== null && prWatcher.statusOf(h.ticketKey).some((p) => p.state === "open" || p.state === null));
+    logger(`terminal host restarted: resuming ${order.length} of ${ids.length} terminal(s) it took down`);
+    void theResumer.resumeAll(order, "hostCrash").then(
+      (r) => {
+        if (r.waitingMemory.length > 0) logger(`terminal host restarted: memory ran short, left closed: ${r.waitingMemory.join(", ")}`);
+      },
+      (e: unknown) => logger("resuming after the terminal host restarted failed", e),
+    );
+  };
   windowShownHook = () => procServices.windowShown();
   shutdownSessions = () => {
     hibernator?.stop();
@@ -4183,8 +4234,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     },
     onWrite: () => viewCache.invalidate(),
     pageReads,
-    ptySubs,
-    ptyOutput,
     views,
     conv,
     fork: forkService,
@@ -4372,8 +4421,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     linkOpen: (url) => openExternalLink(url, { openExternal: (u) => shell.openExternal(u), log: logger }),
     prWatchList: prWatchListHandler({ watcher: prWatcher, ticketKeys: () => tickets.list().map((t) => t.key) }),
     terminalVisible: (id, v) => procServices.terminalVisible(id, v),
-    terminalInput: (id) => procServices.terminalActive(id),
-    terminalKeys: meterTerminalKeys,
     onInvoked: (channel, args, result) => void recordInvoke(recordEvent, channel, args, result),
     memoryHistory: (since) => procServices.monitor.history(since),
     turnBoard: (filter) => turnService.board(filter),
@@ -4855,9 +4902,9 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
   host.onWindow("show", () => (windowShownHook(), windowBackHook()));
   host.onWindow("restore", () => (windowShownHook(), windowBackHook()));
   host.onWindow("focus", () => windowBackHook());
-  host.onNotice("renderer.reset", () => ptySubs.clear());
+  // 主进程说终端宿主没了（BTL-300 / BTL-310）。
+  host.onNotice("termHost.lost", () => termHostLost?.());
   host.onNotice("tray.keepAwake", ({ on }) => keepAwakeSwitch.set(on));
-  hub.onDetach(() => ptySubs.clear());
   hub.open();
 }
 
