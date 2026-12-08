@@ -10,6 +10,8 @@
 //       和 Claude Code 一样，命令在跑的时候有一个后台 shell 子进程（不真的执行命令，等到完成通知或假 claude 退出）：
 //       Shipherd 进程树里找不到它的 shell 就当后台任务已经结束（BTL-190 第 1 点）；
 //     输入 /fake-links 时打印三行链接（BTL-257）：一个 https 的 OSC 8 超链接、一个普通文本里的 https URL、一个 file: 的 OSC 8 超链接；
+//     输入 /fake-ticker <毫秒> <次数> 时每隔这么多毫秒在第一行第 50 列改写一次「tick <n>」（存好光标、跳过去写、再恢复光标，不滚屏，BTL-309 打字压测
+//     用它看卡住期间终端输出还到不到页面）；不算一次提问。
 //     输入 /fake-flood <行数> [标签] 时打印这么多行「<标签，默认 flood> line <n>」（每行约 100 字节，用来撑满回放缓冲）；
 //     输入 /fake-fullscreen 时像 claude 的全屏界面：打开备用屏幕和鼠标上报（只发这一次），之后收到滚轮就记日志；
 //     输入 /fake-run <命令> 时像 Bash 工具：先跑 PreToolUse（也读 --settings 里的 hook，合并总控的 gate 在那里），拒绝就打印 denied: <理由>，
@@ -668,6 +670,17 @@ function interactive() {
       out(`${osc8("https://example.com/osc8-target?from=fake", "osc8-link-text")}\n`);
       out("https://example.com/plain-url\n");
       out(`${osc8("file:///etc/passwd", "file-link-text")}\n> `);
+      return;
+    }
+    const ticker = /^\/fake-ticker (\d+) (\d+)$/.exec(line);
+    if (ticker) {
+      let n = 0;
+      const timer = setInterval(() => {
+        n += 1;
+        process.stdout.write(`\x1b7\x1b[1;50Htick ${n}\x1b8`);
+        if (n >= Number(ticker[2])) clearInterval(timer);
+      }, Math.max(10, Number(ticker[1])));
+      out("> ");
       return;
     }
     const flood = /^\/fake-flood (\d+)(?: (\w+))?$/.exec(line);
