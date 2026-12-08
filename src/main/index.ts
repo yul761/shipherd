@@ -3791,6 +3791,7 @@ async function bootstrap(): Promise<void> {
     max: defaultMaxWorkers(availableParallelism()),
     memoryTight: () => memoryGate.tight(),
     log: (m) => logger(m),
+    tick: (name, fn) => perfTick(name, fn),
   });
   const work = new WorkClient({ pool: workPool, db, watch: tableWatch, seq: writeSeq, log: logger, perf: (name, ms) => perfStats()?.op(name, ms) });
   // 启动时记一次读数（附录第 7 节）：看得出这台机器上 vm_stat 算出来的可用内存合不合理。

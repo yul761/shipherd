@@ -91,6 +91,8 @@ export interface WorkerPoolOptions {
   /** 报 unavailable 以后多久再试着起线程（默认 COOL_DOWN_MS）。 */
   coolDownMs?: number;
   log?: (msg: string) => void;
+  /** 计时器回调套一层（主进程传 perfTick：新的计时器都要记进诊断，BTL-309）。默认直接跑。 */
+  tick?: (name: string, fn: () => void) => void;
 }
 
 export const IDLE_MS = 60_000;
@@ -166,12 +168,12 @@ export class WorkerPool {
       this.pump();
       if (this.queue.includes(job)) {
         const ms = this.o.queueWaitMs ?? QUEUE_WAIT_MS;
-        job.waitTimer = setTimeout(() => {
+        job.waitTimer = setTimeout(() => this.tick("tick.pool.queueWait", () => {
           const i = this.queue.indexOf(job);
           if (i < 0) return;
           this.queue.splice(i, 1);
           job.reject(new PoolError("queue_timeout", `${name} waited ${Math.round(ms / 1000)}s for a free worker`));
-        }, ms);
+        }), ms);
         job.waitTimer.unref?.();
       }
     });
@@ -262,14 +264,14 @@ export class WorkerPool {
     slot.idleTimer = null;
     slot.job = job;
     const ms = this.o.timeoutMs ?? JOB_TIMEOUT_MS;
-    slot.runTimer = setTimeout(() => {
+    slot.runTimer = setTimeout(() => this.tick("tick.pool.timeout", () => {
       if (slot.job !== job) return;
       this.s.timedOut += 1;
       this.o.log?.(`worker pool: ${job.name} ran past ${Math.round(ms / 1000)}s; stopping that worker`);
       // 卡住的线程留着也没用：停掉（它手上的就是这个活），下一个排着的交给新起的。不算「崩」：不让整个池子停用。
       this.drop(slot, new PoolError("timeout", `${job.name} did not finish in ${Math.round(ms / 1000)}s`));
       this.pump();
-    }, ms);
+    }), ms);
     slot.runTimer.unref?.();
     try {
       slot.w.postMessage({ t: "req", id: job.id, method: job.name, params: job.args });
@@ -301,15 +303,20 @@ export class WorkerPool {
     this.armIdle(slot);
   }
 
+  private tick(name: string, fn: () => void): void {
+    if (this.o.tick) this.o.tick(name, fn);
+    else fn();
+  }
+
   private armIdle(slot: Slot): void {
     if (slot.idleTimer) clearTimeout(slot.idleTimer);
     const ms = this.o.idleMs ?? IDLE_MS;
-    slot.idleTimer = setTimeout(() => {
+    slot.idleTimer = setTimeout(() => this.tick("tick.pool.idle", () => {
       slot.idleTimer = null;
       if (slot.job !== null || !this.slots.includes(slot)) return;
       if (this.slots.length <= this.min) return;
       this.drop(slot, null);
-    }, ms);
+    }), ms);
     slot.idleTimer.unref?.();
   }
 

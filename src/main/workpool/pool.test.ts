@@ -299,6 +299,31 @@ describe("WorkerPool (BTL-301)", () => {
     await expect(b).resolves.toMatchObject({ value: "fresh" });
   });
 
+  it("runs every timer callback through the tick wrapper (queue wait, job timeout, idle reclaim)", async () => {
+    vi.useFakeTimers();
+    const s = spawner();
+    const ticks: string[] = [];
+    const pool = new WorkerPool({
+      spawn: s.spawn, max: 2, timeoutMs: 500, idleMs: 1000, queueWaitMs: 200, queueMax: 5,
+      tick: (name, fn) => {
+        ticks.push(name);
+        fn();
+      },
+    });
+    const a = pool.run("slow", 1).catch((e: unknown) => e);
+    const b = pool.run("q", 2);
+    const c = pool.run("q", 3).catch((e: unknown) => e);
+    // 两个线程都忙，c 排着等到点。
+    vi.advanceTimersByTime(201);
+    expect(((await c) as PoolError).kind).toBe("queue_timeout");
+    ok(s.made[1]!, 0, "b");
+    await b;
+    vi.advanceTimersByTime(300);
+    expect(((await a) as PoolError).kind).toBe("timeout");
+    vi.advanceTimersByTime(1001);
+    expect(new Set(ticks)).toEqual(new Set(["tick.pool.queueWait", "tick.pool.timeout", "tick.pool.idle"]));
+  });
+
   it("reports how many jobs it ran, how long they waited, crashes and timeouts", async () => {
     const s = spawner();
     const pool = new WorkerPool({ spawn: s.spawn, max: 1 });
