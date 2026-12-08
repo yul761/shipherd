@@ -1,7 +1,8 @@
 // 检查 pnpm dist 的产物真的带上了该带的东西（计划 5 任务 10，承接任务 7 的遗留项）。
 // 用法：node scripts/verify-package.mjs [dist 目录]，按当前平台检查 win-unpacked 或 mac-arm64/Shipherd.app 和安装包。
 // 缺任何一项就列出来并以非零退出码结束；CI 在 pnpm dist 之后运行它。
-import { existsSync, readdirSync, statSync } from "node:fs";
+import { closeSync, existsSync, openSync, readdirSync, readSync, statSync } from "node:fs";
+import { Buffer } from "node:buffer";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -29,6 +30,45 @@ function expectedFiles(platform, resources) {
   return [...common, join(resources, "hook", "shipherd-hook"), join(pre, "pty.node"), join(pre, "spawn-helper")];
 }
 
+/** 读 app.asar 里的一个文件（asar 格式：8 字节头、JSON 文件表、数据区）；没有这个文件、读不了都回 null。 */
+export function readAsarFile(asarPath, inner) {
+  let fd;
+  try {
+    fd = openSync(asarPath, "r");
+    const head = Buffer.alloc(16);
+    if (readSync(fd, head, 0, 16, 0) < 16) return null;
+    const headerSize = head.readUInt32LE(4);
+    const jsonLen = head.readUInt32LE(12);
+    const json = Buffer.alloc(jsonLen);
+    readSync(fd, json, 0, jsonLen, 16);
+    let node = JSON.parse(json.toString("utf8"));
+    for (const part of inner.split("/")) {
+      node = node?.files?.[part];
+      if (!node) return null;
+    }
+    if (node.files || node.unpacked || typeof node.size !== "number") return null;
+    const data = Buffer.alloc(node.size);
+    readSync(fd, data, 0, node.size, 8 + headerSize + Number(node.offset));
+    return data.toString("utf8");
+  } catch {
+    return null;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
+/**
+ * 终端宿主（BTL-300）：主进程的 index.js 里记着宿主入口打包后的相对路径（electron-vite ?modulePath），那个文件必须在 app.asar 里。
+ * 缺了的话主进程起不来宿主，终端一个都开不了。回缺的那一项；齐了回 null。
+ */
+export function missingTermHost(asarPath) {
+  const main = readAsarFile(asarPath, "out/main/index.js");
+  if (main === null) return `${asarPath}: out/main/index.js`;
+  const ref = /["'`]\.\/(chunks\/term-host-entry-[\w-]+\.js)["'`]/.exec(main)?.[1];
+  if (!ref) return `${asarPath}: out/main/index.js does not name the terminal host entry (chunks/term-host-entry-*.js)`;
+  return readAsarFile(asarPath, `out/main/${ref}`) === null ? `${asarPath}: out/main/${ref} (terminal host entry)` : null;
+}
+
 /** 安装包的文件名（electron-builder.yml 的 artifactName），CI 和 release 上传的也是这些。 */
 export const INSTALLER = { mac: /^Shipherd-[^ ]+\.(dmg|zip)$/, win: /^Shipherd-Setup-[^ ]+\.exe$/ };
 
@@ -40,6 +80,11 @@ export function missingFromPackage(platform, distDir) {
   const appDir = mac ? join(distDir, macDir ?? "mac-arm64", "Shipherd.app") : join(distDir, "win-unpacked");
   const resources = mac ? join(appDir, "Contents", "Resources") : join(appDir, "resources");
   const missing = expectedFiles(platform, resources).filter((f) => !existsSync(f));
+  const asar = join(resources, "app.asar");
+  if (existsSync(asar)) {
+    const host = missingTermHost(asar);
+    if (host) missing.push(host);
+  }
   // 名字与 electron-builder.yml 的 artifactName 一致；Windows 只认安装包，不认 electron-builder 可能留下的 __uninstaller-nsis-*.exe。
   const installers = existsSync(distDir) ? readdirSync(distDir).filter((f) => INSTALLER[mac ? "mac" : "win"].test(f) && statSync(join(distDir, f)).size > 0) : [];
   if (installers.length === 0) missing.push(join(distDir, mac ? "Shipherd-*.dmg / Shipherd-*-mac.zip" : "Shipherd-Setup-*.exe (NSIS installer)"));

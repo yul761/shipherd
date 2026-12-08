@@ -61,6 +61,21 @@ describe("test-only stall hooks (BTL-309)", () => {
     expect(performance.now() - t0).toBeGreaterThanOrEqual(40);
   });
 
+  // 主进程卡住时 app.evaluate 未必排在卡住之后（Node 的 inspector 能插进来），测试不能拿下一次 evaluate 的时刻当「放开的时刻」：
+  // 钩子自己记下真正卡住的那一段。
+  it("records when the stall really started and ended (lastStall), for the typing stress to measure against", async () => {
+    const t = new StallTargets();
+    installTestHooks(t);
+    const hooks = g.__shipherdTest as { stall: (n: string, ms: number) => void; lastStall: () => { start: number; end: number } | null };
+    const asked = Date.now();
+    hooks.stall("main", 40);
+    await new Promise((r) => setImmediate(r));
+    const w = hooks.lastStall();
+    expect(w).not.toBeNull();
+    expect(w!.start).toBeGreaterThanOrEqual(asked);
+    expect(w!.end - w!.start).toBeGreaterThanOrEqual(40);
+  });
+
   it("a child process stalls itself on the message, but only with the hooks on", async () => {
     const m = stallMessage(40);
     expect(m).toEqual({ type: TEST_STALL, v: 1, ms: 40 });

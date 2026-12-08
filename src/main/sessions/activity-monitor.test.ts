@@ -77,7 +77,7 @@ function harness(over: Partial<ActivityDeps> = {}) {
     features: { get: (id) => (features.get(id) as Feature | undefined) ?? null },
     pty: {
       openIds: () => [...open],
-      snapshot: (id) => ({ data: screens.get(id) ?? "", exitCode: null }),
+      snapshot: (id) => Promise.resolve({ data: screens.get(id) ?? "", exitCode: null }),
       pid: (id) => (open.has(id) ? 4000 : null),
       openedAt: () => openedAt,
       permissionShowing: (id) => permissionOnScreen(stripAnsi(screens.get(id) ?? "").split("\n")),
@@ -981,6 +981,25 @@ describe("ActivityMonitor stuck detection", () => {
     expect(Buffer.byteLength(input.terminalTail, "utf8")).toBeLessThanOrEqual(2048);
     expect(input.terminalTail.endsWith("tail end")).toBe(true);
     expect(input.terminalTail).not.toContain("\x1b");
+  });
+
+  it("does not judge on an empty terminal when the terminal host is gone (BTL-300)", async () => {
+    const h = harness({
+      pty: {
+        openIds: () => ["s1"],
+        snapshot: () => Promise.reject(new Error("the terminal host is gone")),
+        pid: () => 4000,
+        openedAt: () => 0,
+        permissionShowing: () => false,
+        startupDialogShowing: () => false,
+      },
+    });
+    h.openSession("s1");
+    h.transcript("s1", toolUse("t1", "Bash", { command: "pnpm lint" }));
+    await h.checks(3);
+    await new Promise((r) => setImmediate(r));
+    expect(h.judgeCalls).toEqual([]);
+    expect(h.logs.some((l) => l.includes("the terminal host is gone"))).toBe(true);
   });
 
   it("describes the activity in the current language", async () => {

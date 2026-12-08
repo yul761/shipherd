@@ -443,6 +443,44 @@ describe("PtyManager", () => {
     expect(spawned[0].pty.written).toEqual(["\x1b[200~通知\x1b[201~", "\r"]);
   });
 
+  it("output that starts while an async re-check is out sends the delivery back to waiting (BTL-300)", async () => {
+    const { mgr, spawned } = setup();
+    mgr.open("t1", spec, opts);
+    spawned[0].pty.emit("ready");
+    let answer!: (ok: boolean) => void;
+    const recheck = vi.fn(() => new Promise<boolean>((r) => (answer = r)));
+    const p = mgr.deliver("t1", "通知", { startWaitMs: 0, recheck });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(recheck).toHaveBeenCalledTimes(1);
+    // 回问期间 claude 开始了一轮：答复是能贴，但不能贴进忙着的 session。
+    spawned[0].pty.emit("working…");
+    answer(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(spawned[0].pty.written).toEqual([]);
+    // 再静下来以后照常复查、粘贴。
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(recheck).toHaveBeenCalledTimes(2);
+    answer(true);
+    await vi.advanceTimersByTimeAsync(7000);
+    expect(await p).toBe("sent");
+    expect(spawned[0].pty.written).toEqual(["\x1b[200~通知\x1b[201~", "\r"]);
+  });
+
+  it("a terminal paused by flow control counts as producing output, not idle (BTL-300)", async () => {
+    const { mgr, spawned } = setup();
+    mgr.open("t1", spec, opts);
+    spawned[0].pty.emit("ready");
+    await vi.advanceTimersByTimeAsync(2000);
+    mgr.pause("t1");
+    const p = mgr.deliver("t1", "通知", { startWaitMs: 0, timeoutMs: 5000 });
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(spawned[0].pty.written).toEqual([]);
+    expect(Date.now() - mgr.lastOutputAt("t1")).toBeLessThan(200);
+    mgr.resume("t1");
+    await vi.advanceTimersByTimeAsync(9000);
+    expect(await p).toBe("sent");
+  });
+
   it("a second deliver on the same terminal sees the first one in flight in its re-check (I2)", async () => {
     const { mgr, spawned } = setup();
     mgr.open("t1", spec, opts);

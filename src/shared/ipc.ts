@@ -60,16 +60,11 @@ export const IPC = {
   sessionsLimits: "sessions:limits",
   activityDismiss: "activity:dismiss",
   usageSummary: "usage:summary",
-  ptySnapshot: "pty:snapshot",
-  /** 挂回一个摘下过的终端，只取摘下之后的输出（BTL-242）；补不上回整份快照（reset）。 */
-  ptySince: "pty:since",
   ptyKill: "pty:kill",
-  ptyWrite: "pty:write",
-  ptyResize: "pty:resize",
   /** 终端出现在屏幕上 / 不在了（WS-M D、E）。 */
   ptyVisible: "pty:visible",
-  /** 终端的 xterm 实例销毁了（BTL-242）：主进程不再给它推 pty:data。pty:snapshot 订阅。 */
-  ptyDetach: "pty:detach",
+  /** 渲染进程要一条直连终端宿主的 MessagePort（BTL-300）；主进程用 webContents.postMessage("term:port") 回。 */
+  termPortRequest: "term:port-request",
   /** 性能诊断（BTL-242）：渲染进程每分钟报一次 long task；快照给 e2e 测量；导出写一份诊断文件。 */
   diagRenderer: "diag:renderer",
   diagSnapshot: "diag:snapshot",
@@ -80,7 +75,7 @@ export const IPC = {
   diagExport: "diag:export",
   /** 内存历史曲线（WS-M A）。 */
   memUsageHistory: "memusage:history",
-  ptyData: "pty:data",
+  /** 终端宿主没了、起不来时补的退出（平常的退出走宿主的 port，BTL-300）。 */
   ptyExit: "pty:exit",
   stateChanged: "state:changed",
   /** 实况窗口（BTL-190 第 7 点）：session 新的一次工具调用、记忆读写、回合开始 / 结束（ActivityEvent）。 */
@@ -302,7 +297,7 @@ export const INVOKE_CHANNELS: readonly string[] = [
   IPC.featuresSummaryRun, IPC.featuresArchived, IPC.featuresUnarchive, IPC.featuresOpenSession, IPC.reposScan, IPC.ticketsRecheckCleanup,
   IPC.shipherdView, IPC.shipherdOpenSession, IPC.messagesList, IPC.metricsView,
   IPC.sessionsOpen, IPC.sessionsUnclaimed, IPC.sessionsUnclaimedCount, IPC.sessionsClaim, IPC.sessionsDismiss, IPC.sessionsHide, IPC.sessionsUnhide, IPC.sessionsRefresh, IPC.sessionsCloseIdle, IPC.sessionsDeleteHidden, IPC.sessionsPin, IPC.sessionsWake, IPC.sessionOpenFix, IPC.activityDismiss, IPC.usageSummary,
-  IPC.ptySnapshot, IPC.ptySince, IPC.ptyKill, IPC.healthGet, IPC.healthInstallHooks, IPC.healthUninstallHooks, IPC.dialogPickDir,
+  IPC.ptyKill, IPC.healthGet, IPC.healthInstallHooks, IPC.healthUninstallHooks, IPC.dialogPickDir,
   IPC.mergeEvents, IPC.prWatchList, IPC.prStages, IPC.prOpen, IPC.linkOpen, IPC.lessonsState, IPC.lessonsAct, IPC.lessonsRuns, IPC.lessonsRun, IPC.lessonsPending,
   IPC.lessonsBatches, IPC.lessonsBatch, IPC.policiesGet, IPC.policiesSet, IPC.checksView, IPC.checksHits, IPC.checksAct, IPC.checksDraft,
   IPC.baselinesView, IPC.baselinesAct, IPC.baselinesRules, IPC.baselinesSummary, IPC.legacyView, IPC.legacyAct, IPC.legacyViolations, IPC.checkExportList, IPC.checkExportAct, IPC.backtestView, IPC.backtestAct, IPC.configStatus, IPC.configExport, IPC.configImportPreview, IPC.configImportRetarget, IPC.admissionState, IPC.wizardEstimate, IPC.wizardAct, IPC.calibrationSample, IPC.calibrationStats, IPC.calibrationAct, IPC.principlesRegroup,
@@ -329,8 +324,8 @@ export const INVOKE_CHANNELS: readonly string[] = [
   IPC.mobileView, IPC.mobileSetEnabled, IPC.mobileSetRelay, IPC.mobilePair, IPC.mobileCancelPair, IPC.mobileUnpair, IPC.mobileAudit,
 ];
 /** 渲染进程 → 主进程，单向高频（键盘输入、尺寸变化）。 */
-export const SEND_CHANNELS: readonly string[] = [IPC.ptyWrite, IPC.ptyResize, IPC.ptyVisible, IPC.ptyDetach, IPC.diagRenderer];
+export const SEND_CHANNELS: readonly string[] = [IPC.ptyVisible, IPC.termPortRequest, IPC.diagRenderer];
 /** 主进程 → 渲染进程。 */
-export const EVENT_CHANNELS: readonly string[] = [IPC.ptyData, IPC.ptyExit, IPC.stateChanged, IPC.activityEvent, IPC.memoryChanged, IPC.appKeepAwakeChanged, IPC.convAppended, IPC.turnChanged, IPC.forkChanged, IPC.appMenu];
+export const EVENT_CHANNELS: readonly string[] = [IPC.ptyExit, IPC.stateChanged, IPC.activityEvent, IPC.memoryChanged, IPC.appKeepAwakeChanged, IPC.convAppended, IPC.turnChanged, IPC.forkChanged, IPC.appMenu];
 
 export type IpcResult<T> = { ok: true; value: T } | { ok: false; code: string; message: string };

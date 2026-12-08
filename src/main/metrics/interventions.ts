@@ -3,6 +3,7 @@ import type { ActivityKind } from "../../shared/activity";
 import { prUrlKey } from "../../shared/pr-url";
 import type { MergeHold } from "../db/merge-gate-repo";
 import type { RecordEvent } from "./events";
+import { isDialogKey } from "./dialog-key";
 
 /** 同一个终端、同一种对话框按键 / 打断，多久之内只算一次。 */
 export const KEY_DEDUPE_MS = 2000;
@@ -34,7 +35,7 @@ export interface TerminalInputDeps {
 
 /** 对话框里的"确定"类按键：回车、数字选项、y / n、Esc（取消也是回答）。 */
 const ESC = "\x1b";
-export const isDialogKey = (data: string): boolean => data === "\r" || data === "\n" || data === "\r\n" || data === ESC || /^[0-9yYnN]$/.test(data);
+export { isDialogKey };
 /** 在干活（和 shared/activity 的 isWorking 一样）：等批准、等回话、空闲、还没读到都不算。 */
 export const busy = (k: ActivityKind | null): boolean => k !== null && k !== "approval" && k !== "waiting" && k !== "idle";
 /**
@@ -153,7 +154,7 @@ export const COUNTED_ELSEWHERE: ReadonlySet<string> = new Set([IPC.inboxAnswer, 
 export const NOT_TRIGGERS: ReadonlySet<string> = new Set([
   // 只读
   IPC.ticketsList, IPC.ticketsGlance, IPC.ticketsArchived, IPC.featuresList, IPC.featuresArchived, IPC.shipherdView,
-  IPC.messagesList, IPC.metricsView, IPC.sessionsUnclaimed, IPC.sessionsUnclaimedCount, IPC.usageSummary, IPC.ptySnapshot, IPC.ptySince, IPC.healthGet, IPC.dialogPickDir, IPC.diagSnapshot, IPC.diagExport,
+  IPC.messagesList, IPC.metricsView, IPC.sessionsUnclaimed, IPC.sessionsUnclaimedCount, IPC.usageSummary, IPC.healthGet, IPC.dialogPickDir, IPC.diagSnapshot, IPC.diagExport,
   // 发送反馈（BTL-254）：开浏览器、存诊断，不推动工作
   IPC.feedbackOpen, IPC.feedbackDiagPreview, IPC.feedbackDiagSave,
   // 终端里点链接（BTL-257）：开浏览器，不推动工作

@@ -44,7 +44,8 @@ import { describeActivity } from "./activity-monitor";
 import { suggestTicket, type TranscriptState, UNCLAIMED_WINDOW_MS } from "./discovery";
 import { outsideSessionsOn } from "./outside-sessions";
 import { fixTaskMessage } from "./fix-task";
-import type { DeliverResult, PtyManager } from "./pty-manager";
+import type { DeliverResult } from "./pty-manager";
+import type { PtyApi } from "../term-host/client";
 import { M } from "../strings";
 import { perfParts } from "../diag/perf-stats";
 
@@ -55,7 +56,7 @@ export interface SessionServiceDeps {
   sessions: SessionsRepo;
   settings: SettingsRepo;
   ticketService: TicketService;
-  pty: PtyManager;
+  pty: PtyApi;
   /** 首次 health 探测完成后 resolve；open 据此决定 claude 是否缺失。 */
   ready: () => Promise<void>;
   /** 这个 session 在磁盘上有没有对话记录（没有就不能 --resume）。 */
@@ -677,12 +678,14 @@ export class SessionService {
    * 清的是 head（/clear 之后 termId 还是启动时的 id）；结束不算活动，lastActivityAt 不动。
    * Shipherd 新建、但用户一句话都没说就退出的 session 没有 transcript，也不能 --resume；留着只会多出一个空的“新对话”按钮，删掉。
    */
-  handleExit(termId: string): void {
+  handleExit(termId: string, o: { hostLost?: boolean } = {}): void {
     this.launches.delete(termId);
     const head = this.d.sessions.head(termId);
     // 休眠（WS-M B）：进程是 Shipherd 结束的，session 还在等（等你、等 CI……），等待标记留着；它有 transcript，也不删。
     if (head?.hibernatedAt) return;
     if (head?.waitingForInput) this.d.sessions.setWaiting(head.id, false, head.lastActivityAt ?? 0);
+    // 终端宿主崩了（BTL-300）：不是 claude 自己退的，马上要用 --resume 接回来（还没说过话的照常按新对话开），不删。
+    if (o.hostLost) return;
     const s = this.d.sessions.get(termId);
     if (s) this.pruneIfEmpty(s);
   }

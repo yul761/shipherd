@@ -38,7 +38,7 @@ describe("index.ts mailbox and patrol wiring (BTL-279 fourth review)", () => {
   });
 
   it("a terminal exiting, and a session being hidden, forget that head's patrol records", () => {
-    const exit = block("    exit: (id, code) => {", "\n    },");
+    const exit = block("    exit: (id, code, reason) => {", "\n    },");
     expect(exit).toContain("      patrolTurns.forget(sessions.head(id)?.id ?? id);\n");
     // 退出 Shipherd 时（closing）不管：那时这些内存都不要了。
     expect(exit.indexOf("patrolTurns.forget")).toBeGreaterThan(exit.indexOf("if (closing) return;"));
@@ -99,5 +99,27 @@ describe("index.ts mail-wakes-a-session wiring (BTL-272 rebase review suggestion
     // 引号、等号、空格怎么写都算（复核 c067e822 建议 4：只认 m.kind !== "convention" 的话，换成单引号就绕过了）。
     expect(indexSource).not.toMatch(/kind\s*[!=]==?\s*["'`]convention["'`]/);
     expect(indexSource).not.toMatch(/["'`]convention["'`]\s*[!=]==?\s*\w*\.?kind/);
+  });
+});
+
+describe("index.ts terminal-host crash wiring (BTL-300 pre-review S1)", () => {
+  it("terminal exits go through LostTerminals, which keeps the term-open mark for ones the host took down", () => {
+    const exit = block("    exit: (id, code, reason) => {", "\n    },");
+    expect(exit).toContain("      lostToHostCrash.exited(id, code, { quitting: quitState.quitting });\n");
+    // 不在这里自己清标记：那样宿主带走的终端也被清掉，放弃重启后退出 Shipherd 就找不回来了。
+    expect(exit).not.toContain("clearTermOpen");
+    expect(exit.indexOf("lostToHostCrash.exited")).toBeGreaterThan(exit.indexOf("if (closing) return;"));
+  });
+
+  it("the host restarting hands the lost terminals over once, through take()", () => {
+    const restart = block("    onRestart: () => {", "\n    },");
+    expect(restart).toContain("resumeAfterHostCrash?.(lostToHostCrash.take());");
+    expect(indexSource.match(/new LostTerminals\(sessions\)/g)).toHaveLength(1);
+  });
+});
+
+describe("index.ts terminal-host stall hook (BTL-309 typing stress)", () => {
+  it("the host supervisor gets the shared stallTargets only when test hooks are on", () => {
+    expect(indexSource).toContain("    stallTargets: testHooksEnabled(process.env, app.isPackaged) ? stallTargets : undefined,\n");
   });
 });

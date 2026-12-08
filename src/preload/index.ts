@@ -35,3 +35,7 @@ contextBridge.exposeInMainWorld("shipherd", {
     return () => ipcRenderer.removeListener(channel, listener);
   },
 });
+
+// 终端宿主的 port（BTL-300）：MessagePort 过不了 contextBridge，收到后用 window.postMessage 转给页面（term-port.ts 在那边接）。
+import { TERM_PORT_CHANNEL, TERM_PORT_WINDOW_MESSAGE } from "../shared/term-port";
+ipcRenderer.on(TERM_PORT_CHANNEL, (e) => window.postMessage(TERM_PORT_WINDOW_MESSAGE, "*", e.ports));

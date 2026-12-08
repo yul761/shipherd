@@ -13,6 +13,7 @@
 //     输入 /fake-ticker <毫秒> <次数> 时每隔这么多毫秒在第一行第 50 列改写一次「tick <n>」（存好光标、跳过去写、再恢复光标，不滚屏，BTL-309 打字压测
 //     用它看卡住期间终端输出还到不到页面）；不算一次提问。之后 tty 改成原始模式、输入由假 claude 自己回显（写满一行当场换行）；
 //     输入 /fake-flood <行数> [标签] 时打印这么多行「<标签，默认 flood> line <n>」（每行约 100 字节，用来撑满回放缓冲）；
+//     输入 /fake-tick-lines <次数> <毫秒> 时每隔这么多毫秒打印一行「tick <n>」（BTL-300：主进程卡住时终端输出照样到页面）；
 //     输入 /fake-fullscreen 时像 claude 的全屏界面：打开备用屏幕和鼠标上报（只发这一次），之后收到滚轮就记日志；
 //     输入 /fake-run <命令> 时像 Bash 工具：先跑 PreToolUse（也读 --settings 里的 hook，合并总控的 gate 在那里），拒绝就打印 denied: <理由>，
 //     否则在 cwd 里执行、打印输出、再跑 PostToolUse；日志记 gate deny <理由> / gate allow <命令>，这一轮照常结束；
@@ -701,6 +702,18 @@ function interactive() {
         if (n >= Number(ticker[2])) clearInterval(timer);
       }, Math.max(10, Number(ticker[1])));
       out("> ");
+      return;
+    }
+    const tickLines = /^\/fake-tick-lines (\d+) (\d+)$/.exec(line);
+    if (tickLines) {
+      let n = 0;
+      const h = setInterval(() => {
+        out(`tick ${++n}\n`);
+        if (n >= Number(tickLines[1])) {
+          clearInterval(h);
+          out("> ");
+        }
+      }, Number(tickLines[2]));
       return;
     }
     const flood = /^\/fake-flood (\d+)(?: (\w+))?$/.exec(line);

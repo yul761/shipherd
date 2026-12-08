@@ -74,6 +74,19 @@ export function resumable(h: Session, ctx: ResumableContext, insisted = false): 
 }
 
 /**
+ * 终端宿主崩了（BTL-300，设计 §8.3）：当时开着的终端不是用户、也不是 Shipherd 要结束的，都接回来，不管是谁开的
+ * （用户自己点开的 ticket session、发现的 session、不是最新的全局总控也算）。只要能按种类打开（全局总控、ticket、epic）；
+ * 复盘分析、隐藏了的、被替换了的照样不算。
+ */
+export function crashResumable(h: Session): boolean {
+  if (h.lessonRunId !== null || h.dismissed || h.replacedBy !== null) return false;
+  return (h.shipherd && h.ticketKey === null) || h.ticketKey !== null || h.featureId !== null;
+}
+
+/** 为什么要恢复（日志用；hostCrash 另按 crashResumable 判断能不能恢复）。 */
+export type ResumeWhy = "mail" | "restart" | "hostCrash";
+
+/**
  * list_sessions 的 wake（BTL-279）：答的是「调用的这个总控现在发一条会怎样」。休眠着的是 hibernated；不然问 Resumer，
  * 调用方是它的总控（和送信同一个判断 controls）时按总控发的算，epic 下别的协调者、不管它的调用方照常算（用户点 × 关的就是 ended_by_user）。
  * 调用方在做巡检那一轮（patrolling）：它发的不拉起用户关掉的（复核建议 3），也不按总控发的算。没有 Resumer 时 not_managed。
@@ -113,6 +126,8 @@ export interface ResumerDeps {
   running(headId: string): boolean;
   /** 见 resumable（index.ts 带上 ticket、epic 的归档状态）。 */
   resumable(h: Session, insisted?: boolean): boolean;
+  /** 终端宿主崩了以后的恢复（why = hostCrash）用的判断：见 crashResumable（index.ts 再带上成本熔断）。不给时用 crashResumable。 */
+  crashResumable?(h: Session): boolean;
   /**
    * 排着等这个 head 的、它自己的总控（isControllerOf）发来的指示里最新一条的排队时间；没有为 null（BTL-279）。
    * 有就算「总控要它」：用户点 × 之后才发来的也恢复，用户自己点开的 ticket session 也恢复。
@@ -193,9 +208,9 @@ export class Resumer {
 
   /**
    * 有消息等着这个关着的 session：能恢复就恢复。返回准入和打开的结果（等 SessionStart 在后台）。幂等，永不 reject。
-   * why 只用于日志。
+   * why 用于日志；hostCrash 时能不能恢复按 crashResumable 看（宿主崩了带走的终端）。
    */
-  request(sessionId: string, why: "mail" | "restart"): Promise<ResumeStart> {
+  request(sessionId: string, why: ResumeWhy): Promise<ResumeStart> {
     const h = this.d.head(sessionId);
     if (!h || this.stopped) return Promise.resolve({ state: "not_managed" });
     const running = this.inflight.get(h.id);
@@ -211,11 +226,11 @@ export class Resumer {
     return p;
   }
 
-  /** 重启后：按给的顺序一个一个恢复，第一次内存不够就停下（剩下的等有消息时再说）。 */
-  async resumeAll(heads: Session[]): Promise<{ resumed: string[]; waitingMemory: string[] }> {
+  /** 重启后（或终端宿主崩了以后）：按给的顺序一个一个恢复，第一次内存不够就停下（剩下的等有消息时再说）。 */
+  async resumeAll(heads: Session[], why: "restart" | "hostCrash" = "restart"): Promise<{ resumed: string[]; waitingMemory: string[] }> {
     const resumed: string[] = [];
     for (let i = 0; i < heads.length; i++) {
-      const r = await this.request(heads[i].id, "restart");
+      const r = await this.request(heads[i].id, why);
       if (r.state === "resuming") resumed.push(heads[i].id);
       if (r.state === "waiting_memory") return { resumed, waitingMemory: heads.slice(i).map((h) => h.id) };
     }
@@ -297,20 +312,21 @@ export class Resumer {
   }
 
   /** 现在恢复不了的原因（排队前、排完队都按这一套看，BTL-290）；能恢复为 null。 */
-  private refusal(h: Session): ResumeStart | null {
+  private refusal(h: Session, why: ResumeWhy): ResumeStart | null {
     if (this.stopped) return { state: "not_managed" };
     if (this.d.running(h.id)) return { state: "running" };
     if (h.hibernatedAt) return { state: "hibernated" };
     const insisted = this.insisted(h);
-    if (!this.d.resumable(h, insisted)) return { state: "not_managed" };
+    const ok = why === "hostCrash" ? (this.d.crashResumable ?? crashResumable)(h) : this.d.resumable(h, insisted);
+    if (!ok) return { state: "not_managed" };
     if (h.userEndedAt != null && !insisted) return { state: "ended_by_user" };
     const blocked = this.blockedByFailure(h);
     if (blocked !== null) return { state: "resume_failed", error: blocked };
     return null;
   }
 
-  private async doRequest(h: Session, why: "mail" | "restart"): Promise<ResumeStart> {
-    const no = this.refusal(h);
+  private async doRequest(h: Session, why: ResumeWhy): Promise<ResumeStart> {
+    const no = this.refusal(h, why);
     if (no) return no;
     if (this.insisted(h) && (h.userEndedAt != null || !this.d.resumable(h))) this.d.log(`resume ${h.id}: its coordinator sent an instruction; opening it though ${h.userEndedAt != null ? "the user ended it" : "the user opened it"}`);
     const m = this.memory.get(h.id);
@@ -321,7 +337,7 @@ export class Resumer {
     if (!room.ok) {
       if (this.stopped) return { state: "not_managed" };
       // 从队里拿掉的（用户自己点开了）：不是内存不够。
-      if (room.reason === "cancelled") return this.refusal(this.d.head(h.id) ?? h) ?? { state: "running" };
+      if (room.reason === "cancelled") return this.refusal(this.d.head(h.id) ?? h, why) ?? { state: "running" };
       this.memory.set(h.id, { at: this.d.now(), error: room.error });
       this.d.log(`resume ${h.id} (${why}): not started: ${room.error}; its messages stay in the mailbox`);
       this.d.notify();
@@ -337,7 +353,7 @@ export class Resumer {
         room.release();
         return now && this.d.running(now.id) ? { state: "running" } : { state: "not_managed" };
       }
-      const later = this.refusal(now);
+      const later = this.refusal(now, why);
       if (later) {
         room.release();
         return later;

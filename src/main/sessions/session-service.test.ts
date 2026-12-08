@@ -546,6 +546,13 @@ describe("SessionService orphan rows", () => {
     expect(sessions.get("new-2")).not.toBeNull();
   });
 
+  it("keeps a new session that the terminal host took down: it is resumed under the same id (BTL-300)", async () => {
+    const { service, sessions } = await setup({ transcripts: [] });
+    await service.open({ ticketKey: "PROJ-1" });
+    service.handleExit("new-1", { hostLost: true });
+    expect(sessions.get("new-1")).not.toBeNull();
+  });
+
   it("keeps the row when the transcript state cannot be determined", async () => {
     const { service, sessions } = await setup({ transcriptState: "unknown" });
     await service.open({ ticketKey: "PROJ-1" });

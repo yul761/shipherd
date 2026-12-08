@@ -53,6 +53,7 @@ import type {
   JobStateView, CreateFeatureInput, Feature, FeatureRepo, FeatureHandoffOutcome, FeatureView, OpenFeatureSessionRequest, OpenFixSessionRequest, ScanResult,
   OpenShipherdSessionRequest, ShipherdView, MessageScope, MessageView, DeliverNowResult, MergeEvent, NowView, UsageSummary, WatchedPr, RefreshSessionResult, InboxScope, InboxView, InboxItemView,
 } from "../../shared/types";
+import { termPort } from "./term-port";
 
 declare global {
   interface Window {
@@ -99,13 +100,6 @@ function ensureStateBus(): void {
   if (stateBusOn) return;
   stateBusOn = true;
   window.shipherd.on(IPC.stateChanged, (payload) => stateBus.dispatch(payload));
-}
-
-/** 终端快照和它对应的输出位置（BTL-242，见主进程的 PtyManager.snapshotAt / since）。 */
-export interface PtyMarked {
-  data: string;
-  exitCode: number | null;
-  mark: { epoch: number; end: number };
 }
 
 export const api = {
@@ -163,14 +157,11 @@ export const api = {
   deleteHiddenSessions: (sessionIds: string[]) => call<number>(IPC.sessionsDeleteHidden, sessionIds),
   pinSession: (sessionId: string, pinned: boolean) => call<void>(IPC.sessionsPin, sessionId, pinned),
   wakeSession: (sessionId: string) => call<"woken" | "not_hibernated" | "cooldown" | "failed" | "held">(IPC.sessionsWake, sessionId),
-  ptySnapshot: (termId: string) => call<PtyMarked>(IPC.ptySnapshot, termId),
-  ptySince: (termId: string, mark: PtyMarked["mark"]) => call<PtyMarked & { reset: boolean }>(IPC.ptySince, termId, mark),
   ptyKill: (termId: string) => call<void>(IPC.ptyKill, termId),
-  ptyWrite: (termId: string, data: string) => window.shipherd.send(IPC.ptyWrite, termId, data),
-  ptyResize: (termId: string, cols: number, rows: number) => window.shipherd.send(IPC.ptyResize, termId, cols, rows),
+  /** 按键、改尺寸直接写给终端宿主（BTL-300），不经过主进程。 */
+  ptyWrite: (termId: string, data: string) => termPort().write(termId, data),
+  ptyResize: (termId: string, cols: number, rows: number) => termPort().resize(termId, cols, rows),
   ptyVisible: (termId: string, visible: boolean) => window.shipherd.send(IPC.ptyVisible, termId, visible),
-  /** 这个终端的 xterm 实例销毁了：主进程不再给它推 pty:data（BTL-242）。 */
-  ptyDetach: (termId: string) => window.shipherd.send(IPC.ptyDetach, termId),
   /** 性能诊断（BTL-242）。 */
   diagReport: (totals: LongTaskTotals) => window.shipherd.send(IPC.diagRenderer, totals),
   diagSnapshot: (resetMeasure = false) => call<DiagSnapshot | null>(IPC.diagSnapshot, resetMeasure),
@@ -341,8 +332,8 @@ export const api = {
   memoryWhy: (ticketKey: string, factId: string) => call<WhyEntry[] | null>(IPC.memoryWhy, ticketKey, factId),
   usageSummary: () => call<UsageSummary>(IPC.usageSummary),
   dismissActivity: (sessionId: string) => call<void>(IPC.activityDismiss, sessionId),
-  onPtyData: (cb: (termId: string, data: string) => void) => window.shipherd.on(IPC.ptyData, cb),
-  onPtyExit: (cb: (termId: string, code: number) => void) => window.shipherd.on(IPC.ptyExit, cb),
+  /** reason：终端起不来（TERM_OPEN_FAILED_EXIT）时的原因，别的为 null。 */
+  onPtyExit: (cb: (termId: string, code: number, reason: string | null) => void) => window.shipherd.on(IPC.ptyExit, cb),
   /** 不给 scopes 只听 data；跟着 session 活动变的视图传 LIVE_SCOPES（BTL-242）。 */
   onStateChanged: (cb: (scopes: StateScope[]) => void, scopes?: readonly StateScope[]) => {
     ensureStateBus();

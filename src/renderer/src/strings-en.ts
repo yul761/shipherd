@@ -1,3 +1,4 @@
+import { TERM_HOST_LOST_EXIT, TERM_OPEN_FAILED_EXIT } from "../../shared/term-port";
 import type { BridgeLink, BridgeProblem } from "../../shared/mobile-bridge";
 import type { DevSendBlock, ForkRefusal } from "../../shared/fork";
 import type { BacktestSkipReason, CheckLifecycleReason, PromotionBlocker } from "../../shared/backtest";
@@ -768,7 +769,7 @@ export const EN: UiStrings = {
   },
   noSessions: "No sessions yet. Click “New session” to start.",
   resume: "Resume",
-  exited: (code: number) => `claude exited (exit code ${code})`,
+  exited: (code: number) => (code === TERM_OPEN_FAILED_EXIT ? "claude could not start (the terminal failed to open); the reason is shown above." : code === TERM_HOST_LOST_EXIT ? "The terminal host restarted unexpectedly; Shipherd is bringing this session back with --resume. If it doesn't come back, click Resume." : `claude exited (exit code ${code})`),
   branchMismatch: (current: string, expected: string) => `The repo is on ${current}; this ticket's branch is ${expected}.`,
   branchBusy: (ticket: string, branch: string) => `${ticket} is using this folder (branch ${branch}); switching will affect it.`,
   dirtyWarning: "The working tree has uncommitted changes, so Shipherd won't switch branches.",

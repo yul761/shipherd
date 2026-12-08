@@ -95,7 +95,7 @@ export interface ActivityDeps {
   /** openedAt：终端打开（新开或恢复）的时间，比它早开始的后台任务一定已经结束了。 */
   pty: {
     openIds(): string[];
-    snapshot(termId: string): PtySnapshot;
+    snapshot(termId: string): Promise<PtySnapshot>;
     pid(termId: string): number | null;
     openedAt(termId: string): number;
     /** 当前屏幕上有权限确认（PtyManager.permissionShowing，看屏幕而不是输出流的末尾）。 */
@@ -716,7 +716,7 @@ export class ActivityMonitor {
     const quietSince = t.lastOutputAt;
     let verdict: StuckVerdict | null = null;
     try {
-      verdict = await this.d.judge(this.judgeInput(t, now));
+      verdict = await this.d.judge(await this.judgeInput(t, now));
     } catch (e) {
       this.d.log?.(`stuck judge of session ${t.id} failed`, e);
     } finally {
@@ -731,14 +731,16 @@ export class ActivityMonitor {
     if (result === "newly_stuck" && verdict) this.d.onStuck({ sessionId: t.id, ...scope, reason: verdict.reason });
   }
 
-  private judgeInput(t: Tracked, now: number): StuckInput {
+  private async judgeInput(t: Tracked, now: number): Promise<StuckInput> {
+    // 终端内容在终端宿主里（BTL-300），要问它要。
+    const snap = await this.d.pty.snapshot(t.termId);
     return {
       sessionId: t.id,
       cwd: t.cwd,
       activity: t.activity ? describeActivity(t.activity) : "",
       minutes: Math.round((now - (t.lastOutputAt ?? now)) / 60_000),
       lastOutput: t.outputText,
-      terminalTail: utf8Tail(stripAnsi(this.d.pty.snapshot(t.termId).data), JUDGE_TERMINAL_BYTES),
+      terminalTail: utf8Tail(stripAnsi(snap.data), JUDGE_TERMINAL_BYTES),
       childCpuQuiet: t.childCpuQuiet,
     };
   }

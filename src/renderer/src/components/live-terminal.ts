@@ -1,11 +1,15 @@
 // 一个终端的 xterm（BTL-242）：建一次，切走只是从页面上摘下来（留在 terminal-cache 里），切回来挂回去。
-// 摘下来时也退订（pty:detach），后台的输出不再发过来、也不解析；挂回来时 pty:since 只补摘下期间的那一段，
-// 补不上（输出太多被截出缓冲、终端重开过）时主进程回整份快照，清屏重放。
+// 摘下来时也退订（detach），后台的输出不再发过来、也不解析；挂回来时只补摘下期间的那一段，
+// 补不上（输出太多被截出缓冲、终端重开过）时宿主回整份快照，清屏重放。
+// 输出、按键、快照都走直连终端宿主的 MessagePort（BTL-300，term-port.ts），不经过主进程。
 import { FitAddon } from "@xterm/addon-fit";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { Terminal } from "@xterm/xterm";
-import { api, platform, terminalCacheMaxPref, terminalRendererPref, type PtyMarked } from "../api";
+import { api, platform, terminalCacheMaxPref, terminalRendererPref } from "../api";
+import { termPort } from "../term-port";
+import type { TermAttached, TermMark } from "../../../shared/term-port";
+import { EndpointClosedError } from "../../../shared/term-endpoint";
 import { setXtermRenderer } from "../diag";
 import { reportError } from "../errors";
 import { clipboardAction } from "../terminal-keys";
@@ -57,15 +61,17 @@ export class LiveTerminal {
   readonly fit = new FitAddon();
   exitCode: number | null = null;
   private opened = false;
-  /** 已经挂上主进程（pty:snapshot / pty:since 发出去了，还没 pty:detach）。 */
+  /** 已经挂上宿主（attach 发出去了，还没 detach）。 */
   private subscribed = false;
-  /** 快照或补的那段已经写进来：之后的 pty:data 接着写。 */
+  /** 快照或补的那段已经写进来：之后的 data 接着写。 */
   private ready = false;
   /** 写进来的输出到了哪儿；null：还没取过快照。 */
-  private mark: PtyMarked["mark"] | null = null;
+  private mark: TermMark | null = null;
   private listening = false;
   /** xterm 里已经写过东西：没有 mark 时（上次取快照失败）重放之前先清屏，免得重复。 */
   private dirty = false;
+  /** 宿主重启后挂上时宿主不认识它（isUnknownTerm）：恢复后的第一段输出先清屏。 */
+  private resetOnData = false;
   /** 每次挂上加一：摘下又挂回时，上一次还没回来的回包不再写进来。 */
   private loadSeq = 0;
   private disposed = false;
@@ -95,7 +101,7 @@ export class LiveTerminal {
     this.term.loadAddon(this.fit);
     // 普通文本里的 URL（只认 http / https）。
     this.term.loadAddon(new WebLinksAddon((_e, uri) => openTerminalLink(uri)));
-    const input = this.term.onData((d) => api.ptyWrite(termId, d));
+    const input = this.term.onData((d) => termPort().write(termId, d));
     this.offs.push(() => input.dispose());
     // Windows / Linux 的 Ctrl+C / Ctrl+V（见 terminal-keys）。preventDefault 让菜单里的粘贴快捷键不再触发第二次。
     this.term.attachCustomKeyEventHandler((e) => {
@@ -125,7 +131,7 @@ export class LiveTerminal {
     }
   }
 
-  /** 从页面上摘下来，同时退订：之后的输出等挂回来时用 pty:since 补。 */
+  /** 从页面上摘下来，同时退订：之后的输出等挂回来时补。 */
   detach(): void {
     this.onExitChange = null;
     this.host.remove();
@@ -136,12 +142,12 @@ export class LiveTerminal {
     if (!this.subscribed) return;
     this.subscribed = false;
     this.ready = false;
-    api.ptyDetach(this.termId);
+    termPort().detach(this.termId);
   }
 
   /**
-   * 挂上主进程，写进还没看到的输出。第一次取整份快照（pty:snapshot）；之前要先量好尺寸：新建的 xterm 是 80x24，按那个宽度重放按 200 列画的屏幕会错行。
-   * 之后（摘下又挂回）只取 mark 之后的（pty:since）。主进程按顺序发送数据事件和 invoke 的返回：回包之前到的数据都已包含在回包里，直接丢弃。
+   * 挂上宿主，写进还没看到的输出。第一次取整份快照（mark 为 null）；之前要先量好尺寸：新建的 xterm 是 80x24，按那个宽度重放按 200 列画的屏幕会错行。
+   * 之后（摘下又挂回）只取 mark 之后的。宿主在同一条 port 上按顺序发数据事件和 attach 的回包：回包之前到的数据都已包含在回包里，直接丢弃。
    */
   load(): void {
     if (this.subscribed || this.disposed) return;
@@ -149,26 +155,59 @@ export class LiveTerminal {
     this.ready = false;
     if (!this.listening) {
       this.listening = true;
+      const port = termPort();
       this.offs.push(
-        api.onPtyData((id, data) => {
-          if (id !== this.termId || !this.ready) return;
-          this.term.write(data);
+        port.onData(this.termId, (data) => {
+          // 流控：写进 xterm 以后才 ack；不写的（回包之前到的，已经在回包里）当场 ack。
+          if (!this.ready) {
+            port.ack(this.termId, data.length);
+            return;
+          }
+          // 宿主重启后不认识的终端恢复了：旧屏幕清掉再写新的（不然新画面叠在旧的上面）。
+          if (this.resetOnData) {
+            this.resetOnData = false;
+            this.term.reset();
+          }
+          // 窗口藏着（托盘、最小化）时 xterm 的写入回调被节流到一秒一次以上：收到就 ack，免得宿主暂停读、claude 卡在输出上。
+          if (document.hidden) {
+            port.ack(this.termId, data.length);
+            this.term.write(data);
+          } else this.term.write(data, () => port.ack(this.termId, data.length));
           this.dirty = true;
           if (this.mark) this.mark = { epoch: this.mark.epoch, end: this.mark.end + data.length };
           // 退出后又收到数据，说明终端被重新打开（续接）了。
           if (this.exitCode !== null) this.setExit(null);
         }),
-        api.onPtyExit((id, code) => {
-          if (id === this.termId) this.setExit(code);
+        port.onExit(this.termId, (code) => this.setExit(code)),
+        // 宿主没了、终端起不来：这两种退出宿主说不了，主进程补一条（BTL-300）。
+        api.onPtyExit((id, code, reason) => {
+          if (id !== this.termId) return;
+          // 起不来的原因写在终端里（退出提示只说起不来），用户不用去翻日志。
+          if (reason) this.term.write(`\r\n\x1b[31m${reason.replace(/\r?\n/g, "\r\n")}\x1b[0m\r\n`);
+          this.setExit(code);
+        }),
+        // 换了新 port（宿主崩了重启）：挂着的重新挂；mark 是旧宿主的，补不上，宿主会回整份快照。
+        port.onReconnect(() => {
+          if (!this.subscribed || this.disposed) return;
+          this.subscribed = false;
+          this.load();
         }),
       );
     }
     const seq = ++this.loadSeq;
     const mark = this.mark;
-    const req: Promise<PtyMarked & { reset?: boolean }> = mark ? api.ptySince(this.termId, mark) : api.ptySnapshot(this.termId);
-    void req
-      .then((snap) => {
+    void termPort()
+      .attach(this.termId, mark)
+      .then((snap: TermAttached) => {
         if (this.disposed || !this.subscribed || seq !== this.loadSeq) return;
+        // 宿主不认识这个终端（宿主重启过、它还没被恢复）：别清掉屏幕上原来的内容和「宿主重启了」的提示，等恢复了的新输出。
+        if (isUnknownTerm(snap)) {
+          this.mark = null;
+          this.ready = true;
+          this.resetOnData = true;
+          return;
+        }
+        this.resetOnData = false;
         if (snap.reset || (mark === null && this.dirty)) this.term.reset();
         this.term.write(snap.data);
         this.dirty = true;
@@ -182,7 +221,8 @@ export class LiveTerminal {
           this.mark = null;
           this.ready = true;
         }
-        reportError(e);
+        // port 换了（宿主重启）：onReconnect 会重新挂，不是错。
+        if (!(e instanceof EndpointClosedError)) reportError(e);
       });
   }
 
@@ -198,7 +238,7 @@ export class LiveTerminal {
 
   paste(): void {
     // term.paste 处理换行和 claude 打开的 bracketed paste，多行文本不会被逐行当成回车提交。
-    api.clipboardRead().then((text) => (text ? this.term.paste(text) : api.ptyWrite(this.termId, CTRL_V)), reportError);
+    api.clipboardRead().then((text) => (text ? this.term.paste(text) : termPort().write(this.termId, CTRL_V)), reportError);
   }
 
   dispose(): void {
@@ -209,6 +249,11 @@ export class LiveTerminal {
     this.term.dispose();
     this.host.remove();
   }
+}
+
+/** 宿主里没有这个终端（没开过、宿主重启后还没恢复）：空数据、没有退出码、epoch 为 0（真开过的终端 epoch 不会是 0）。 */
+export function isUnknownTerm(snap: TermAttached): boolean {
+  return snap.mark.epoch === 0 && snap.data === "" && snap.exitCode === null;
 }
 
 let cache: LruCache<LiveTerminal> | null = null;
