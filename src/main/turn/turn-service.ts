@@ -212,7 +212,7 @@ export class TurnService {
     for (const w of p.run("status", () => this.d.prs(t.key))) {
       if (w.state === "open" && w.checkedAt > 0 && w.gaveUp !== true) openPrs++;
       const row = w.prId !== null ? this.d.prRow(w.prId) : null;
-      const g = row ? p.run("turn", () => this.gatherPr(t.key, w, row, heads)) : null;
+      const g = row ? p.run("turn", () => this.gatherPr(t.key, w, row, heads, p)) : null;
       if (g) prs.push(g);
     }
     return { openPrs, prs };
@@ -300,15 +300,19 @@ export class TurnService {
   }
 
   /** prInput 里不看活动的部分。关掉的为 null。 */
-  private gatherPr(ticketKey: string, w: WatchedPr, row: TicketPr, heads: string[]): PrGather | null {
+  private gatherPr(ticketKey: string, w: WatchedPr, row: TicketPr, heads: string[], p?: PerfParts): PrGather | null {
     if (w.prId === null || w.state === null || w.state === "closed") return null;
+    const prId = w.prId;
+    // 每一项各记一次时间（BTL-301：Windows 上 turn.prs.turn 一次约 60 ms，要看得出花在哪一项上，再决定挪去哪）。
+    const part = <T>(name: string, fn: () => T): T => (p ? p.run(`turn.${name}`, fn) : fn());
     const det = w.detail;
     let pusher: PrGather["pusher"] = null;
     if (w.repoId !== null) {
-      const rec = this.d.recipient(ticketKey, w.repoId, w.branch || row.headBranch || "");
+      const repoId = w.repoId;
+      const rec = part("recipient", () => this.d.recipient(ticketKey, repoId, w.branch || row.headBranch || ""));
       if (rec.ok) {
-        const id = this.headId(rec.sessionId);
-        const head = this.d.head(id);
+        const id = part("head", () => this.headId(rec.sessionId));
+        const head = part("head", () => this.d.head(id));
         pusher = { sessionId: id, frozen: !!(head?.hibernatedAt || head?.wakeError) };
       }
     }
@@ -328,14 +332,14 @@ export class TurnService {
         reviewRequests: det?.reviewRequests ?? row.reviewRequests,
         mergeable: det?.mergeable ?? row.mergeable,
         mergeState: det?.mergeState ?? row.mergeState,
-        mergeQueued: [...heads, ...(pusher ? [pusher.sessionId] : [])].some((id) => this.d.mergeQueued(id)),
-        risk: this.d.risk(w.prId, w.headSha),
+        mergeQueued: part("mergeQueued", () => [...heads, ...(pusher ? [pusher.sessionId] : [])].some((id) => this.d.mergeQueued(id))),
+        risk: part("risk", () => this.d.risk(prId, w.headSha)),
         ciDeliveredAt,
-        commentsDeliveredAt: pusher ? this.d.comments.deliveredAt(w.prId, pusher.sessionId) : null,
+        commentsDeliveredAt: pusher ? part("comments", () => this.d.comments.deliveredAt(prId, pusher.sessionId)) : null,
         // 这次结论已经递过（标记相同）时 ciResend 只会回 delivered：没有能再发的东西。
         canResendCi: w.ci === "failing" && pusher !== null && row.deliveredKey !== deliveryKey(row),
-        canSendComments: pusher !== null && this.d.comments.sendable(w.prId),
-        stackBelow: this.d.stackBelow(w.url ?? row.url, w.branch || row.headBranch || null),
+        canSendComments: pusher !== null && part("comments", () => this.d.comments.sendable(prId)),
+        stackBelow: part("stack", () => this.d.stackBelow(w.url ?? row.url, w.branch || row.headBranch || null)),
       },
     };
   }

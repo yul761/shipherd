@@ -30,7 +30,7 @@ export interface ShipherdControlDeps {
   /** 进度聚合（buildProgress，ws-b）。 */
   progress?: (filter: ProgressFilter) => ProgressView;
   /** 效果总览（ws-h，和「效果」页同一份）。 */
-  metrics?: (days: number | undefined) => MetricsOverview;
+  metrics?: (days: number | undefined) => Promise<MetricsOverview>;
   /** feature 汇总的新鲜度和后台重新生成（ws-b）。 */
   summaries?: {
     running(featureId: number): boolean;
@@ -388,7 +388,7 @@ export function shipherdControl(d: ControlHandlerDeps, h: ShipherdControlHelpers
       }
       case "metrics_overview": {
         if (!b.metrics) return fail(M().ctlMetricsUnavailable);
-        return ok(b.metrics(req.days));
+        return ok(await b.metrics(req.days));
       }
       case "list_stacks":
         return d.stacks ? d.stacks.handle({ kind: "shipherd" }, req) : fail(M().ctlStacksOff);

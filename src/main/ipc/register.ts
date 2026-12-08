@@ -49,8 +49,8 @@ import type { HandoffsRepo } from "../db/handoffs-repo";
 import type { MergeGateRepo } from "../db/merge-gate-repo";
 import type { SettingsRepo } from "../db/settings-repo";
 import type { SessionsRepo } from "../db/sessions-repo";
-import type { UsageRepo } from "../db/usage-repo";
-import { summarizeUsage, USAGE_WINDOW_MS } from "../usage/usage-summary";
+import type { WorkClient } from "../workpool/client";
+import { USAGE_WINDOW_MS } from "../usage/usage-summary";
 import type { TicketsRepo } from "../db/tickets-repo";
 import type { CloseOptions, CloseResult, ClosePreview, ReopenResult, RetryCloseOptions, RetryCloseResult, SetStatusResult } from "../tickets/ticket-close";
 import type { HandoffRunner } from "../handoff/runner";
@@ -114,7 +114,8 @@ export interface IpcDeps {
   featureService: FeatureService;
   sessionService: SessionService;
   activity: Pick<ActivityMonitor, "dismiss">;
-  usage: Pick<UsageRepo, "since">;
+  /** 重计算的线程池（BTL-301）。 */
+  work: Pick<WorkClient, "run">;
   sessions: Pick<SessionsRepo, "get">;
   pty: PtyManager;
   /** 用户在界面上点 × 结束一个终端之前（BTL-256：记成用户结束，之后不自动恢复）。 */
@@ -268,7 +269,7 @@ export interface IpcDeps {
   /** 对外动作的审计（契约 4.8，ws-b）。 */
   externalAudit: Pick<ExternalAuditRepo, "list">;
   /** 「效果」页（ws-h）：和总控 metrics_overview 同一份。 */
-  metrics: (days: number | undefined) => MetricsOverview;
+  metrics: (days: number | undefined) => Promise<MetricsOverview>;
   /** Shipherd 页"回复"tab（ws-b）。 */
   /** 信箱（BTL-245）的消息：Shipherd 总控的或一个 feature 的。 */
   messages: (scope: MessageScope) => MessageView[];
@@ -512,7 +513,7 @@ export function registerIpc(d: IpcDeps): void {
     d.notify();
     return r;
   });
-  handle(IPC.metricsView, (raw: unknown): MetricsOverview => d.metrics(typeof raw === "number" ? raw : undefined));
+  handle(IPC.metricsView, (raw: unknown): Promise<MetricsOverview> => d.metrics(typeof raw === "number" ? raw : undefined));
   handle(IPC.shipherdOpenSession, async (raw: unknown) => {
     const r = await d.sessionService.openShipherd(openShipherdArg(raw));
     d.notify();
@@ -570,10 +571,8 @@ export function registerIpc(d: IpcDeps): void {
     d.notify();
   });
 
-  handle(IPC.usageSummary, () => {
-    const since = Date.now() - USAGE_WINDOW_MS;
-    return summarizeUsage(d.usage.since(since), (id) => (id && d.sessions.get(id)?.coordinator ? "coordinator" : "ticket"), since);
-  });
+  // 七天的用量逐行汇总（一次 50–90 ms）：交给线程池（BTL-301），没有线程池时在这里算同一个函数。
+  handle(IPC.usageSummary, () => d.work.run("usage.summary", { since: Date.now() - USAGE_WINDOW_MS }));
   handle(IPC.activityDismiss, (raw: unknown) => d.activity.dismiss(sessionIdArg(raw)));
 
   // 取快照就是挂上这个终端（BTL-242）：之后它的输出才发过来；先挂再取，快照之后的数据一条不漏。攒着的输出先发（BTL-277）。

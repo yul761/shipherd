@@ -253,6 +253,14 @@ export class TableWatch {
     if (loud) this.pendingLoud = true;
   }
 
+  /**
+   * 还没通知的写入现在就通知（BTL-301）：把活交给线程池之前调，这一刻以前的写入（同一段同步代码里刚写的）先记进
+   * 写入序号和视图缓存的作废里，线程读到的和主线程这一刻读到的对得上。没有就什么都不做；排着的 microtask 到时候发现没有了也不做。
+   */
+  flushNow(): void {
+    this.flush();
+  }
+
   private flush(): void {
     const tables = this.pending;
     const loud = this.pendingLoud;

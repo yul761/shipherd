@@ -9,7 +9,7 @@ import type { RegistryModel } from "../../shared/model-routing";
 import { INTERVENTION_KINDS, type RecordEvent } from "./events";
 import { sessionRepoId, type RepoPlace } from "./session-repo";
 import { readFacts, type Facts, type PrFact, type SessionFact, type UsageFact } from "./facts";
-import { recordMerges } from "./interventions";
+import { recordMerges, type MergedPr } from "./interventions";
 
 /** 重算窗口：最近这么多天。 */
 export const ROLLUP_DAYS = 400;
@@ -409,6 +409,52 @@ export function computeDaily(f: Facts, shipherdMade: Map<number, boolean>, now: 
   return b.list();
 }
 
+/** 汇总要的输入：都是能 JSON 序列化的值（线程池里算时原样带过去，BTL-301）。 */
+export interface RollupInput {
+  now: number;
+  /** 度量从什么时候开始记（ensureMetricsSince）：之前合并的 PR 不补记人工 / agent 合并。 */
+  since: number;
+  registry: RegistryModel[];
+}
+
+/** 算出来、还没写回去的汇总（能 JSON 序列化）。 */
+export interface RollupComputed {
+  now: number;
+  fromDay: string;
+  holds: MergeHold[];
+  /** 度量开始之后合并的 PR：主线程补记合并方式（recordMerges）。 */
+  merged: MergedPr[];
+  /** PR id → 是不是 Shipherd 做的。 */
+  made: [number, boolean][];
+  daily: DailyRow[];
+}
+
+/**
+ * 只读地把汇总算出来（BTL-301：在线程池里跑；线程池不可用时主线程跑同一个函数）。不写库：
+ * 合并方式、shipherd_made、metrics_daily 由 applyRollup 在主线程写。
+ */
+export function computeRollup(
+  d: { db: Db; repo: Pick<MetricsRepo, "events" | "spans">; holds: Pick<MergeGateRepo, "allHolds"> },
+  input: RollupInput,
+): RollupComputed {
+  // 从那天的本地零点算：窗口最早那天也是整天，不会只算到一半就被冻住。
+  const windowStart = startOfDay(input.now - ROLLUP_DAYS * DAY_MS);
+  const holds = d.holds.allHolds();
+  const base = readFacts(d.db, windowStart, { events: [], spans: [], holds, registry: input.registry });
+  // 合并方式：度量开始之后合并的 PR，看有没有 agent 的 merge gate 占位。
+  const merged = base.prs
+    .filter((p) => p.mergedAt !== null && p.mergedAt >= input.since)
+    .map((p) => ({ id: p.id, ticketKey: p.ticketKey, url: p.url, slug: p.slug, mergedAt: p.mergedAt as number, headBranch: p.headBranch, repoPath: p.repoPath }));
+  const facts: Facts = { ...base, events: d.repo.events(windowStart), spans: d.repo.spans(windowStart) };
+  const isMade = shipherdMadeOf(facts);
+  const made = new Map(facts.prs.map((p) => [p.id, isMade(p)] as const));
+  const fromDay = dayOf(windowStart);
+  return { now: input.now, fromDay, holds, merged, made: [...made], daily: computeDaily(facts, made, input.now, fromDay) };
+}
+
+/** 跑一次 computeRollup：本地（主线程）或者交给线程池。 */
+export type RollupExec = (input: RollupInput) => Promise<RollupComputed>;
+
 export interface RollupDeps {
   db: Db;
   repo: Pick<MetricsRepo, "events" | "spans" | "replaceDaily" | "pruneDaily">;
@@ -419,15 +465,20 @@ export interface RollupDeps {
   since(): number;
   now(): number;
   log?: (msg: string, err?: unknown) => void;
+  /** 线程池（BTL-301）：给了 runAsync 就在那里算；没给在主线程算。 */
+  exec?: RollupExec;
 }
 
 /**
  * 每小时一次：标 shipherd_made、补记合并方式，再把最近 ROLLUP_DAYS 天的 metrics_daily 整体重算（幂等）。
+ * 算（computeRollup，只读）和写（applyRollup）分开：算可以在线程池里做，写只在主线程。
  */
 export class MetricsRollup {
   private lastRunAt = 0;
   /** 上次开始跑的时间（失败也算）：一直失败时，页面每次重取不会都整窗重算。 */
   private lastAttemptAt = 0;
+  /** 正在线程池里算的那一次：同时要的（定时器和页面）等同一个。 */
+  private inflight: Promise<boolean> | null = null;
 
   constructor(private readonly d: RollupDeps) {}
 
@@ -437,30 +488,30 @@ export class MetricsRollup {
 
   /** 上次跑过超过 maxAgeMs 才跑。 */
   runIfStale(maxAgeMs: number): boolean {
-    if (this.d.now() - Math.max(this.lastRunAt, this.lastAttemptAt) < maxAgeMs) return false;
+    if (!this.stale(maxAgeMs)) return false;
     return this.run();
   }
 
+  /** runIfStale 的异步版：算交给线程池（exec），主线程只写。正在算的直接等它。 */
+  runIfStaleAsync(maxAgeMs: number): Promise<boolean> {
+    if (this.inflight) return this.inflight;
+    if (!this.stale(maxAgeMs)) return Promise.resolve(false);
+    return this.runAsync();
+  }
+
+  private stale(maxAgeMs: number): boolean {
+    return this.d.now() - Math.max(this.lastRunAt, this.lastAttemptAt) >= maxAgeMs;
+  }
+
+  /** 在主线程上算、写。 */
   run(): boolean {
     const now = this.d.now();
     this.lastAttemptAt = now;
     try {
-      // 从那天的本地零点算：窗口最早那天也是整天，不会只算到一半就被冻住。
-      const windowStart = startOfDay(now - ROLLUP_DAYS * DAY_MS);
-      const holds = this.d.holds.allHolds();
-      const since = this.d.since();
-      const base = readFacts(this.d.db, windowStart, { events: [], spans: [], holds, registry: this.d.registry() });
-      // 合并方式：度量开始之后合并的 PR，看有没有 agent 的 merge gate 占位。
-      const merged = base.prs
-        .filter((p) => p.mergedAt !== null && p.mergedAt >= since)
-        .map((p) => ({ id: p.id, ticketKey: p.ticketKey, url: p.url, slug: p.slug, mergedAt: p.mergedAt as number, headBranch: p.headBranch, repoPath: p.repoPath }));
-      recordMerges(merged, holds, this.d.record);
-      const facts: Facts = { ...base, events: this.d.repo.events(windowStart), spans: this.d.repo.spans(windowStart) };
-      const shipherdMade = this.tagShipherdMade(facts);
-      const fromDay = dayOf(windowStart);
-      this.d.repo.replaceDaily(fromDay, computeDaily(facts, shipherdMade, now, fromDay));
-      this.d.repo.pruneDaily(fromDay);
-      this.lastRunAt = now;
+      const input = this.input(now);
+      const local = () => computeRollup(this.d, input);
+      // 补记了合并：新记的合并事件要算进这一次的汇总，重算一遍（第二遍补记不出新的，见 applyRollup）。
+      if (!this.apply(local(), true)) this.apply(local(), false);
       return true;
     } catch (e) {
       this.d.log?.("metrics: rollup failed", e);
@@ -468,10 +519,47 @@ export class MetricsRollup {
     }
   }
 
-  /** 算一遍 shipherd_made，和库里不一样的写回去（null 的也写），一个事务里写完。 */
-  private tagShipherdMade(f: Facts): Map<number, boolean> {
-    const made = shipherdMadeOf(f);
-    const out = new Map<number, boolean>();
+  /** 算交给 exec（线程池；没给就在这里算），写在主线程。同时要的共用一次。 */
+  runAsync(): Promise<boolean> {
+    if (this.inflight) return this.inflight;
+    const now = this.d.now();
+    this.lastAttemptAt = now;
+    const exec: RollupExec = this.d.exec ?? (async (input) => computeRollup(this.d, input));
+    const go = async (): Promise<boolean> => {
+      try {
+        const input = this.input(now);
+        if (!this.apply(await exec(input), true)) this.apply(await exec(input), false);
+        return true;
+      } catch (e) {
+        this.d.log?.("metrics: rollup failed", e);
+        return false;
+      }
+    };
+    const p = go();
+    this.inflight = p;
+    // 落定就放掉（这个回调先于等它的调用方注册：调用方拿到结果时已经能起下一次）。
+    void p.then(() => {
+      if (this.inflight === p) this.inflight = null;
+    });
+    return p;
+  }
+
+  /** 正在算的那一次（可能是在库变了之前读的）写完以后再跑一次；没有在算的就直接跑。 */
+  runAfterCurrent(): Promise<boolean> {
+    const current = this.inflight;
+    return current ? current.then(() => this.runAsync()) : this.runAsync();
+  }
+
+  private input(now: number): RollupInput {
+    return { now, since: this.d.since(), registry: this.d.registry() };
+  }
+
+  /**
+   * 把算好的写回去。mergesFirst：先补记合并方式；补记出了新的就不写、返回 false（调用方重算一遍，新的合并事件要算进汇总）。
+   * shipherd_made 按写的这一刻库里的值比，不同的才写（算的时候和现在之间别处改过也对得上）；写不到的（PR 已经删了）跳过。
+   */
+  private apply(c: RollupComputed, mergesFirst: boolean): boolean {
+    if (mergesFirst && recordMerges(c.merged, c.holds, this.d.record) > 0) return false;
     const stored = new Map(
       (this.d.db.prepare(`SELECT id, shipherd_made FROM ticket_prs`).all() as unknown as { id: number; shipherd_made: number | null }[]).map((r) => [
         Number(r.id), r.shipherd_made === null ? null : Number(r.shipherd_made) === 1,
@@ -479,12 +567,11 @@ export class MetricsRollup {
     );
     const upd = this.d.db.prepare(`UPDATE ticket_prs SET shipherd_made = ? WHERE id = ?`);
     withTransaction(this.d.db, () => {
-      for (const p of f.prs) {
-        const v = made(p);
-        out.set(p.id, v);
-        if (stored.get(p.id) !== v) upd.run(v ? 1 : 0, p.id);
-      }
+      for (const [id, v] of c.made) if (stored.has(id) && stored.get(id) !== v) upd.run(v ? 1 : 0, id);
+      this.d.repo.replaceDaily(c.fromDay, c.daily);
+      this.d.repo.pruneDaily(c.fromDay);
     });
-    return out;
+    this.lastRunAt = c.now;
+    return true;
   }
 }
