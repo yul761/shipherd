@@ -8,6 +8,9 @@ export interface PtyProcess {
   write(data: string): void;
   resize(cols: number, rows: number): void;
   kill(): void;
+  /** 暂停、接着读输出（终端宿主的流控，BTL-300）：渲染进程跟不上时先不读，pty 的缓冲满了 claude 自己会等。没有就不做流控。 */
+  pause?(): void;
+  resume?(): void;
 }
 
 export type PtyFactory = (
@@ -214,7 +217,7 @@ export interface DeliverOptions {
    * 粘贴前的最后一道复查（I2）：输入框就绪、马上要粘贴时调用（同步，中间不会插进别的事）。返回 false 就什么都不写，
    * deliver 返回 blocked。调用期间这一次 deliver 自己不算「在递」（autoInputInFlight），别的 deliver 还算。
    */
-  recheck?: () => boolean;
+  recheck?: () => boolean | Promise<boolean>;
 }
 
 /** blocked：recheck 在粘贴前说不行（用户刚输入过、别的自动输入在递、session 又忙了……），什么都没写。 */
@@ -317,7 +320,11 @@ export interface PtyMark {
 
 export type MarkedSnapshot = PtySnapshot & { mark: PtyMark };
 
-let nextEpoch = 1;
+/**
+ * 每个进程从一个随机的起点开始编号（BTL-300）：终端宿主崩了重启以后编号从头来，渲染进程手里旧的 mark 不能碰巧对上新终端的编号，
+ * 不然 since 会把新终端的一段输出当成增量接在旧内容后面。
+ */
+let nextEpoch = Math.floor(Math.random() * 2 ** 30) * 1024 + 1;
 
 /** 记下一块输出；超过上限加余量时从头整块丢掉（丢掉的部分里的模式记下来），留下的总长不少于 BUFFER_LIMIT。 */
 export function pushOutput(t: Pick<Term, "chunks" | "chunkLen" | "cutModes"> & Partial<Pick<Term, "written">>, data: string): void {
@@ -627,6 +634,15 @@ export class PtyManager {
     this.guard(termId, "kill", () => this.terms.get(termId)?.proc.kill());
   }
 
+  /** 暂停读这个终端的输出（流控，BTL-300）；pty 不支持暂停就什么都不做。 */
+  pause(termId: string): void {
+    this.guard(termId, "pause", () => this.terms.get(termId)?.proc.pause?.());
+  }
+
+  resume(termId: string): void {
+    this.guard(termId, "resume", () => this.terms.get(termId)?.proc.resume?.());
+  }
+
   killAll(): void {
     for (const [id, t] of [...this.terms]) this.guard(id, "kill", () => t.proc.kill());
   }
@@ -738,17 +754,35 @@ export class PtyManager {
     }
   }
 
-  /** 复查时自己这一次不算在递。 */
-  private recheckPasses(termId: string, recheck: () => boolean): boolean {
+  /**
+   * 复查时自己这一次不算在递。复查可以是异步的（终端宿主回问后端，BTL-300）：等回复期间终端没了、用户又打了字，
+   * 就按执行这一刻的状态算不行（用户打的字不能和粘贴拼在一起）。
+   */
+  private async recheckPasses(termId: string, recheck: () => boolean | Promise<boolean>): Promise<boolean> {
+    const before = this.terms.get(termId);
+    const typed = before?.lastUserInputAt ?? 0;
     this.hold(termId, -1);
+    let ok: boolean;
     try {
-      return recheck();
+      ok = await recheck();
     } catch (e) {
       this.log(`pty ${termId}: deliver recheck failed`, e);
       return false;
     } finally {
       this.hold(termId, 1);
     }
+    const t = this.terms.get(termId);
+    if (!ok || !t || t !== before || t.exited) return false;
+    if (t.lastUserInputAt !== typed) {
+      this.log(`pty ${termId}: the user typed while the delivery was being rechecked; not pasting`);
+      return false;
+    }
+    // 回问期间屏幕上冒出了权限确认、启动对话框，或者输入框里有了草稿：这一刻本地再判一次（设计 §4.4 第 2 步，中间不让出事件循环）。
+    if (this.screenNeedsUser(termId) || this.hasDraft(termId)) {
+      this.log(`pty ${termId}: the screen changed while the delivery was being rechecked; not pasting`);
+      return false;
+    }
+    return true;
   }
 
   private async deliverOnce(termId: string, text: string, o: DeliverOptions): Promise<DeliverResult> {
@@ -776,7 +810,7 @@ export class PtyManager {
       const dialog = (started && idle) || o.waitOutDialogs ? dialogOnScreen(this.screenLines(termId)) : false;
       if (dialog && o.waitOutDialogs) budgetFrom = now;
       if (started && idle && !dialog) {
-        if (o.recheck && !this.recheckPasses(termId, o.recheck)) return "blocked";
+        if (o.recheck && !(await this.recheckPasses(termId, o.recheck))) return "blocked";
         // 粘贴里的换行按终端的惯例写成 \r（xterm 的粘贴也是这样）：Windows 的 ConPTY 会吞掉输入里的 \n。
         const body = o.singleLine ? text.replace(/\s*\r?\n\s*/g, " ") : text.replace(/\r?\n/g, "\r");
         this.guard(termId, "deliver paste", () => t.proc.write(`\x1b[200~${body}\x1b[201~`));

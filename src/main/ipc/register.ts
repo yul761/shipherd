@@ -66,7 +66,7 @@ import type { InboxService } from "../inbox/inbox-service";
 import { addDays, localDate } from "../schedule/calendar";
 import type { Scheduler } from "../schedule/scheduler";
 import type { ActivityMonitor } from "../sessions/activity-monitor";
-import type { PtyManager } from "../sessions/pty-manager";
+import type { PtyApi } from "../term-host/client";
 import type { SessionService } from "../sessions/session-service";
 import { memoryOn } from "../settings/settings-values";
 import type { FeatureService } from "../tickets/feature-service";
@@ -104,8 +104,6 @@ import type { FlowItemView, FlowTurnText } from "../../shared/infoflow";
 import { ipcHandler } from "./handle";
 import type { UpdateCheckResult, UpdateView } from "../../shared/update";
 import { MOBILE_OFF_VIEW, type MobileBridgeView, type PairStartResult, type SetRelayResult } from "../../shared/mobile-bridge";
-import type { PtySubscriptions } from "../sessions/pty-subscriptions";
-import { attachSince, attachSnapshot } from "../sessions/pty-attach";
 import { recentMerges } from "../now/now-source";
 
 export interface IpcDeps {
@@ -117,7 +115,7 @@ export interface IpcDeps {
   /** 重计算的线程池（BTL-301）。 */
   work: Pick<WorkClient, "run">;
   sessions: Pick<SessionsRepo, "get">;
-  pty: PtyManager;
+  pty: PtyApi;
   /** 用户在界面上点 × 结束一个终端之前（BTL-256：记成用户结束，之后不自动恢复）。 */
   userEnded?: (termId: string) => void;
   health: HealthService;
@@ -209,10 +207,6 @@ export interface IpcDeps {
   background: { status(): BackgroundStatusView; act(a: BackgroundAction): void };
   /** session 撞限后换模型（SessionModelSwitcher）。 */
   switcher: { switch(sessionId: string, model?: string): Promise<SwitchResult>; dismiss(sessionId: string): void; views(): SessionLimitView[] };
-  /** 用户在终端里打字（WS-M E：马上恢复优先级）。 */
-  terminalInput?: (termId: string) => void;
-  /** 度量（ws-h）：用户在终端里按的键（权限确认、选项、Esc 打断）。 */
-  terminalKeys?: (termId: string, data: string) => void;
   /** 度量（ws-h）：一次成功的 invoke 和它的返回值（手动触发在这里记）。 */
   onInvoked?: (channel: string, args: readonly unknown[], result: unknown) => void;
   /** 性能诊断（BTL-242）。 */
@@ -221,10 +215,6 @@ export interface IpcDeps {
   feedback?: Pick<FeedbackService, "open" | "previewDiagnostics" | "saveDiagnostics">;
   /** 信息流转（BTL-272）。 */
   infoflow?: Pick<InfoflowService, "list" | "turnText" | "act">;
-  /** 渲染进程挂着的终端（pty:snapshot 挂、pty:detach 摘）。 */
-  ptySubs?: Pick<PtySubscriptions, "attach" | "detach">;
-  /** 终端输出的攒批（BTL-277）：取快照、补段之前先把攒着的发出去，回包之后不会再重复到一次。 */
-  ptyOutput?: { flush(termId: string): void };
   /** 写操作的 invoke 前后调（作废视图缓存）。 */
   onWrite?: () => void;
   /** 缓存过的视图（BTL-242）；不给就直接调 sessionService。 */
@@ -575,23 +565,11 @@ export function registerIpc(d: IpcDeps): void {
   handle(IPC.usageSummary, () => d.work.run("usage.summary", { since: Date.now() - USAGE_WINDOW_MS }));
   handle(IPC.activityDismiss, (raw: unknown) => d.activity.dismiss(sessionIdArg(raw)));
 
-  // 取快照就是挂上这个终端（BTL-242）：之后它的输出才发过来；先挂再取，快照之后的数据一条不漏。攒着的输出先发（BTL-277）。
-  handle(IPC.ptySnapshot, (id: string) => attachSnapshot(d, id));
-  // 挂回摘下过的终端：同样先挂再取，mark 之后的数据一条不漏。补不上时回整份快照（reset：渲染进程先清屏再写）。
-  handle(IPC.ptySince, (id: string, mark: unknown) => attachSince(d, id, mark));
-  ipcMain.on(IPC.ptyDetach, (_e, id: unknown) => {
-    if (typeof id === "string") d.ptySubs?.detach(id);
-  });
+  // 终端的快照、输出、按键、改尺寸都不经过这里了（BTL-300）：渲染进程和终端宿主之间直连一条 MessagePort（term:port-request）。
   handle(IPC.ptyKill, (id: string) => {
     if (d.pty.isOpen(id)) d.userEnded?.(id);
     d.pty.kill(id);
   });
-  ipcMain.on(IPC.ptyWrite, (_e, id: string, data: string) => {
-    d.pty.write(id, data);
-    d.terminalInput?.(id);
-    if (typeof id === "string" && typeof data === "string") d.terminalKeys?.(id, data);
-  });
-  ipcMain.on(IPC.ptyResize, (_e, id: string, cols: number, rows: number) => d.pty.resize(id, cols, rows));
   ipcMain.on(IPC.diagRenderer, (_e, report: unknown) => d.diag?.report(report));
   handle(IPC.diagSnapshot, (reset: unknown) => d.diag?.snapshot(reset === true) ?? null);
   handle(IPC.diagExport, () => d.diag?.export() ?? null);

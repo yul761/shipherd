@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { missingFromPackage } from "../../scripts/verify-package.mjs";
+import { missingFromPackage, missingTermHost, readAsarFile } from "../../scripts/verify-package.mjs";
 import { afterEach, describe, expect, it } from "vitest";
 
 const WIN_FILES = [
@@ -19,6 +19,37 @@ const WIN_FILES = [
   "Shipherd-Setup-1.0.0.exe",
 ];
 
+/** 按 asar 格式拼一个小包（8 字节头 + JSON 文件表 + 数据区），只放给定的文件。 */
+function asar(files: Record<string, string>): Buffer {
+  const root: { files: Record<string, unknown> } = { files: {} };
+  const chunks: Buffer[] = [];
+  let offset = 0;
+  for (const [path, text] of Object.entries(files)) {
+    const parts = path.split("/");
+    let dir = root;
+    for (const p of parts.slice(0, -1)) dir = (dir.files[p] ??= { files: {} }) as typeof root;
+    const data = Buffer.from(text, "utf8");
+    dir.files[parts.at(-1)!] = { size: data.length, offset: String(offset) };
+    chunks.push(data);
+    offset += data.length;
+  }
+  const json = Buffer.from(JSON.stringify(root), "utf8");
+  const pad = (4 - (json.length % 4)) % 4;
+  const header = Buffer.alloc(16 + json.length + pad);
+  header.writeUInt32LE(4, 0);
+  header.writeUInt32LE(8 + json.length + pad, 4);
+  header.writeUInt32LE(4 + json.length + pad, 8);
+  header.writeUInt32LE(json.length, 12);
+  json.copy(header, 16);
+  return Buffer.concat([header, ...chunks]);
+}
+
+/** 带着终端宿主入口的 app.asar（BTL-300）。 */
+const GOOD_ASAR = asar({
+  "out/main/index.js": 'var TERM_HOST_ENTRY = (0, path.join)(__dirname, "./chunks/term-host-entry-590f60f7.js");',
+  "out/main/chunks/term-host-entry-590f60f7.js": "require(\"node-pty\")",
+});
+
 describe("verify-package (Task 7 carry-over: what the NSIS package must contain)", () => {
   const dirs: string[] = [];
   afterEach(() => dirs.splice(0).forEach((d) => rmSync(d, { recursive: true, force: true })));
@@ -27,7 +58,7 @@ describe("verify-package (Task 7 carry-over: what the NSIS package must contain)
     dirs.push(dist);
     for (const f of files) {
       mkdirSync(dirname(join(dist, f)), { recursive: true });
-      writeFileSync(join(dist, f), contents);
+      writeFileSync(join(dist, f), f.endsWith("app.asar") ? GOOD_ASAR : contents);
     }
     return dist;
   };
@@ -75,6 +106,18 @@ describe("verify-package (Task 7 carry-over: what the NSIS package must contain)
     ];
     expect(missingFromPackage("darwin", make(files))).toEqual([]);
     expect(missingFromPackage("darwin", make(files.filter((f) => !f.endsWith("spawn-helper")))).join("\n")).toContain("spawn-helper");
+  });
+
+  it("fails when app.asar lacks the terminal host entry the main bundle points at (BTL-300)", () => {
+    const dist = make(WIN_FILES);
+    const asarPath = join(dist, "win-unpacked/resources/app.asar");
+    expect(readAsarFile(asarPath, "out/main/chunks/term-host-entry-590f60f7.js")).toBe('require("node-pty")');
+    writeFileSync(asarPath, asar({ "out/main/index.js": 'path.join(__dirname, "./chunks/term-host-entry-590f60f7.js")' }));
+    expect(missingFromPackage("win32", dist).join("\n")).toContain("term-host-entry-590f60f7.js");
+    writeFileSync(asarPath, asar({ "out/main/index.js": "no host here" }));
+    expect(missingTermHost(asarPath)).toContain("does not name the terminal host entry");
+    writeFileSync(asarPath, "not an asar");
+    expect(missingTermHost(asarPath)).toContain("out/main/index.js");
   });
 
   it("CLI exits non-zero and lists what is missing", () => {

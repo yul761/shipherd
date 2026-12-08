@@ -44,7 +44,8 @@ import { describeActivity } from "./activity-monitor";
 import { suggestTicket, type TranscriptState, UNCLAIMED_WINDOW_MS } from "./discovery";
 import { outsideSessionsOn } from "./outside-sessions";
 import { fixTaskMessage } from "./fix-task";
-import type { DeliverResult, PtyManager } from "./pty-manager";
+import type { DeliverResult } from "./pty-manager";
+import type { PtyApi } from "../term-host/client";
 import { M } from "../strings";
 import { perfParts } from "../diag/perf-stats";
 
@@ -55,7 +56,7 @@ export interface SessionServiceDeps {
   sessions: SessionsRepo;
   settings: SettingsRepo;
   ticketService: TicketService;
-  pty: PtyManager;
+  pty: PtyApi;
   /** 首次 health 探测完成后 resolve；open 据此决定 claude 是否缺失。 */
   ready: () => Promise<void>;
   /** 这个 session 在磁盘上有没有对话记录（没有就不能 --resume）。 */

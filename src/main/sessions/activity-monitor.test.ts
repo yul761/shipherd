@@ -77,7 +77,7 @@ function harness(over: Partial<ActivityDeps> = {}) {
     features: { get: (id) => (features.get(id) as Feature | undefined) ?? null },
     pty: {
       openIds: () => [...open],
-      snapshot: (id) => ({ data: screens.get(id) ?? "", exitCode: null }),
+      snapshot: (id) => Promise.resolve({ data: screens.get(id) ?? "", exitCode: null }),
       pid: (id) => (open.has(id) ? 4000 : null),
       openedAt: () => openedAt,
       permissionShowing: (id) => permissionOnScreen(stripAnsi(screens.get(id) ?? "").split("\n")),

@@ -46,6 +46,9 @@ export function createNodePtyFactory(o: NodePtyOptions = {}): PtyFactory {
       write: (d) => p.write(d),
       resize: (c, r) => p.resize(c, r),
       kill: () => p.kill(),
+      // 流控（终端宿主，BTL-300）：暂停读 pty 的输出；Windows 上是 ConPTY 那条管道的 socket，一样能暂停。
+      pause: () => p.pause(),
+      resume: () => p.resume(),
     };
   };
 }
