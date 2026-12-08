@@ -55,7 +55,17 @@ interface TypingResult {
   rendererMaxLateMs: number;
 }
 
-async function openTerminal(page: Page, s: Sandbox, key: string): Promise<void> {
+/**
+ * 窗口收窄到约 60 列的终端：打的字要折好几行。tty 回显写满一行时光标停在「待换行」，ticker 的存光标/恢复光标在 xterm.js 里会丢掉它，
+ * 下一个字盖掉行尾那个（CI 的小屏幕上撞到过一次）；窄窗口让每次压测都折行好几次，这种丢字一定能在这里看到。
+ */
+const NARROW_WIDTH = 760;
+
+async function openTerminal(app: ElectronApplication, page: Page, s: Sandbox, key: string): Promise<void> {
+  await app.evaluate(({ BrowserWindow }, w) => {
+    const win = BrowserWindow.getAllWindows()[0];
+    win.setSize(w, win.getSize()[1]);
+  }, NARROW_WIDTH);
   await completeWizard(page, s);
   await (await newButton(page, "newTicket")).click();
   await page.getByLabel(S.ticketKey, { exact: true }).fill(key);
@@ -198,7 +208,7 @@ test.describe("typing stress (BTL-309)", () => {
   // 量具本身：不卡的时候回显都回来、顺序对、p95 在阈值内。这条一直开着，量具坏了会先在这里看到。
   test("baseline: every key echoes in order, p95 under the threshold", async ({ makeSandbox, launch }) => {
     const { s, app, page } = await launchWithHooks(makeSandbox, launch);
-    await openTerminal(page, s, "TYPE-1");
+    await openTerminal(app, page, s, "TYPE-1");
     expect(await stallTargets(app)).toContain("main");
     await startTicker(page);
     await startTyping(page, 100);
@@ -214,7 +224,7 @@ test.describe("typing stress (BTL-309)", () => {
   // 注意：这里量的是按键到了渲染进程之后的那一段，真实键盘事件要经过主进程的 UI 线程（见文件头）。
   test("main stalled for 5s: output keeps arriving, queued keys drain in order", async ({ makeSandbox, launch }) => {
     const { s, app, page } = await launchWithHooks(makeSandbox, launch);
-    await openTerminal(page, s, "TYPE-2");
+    await openTerminal(app, page, s, "TYPE-2");
     await startTicker(page);
     const { r, releasedAt } = await typeThroughStall(app, page, "main");
     const released = releasedAt!;
@@ -237,7 +247,7 @@ test.describe("typing stress (BTL-309)", () => {
   // 核心进程卡 5 秒（BTL-310）：打字和界面都要照常。核心进程登记了卡住钩子（stallTargets.register("core", …)）以后自动开始跑。
   test("core stalled for 5s: typing and the UI stay responsive", async ({ makeSandbox, launch }) => {
     const { s, app, page } = await launchWithHooks(makeSandbox, launch);
-    await openTerminal(page, s, "TYPE-3");
+    await openTerminal(app, page, s, "TYPE-3");
     test.skip(!(await stallTargets(app)).includes("core"), "no core process registered a stall hook yet (BTL-310)");
     const { r } = await typeThroughStall(app, page, "core");
     const v = report("core-stalled", r);
