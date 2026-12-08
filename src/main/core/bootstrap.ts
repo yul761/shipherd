@@ -6,12 +6,17 @@ import { KeyedSecretBox } from "./keyed-secret-box";
 import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
-import { cpus, freemem, homedir, hostname, release as osRelease, tmpdir, totalmem, userInfo } from "node:os";
+import { availableParallelism, cpus, freemem, homedir, hostname, release as osRelease, tmpdir, totalmem, userInfo } from "node:os";
 import { writeFile as writeFileAsync } from "node:fs/promises";
 import { DiagService } from "../diag/diag-service";
 import { PerfLog } from "../diag/log-files";
 import { Watchdog } from "../diag/watchdog";
 import { spawnWatchdogWorker } from "../diag/watchdog-host";
+import { spawnPoolWorker } from "../workpool/pool-host";
+import { defaultMaxWorkers, WorkerPool } from "../workpool/pool";
+import { WorkClient } from "../workpool/client";
+import { MemoryGate } from "../workpool/memory-gate";
+import { WriteSeq } from "../workpool/write-seq";
 import { monotonicMs } from "../diag/watchdog-shared";
 import { spawnProcTableWorker } from "../procs/proc-table-worker-host";
 import { NativeTableWorker } from "../procs/native-worker";
@@ -56,7 +61,7 @@ import { probeMcpTools } from "../claude/mcp-probe";
 import { projectMcpApprovalSettings, projectMcpConfigs } from "../claude/project-mcp";
 import { MAILBOX_EVENT, mailboxHookCommand } from "../../shared/mailbox";
 import { headlessEnv } from "../claude/spawn";
-import { openDatabase, peekSetting, withTransaction } from "../db/database";
+import { openDatabase, peekSetting, schemaVersion, withTransaction } from "../db/database";
 import { FollowupsRepo } from "../db/followups-repo";
 import { HandoffsRepo } from "../db/handoffs-repo";
 import { JobsRepo } from "../db/jobs-repo";
@@ -430,6 +435,8 @@ const headlessAbort = new AbortController();
 let watchdog: Watchdog | null = null;
 /** BTL-299：Windows 上读进程表的 worker；退出时停掉。 */
 let procTableWorker: NativeTableWorker | null = null;
+/** 重计算的线程池（BTL-301）。退出时在关数据库之前停。 */
+let workPool: WorkerPool | null = null;
 let diag: DiagService | null = null;
 /** 诊断导出里的信箱状态（BTL-279）：信箱建好之后才接上。 */
 let mailboxDiagnostics: (() => unknown) | null = null;
@@ -585,7 +592,12 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
   applyLangSetting(peekSetting(paths.db, "language"));
   // 每条语句读写了哪些表（BTL-298）：视图缓存按表作废，写了界面读的表就推。视图缓存和 Invalidator 建好以后才接上 onTables。
   let onTables: (tables: ReadonlySet<string>, info: WriteInfo) => void = () => undefined;
-  const tableWatch = new TableWatch((t, info) => onTables(t, info), (m, e) => logger(m, e));
+  // 写入序号（BTL-301）：每次写（响的、悄悄的都算）记一个序号，线程池送回的结果按它判断读到的是不是最新的。
+  const writeSeq = new WriteSeq();
+  const tableWatch = new TableWatch((t, info) => {
+    writeSeq.note(t);
+    onTables(t, info);
+  }, (m, e) => logger(m, e));
   // 要迁移时先备份（BTL-262）；备份失败就问用户：默认退出（先腾空间），用户也可以选不备份继续。
   const db = openDatabase(paths.db, {
     watch: tableWatch,
@@ -3635,6 +3647,16 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
   // 每个 session 的预估：有工作流 M 的实测就用开着的 session 的实测平均，没有就用设置里的值。
   // SHIPHERD_E2E_AVAILABLE_MB 只在没打包时生效（e2e 用）。
   const memoryReadDeps = defaultReadDeps((file, args) => execText(file, args, { timeoutMs: 2_000 }), app.isPackaged);
+  // 重计算的线程池（BTL-301）：常驻 1 个，排队时加到 核数−2，空闲 60 秒回收，内存紧张不加。线程只读，写都回到这里。
+  const memoryGate = new MemoryGate({ read: () => readAvailableMemory(memoryReadDeps), rssKb: () => process.memoryUsage().rss / 1024, now: Date.now, log: logger });
+  workPool = new WorkerPool({
+    spawn: () => spawnPoolWorker({ file: paths.db, schema: schemaVersion(db) }),
+    max: defaultMaxWorkers(availableParallelism()),
+    memoryTight: () => memoryGate.tight(),
+    log: (m) => logger(m),
+    tick: (name, fn) => perfTick(name, fn),
+  });
+  const work = new WorkClient({ pool: workPool, db, watch: tableWatch, seq: writeSeq, log: logger, perf: (name, ms) => perfStats()?.op(name, ms) });
   // 启动时记一次读数（附录第 7 节）：看得出这台机器上 vm_stat 算出来的可用内存合不合理。
   void memorySnapshotLine(memoryReadDeps).then((line) => logger(`memory at startup: ${line}`), (e: unknown) => logger("memory at startup: reading failed", e));
   const admission = memoryAdmission = new MemoryAdmission({
@@ -4204,7 +4226,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     metrics: (days) => metricsView(days),
     messages: (scope) => mailbox.views(scope, sessions.listShipherd().map((x) => x.id)),
     deliverNow: (id) => mailbox.deliverNow(id),
-    usage: usageRepo, sessions,
+    work, sessions,
     refreshSession: (id) => {
       const refused = startRefresh(refresher, id, "manual", logger);
       return refused ? { ok: false, reason: refused } : { ok: true };
@@ -4698,25 +4720,24 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
   const metricsRollup = new MetricsRollup({
     db, repo: metricsRepo, holds: gateRepo, registry: () => routing.config().registry, record: recordEvent,
     since: () => metricsSince(settings) ?? Date.now(), now: Date.now, log: logger,
+    // 整窗重算交给线程池（BTL-301：主线程上一次约 230 ms），这里只写回。
+    exec: (input) => work.run("metrics.rollup", input),
   });
-  const rollupFirst = setTimeout(() => perfTick("tick.metricsRollup", () => metricsRollup.run()), 60_000);
+  const rollupFirst = setTimeout(() => void perfTick("tick.metricsRollup", () => metricsRollup.runAsync()), 60_000);
   // 改名改写了按仓库分的汇总（并进新名字时是相加的）：马上整窗重算一遍。
   afterRename = () => {
-    try {
-      metricsRollup.run();
-    } catch (e) {
-      logger("metrics: re-rolling up after a repo rename failed", e);
-    }
+    // 正在算的那一次可能是改名之前读的：等它写完再算一次。
+    void metricsRollup.runAfterCurrent().catch((e: unknown) => logger("metrics: re-rolling up after a repo rename failed", e));
   };
   if (rerollPending) afterRename();
   const renameScan = setTimeout(() => void perfTick("tick.renameScan", () => repoRenames.scan()), 30_000);
   const renameVerify = setInterval(() => void perfTick("tick.renameVerify", () => repoRenames.verifyRecorded()), RENAME_RETRY_MS);
-  const rollupTimer = setInterval(() => perfTick("tick.metricsRollup", () => metricsRollup.run()), 60 * 60_000);
+  const rollupTimer = setInterval(() => void perfTick("tick.metricsRollup", () => metricsRollup.runAsync()), 60 * 60_000);
   const METRICS_VIEW_STALE_MS = 10 * 60_000;
   const metricsCutoff = () => baselineCutoffOf(settings, () => sessions.firstShipherdCreatedAt(), metricsSince(settings) ?? Date.now());
   /** 「效果」页和总控 metrics_overview 的数据：上次汇总超过 10 分钟就先汇总一次。 */
-  const metricsView = (days: number | undefined): MetricsOverview => {
-    metricsRollup.runIfStale(METRICS_VIEW_STALE_MS);
+  const metricsView = async (days: number | undefined): Promise<MetricsOverview> => {
+    await metricsRollup.runIfStaleAsync(METRICS_VIEW_STALE_MS);
     const now = Date.now();
     const d = clampDays(days ?? METRICS_DAYS_DEFAULT);
     // 打断减少（ws-j）：生效前后各最多 30 天的对比，要读到生效前 30 天。
@@ -4813,6 +4834,18 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
       brainDb?.close();
     } catch (e) {
       logger("brain: closing brain.db failed", e);
+    }
+    // 线程池的线程停得是异步的，关库时它们的只读连接可能还开着，主线程的连接就不是最后一个，SQLite 不会在 close 时
+    // 把 WAL 写回主库。线程空闲时不占读快照，这里先手动写回一次（审查 3）。
+    const poolWorkers = workPool?.stats().workers ?? 0;
+    workPool?.stop();
+    workPool = null;
+    if (poolWorkers > 0) {
+      try {
+        db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+      } catch (e) {
+        logger("worker pool: checkpoint before closing the database failed", e);
+      }
     }
     db.close();
     flushLogSync();
