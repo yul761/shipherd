@@ -23,9 +23,22 @@ export const emptyBlocks = (): BlockSummary => ({ n: 0, totalMs: 0, maxMs: 0, to
 const clip = (s: string | null): string | null => (s === null ? null : s.length > DOING_MAX ? `${s.slice(0, DOING_MAX - 1)}…` : s);
 const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.round(v) : 0);
 
+/**
+ * 键来自别的进程或任意的「在做什么」文字（可能是 __proto__、constructor）：只认自己的属性，写也写成自己的数据属性，
+ * 不然 by["__proto__"] 拿到的是 Object.prototype，往上加数就污染了所有对象。
+ */
+export function ownValue<T>(o: Record<string, T>, k: string): T | undefined {
+  return Object.hasOwn(o, k) ? o[k] : undefined;
+}
+
+export function putOwn<T>(o: Record<string, T>, k: string, v: T): T {
+  Object.defineProperty(o, k, { value: v, enumerable: true, writable: true, configurable: true });
+  return v;
+}
+
 function addTiming(by: Record<string, Timing>, key: string, t: Timing): void {
-  const k = key in by || Object.keys(by).length < BLOCK_KEYS ? key : OTHER;
-  const cur = (by[k] ??= { n: 0, totalMs: 0, maxMs: 0 });
+  const k = Object.hasOwn(by, key) || Object.keys(by).length < BLOCK_KEYS ? key : OTHER;
+  const cur = ownValue(by, k) ?? putOwn(by, k, { n: 0, totalMs: 0, maxMs: 0 });
   cur.n += t.n;
   cur.totalMs += t.totalMs;
   cur.maxMs = Math.max(cur.maxMs, t.maxMs);

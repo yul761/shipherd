@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BLOCK_MS, BLOCK_SNAPSHOT_AGE_MS, BLOCKED_MS, MAIN_BEAT_MS, PAUSE_MS, StallDetector, STALL_MS, STALL_UPDATE_MS, WatchdogMemory, WORKER_TICK_MS, stallLine, wholeProcessPaused } from "./watchdog-shared";
+import { BLOCK_MS, BLOCK_SNAPSHOT_AGE_MS, BLOCKED_MS, MAIN_BEAT_MS, PAUSE_MS, StallDetector, STALL_MS, STALL_UPDATE_MS, WatchdogMemory, WORKER_TICK_MS, stallLine, wholeProcessPaused, workerStalledToo } from "./watchdog-shared";
 
 const T = 1_000_000;
 
@@ -110,7 +110,7 @@ describe("StallDetector", () => {
     mem.beat(T);
     det.tick(T);
     expect(det.tick(T + 900_000)).toEqual([{ kind: "paused", ms: 900_000 }]);
-    expect(mem.worker()).toEqual({ tick: T + 900_000, gapMs: 900_000, gapEnd: T + 900_000 });
+    expect(mem.worker()).toMatchObject({ tick: T + 900_000, gapMs: 900_000, gapEnd: T + 900_000 });
     // 醒来以后主线程马上就有心跳：什么都不报。
     mem.beat(T + 900_200);
     expect(det.tick(T + 900_500)).toEqual([]);
@@ -203,5 +203,32 @@ describe("block snapshots (BTL-309)", () => {
 
   it("names the process in its lines when it is not the app's main process", () => {
     expect(stallLine({ kind: "stuck", ms: 3200, doing: "op x" }, 0, "core")).toMatch(/watchdog\[core\]: main thread not responding for 3\.2s; doing: op x$/);
+  });
+});
+
+describe("worker's own late ticks (BTL-309)", () => {
+  it("records only gaps of two ticks or more, and workerStalledToo needs the worker out for most of the main thread's gap", () => {
+    const mem = new WatchdogMemory();
+    mem.workerTick(1_000, undefined, WORKER_TICK_MS);
+    expect(mem.worker()).toMatchObject({ lastGapMs: 0, lastGapEnd: 0 });
+    mem.workerTick(1_500, undefined, 500);
+    expect(mem.worker()).toMatchObject({ tick: 1_500, lastGapMs: 500, lastGapEnd: 1_500 });
+    // 主线程 1_000 → 1_600 没心跳，worker 1_000 → 1_500 也没醒：整个进程停了。
+    expect(workerStalledToo(mem.worker(), 1_000, 1_600)).toBe(true);
+    // 之后 worker 按时醒着，它那段晚醒早于主线程这段的开头：主线程自己卡住。
+    for (let t = 1_600; t <= 1_900; t += 100) mem.workerTick(t, undefined, 100);
+    expect(workerStalledToo(mem.worker(), 1_550, 1_950)).toBe(false);
+    // 从来没醒过的 worker 说明不了什么。
+    expect(workerStalledToo(new WatchdogMemory().worker(), 0, 5_000)).toBe(false);
+  });
+
+  it("reads text whose sequence number has wrapped to a negative value", () => {
+    const mem = new WatchdogMemory();
+    new Int32Array(mem.sab, 8 * 8, 1)[0] = -2;
+    mem.setActivity("after the wrap");
+    expect(mem.activity()).toBe("after the wrap");
+    // 写到一半（负的奇数）：不当成读完。
+    new Int32Array(mem.sab, 8 * 8, 1)[0] = -3;
+    expect(mem.activity()).toBeNull();
   });
 });

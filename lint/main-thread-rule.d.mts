@@ -1,6 +1,7 @@
 export type Kind = "fsSync" | "procSync" | "interval";
 export type Allowlist = Record<string, Partial<Record<Kind, number>>>;
 export const KINDS: Kind[];
+export const REPO_ROOT: string;
 export const FS_SYNC: Set<string>;
 export const PROC_SYNC: Set<string>;
 export const ALLOWLIST_FILE: URL;

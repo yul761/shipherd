@@ -40,18 +40,47 @@ async function mainThreadLines(filePath: string): Promise<number[]> {
   return r.messages.filter((m) => m.ruleId === "shipherd/main-thread").map((m) => m.line).sort((a, b) => a - b);
 }
 
-/** 基准分支（origin/main 的分叉点）上的白名单；拿不到（浅克隆、还没有这个文件）为 null。 */
-function baseAllowlist(): Allowlist | null {
-  try {
-    const git = (...args: string[]) => execFileSync("git", args, { cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
-    const base = git("merge-base", "HEAD", "origin/main");
-    return JSON.parse(git("show", `${base}:lint/main-thread-allowlist.json`)) as Allowlist;
-  } catch {
-    return null;
+const ALLOWLIST_PATH = "lint/main-thread-allowlist.json";
+
+/**
+ * 基准分支上的白名单。CI 的 PR 跑法给 SHIPHERD_LINT_BASE（PR 的基准提交，ci.yml 里已经 fetch 过）：给了就必须读得到，读不到直接失败；
+ * PR 跑法却没给，也算配错了、失败（不然浅克隆里这条比较永远悄悄跳过）。本地和 main 上的跑法用 origin/main 的分叉点，拿不到就明确跳过。
+ * 基准上还没有这个文件（引入它的那个 PR）也明确跳过。
+ */
+function baseAllowlist(env: Record<string, string | undefined> = process.env, cwd = ROOT): { list: Allowlist } | { skip: string } {
+  const git = (...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  const pinned = env.SHIPHERD_LINT_BASE?.trim();
+  let base: string;
+  if (pinned) {
+    base = git("rev-parse", "--verify", `${pinned}^{commit}`);
+  } else {
+    if (env.GITHUB_EVENT_NAME === "pull_request") throw new Error("pull_request CI run without SHIPHERD_LINT_BASE: the ratchet would not compare against the base");
+    try {
+      base = git("merge-base", "HEAD", "origin/main");
+    } catch {
+      return { skip: "no origin/main here to compare with" };
+    }
   }
+  try {
+    git("cat-file", "-e", `${base}:${ALLOWLIST_PATH}`);
+  } catch {
+    return { skip: `the base ${base.slice(0, 8)} has no ${ALLOWLIST_PATH} yet` };
+  }
+  return { list: JSON.parse(git("show", `${base}:${ALLOWLIST_PATH}`)) as Allowlist };
+}
+
+/** 行内改这条规则配置的注释：/* eslint shipherd/main-thread: ... *\/。 */
+function inlineRuleConfigs(text: string): string[] {
+  return [...text.matchAll(/\/\*\s*eslint\s([^*]|\*(?!\/))*\*\//g)].map((m) => m[0]).filter((c) => c.includes("shipherd/main-thread"));
 }
 
 describe("main-thread lint (BTL-309)", () => {
+  it("spots an inline config comment that turns the rule off", () => {
+    expect(inlineRuleConfigs('/* eslint shipherd/main-thread: "off" */\nconst a = 1;')).toHaveLength(1);
+    expect(inlineRuleConfigs('/*eslint  "shipherd/main-thread": ["error", { allow: {} }] */')).toHaveLength(1);
+    expect(inlineRuleConfigs("/* eslint no-console: 0 */\n/* eslint-env node */")).toEqual([]);
+  });
+
   it("flags sync fs, sync child processes and un-wrapped setInterval in new main-process code, and nothing else", async () => {
     expect(await mainThreadLines("src/main/brand-new-file.ts")).toEqual([6, 7, 8, 9, 10, 13]);
   }, 60_000);
@@ -81,14 +110,57 @@ describe("main-thread lint (BTL-309)", () => {
     expect(formatAllowlist(readAllowlist())).toBe(formatAllowlist(actual));
   }, 120_000);
 
-  it("only ever gets shorter: totals never above the ceiling, nor above the base branch's list", () => {
-    const now = totals(readAllowlist());
-    expect(now).toEqual(CEILING);
-    const base = baseAllowlist();
-    if (!base) return;
-    const was = totals(base);
-    for (const k of Object.keys(CEILING) as Array<keyof typeof CEILING>) expect(now[k], k).toBeLessThanOrEqual(was[k]);
+  it("only ever gets shorter: totals are exactly the ceiling", () => {
+    expect(totals(readAllowlist())).toEqual(CEILING);
   });
+
+  it("only ever gets shorter: no file's count above the base branch's list", (ctx) => {
+    const base = baseAllowlist();
+    if ("skip" in base) {
+      ctx.skip(base.skip);
+      return;
+    }
+    const now = readAllowlist();
+    const grew: string[] = [];
+    for (const [file, counts] of Object.entries(now)) {
+      for (const [k, n] of Object.entries(counts)) {
+        const was = Object.hasOwn(base.list, file) ? (base.list[file][k as keyof typeof counts] ?? 0) : 0;
+        if ((n ?? 0) > was) grew.push(`${file} ${k}: ${was} → ${n}`);
+      }
+    }
+    expect(grew).toEqual([]);
+  });
+
+  it("a pull-request CI run must name its base: a missing or unreadable base fails instead of skipping", () => {
+    expect(() => baseAllowlist({ GITHUB_EVENT_NAME: "pull_request" })).toThrow(/SHIPHERD_LINT_BASE/);
+    expect(() => baseAllowlist({ GITHUB_EVENT_NAME: "pull_request", SHIPHERD_LINT_BASE: "0".repeat(40) })).toThrow();
+    const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: ROOT, encoding: "utf8" }).trim();
+    expect(baseAllowlist({ GITHUB_EVENT_NAME: "pull_request", SHIPHERD_LINT_BASE: head })).toEqual({ list: readAllowlist() });
+  });
+
+  it("catches sync functions called under another name", async () => {
+    const src = [
+      'import { readFileSync as rf } from "node:fs";',
+      'import * as fs from "node:fs";',
+      'import * as cp from "node:child_process";',
+      "export function f(): unknown {",
+      "  const r = fs.statSync;",
+      "  const { execSync: ex } = cp;",
+      '  ex("ls");',
+      '  return [rf("/x"), r("/x")];',
+      "}",
+    ].join("\n");
+    const eslint = new ESLint({ cwd: ROOT });
+    const [r] = await eslint.lintText(src, { filePath: "src/main/brand-new-alias.ts" });
+    expect(r.messages.filter((m) => m.ruleId === "shipherd/main-thread").map((m) => m.line).sort((a, b) => a - b)).toEqual([7, 8, 8]);
+  }, 60_000);
+
+  it("keys the allowlist on the repo root, so running eslint from a subfolder still matches it", async () => {
+    const [file] = Object.entries(readAllowlist()).find(([, c]) => (c.fsSync ?? 0) > 0)!;
+    const eslint = new ESLint({ cwd: join(ROOT, "src") });
+    const [r] = await eslint.lintText(readFileSync(join(ROOT, file), "utf8"), { filePath: join(ROOT, file) });
+    expect(r.messages.filter((m) => m.ruleId === "shipherd/main-thread")).toEqual([]);
+  }, 60_000);
 
   it("is not switched off inline anywhere in src/main (neither by name nor by a bare eslint-disable)", () => {
     const files = execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard", "--", "src/main"], { cwd: ROOT, encoding: "utf8" })
@@ -107,6 +179,8 @@ describe("main-thread lint (BTL-309)", () => {
         const rules = m[1].replace(/\*\/.*$/, "").split("--")[0].trim();
         if (rules === "" || rules.includes("shipherd/main-thread")) hits.push(`${f}: ${m[0].trim()}`);
       }
+      // 行内配置（/* eslint shipherd/main-thread: "off" */）也能关掉它，或者换一份白名单。
+      for (const m of inlineRuleConfigs(text)) hits.push(`${f}: ${m}`);
     }
     expect(hits).toEqual([]);
   });

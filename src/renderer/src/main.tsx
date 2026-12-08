@@ -21,6 +21,10 @@ startLongTaskReporter({
   setInterval: (fn, ms) => window.setInterval(fn, ms),
   clearInterval: (h) => window.clearInterval(h as number),
   hidden: () => document.visibilityState === "hidden",
+  onVisibilityChange: (fn) => {
+    document.addEventListener("visibilitychange", fn);
+    return () => document.removeEventListener("visibilitychange", fn);
+  },
 });
 
 // 滚动时推送触发的重取往后放（scroll-quiet）。

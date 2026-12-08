@@ -4,12 +4,19 @@
 // 现有的记在 lint/main-thread-allowlist.json（文件 → 每类几处），只能减不能加：src/main/main-thread-lint.test.ts 管着。
 import * as fs from "node:fs";
 import { relative } from "node:path";
+import { fileURLToPath } from "node:url";
+
+/** 仓库根：白名单的键相对它（不相对 eslint 的 cwd：从 src/ 里跑 eslint 时键也要对得上）。 */
+export const REPO_ROOT = fileURLToPath(new URL("../", import.meta.url));
 
 export const KINDS = ["fsSync", "procSync", "interval"];
 
 /** fs 里所有 *Sync 函数（existsSync、readFileSync、statSync……）。 */
 export const FS_SYNC = new Set(Object.keys(fs).filter((n) => n.endsWith("Sync") && typeof fs[n] === "function"));
 export const PROC_SYNC = new Set(["spawnSync", "execSync", "execFileSync"]);
+const SYNC_MODULES = new Set(["fs", "node:fs", "child_process", "node:child_process"]);
+const isSyncName = (n) => FS_SYNC.has(n) || PROC_SYNC.has(n);
+const keyName = (k) => (k.type === "Identifier" ? k.name : k.type === "Literal" && typeof k.value === "string" ? k.value : null);
 
 const calleeName = (c) => {
   if (c.type === "Identifier") return c.name;
@@ -46,18 +53,40 @@ export const mainThreadRule = {
   },
   create(context) {
     const allow = context.options[0]?.allow ?? {};
-    const rel = relative(context.cwd, context.filename).split("\\").join("/");
-    const allowed = allow[rel] ?? {};
+    const rel = relative(REPO_ROOT, context.filename).split("\\").join("/");
+    const allowed = Object.hasOwn(allow, rel) ? allow[rel] : {};
     const found = { fsSync: [], procSync: [], interval: [] };
+    /** 换了名字的同步函数：import { readFileSync as rf }、const r = fs.readFileSync、const { execSync: ex } = cp。 */
+    const aliases = new Map();
+    const calls = [];
     return {
+      ImportSpecifier(node) {
+        const imported = keyName(node.imported);
+        if (imported && isSyncName(imported) && node.local.name !== imported && SYNC_MODULES.has(node.parent.source.value)) aliases.set(node.local.name, imported);
+      },
+      VariableDeclarator(node) {
+        if (node.id.type === "Identifier" && node.init?.type === "MemberExpression") {
+          const name = calleeName(node.init);
+          if (name && isSyncName(name)) aliases.set(node.id.name, name);
+        }
+        if (node.id.type === "ObjectPattern") {
+          for (const p of node.id.properties) {
+            const k = p.type === "Property" ? keyName(p.key) : null;
+            if (k && isSyncName(k) && p.value.type === "Identifier" && p.value.name !== k) aliases.set(p.value.name, k);
+          }
+        }
+      },
       CallExpression(node) {
         const name = calleeName(node.callee);
-        if (!name) return;
-        if (FS_SYNC.has(name)) found.fsSync.push({ node, name });
-        else if (PROC_SYNC.has(name)) found.procSync.push({ node, name });
-        else if (name === "setInterval" && !wrapsPerfTick(node.arguments[0])) found.interval.push({ node, name });
+        if (name) calls.push({ node, name, bare: node.callee.type === "Identifier" });
       },
       "Program:exit"() {
+        for (const { node, name: raw, bare } of calls) {
+          const name = bare ? (aliases.get(raw) ?? raw) : raw;
+          if (FS_SYNC.has(name)) found.fsSync.push({ node, name });
+          else if (PROC_SYNC.has(name)) found.procSync.push({ node, name });
+          else if (name === "setInterval" && !wrapsPerfTick(node.arguments[0])) found.interval.push({ node, name });
+        }
         for (const kind of KINDS) {
           const list = found[kind];
           const n = allowed[kind] ?? 0;

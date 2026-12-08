@@ -3,6 +3,7 @@ import { ELD_SAMPLE_MS, setXtermRenderer, startLongTaskReporter, type LongTaskTo
 
 function harness(o: { hidden?: () => boolean } = {}) {
   let task: ((ms: number) => void) | null = null;
+  let visibility: (() => void) | null = null;
   const timers = new Map<number, () => void>();
   let now = 0;
   const sent: LongTaskTotals[] = [];
@@ -16,9 +17,13 @@ function harness(o: { hidden?: () => boolean } = {}) {
     clearInterval: (h) => timers.delete(h as number),
     now: () => now,
     hidden: o.hidden,
+    onVisibilityChange: (fn) => {
+      visibility = fn;
+      return () => (visibility = null);
+    },
   });
   return {
-    sent, stop, task: (ms: number) => task?.(ms), tick: () => timers.get(60_000)?.(), hasTick: () => timers.size > 0, hasTask: () => task !== null,
+    sent, stop, task: (ms: number) => task?.(ms), visibilityChanged: () => visibility?.(), watchingVisibility: () => visibility !== null, tick: () => timers.get(60_000)?.(), hasTick: () => timers.size > 0, hasTask: () => task !== null,
     /** 采样定时器在 at 时刻才跑到。 */
     sample: (at: number) => {
       now = at;
@@ -88,5 +93,19 @@ describe("startLongTaskReporter", () => {
     h.tick();
     expect(h.sent[0].xterm).toBe("webgl");
     h.stop();
+  });
+
+  it("a quick hide and show with no sample in between does not count the throttled gap as lateness", () => {
+    const h = harness();
+    h.sample(0);
+    h.sample(100);
+    h.visibilityChanged(); // 藏起来
+    h.visibilityChanged(); // 很快又露出来，中间没有采样跑到
+    h.sample(1_100); // 被压慢的定时器晚了一秒才跑
+    h.sample(1_200);
+    h.tick();
+    expect(h.sent[0].eld).toEqual({ p50: 0, p99: 0, max: 0 });
+    h.stop();
+    expect(h.watchingVisibility()).toBe(false);
   });
 });

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { tempDir } from "../test-utils";
 import { perfOp } from "./perf-stats";
-import { runWatchdogLoop, Watchdog, type BlockReport, type WorkerLike } from "./watchdog";
+import { blameBlock, runWatchdogLoop, Watchdog, WHOLE_PROCESS, type BlockReport, type WorkerLike } from "./watchdog";
 import { BLOCK_MS, MAIN_BEAT_MS, monotonicMs, STALL_MS, WatchdogMemory, WORKER_TICK_MS } from "./watchdog-shared";
 
 /** worker 醒几次才到 STALL_MS。 */
@@ -237,6 +237,77 @@ describe("Watchdog blocks (BTL-309)", () => {
       dog.check();
       expect(pauses).toEqual([900_000]);
       expect(blocks).toEqual([]);
+    } finally {
+      dog.stop();
+    }
+  });
+
+  it("blames the longest timed span when it covers half the block or more, not the last slice the worker saw", () => {
+    const { dog, blocks, at, worker } = setup();
+    try {
+      // 一次阻塞里先跑了 900ms 的 A，再跑 120ms 的 B：worker 最后看到的是 B。
+      worker.workerTick(T);
+      const spy = vi.spyOn(performance, "now");
+      let p = 0;
+      spy.mockImplementation(() => p);
+      perfOp("op A", () => void (p += 900));
+      perfOp("op B", () => void (p += 120));
+      spy.mockRestore();
+      worker.setBlockDoing(T, "op B");
+      at(T + MAIN_BEAT_MS + 1_020);
+      worker.workerTick(T + MAIN_BEAT_MS + 1_000);
+      dog.check();
+      expect(blocks.at(-1)).toEqual({ ms: 1_020, doing: "op A", span: { text: "op A", ms: 900 } });
+    } finally {
+      dog.stop();
+    }
+    // 最长的那段只占一小点（大半是没计时的活）：用 worker 看到的。
+    expect(blameBlock(1_000, "tick.mailbox", { text: "op small", ms: 60 })).toBe("tick.mailbox");
+    expect(blameBlock(1_000, null, { text: "op small", ms: 60 })).toBe("op small");
+    expect(blameBlock(1_000, null, null)).toBeNull();
+  });
+
+  it("a late beat while the worker did not run either is the whole process stalling, not the main thread", () => {
+    const { dog, blocks, at, worker } = setup();
+    try {
+      // worker 还没醒：它上次醒在这段开头。
+      worker.workerTick(T);
+      at(T + MAIN_BEAT_MS + 2_000);
+      dog.check();
+      expect(blocks.at(-1)).toEqual({ ms: 2_000, doing: WHOLE_PROCESS, span: null });
+      // worker 先醒了，记下了自己晚了多久。
+      const last = T + MAIN_BEAT_MS + 2_000;
+      worker.workerTick(last + 3_000, undefined, 3_000);
+      at(last + MAIN_BEAT_MS + 3_000);
+      dog.check();
+      expect(blocks.at(-1)?.doing).toBe(WHOLE_PROCESS);
+      // worker 一直按时醒着：主线程自己卡住。
+      const last2 = last + MAIN_BEAT_MS + 3_000;
+      for (let t = last2 + 100; t <= last2 + 600; t += 100) worker.workerTick(t, undefined, 100);
+      worker.setBlockDoing(last2, "tick.mailbox");
+      at(last2 + 600);
+      dog.check();
+      expect(blocks.at(-1)).toEqual({ ms: 500, doing: "tick.mailbox", span: null });
+    } finally {
+      dog.stop();
+    }
+  });
+
+  it("without a live worker a gap of PAUSE_MS or more is neither a pause nor a block (it may be a sleep)", () => {
+    let now = T;
+    const blocks: BlockReport[] = [];
+    const pauses: number[] = [];
+    const w = fakeWorker();
+    const dog = new Watchdog({ now: () => now, logFile: "/nope", spawn: () => w, onPause: (ms) => void pauses.push(ms), onBlock: (b) => void blocks.push(b), log: () => undefined });
+    dog.start();
+    try {
+      w.fire("exit", 1);
+      now += 900_000;
+      dog.check();
+      now += MAIN_BEAT_MS + 300;
+      dog.check();
+      expect(pauses).toEqual([]);
+      expect(blocks).toEqual([{ ms: 300, doing: null, span: null }]);
     } finally {
       dog.stop();
     }

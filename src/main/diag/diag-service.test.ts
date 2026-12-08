@@ -234,7 +234,7 @@ describe("DiagService: blocks and other processes (BTL-309)", () => {
     expect(records.map((r) => r.blocks && { n: r.blocks.n, maxMs: r.blocks.maxMs })).toEqual([{ n: 1, maxMs: 400 }, { n: 1, maxMs: 300 }]);
   });
 
-  it("a block that ran into the roll is recorded in the next window, and windows carry what other processes reported", () => {
+  it("windows carry what other processes reported", () => {
     const t = { v: 0 };
     const records: Array<{ procs?: Record<string, unknown> }> = [];
     svc = make(t, records);
@@ -244,5 +244,22 @@ describe("DiagService: blocks and other processes (BTL-309)", () => {
     t.v = 60_000;
     svc.roll();
     expect(records[0].procs).toEqual({ core: { kind: "utility", eld: { p50: 1, p99: 2, max: 3 }, reports: 1 } });
+  });
+
+  it("a child's report whose window covers a system sleep is dropped", () => {
+    const t = { v: 0 };
+    const records: Array<{ procs?: Record<string, unknown> }> = [];
+    svc = make(t, records);
+    svc.start();
+    t.v = 30_000;
+    svc.suspend();
+    expect(acceptLoopReport({ type: LOOP_REPORT, v: 1, name: "core", kind: "utility", start: 0, end: 40_000, eld: { p50: 1, p99: 2, max: 3 } })).toBe(true);
+    t.v = 3_600_000;
+    svc.resume();
+    acceptLoopReport({ type: LOOP_REPORT, v: 1, name: "core", kind: "utility", start: 0, end: 3_600_010, eld: { p50: 1, p99: 3_500_000, max: 3_500_000 } });
+    acceptLoopReport({ type: LOOP_REPORT, v: 1, name: "pool-1", kind: "worker", start: 3_600_200, end: 3_650_000, eld: { p50: 1, p99: 2, max: 3 } });
+    t.v = 3_660_000;
+    svc.roll();
+    expect(Object.keys(records.at(-1)?.procs ?? {})).toEqual(["pool-1"]);
   });
 });

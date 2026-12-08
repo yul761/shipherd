@@ -349,6 +349,57 @@ describe("blocks and other processes in the window (BTL-309)", () => {
     expect(Object.keys(procs).length).toBeLessThanOrEqual(32);
   });
 
+  it("a report named __proto__ or constructor stays its own entry and pollutes nothing (names come from child processes)", () => {
+    const { s } = make();
+    const evil = { n: 1, totalMs: 300, maxMs: 300, top: [], by: JSON.parse('{"__proto__": {"n": 1, "totalMs": 300, "maxMs": 300}, "constructor": {"n": 2, "totalMs": 10, "maxMs": 5}}') };
+    s.loop("__proto__", { kind: "utility", eld: { p50: 1, p99: 2, max: 3 }, blocks: evil });
+    s.loop("__proto__", { kind: "utility", eld: { p50: 1, p99: 2, max: 3 }, blocks: evil });
+    s.loop("constructor", { kind: "worker", eld: null, blocks: evil });
+    s.block({ ms: 250, doing: "__proto__" });
+    const w = s.roll(null);
+    expect(Object.prototype).not.toHaveProperty("n");
+    expect(Object.prototype).not.toHaveProperty("reports");
+    expect(Object.prototype).not.toHaveProperty("blocks");
+    expect(({} as Record<string, unknown>).blocks).toBeUndefined();
+    expect(Object.hasOwn(w.procs!, "__proto__")).toBe(true);
+    expect(Object.getOwnPropertyDescriptor(w.procs!, "__proto__")?.value).toMatchObject({ kind: "utility", reports: 2, blocks: { n: 2 } });
+    expect(Object.getOwnPropertyDescriptor(w.procs!, "constructor")?.value).toMatchObject({ kind: "worker", reports: 1 });
+    const by = Object.getOwnPropertyDescriptor(w.procs!, "__proto__")?.value.blocks.by;
+    expect(Object.getOwnPropertyDescriptor(by, "__proto__")?.value).toEqual({ n: 2, totalMs: 600, maxMs: 300 });
+    expect(Object.getOwnPropertyDescriptor(w.blocks!.by, "__proto__")?.value).toEqual({ n: 1, totalMs: 250, maxMs: 250 });
+    // 下一个窗口的主线程阻塞记在它自己的 blocks 里（没有从原型上继承来的那一份）。
+    s.block({ ms: 300, doing: null });
+    expect(Object.hasOwn(s.roll(null), "blocks")).toBe(true);
+  });
+
+  it("only the renderer may report as renderer", () => {
+    const { s } = make();
+    s.loop("renderer", { kind: "utility", eld: { p50: 1, p99: 999, max: 999 } });
+    s.loop("core", { kind: "renderer", eld: { p50: 1, p99: 999, max: 999 } });
+    expect(s.roll(null).procs).toBeUndefined();
+  });
+
+  it("drops other processes' event loop while asleep and reports whose window covers the wake-up", () => {
+    const { s, at } = make();
+    at(10_000);
+    s.sleeping(true);
+    s.loop("core", { kind: "utility", eld: { p50: 1, p99: 5_000, max: 5_000 }, start: 0 });
+    at(3_600_000);
+    s.sleeping(false);
+    // 子进程睡之前开始的那个窗口：里面是睡眠。
+    s.loop("core", { kind: "utility", eld: { p50: 1, p99: 3_000_000, max: 3_000_000 }, start: 0 });
+    // 渲染进程的不带起点：醒来一分钟以内的不收事件循环（long task 照收）。
+    at(3_630_000);
+    s.renderer({ longTasks: 1, totalMs: 80, maxMs: 80, eld: { p50: 1, p99: 3_000_000, max: 3_000_000 } });
+    expect(s.current().procs).toBeUndefined();
+    expect(s.current().renderer.longTasks).toBe(1);
+    // 醒来以后开始的窗口、醒来一分钟以后的渲染进程报告照收。
+    s.loop("core", { kind: "utility", eld: { p50: 1, p99: 2, max: 3 }, start: 3_600_500 });
+    at(3_700_000);
+    s.renderer({ longTasks: 0, totalMs: 0, maxMs: 0, eld: { p50: 1, p99: 4, max: 6 } });
+    expect(Object.keys(s.current().procs ?? {}).sort()).toEqual(["core", "renderer"]);
+  });
+
   it("the renderer's event loop delay goes under procs.renderer", () => {
     const { s } = make();
     s.renderer({ longTasks: 0, totalMs: 0, maxMs: 0, eld: { p50: 4, p99: 20, max: 60 } });

@@ -26,13 +26,16 @@ export const BLOCK_MS = 200;
 /** worker 看到心跳已经这么久没来，就把主线程正在做的事记下来（阻塞结束时主线程按这次阻塞的起点取回）。 */
 export const BLOCK_SNAPSHOT_AGE_MS = MAIN_BEAT_MS + BLOCK_MS / 2;
 
-const F64 = 6;
+const F64 = 8;
 const MAIN_BEAT = 0;
 const WORKER_TICK = 1;
 const WORKER_GAP_MS = 2;
 const WORKER_GAP_END = 3;
 /** worker 记下的那次阻塞是从哪个心跳开始的。 */
 const BLOCK_SINCE = 4;
+/** BTL-309：worker 自己最近一次没按时醒（2 个 tick 以上）的间隔和结束时刻：主线程据此分清「只有主线程卡」和「整个进程都停了」。 */
+const WORKER_LAST_GAP_MS = 6;
+const WORKER_LAST_GAP_END = 7;
 const I32_OFFSET = F64 * 8;
 const TEXT_BYTES = 512;
 /** 两段文字：主线程写的「正在做什么」、worker 写的「这次阻塞时在做什么」。每段前面两个 Int32：序号和长度。 */
@@ -65,7 +68,8 @@ class SharedText {
   read(): string | null {
     for (let k = 0; k < 5; k++) {
       const a = Atomics.load(this.i, 0);
-      if (a % 2 === 1) continue;
+      // 序号是 Int32，加到头会变成负数：用位运算看奇偶（负的奇数 % 2 是 -1）。
+      if ((a & 1) === 1) continue;
       const len = Math.min(Atomics.load(this.i, 1), TEXT_BYTES);
       const s = decoder.decode(this.bytes.slice(0, len));
       if (Atomics.load(this.i, 0) === a) return s;
@@ -99,15 +103,20 @@ export class WatchdogMemory {
     return this.f[MAIN_BEAT];
   }
 
-  workerTick(now: number, gapMs?: number): void {
+  /** gapMs：这次是整个进程停过（≥ PAUSE_MS）；sinceLast：离 worker 上次醒的间隔（没按时醒的记下来）。 */
+  workerTick(now: number, gapMs?: number, sinceLast?: number): void {
     if (gapMs !== undefined) {
       this.f[WORKER_GAP_MS] = gapMs;
       this.f[WORKER_GAP_END] = now;
     }
+    if (sinceLast !== undefined && sinceLast >= WORKER_LATE_MS) {
+      this.f[WORKER_LAST_GAP_MS] = sinceLast;
+      this.f[WORKER_LAST_GAP_END] = now;
+    }
     this.f[WORKER_TICK] = now;
   }
-  worker(): { tick: number; gapMs: number; gapEnd: number } {
-    return { tick: this.f[WORKER_TICK], gapMs: this.f[WORKER_GAP_MS], gapEnd: this.f[WORKER_GAP_END] };
+  worker(): WorkerState {
+    return { tick: this.f[WORKER_TICK], gapMs: this.f[WORKER_GAP_MS], gapEnd: this.f[WORKER_GAP_END], lastGapMs: this.f[WORKER_LAST_GAP_MS], lastGapEnd: this.f[WORKER_LAST_GAP_END] };
   }
 
   /** 主线程：正在做的事（和上次一样就不写）。 */
@@ -137,11 +146,34 @@ export class WatchdogMemory {
   }
 }
 
+/** worker 这么久没醒（两个 tick）才算它也没按时醒。 */
+export const WORKER_LATE_MS = 2 * WORKER_TICK_MS;
+
+export interface WorkerState {
+  tick: number;
+  gapMs: number;
+  gapEnd: number;
+  lastGapMs: number;
+  lastGapEnd: number;
+}
+
+/**
+ * BTL-309：主线程这次晚到的心跳（gapStart → now，不到 PAUSE_MS）里，worker 是不是也一样没醒？是的话是整个进程停了
+ * （系统把进程饿住、换页、定时器被合并），不是主线程自己卡住。worker 没醒的时间占到这段的四分之三以上才算。
+ */
+export function workerStalledToo(w: WorkerState, gapStart: number, now: number): boolean {
+  if (w.tick === 0) return false;
+  const need = Math.max(WORKER_LATE_MS, 0.75 * (now - gapStart));
+  // worker 还没醒（它上次醒在这段开头附近），或者刚醒、已经记下了自己晚了多久。
+  if (now - w.tick >= need) return true;
+  return w.lastGapEnd >= gapStart && w.lastGapMs >= need;
+}
+
 /**
  * 主线程这次心跳离上次 gapMs：是整个进程都停了（worker 也一样没醒）吗？
  * worker 可能还没醒（它上次心跳也停在差不多同一时刻），也可能刚醒、已经记下了自己的停顿。
  */
-export function wholeProcessPaused(w: { tick: number; gapMs: number; gapEnd: number }, gapStart: number, now: number): boolean {
+export function wholeProcessPaused(w: Pick<WorkerState, "tick" | "gapMs" | "gapEnd">, gapStart: number, now: number): boolean {
   if (now - gapStart < PAUSE_MS) return false;
   // worker 还从来没醒过（没起来）：什么都说明不了。
   if (w.tick === 0) return false;
@@ -190,7 +222,7 @@ export class StallDetector {
       this.resumedAt = now;
       return out;
     }
-    this.mem.workerTick(now);
+    this.mem.workerTick(now, undefined, gap);
     const since = Math.max(this.mem.mainBeat(), this.resumedAt);
     const age = now - since;
     // BTL-309：心跳晚了：记下这一刻主线程在做什么（卡着时换了事就记最新的），主线程缓过来以后取回去。

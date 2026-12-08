@@ -35,6 +35,11 @@ const STALL_MS = 5_000;
 const KEYS = "QJVXZ";
 /** Windows CI 只记数字，不设时间门槛。 */
 const TIMING_GATES = process.platform !== "win32";
+/**
+ * 终端数据今天还经过主进程（BTL-300 之前）：主进程卡住时输出一定断档。这条把「现在就是断的」钉住（不是 test.fail：那样开终端超时、
+ * 钩子坏了也会算通过）。BTL-300（终端宿主直连渲染进程）合进来以后这里改成 false；改之前这条会先失败，提醒来改。
+ */
+const TERMINAL_BYTES_VIA_MAIN = true;
 
 interface TypingResult {
   /** 每个字派发的时刻（墙钟毫秒，performance.timeOrigin + performance.now()）。 */
@@ -204,11 +209,10 @@ test.describe("typing stress (BTL-309)", () => {
     if (TIMING_GATES) expect(v.p95).toBeLessThan(P95_MS);
   });
 
-  // 主进程卡 5 秒：今天终端数据走主进程，卡住期间终端输出到不了页面，所以 macOS 上标成「预期失败」（Windows 不设时间门槛，不标）。
-  // BTL-300（终端搬进 utilityProcess、渲染进程和它直连）合进来以后去掉 test.fail，这条应该通过；还过不了就是终端数据还在经过主进程。
+  // 主进程卡 5 秒：今天终端数据走主进程，卡住期间终端输出到不了页面（TERMINAL_BYTES_VIA_MAIN 把这一点钉住）。
+  // BTL-300（终端搬进 utilityProcess、渲染进程和它直连）合进来以后把 TERMINAL_BYTES_VIA_MAIN 改成 false，三条验收都要过。
   // 注意：这里量的是按键到了渲染进程之后的那一段，真实键盘事件要经过主进程的 UI 线程（见文件头）。
   test("main stalled for 5s: output keeps arriving, queued keys drain in order", async ({ makeSandbox, launch }) => {
-    test.fail(TIMING_GATES, "BTL-309: terminal data still goes through the main process; enable once BTL-300 (terminal host utilityProcess) merges");
     const { s, app, page } = await launchWithHooks(makeSandbox, launch);
     await openTerminal(page, s, "TYPE-2");
     await startTicker(page);
@@ -222,7 +226,9 @@ test.describe("typing stress (BTL-309)", () => {
     const drain = Math.round(Math.max(0, ...queued.map((k) => (r.echoed[k.i] ?? Infinity) - released)));
     report("main-stalled", r, { outputGapMs: gap, drainMs: drain });
     expectAllInOrder(r);
-    if (TIMING_GATES) {
+    if (TIMING_GATES && TERMINAL_BYTES_VIA_MAIN) {
+      expect(gap, "terminal bytes still go through main (before BTL-300): output stops while main is stalled; set TERMINAL_BYTES_VIA_MAIN = false once it no longer does").toBeGreaterThanOrEqual(OUTPUT_GAP_MS);
+    } else if (TIMING_GATES) {
       expect(gap, "terminal output keeps reaching the page while main is stalled").toBeLessThan(OUTPUT_GAP_MS);
       expect(drain, "keys queued during the stall all echo within 1s of the release").toBeLessThan(DRAIN_MS);
     }

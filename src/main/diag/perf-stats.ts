@@ -4,7 +4,7 @@ import { envValue } from "../../shared/legacy-env";
 import { performance } from "node:perf_hooks";
 
 import type { BlockSummary, DiagMode, EventLoopDelay, PerfWindow, ProcKind, ProcLoop, Timing } from "../../shared/diag";
-import { addBlock, emptyBlocks, mergeBlocks } from "./blocks";
+import { addBlock, emptyBlocks, mergeBlocks, ownValue, putOwn } from "./blocks";
 
 export type { BlockSummary, DiagMode, EventLoopDelay, PerfWindow, ProcKind, ProcLoop, Timing };
 
@@ -31,7 +31,12 @@ export interface LoopReport {
   kind: ProcKind;
   eld: EventLoopDelay | null;
   blocks?: BlockSummary;
+  /** 这份报告的窗口从什么时候开始（墙钟毫秒；子进程报的有，渲染进程的没有）：盖住醒来时刻的不算（里面是睡眠）。 */
+  start?: number;
 }
+
+/** 渲染进程的报告不带起点：醒来后这么久以内收到的，可能盖住了睡眠。 */
+const REPORT_WINDOW_MS = 60_000;
 
 /** 一个窗口里最多记这么多个进程（线程池再大也不让窗口无限长）；进程名最长这么多字。 */
 const MAX_PROCS = 32;
@@ -81,6 +86,10 @@ export class PerfStats {
   private readonly slowIpcMs: number;
   private readonly slowOpMs: number;
   private readonly keep: number;
+  /** 系统睡着（suspend 之后还没 resume）：别的进程报上来的事件循环和阻塞都不收。 */
+  private asleep = false;
+  /** 最近一次醒来（墙钟）：起点早于它的报告里有睡着的那段，事件循环和阻塞不收。 */
+  private wokeAt: number | null = null;
 
   constructor(private readonly d: PerfStatsDeps) {
     this.slowIpcMs = d.slowIpcMs ?? 20;
@@ -126,6 +135,19 @@ export class PerfStats {
     if (r.eld) this.loop("renderer", { kind: "renderer", eld: r.eld });
   }
 
+  /** DiagService.suspend / resume 调：睡着时、以及盖住醒来时刻的报告，别的进程的事件循环和阻塞不收（主进程自己的阻塞在 DiagService.block 里挡）。 */
+  sleeping(asleep: boolean): void {
+    this.asleep = asleep;
+    if (!asleep) this.wokeAt = this.d.now();
+  }
+
+  /** 这份报告的窗口里有没有睡着的时候。 */
+  private spansSleep(start: number | undefined): boolean {
+    if (this.asleep) return true;
+    if (this.wokeAt === null) return false;
+    return typeof start === "number" && Number.isFinite(start) ? start < this.wokeAt : this.d.now() - this.wokeAt <= REPORT_WINDOW_MS;
+  }
+
   /** BTL-309：主线程的一次阻塞（看门狗量到心跳晚了 BLOCK_MS 以上）：多久、当时在跑什么。 */
   block(e: { ms: number; doing: string | null }): void {
     addBlock((this.win.blocks ??= emptyBlocks()), { at: this.d.now(), ms: e.ms, doing: e.doing });
@@ -137,14 +159,18 @@ export class PerfStats {
    */
   loop(name: string, r: LoopReport): void {
     if (typeof name !== "string" || !name || name.length > MAX_PROC_NAME || !r || !PROC_KINDS.includes(r.kind)) return;
+    // 「renderer」这个名字只给渲染进程（别的进程冒用会把数字并进渲染进程那一行）。
+    if ((name === "renderer") !== (r.kind === "renderer")) return;
+    if (this.spansSleep(r.start)) return;
+    // 名字是子进程报的（可能是 __proto__）：按自己的属性读写（见 blocks.ts 的 ownValue）。
     const procs = (this.win.procs ??= {});
     const eld = cleanEld(r.eld);
-    const cur = procs[name];
+    const cur = ownValue(procs, name);
     if (!cur) {
       if (Object.keys(procs).length >= MAX_PROCS) return;
       const p: ProcLoop = { kind: r.kind, eld, reports: 1 };
       if (r.blocks) mergeBlocks((p.blocks = emptyBlocks()), r.blocks);
-      procs[name] = p;
+      putOwn(procs, name, p);
       return;
     }
     cur.reports += 1;

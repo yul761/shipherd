@@ -141,6 +141,6 @@ export function isLoopReport(m: unknown): m is LoopReportMessage {
  */
 export function acceptLoopReport(m: unknown): boolean {
   if (!isLoopReport(m)) return false;
-  perfStats()?.loop(m.name, { kind: m.kind, eld: m.eld ?? null, ...(m.blocks ? { blocks: m.blocks } : {}) });
+  perfStats()?.loop(m.name, { kind: m.kind, eld: m.eld ?? null, start: m.start, ...(m.blocks ? { blocks: m.blocks } : {}) });
   return true;
 }

@@ -149,6 +149,7 @@ export class DiagService {
     if (!this.stats || this.suspendedAt !== null) return;
     this.roll();
     this.suspendedAt = this.d.now();
+    this.stats.sleeping(true);
     this.hist?.disable();
     this.measureHist?.disable();
   }
@@ -165,6 +166,7 @@ export class DiagService {
       h?.enable();
     }
     this.stats.restart();
+    this.stats.sleeping(false);
     this.stats.notePause(asleep);
     if (this.timer) {
       clearInterval(this.timer);

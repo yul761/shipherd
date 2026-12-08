@@ -27,6 +27,8 @@ export interface LongTaskReporterDeps {
   now?: () => number;
   /** 窗口不可见：浏览器会把定时器压到一秒一次，这时的「晚」不是卡。 */
   hidden?: () => boolean;
+  /** 订阅可见性变化（visibilitychange）；返回取消订阅。藏起来又很快露出来、中间一次采样都没跑到时，靠它把基准清掉。 */
+  onVisibilityChange?: (fn: () => void) => () => void;
 }
 
 /** 终端现在用的渲染器（webgl / dom）：TerminalPane 设，随报告一起发。 */
@@ -63,6 +65,8 @@ export function startLongTaskReporter(d: LongTaskReporterDeps): () => void {
     last = t;
   };
   const sampler = d.setInterval(sample, ELD_SAMPLE_MS);
+  // 藏起来、露出来都从下一次采样重新算：藏着的时候定时器被压慢，那段「晚」不是卡。
+  const unwatch = d.onVisibilityChange?.(() => (last = null));
   const unobserve = d.observe((ms) => {
     acc.longTasks += 1;
     acc.totalMs += ms;
@@ -82,6 +86,7 @@ export function startLongTaskReporter(d: LongTaskReporterDeps): () => void {
     d.clearInterval(h);
     d.clearInterval(sampler);
     unobserve?.();
+    unwatch?.();
   };
 }
 

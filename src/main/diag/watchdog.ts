@@ -5,7 +5,7 @@
 import { appendFileSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { setActivitySink, setSpanTracking, takeLongestSpan } from "./perf-stats";
-import { BLOCK_MS, MAIN_BEAT_MS, monotonicMs, PAUSE_MS, StallDetector, stallLine, WatchdogMemory, wholeProcessPaused, WORKER_TICK_MS } from "./watchdog-shared";
+import { BLOCK_MS, MAIN_BEAT_MS, monotonicMs, PAUSE_MS, StallDetector, stallLine, WatchdogMemory, wholeProcessPaused, workerStalledToo, WORKER_TICK_MS } from "./watchdog-shared";
 
 export interface WatchdogData {
   sab: SharedArrayBuffer;
@@ -15,12 +15,27 @@ export interface WatchdogData {
   label?: string;
 }
 
-/** BTL-309：一次阻塞。doing：worker 卡着时看到的在做什么，没看到就是最长那段计时的活；都没有为 null（没计时的活）。 */
+/** BTL-309：整个进程都停了（看门狗线程也没醒），不是主线程自己卡住：记成一次阻塞，在做什么写这个。 */
+export const WHOLE_PROCESS = "(whole process stalled: OS starvation, paging or sleep)";
+
+/**
+ * BTL-309：一次阻塞。doing：最长那段计时的同步活（占这次阻塞一半以上时）；不然是 worker 卡着时看到的在做什么，
+ * 再不然是最长那段；都没有为 null（没计时的活）。整个进程都停了的是 WHOLE_PROCESS。
+ */
 export interface BlockReport {
   ms: number;
   doing: string | null;
-  /** 这段时间里最长的一段计时的同步活（可能和 doing 不同：doing 是卡着那一刻的）。 */
+  /** 这段时间里最长的一段计时的同步活。 */
   span: { text: string; ms: number } | null;
+}
+
+/**
+ * 这次阻塞算在谁头上。worker 的快照每 100ms 换一次，是卡着的最后那一刻在做什么；最长的那段计时的活才是主因：
+ * 它占了这次阻塞一半以上就用它，不然（大半是没计时的活）用 worker 看到的。
+ */
+export function blameBlock(lateMs: number, seen: string | null, span: { text: string; ms: number } | null): string | null {
+  if (span && span.ms * 2 >= lateMs) return span.text;
+  return seen || span?.text || null;
 }
 
 /**
@@ -140,13 +155,21 @@ export class Watchdog {
     const span = takeLongestSpan();
     if (last === null) return;
     const gap = now - last;
-    if (gap >= PAUSE_MS && this.alive && wholeProcessPaused(this.mem.worker(), last, now)) {
-      this.d.onPause(gap);
-      return;
+    if (gap >= PAUSE_MS) {
+      // worker 没在跑：分不清是睡眠还是卡住，不记（睡眠被当成一次很长的阻塞更糟）。
+      if (!this.alive) return;
+      if (wholeProcessPaused(this.mem.worker(), last, now)) {
+        this.d.onPause(gap);
+        return;
+      }
     }
     const late = gap - MAIN_BEAT_MS;
     if (late < BLOCK_MS || !this.d.onBlock) return;
+    if (this.alive && workerStalledToo(this.mem.worker(), last, now)) {
+      this.d.onBlock({ ms: Math.round(late), doing: WHOLE_PROCESS, span });
+      return;
+    }
     const seen = this.alive ? this.mem.blockDoing(last) : null;
-    this.d.onBlock({ ms: Math.round(late), doing: seen || span?.text || null, span });
+    this.d.onBlock({ ms: Math.round(late), doing: blameBlock(late, seen, span), span });
   }
 }
