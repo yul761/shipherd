@@ -96,6 +96,11 @@ export interface CoreNotices {
   "quit.begin": null;
   /** 主进程的日志行（写进同一份 main.log，诊断导出看得到）。 */
   log: { line: string };
+  /**
+   * BTL-309 的事件循环报告（diag/loop-report.ts 的 LoopReportMessage）：主进程每分钟一份，核心进程记进 perf 窗口的 procs.main。
+   * 内容不信，核心用 acceptLoopReport 再查一遍。
+   */
+  "loop.report": { report: unknown };
 }
 
 /** 主进程 → 核心的请求。 */
@@ -106,8 +111,6 @@ export interface CoreRequests {
   "core.ping": { params: null; result: { at: number } };
   /** 崩溃对话框里的「导出诊断」：核心弹保存框、写文件。 */
   "diag.export": { params: null; result: null };
-  /** 只给 e2e（未打包且 SHIPHERD_TEST_HOOKS=1）：核心进程的线程忙等 ms 毫秒。 */
-  "test.stall": { params: { ms: number }; result: null };
 }
 
 /** 核心进程启动时主进程给的东西（第一条消息）。 */

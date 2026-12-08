@@ -52,6 +52,11 @@ export interface CoreSupervisorDeps {
   /** 核心崩了（还会重启）/ 又起来了（generation 从 1 数）。 */
   onDown?: (code: number) => void;
   onReady?: (generation: number) => void;
+  /**
+   * 每起一个核心子进程调一次（拿到往它发消息的函数），返回的清理函数在这个子进程退出时调。
+   * index.ts 用它把 BTL-309 的卡住钩子登记成 stallTargets.register("core", …)。
+   */
+  onSpawn?: (post: (m: unknown) => void) => (() => void) | void;
 }
 
 export class CoreSupervisor {
@@ -123,7 +128,11 @@ export class CoreSupervisor {
       }
       for (const cb of listeners) cb({ data: msg });
     });
-    child.on("exit", (code: number) => this.exited(child, code));
+    const offSpawn = this.d.onSpawn?.((m) => child.postMessage(m));
+    child.on("exit", (code: number) => {
+      offSpawn?.();
+      this.exited(child, code);
+    });
     // 先 init 再 attach：attach 会把核心不在时排着的请求一起发出去，核心要先装好处理函数（同一条通道，按顺序到）。
     child.postMessage({ type: "init", init: this.d.init(this.generation, skipBackupOnce) });
     this.d.ep.attach(port);

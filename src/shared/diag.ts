@@ -26,7 +26,8 @@ export interface BlockSummary {
 }
 
 /** BTL-309：别的进程（渲染进程、终端宿主、核心进程、worker）这个窗口里的事件循环。 */
-export type ProcKind = "renderer" | "utility" | "worker";
+/** main：Electron 主进程（BTL-310 以后它只管窗口、托盘、菜单；perf 窗口本身量的是装着 DiagService 的核心进程）。 */
+export type ProcKind = "renderer" | "main" | "utility" | "worker";
 export interface ProcLoop {
   kind: ProcKind;
   eld: EventLoopDelay | null;

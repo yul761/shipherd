@@ -9,7 +9,9 @@ import { RpcEndpoint, typedHandler } from "../../shared/rpc-endpoint";
 import type { CoreRequests } from "../../shared/host-api";
 import { DatabaseBackupError } from "../db/backup";
 import { startupErrorText } from "../db/database";
+import { acceptLoopReport } from "../diag/loop-report";
 import { perfTick } from "../diag/perf-stats";
+import { handleTestStall } from "../diag/test-stall";
 import { runSmoke } from "../smoke";
 import { beginQuit, bootstrapCore, coreFlushLog, coreLog, exportDiagnostics, shutdownCore } from "./bootstrap";
 import { CoreHost } from "./host";
@@ -65,6 +67,8 @@ if (process.argv.includes("--smoke")) {
 }
 
 parent.on("message", (e) => {
+  // BTL-309 的「卡住核心进程」钩子：主进程只在没打包、SHIPHERD_TEST_HOOKS=1 时登记 core 并发这条（index.ts）。
+  if (handleTestStall(e.data)) return;
   if (isCoreControl(e.data)) control(e.data, e.ports ?? []);
   else for (const cb of envelopeListeners) cb({ data: e.data });
 });
@@ -92,18 +96,10 @@ async function start(init: CoreInit): Promise<void> {
     await exportDiagnostics();
     return null;
   });
-  // e2e 的验收（BTL-310）：核心进程卡住几秒，界面照常。只在未打包、打开测试钩子时装。
-  if (!init.isPackaged && process.env.SHIPHERD_TEST_HOOKS === "1") {
-    handle("test.stall", ({ ms }) => {
-      const end = Date.now() + Math.min(ms, 30_000);
-      while (Date.now() < end) {
-        // 占住核心进程的线程。
-      }
-      return null;
-    });
-  }
   host.onNotice("quit.begin", () => beginQuit());
   host.onNotice("log", ({ line }) => coreLog(`[main] ${line}`));
+  // BTL-309：主进程每分钟的事件循环报告，记进这里的 perf 窗口（procs.main）。
+  host.onNotice("loop.report", ({ report }) => void acceptLoopReport(report));
   try {
     host.start();
     await bootstrapCore(host, hub);

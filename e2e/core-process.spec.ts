@@ -8,7 +8,7 @@ import { completeWizard, expect, newButton, openTicketTab, terminalText, test } 
  * BTL-310：后台的活在核心进程（utilityProcess）里，主进程只管窗口。
  * 核心进程崩了会自动重启，界面重新连上；核心进程或主进程卡住几秒，界面照常能用。
  */
-type CoreProbe = { pid(): number | null; generation(): number; ready(): boolean; stall(ms: number): Promise<null> };
+type CoreProbe = { pid(): number | null; generation(): number; ready(): boolean };
 /** 主进程里的测试钩子（index.ts 在 SHIPHERD_TEST_HOOKS=1 时挂在 globalThis.shipherdCore 上）。 */
 const core = <K extends keyof CoreProbe>(app: ElectronApplication, k: K, ...a: Parameters<CoreProbe[K]>): Promise<Awaited<ReturnType<CoreProbe[K]>>> =>
   app.evaluate(
@@ -18,6 +18,9 @@ const core = <K extends keyof CoreProbe>(app: ElectronApplication, k: K, ...a: P
     },
     [k, a] as const,
   ) as Promise<Awaited<ReturnType<CoreProbe[K]>>>;
+/** BTL-309 的卡住钩子（src/main/diag/test-stall.ts）：让 core / main 的线程在下一轮事件循环忙等 ms 毫秒，马上返回。 */
+const stall = (app: ElectronApplication, name: "core" | "main", ms: number): Promise<void> =>
+  app.evaluate((_e, [n, t]) => (globalThis as unknown as { __shipherdTest: { stall(n: string, ms: number): void } }).__shipherdTest.stall(n, t), [name, ms] as const);
 
 async function newTicket(page: Page, key: string, repo: string): Promise<void> {
   await (await newButton(page, "newTicket")).click();
@@ -58,7 +61,7 @@ test("the window stays usable while the core process is stalled for 5 seconds", 
   await newTicket(page, "CORE-1", s.repo);
   await expect.poll(() => core(app, "ready")).toBe(true);
 
-  const stalled = core(app, "stall", 5000);
+  await stall(app, "core", 5000);
   await page.waitForTimeout(300);
   // 界面自己的线程不受影响：本地的切换、动画照常（这一步不等核心进程）。
   const t0 = Date.now();
@@ -71,7 +74,6 @@ test("the window stays usable while the core process is stalled for 5 seconds", 
   expect(Date.now() - t1).toBeLessThan(1500);
   // 卡着时发的请求排着，核心进程缓过来以后都有回音。
   const list = page.evaluate(() => (window as unknown as { shipherd: { invoke(c: string): Promise<unknown> } }).shipherd.invoke("tickets:list"));
-  await stalled;
   const r = (await list) as { ok: boolean };
   expect(r.ok).toBe(true);
 });
@@ -111,12 +113,7 @@ test("typing reaches the terminal and the UI keeps painting while the main proce
       }),
   );
   await new Promise((r) => setTimeout(r, 100));
-  await app.evaluate(() => {
-    const end = Date.now() + 5000;
-    while (Date.now() < end) {
-      // 占住主进程。
-    }
-  });
+  await stall(app, "main", 5000);
   const r = await measured;
   // 回显在主进程还卡着的时候就出来了（卡 5 秒，输入在第 300 ms 左右）。
   expect(r.echoMs).toBeLessThan(2000);

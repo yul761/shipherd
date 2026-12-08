@@ -16,7 +16,9 @@ import { APP_ID, shouldSetAppId } from "./app-id";
 import { appMenuTemplate } from "./app-menu";
 import { CSP_VIOLATION_LOG_PREFIX, isCspViolationMessage } from "./csp-log";
 import { peekSetting, startupErrorText } from "./db/database";
+import { startLoopReporter } from "./diag/loop-report";
 import { perfTick } from "./diag/perf-stats";
+import { installTestHooks, stallMessage, stallTargets, testHooksEnabled } from "./diag/test-stall";
 import { RELOAD_WINDOW_MS, RendererHealth } from "./diag/renderer-health";
 import { Watchdog } from "./diag/watchdog";
 import { spawnWatchdogWorker } from "./diag/watchdog-host";
@@ -52,6 +54,10 @@ const quitState = createQuitState(() => app.quit());
 let trayState = { keepAwake: false, costPaused: 0 };
 let powerBlockerId: number | null = null;
 let watchdog: Watchdog | null = null;
+/** BTL-309：主进程每分钟的事件循环报告（送到核心进程的 perf 窗口，记成 procs.main）。 */
+let mainLoop: ReturnType<typeof startLoopReporter> | null = null;
+/** BTL-309 的 e2e 钩子（没打包、SHIPHERD_TEST_HOOKS=1）：主进程登记 main，每个核心子进程登记 core。 */
+const TEST_HOOKS = testHooksEnabled(process.env, app.isPackaged);
 
 const applyLangSetting = (setting: string | null | undefined): void =>
   setLang(resolveLang(setting ?? "auto", app.getPreferredSystemLanguages(), envValue(process.env, "LANG")));
@@ -286,6 +292,20 @@ const mainEp = new RpcEndpoint(null, { queueWhileDetached: true, log: (m, e) => 
 
 let dataKey: string | null | undefined;
 
+/**
+ * 这次运行只读一次，在第一次起核心之前：核心每次重启拿到同一把（解不开时 loadDataKey 会换新的，不能每次重启换一把）。
+ * 异步读写文件：主进程的线程不做同步 fs（BTL-309）。
+ */
+async function readDataKeyOnce(): Promise<void> {
+  if (dataKey !== undefined) return;
+  try {
+    dataKey = await loadDataKey({ box: electronSecretBox, file: join(app.getPath("userData"), DATA_KEY_FILE), log: logger });
+  } catch (e) {
+    dataKey = null;
+    logger("data key: could not load the key; secrets cannot be saved", e);
+  }
+}
+
 function coreInit(generation: number, skipBackupOnce: boolean): CoreInit {
   const appPaths = {} as Record<AppPathName, string>;
   for (const name of APP_PATH_NAMES) {
@@ -295,16 +315,8 @@ function coreInit(generation: number, skipBackupOnce: boolean): CoreInit {
       appPaths[name] = "";
     }
   }
-  // 这次运行只读一次：核心每次重启拿到同一把（解不开时 loadDataKey 会换新的，不能每次重启换一把）。
-  if (dataKey === undefined) {
-    try {
-      dataKey = loadDataKey({ box: electronSecretBox, file: join(app.getPath("userData"), DATA_KEY_FILE), log: logger });
-    } catch (e) {
-      dataKey = null;
-      logger("data key: could not load the key; secrets cannot be saved", e);
-    }
-  }
-  const secretKeyB64 = dataKey;
+  // 第一次起核心之前已经读好（readDataKeyOnce）；读不到当作不能加密。
+  const secretKeyB64 = dataKey ?? null;
   return {
     version: app.getVersion(),
     isPackaged: app.isPackaged,
@@ -346,6 +358,7 @@ const supervisor: CoreSupervisor = new CoreSupervisor({
     if (powerBlockerId !== null) powerSaveBlocker.stop(powerBlockerId);
     powerBlockerId = null;
   },
+  onSpawn: (post) => (TEST_HOOKS ? stallTargets.register("core", (ms) => post(stallMessage(ms))) : undefined),
   onReady: (generation) => {
     flushPendingLog();
     if (generation > 1) {
@@ -389,13 +402,14 @@ async function coreFatal(f: CoreFatal): Promise<void> {
   app.exit(1);
 }
 
-// e2e（未打包且 SHIPHERD_TEST_HOOKS=1）：从主进程看核心进程（pid、第几次启动、起来没有），让它卡一会儿。
-if (!app.isPackaged && process.env.SHIPHERD_TEST_HOOKS === "1") {
+// e2e（未打包且 SHIPHERD_TEST_HOOKS=1）：从主进程看核心进程（pid、第几次启动、起来没有）。让某个进程卡住用 BTL-309 的
+// globalThis.__shipherdTest.stall("core" | "main", ms)（diag/test-stall.ts）。
+if (TEST_HOOKS) {
+  installTestHooks();
   (globalThis as unknown as { shipherdCore: unknown }).shipherdCore = {
     pid: () => supervisor.pid ?? null,
     generation: () => supervisor.generationCount,
     ready: () => supervisor.isReady,
-    stall: (ms: number) => supervisor.call("test.stall", { ms }),
   };
 }
 
@@ -463,7 +477,10 @@ function forwardPowerEvents(): void {
 
 function startMainWatchdog(): void {
   // BTL-299：主进程的线程卡住 3 秒以上，worker 线程把它写进 main.log（核心进程有自己的一只）。
-  watchdog = new Watchdog({ now: monotonicMs, logFile: join(resolvePaths().logs, "main.log"), spawn: spawnWatchdogWorker, onPause: () => undefined, log: (m) => logger(m) });
+  // BTL-309：主进程每分钟的事件循环延迟和阻塞（心跳晚了 200ms 以上、当时在跑什么）报给核心进程，记进 perf 窗口的 procs.main。
+  // 核心不在时 notice 排着，核心起来后送到。
+  mainLoop = startLoopReporter({ name: "main", kind: "main", post: (m) => supervisor.notice("loop.report", { report: m }) });
+  watchdog = new Watchdog({ now: monotonicMs, logFile: join(resolvePaths().logs, "main.log"), spawn: spawnWatchdogWorker, onPause: () => undefined, onBlock: (b) => mainLoop?.block(b), log: (m) => logger(m) });
   watchdog.start();
 }
 
@@ -499,6 +516,8 @@ let shuttingDown = false;
 async function shutdown(): Promise<void> {
   watchdog?.stop();
   watchdog = null;
+  mainLoop?.stop();
+  mainLoop = null;
   if (powerBlockerId !== null) powerSaveBlocker.stop(powerBlockerId);
   powerBlockerId = null;
   // 收尾这几秒的日志（包括「核心没按时收尾」）直接写文件，不交给正在退出的核心。
@@ -553,7 +572,7 @@ if (process.argv.includes("--smoke")) {
   });
   void app
     .whenReady()
-    .then(() => {
+    .then(async () => {
       if (BACKGROUND_WINDOWS && process.platform === "darwin") app.setActivationPolicy("accessory");
       // 核心进程打开数据库之前先按设置（读得到的话）定语言：菜单、托盘和启动失败的对话框要用。
       try {
@@ -569,6 +588,7 @@ if (process.argv.includes("--smoke")) {
       registerMainOnlyIpc();
       forwardPowerEvents();
       startMainWatchdog();
+      await readDataKeyOnce();
       supervisor.start();
     })
     .catch((e: unknown) => {

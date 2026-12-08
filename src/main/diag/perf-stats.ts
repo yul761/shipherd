@@ -41,7 +41,7 @@ const REPORT_WINDOW_MS = 60_000;
 /** 一个窗口里最多记这么多个进程（线程池再大也不让窗口无限长）；进程名最长这么多字。 */
 const MAX_PROCS = 32;
 const MAX_PROC_NAME = 64;
-const PROC_KINDS: readonly ProcKind[] = ["renderer", "utility", "worker"];
+const PROC_KINDS: readonly ProcKind[] = ["renderer", "main", "utility", "worker"];
 
 /** 别的进程报来的 eld：每个数都得是非负的有限数，不然当没有。 */
 function cleanEld(e: unknown): EventLoopDelay | null {
@@ -161,6 +161,8 @@ export class PerfStats {
     if (typeof name !== "string" || !name || name.length > MAX_PROC_NAME || !r || !PROC_KINDS.includes(r.kind)) return;
     // 「renderer」这个名字只给渲染进程（别的进程冒用会把数字并进渲染进程那一行）。
     if ((name === "renderer") !== (r.kind === "renderer")) return;
+    // 「main」同理：只给主进程（BTL-310：主进程的报告经 notice 送到装着 DiagService 的核心进程）。
+    if ((name === "main") !== (r.kind === "main")) return;
     if (this.spansSleep(r.start)) return;
     // 名字是子进程报的（可能是 __proto__）：按自己的属性读写（见 blocks.ts 的 ownValue）。
     const procs = (this.win.procs ??= {});

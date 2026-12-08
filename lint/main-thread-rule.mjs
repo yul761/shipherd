@@ -101,8 +101,12 @@ export const mainThreadRule = {
 export const ALLOWLIST_FILE = new URL("./main-thread-allowlist.json", import.meta.url);
 export const readAllowlist = () => JSON.parse(fs.readFileSync(ALLOWLIST_FILE, "utf8"));
 
-/** 规则管的文件：src/main 下的产品代码（测试、测试替身不管）。 */
+/**
+ * 规则管的文件：src/main 下的产品代码（测试、测试替身不管）。
+ * src/main/core/ 是只在核心进程（utilityProcess，BTL-310）里跑的入口和装配代码，不在主进程的线程上：不管
+ * （上面的提示本来就让同步的活「放到 worker / 核心进程」）。核心和主进程都会用到的模块（logger、diag……）仍然管着。
+ */
 export const MAIN_THREAD_FILES = ["src/main/**/*.{ts,tsx,mts,cts,js,mjs,cjs}"];
-export const MAIN_THREAD_IGNORES = ["src/main/**/*.test.{ts,tsx,mts,cts,js,mjs,cjs}", "src/main/testing/**", "src/main/test-utils.ts"];
+export const MAIN_THREAD_IGNORES = ["src/main/**/*.test.{ts,tsx,mts,cts,js,mjs,cjs}", "src/main/testing/**", "src/main/test-utils.ts", "src/main/core/**"];
 
 export const plugin = { meta: { name: "shipherd" }, rules: { "main-thread": mainThreadRule } };
