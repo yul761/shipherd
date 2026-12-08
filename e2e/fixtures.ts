@@ -496,10 +496,12 @@ export async function openTicketTab(page: Page, tab: keyof typeof TICKET_TAB_LAB
 /**
  * 进复盘规矩页并展开默认收起的「高级」（BTL-244）：按仓库看、批量、批次、准入、产品、导入导出、向导、校准、检查、基线都在里面。
  * 开合记在 localStorage 里，已经展开就不动。
+ * 预审和复盘停用（BTL-308 的开关关着）时这一页没有「高级」折叠，检查、仓库现状、导入导出直接列着，进页就够了。
  */
 export async function openLessonsAdvanced(page: Page): Promise<void> {
   await page.getByTestId("lessons-nav").click();
-  await expandLessonsAdvanced(page);
+  await expect(page.locator(".lessons-page h2")).toBeVisible();
+  if ((await page.getByTestId("lessons-advanced").count()) > 0) await expandLessonsAdvanced(page);
 }
 
 /** 已经在复盘规矩页上：展开「高级」（已经展开就不动）。 */

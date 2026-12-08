@@ -1470,6 +1470,7 @@ async function bootstrap(): Promise<void> {
     run: (req) => execHeadlessJson(judgeDeps, req), judgments: lessonJudgments, lang: () => currentLang(),
     localPath: repoLocalPath, ticketPattern: () => checksConfig(settings).ticketPattern,
     legacy: { run: (checkId, slug) => legacyScans.run(checkId, slug) },
+    reviewLessons,
     lastReview: {
       get: () => Number.parseInt(settings.get("backtestThresholdReviewAt"), 10) || null,
       set: (at) => settings.set("backtestThresholdReviewAt", String(at)),
@@ -3152,7 +3153,8 @@ async function bootstrap(): Promise<void> {
     now: Date.now,
     log: logger,
   });
-  setStackBriefProvider(briefs.briefProvider);
+  // 预审停用时（BTL-308）栈开 PR 不贴简报：开关打开那阵子生成的旧简报也不贴（没填 provider 时返回 null）。
+  if (reviewLessons) setStackBriefProvider(briefs.briefProvider);
   // 预审停用时（BTL-308）不登记处理函数：队列里已有的任务不开跑（启动时 withdrawAll 撤掉）。
   if (reviewLessons) bgQueue.register("pre_review", makePreReviewHandler({
     repo: preReviewRepo,

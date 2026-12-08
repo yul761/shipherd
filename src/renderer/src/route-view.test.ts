@@ -68,10 +68,12 @@ describe("App wiring: every way into a ticket page checks the ticket is still th
 });
 
 describe("shownRoute (BTL-308)", () => {
-  it("with pre-review and lessons switched off, their pages fall back to home; every other page stays", () => {
-    expect(shownRoute({ page: "lessons" }, false)).toEqual({ page: "home" });
-    expect(shownRoute({ page: "lessons", tab: "checks" }, false)).toEqual({ page: "home" });
+  it("with pre-review and lessons switched off, the pre-review queue falls back to home; the lessons page (checks, baselines, import and export) and every other page stay", () => {
     expect(shownRoute({ page: "prereview" }, false)).toEqual({ page: "home" });
+    const lessons: Route = { page: "lessons" };
+    expect(shownRoute(lessons, false)).toBe(lessons);
+    const checks: Route = { page: "lessons", tab: "checks" };
+    expect(shownRoute(checks, false)).toBe(checks);
     const settings: Route = { page: "settings", section: "review" };
     expect(shownRoute(settings, false)).toBe(settings);
   });

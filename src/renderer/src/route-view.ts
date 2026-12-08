@@ -6,10 +6,13 @@ const PAGES: Record<Route["page"], true> = {
   home: true, ticket: true, feature: true, shipherd: true, effect: true, all: true, unclaimed: true, archived: true, settings: true, audit: true, lessons: true, prereview: true,
 };
 
-/** 预审和复盘停用（BTL-308 的内部开关关着）时没有的页面。 */
-const REVIEW_LESSONS_PAGES: ReadonlySet<Route["page"]> = new Set(["lessons", "prereview"]);
+/**
+ * 预审和复盘停用（BTL-308 的内部开关关着）时没有的页面：只有预审队列。
+ * 「复盘与规矩」页还在（检查、仓库现状、导入导出照常用），只是藏起复盘和规矩那几块（lessonsPageTabs）。
+ */
+const REVIEW_LESSONS_PAGES: ReadonlySet<Route["page"]> = new Set(["prereview"]);
 
-/** 要显示的那一页：开关关着时预审队列、「复盘与规矩」不显示，回首页（路由可能来自提醒的按钮、旧的跳转）。 */
+/** 要显示的那一页：开关关着时预审队列不显示，回首页（路由可能来自提醒的按钮、旧的跳转）。 */
 export function shownRoute(route: Route, reviewLessons: boolean): Route {
   return !reviewLessons && REVIEW_LESSONS_PAGES.has(route.page) ? { page: "home" } : route;
 }

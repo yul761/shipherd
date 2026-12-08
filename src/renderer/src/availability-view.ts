@@ -44,11 +44,11 @@ export function noticeShown(n: NowNotice, reviewLessons: boolean): boolean {
 
 /**
  * 「现在」页一条提醒的文字和按钮。
- * reviewLessons：预审和复盘开着（BTL-308 的内部开关）。关着时不提「复盘已暂停」，没有「恢复」复盘队列、去「复盘与规矩」、去看检查的按钮。
+ * reviewLessons：预审和复盘开着（BTL-308 的内部开关）。关着时不提「复盘已暂停」，没有「恢复」复盘队列、去规矩的按钮；「看检查」留着（检查那一页还在）。
  */
 export function noticeText(n: NowNotice, S: UiStrings, now: number, reviewLessons = true): { text: string; actions: NoticeAction[] } {
   const r = noticeTextAll(n, S, now, reviewLessons);
-  return reviewLessons ? r : { ...r, actions: r.actions.filter((a) => a !== "resume" && a !== "retry" && a !== "lessons" && a !== "checks") };
+  return reviewLessons ? r : { ...r, actions: r.actions.filter((a) => a !== "resume" && a !== "retry" && a !== "lessons") };
 }
 
 function noticeTextAll(n: NowNotice, S: UiStrings, now: number, reviewLessons: boolean): { text: string; actions: NoticeAction[] } {

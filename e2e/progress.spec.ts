@@ -1,4 +1,5 @@
 import { EXTERNAL_ACTIONS } from "../src/shared/external";
+import { externalActionShown } from "../src/renderer/src/review-lessons-view";
 import { S } from "../src/renderer/src/strings";
 import { completeWizard, expect, openAllWork, openSettingsGroup, test } from "./fixtures";
 
@@ -16,7 +17,8 @@ test("outward actions are off by default; the audit page and Shipherd replies ar
   await openSettingsGroup(page, "external");
   const block = page.getByTestId("external-actions");
   await expect(block).toBeVisible();
-  for (const kind of EXTERNAL_ACTIONS) await expect(block.getByTestId(`external-${kind}`)).not.toBeChecked();
+  // 预审和复盘默认停用（BTL-308）：「把简报贴进 PR 描述」不列。
+  for (const kind of EXTERNAL_ACTIONS.filter((k) => externalActionShown(k, false))) await expect(block.getByTestId(`external-${kind}`)).not.toBeChecked();
   await block.getByTestId("external-ci_rerun").click();
   await expect(block.getByTestId("external-ci_rerun")).toBeChecked();
   await openAllWork(page);

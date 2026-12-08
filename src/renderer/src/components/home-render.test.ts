@@ -51,15 +51,19 @@ describe("Sidebar", () => {
     expect(html.split('class="feature-group"').length - 1).toBe(2);
   });
 
-  it("has no lessons entry with pre-review and lessons switched off (BTL-308); the rest of the group stays", () => {
+  it("with pre-review and lessons switched off (BTL-308) the lessons entry is renamed to checks and baselines and the pre-review queue is gone; the rest of the group stays", () => {
     stubReviewLessons(false);
     const html = render(null);
-    expect(html).not.toContain('data-testid="lessons-nav"');
+    expect(html).toContain('data-testid="lessons-nav"');
+    expect(html).toContain(S.lessonsBare);
     expect(html).not.toContain('data-testid="nav-prereview"');
     expect(html).not.toContain(S.lessons);
     for (const s of [S.selfGroup, S.effectNav, S.audit, S.settings]) expect(html).toContain(s);
     stubReviewLessons(true);
-    expect(render(null)).toContain('data-testid="lessons-nav"');
+    const on = render(null);
+    expect(on).toContain('data-testid="lessons-nav"');
+    expect(on).toContain(S.lessons);
+    expect(on).not.toContain(S.lessonsBare);
   });
 
   it("shows the your-turn badge only above zero, with the count described for screen readers", () => {
@@ -92,13 +96,13 @@ describe("Notice (moved out of the Now page)", () => {
     expect(noticeKey({ kind: "cost", breaker: { subjectKind: "ticket", subjectId: "BTL-1" } } as unknown as NowNotice)).toBe("cost:ticket:BTL-1");
   });
 
-  it("a lessons-queue notice shows nothing with pre-review and lessons switched off (BTL-308); a check notice loses its look-at-checks button", () => {
+  it("a lessons-queue notice shows nothing with pre-review and lessons switched off (BTL-308); a check notice keeps its look-at-checks button", () => {
     const render = (notice: NowNotice) => renderToStaticMarkup(createElement(Notice, { notice, now: 0, onOpen: () => {}, onGo: () => {} }));
     const paused = { kind: "lessons_paused" } as NowNotice;
     const promoted = { kind: "check_promoted", eventId: 1, batchId: 5, names: ["a"], at: 1 } as NowNotice;
     stubReviewLessons(false);
     expect(render(paused)).toBe("");
-    expect(render(promoted)).not.toContain(`>${S.bt.open}<`);
+    expect(render(promoted)).toContain(`>${S.bt.open}<`);
     stubReviewLessons(true);
     expect(render(paused)).toContain(S.noticeLessonsPaused);
     expect(render(promoted)).toContain(`>${S.bt.open}<`);

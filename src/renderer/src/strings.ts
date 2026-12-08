@@ -941,6 +941,8 @@ const ZH = {
     conflict: "已有同名的 handoff.md，不是 Shipherd 写的，Shipherd 不会覆盖",
   } as Record<string, string>,
   lessons: "复盘与规矩",
+  /** 预审和复盘停用（BTL-308）时这一页的名字：只剩检查、仓库现状、导入导出。 */
+  lessonsBare: "检查与仓库现状",
   lessonsPendingTitle: "待确认",
   /** 复盘与规矩页默认收起的一块（BTL-244）。 */
   lessonsAdvanced: "高级",
@@ -2553,6 +2555,7 @@ const ZH = {
     ctlEmpty: "子 session 的完成和卡住汇报会按时间出现在这里。",
     messages: (n: number) => `消息（${n}）`,
     lessonsLede: "Shipherd 从合了的 PR 里总结出来的规矩。确认过的会在以后的 session 里提醒 agent。",
+    lessonsLedeBare: "合并前在仓库里跑的检查、各仓库的现状，以及配置的导入导出。",
     effectLede: (days: number) => `最近 ${days} 天 Shipherd 替你省了多少事、花了多少钱。`,
     effectTabs: { overview: "概况", trend: "趋势", spend: "花费明细", rework: "返工", automation: "自动化的效果" },
     auditLede: "Shipherd 替你做过的对外动作，一条一条可查。",
@@ -2590,7 +2593,7 @@ const ZH = {
       `拦下 ${blocked} 次，被绕过 ${bypasses} 次、无视 ${ignored} 次，绕过率 ${rate}（上限 ${max}）`,
     lifecycleNoReduction: (before: string, after: string, prs: number) => `上线前每个 PR ${before} 条同类评论，上线后 ${after} 条（${prs} 个 PR）`,
     lifecycleAction: { promote: "自动升级", demote: "自动降级", flag: "标了待复查", cleared: "复查标记已清除，从清除时重新统计" } as Record<"promote" | "demote" | "flag" | "cleared", string>,
-    actError: { not_found: "已经不在了，刷新看看", conflict: "这批之后又改过，没有撤销", not_undoable: "这一批不能撤销" } as Record<string, string>,
+    actError: { not_found: "已经不在了，刷新看看", conflict: "这批之后又改过，没有撤销", not_undoable: "这一批不能撤销", disabled: "回测已停用" } as Record<string, string>,
     actFailed: (code: string) => `没做成（${code}）`,
     needsReview: "待复查",
     clearReview: "清除复查标记",

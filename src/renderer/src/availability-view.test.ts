@@ -230,14 +230,13 @@ describe("notices and availability with pre-review and lessons switched off (BTL
     expect(noticeShown({ kind: "check_promoted", eventId: 1, batchId: 5, names: ["a"], at: 1 }, false)).toBe(true);
   });
 
-  it("drops the lessons wording and the buttons that lead to the lessons queue or page", () => {
+  it("drops the lessons wording and the buttons that lead to the lessons queue or the lessons; keeps look-at-checks", () => {
     const limited = { kind: "claude_limited" as const, hit, retryAt: at, lessonsPaused: true };
     expect(noticeText(limited, S, now, false)).toEqual({ text: "Claude 用量已达上限，14:30 恢复", actions: ["health"] });
     expect(noticeText(limited, S, now, true)).toEqual({ text: "Claude 用量已达上限，14:30 恢复，复盘已暂停", actions: ["resume", "health"] });
     const promoted = { kind: "check_promoted" as const, eventId: 1, batchId: 5, names: ["a"], at: 1 };
     expect(noticeText(promoted, S, now, true).actions).toContain("checks");
-    expect(noticeText(promoted, S, now, false).actions).not.toContain("checks");
-    expect(noticeText(promoted, S, now, false).actions).toEqual(noticeText(promoted, S, now, true).actions.filter((a) => a !== "checks"));
+    expect(noticeText(promoted, S, now, false).actions).toEqual(noticeText(promoted, S, now, true).actions);
   });
 
   it("the health page has no lessons-queue row and no pause or resume buttons", () => {

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { EXTERNAL_ACTIONS, EXTERNAL_ACTION_SETTINGS } from "../../../shared/external";
 import type { EditableSettings } from "../../../shared/settings";
 import { api, reviewLessonsUi } from "../api";
+import { externalActionShown } from "../review-lessons-view";
 import { reportError } from "../errors";
 import { S } from "../strings";
 import { useSettingsForm } from "./useSettingsForm";
@@ -42,7 +43,8 @@ export function ExternalActionSettings() {
     <section className="external-actions" data-testid="external-actions">
       <h2>{S.externalHeading}</h2>
       <p className="muted">{reviewLessonsUi() ? S.externalIntro : S.externalIntroBare}</p>
-      {EXTERNAL_ACTIONS.map((kind) => {
+      {/* 预审停用（BTL-308）时没有简报，「把简报贴进 PR 描述」这一项不列。 */}
+      {EXTERNAL_ACTIONS.filter((kind) => externalActionShown(kind, reviewLessonsUi())).map((kind) => {
         const key = EXTERNAL_ACTION_SETTINGS[kind];
         return (
           <div key={kind} className="external-action">

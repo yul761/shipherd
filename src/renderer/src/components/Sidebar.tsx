@@ -48,7 +48,7 @@ function DotMark({ dot }: { dot: Dot | null }) {
 
 /** 侧栏（BTL-242 起 memo）：App 每次刷新都重画，列表没变时这里不跟着画。 */
 export const Sidebar = memo(function Sidebar({ tickets, features, youCount, dots, route, onNavigate, keepAwake, onKeepAwake }: Props) {
-  // 预审和复盘停用（BTL-308 的内部开关关着）时没有预审队列、「复盘与规矩」两个入口，也不去取它们的数据。
+  // 预审和复盘停用（BTL-308 的内部开关关着）时没有预审队列，也不去取它的数据；「复盘与规矩」换成不提复盘的名字（只剩检查那几块）。
   const reviewLessons = reviewLessonsUi();
   const badge = youCount !== null && youCount > 0 ? youCount : 0;
   const activeKey = route.page === "ticket" ? route.key : null;
@@ -81,7 +81,7 @@ export const Sidebar = memo(function Sidebar({ tickets, features, youCount, dots
       <button className={cls("nav shipherd", route.page === "shipherd")} onClick={() => onNavigate({ page: "shipherd" })}>{S.shipherdNav}</button>
       {reviewLessons && <PreReviewNav active={route.page === "prereview"} onNavigate={onNavigate} />}
       <h3 className="nav-group">{S.selfGroup}</h3>
-      {reviewLessons && <LessonsNav active={route.page === "lessons"} onNavigate={onNavigate} />}
+      {reviewLessons ? <LessonsNav active={route.page === "lessons"} onNavigate={onNavigate} /> : <ChecksNav active={route.page === "lessons"} onNavigate={onNavigate} />}
       <button className={cls("nav effect", route.page === "effect")} data-testid="nav-effect" onClick={() => onNavigate({ page: "effect" })}>{S.effectNav}</button>
       <button className={cls("nav", route.page === "audit")} onClick={() => onNavigate({ page: "audit" })}>{S.audit}</button>
       <button className={cls("nav", route.page === "settings")} onClick={() => onNavigate({ page: "settings" })}>{S.settings}</button>
@@ -111,6 +111,15 @@ function LessonsNav({ active, onNavigate }: { active: boolean; onNavigate: (r: R
   return (
     <button className={cls("nav", active)} data-testid="lessons-nav" title={lessonsPending > 0 ? S.lessonsNavCount(lessonsPending) : undefined} onClick={() => onNavigate({ page: "lessons" })}>
       {S.lessons}{lessonsPending > 0 ? ` · ${lessonsPending}` : ""}
+    </button>
+  );
+}
+
+/** 开关关着时同一页的入口：叫「检查与仓库现状」，不带待确认规矩的个数（也不去取）。 */
+function ChecksNav({ active, onNavigate }: { active: boolean; onNavigate: (r: Route) => void }) {
+  return (
+    <button className={cls("nav", active)} data-testid="lessons-nav" onClick={() => onNavigate({ page: "lessons" })}>
+      {S.lessonsBare}
     </button>
   );
 }
