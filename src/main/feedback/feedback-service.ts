@@ -31,7 +31,7 @@ export interface FeedbackServiceDeps {
   copyText: (text: string) => void;
   buildDiagnostics: () => Promise<DiagnosticsFile>;
   redactTerms: () => RedactTerms;
-  downloadsDir: () => string;
+  downloadsDir: () => string | Promise<string>;
   exists: (path: string) => boolean;
   writeFile: (path: string, text: string) => Promise<void>;
   showItemInFolder: (path: string) => void;
@@ -74,7 +74,7 @@ export class FeedbackService {
   /** 把刚给用户看过的那份存进下载目录（重名加 -1、-2…），在 Finder / 资源管理器里选中。 */
   async saveDiagnostics(): Promise<FeedbackSaveResult> {
     if (this.preview === null) throw new Error("no diagnostics preview to save");
-    const dir = this.d.downloadsDir();
+    const dir = await this.d.downloadsDir();
     const stamp = new Date(this.d.now()).toISOString().replace(/[:.]/g, "-").slice(0, 19);
     const base = `shipherd-diagnostics-redacted-${stamp}`;
     let name = `${base}.json`;

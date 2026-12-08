@@ -7,7 +7,7 @@ import { tempDir } from "../test-utils";
 import { memoryServers, TICKET_MCP_SUBDIR, writeTicketMcpConfig } from "./mcp-config";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
-const indexSource = readFileSync(join(root, "src", "main", "index.ts"), "utf8");
+const indexSource = readFileSync(join(root, "src", "main", "core", "bootstrap.ts"), "utf8");
 
 /** 仓库里的非测试 TypeScript 源文件（相对路径，用 /）。 */
 function sources(dir: string): string[] {
@@ -34,7 +34,7 @@ describe("the ticket memory MCP only reaches interactive sessions (P4-R6)", () =
     const importers = [...sources("src"), ...sources("memory-mcp")].filter((f) =>
       /from\s+["'][^"']*\/mcp-config["']/.test(readFileSync(join(root, f), "utf8")),
     );
-    expect(importers).toEqual(["src/main/index.ts"]);
+    expect(importers).toEqual(["src/main/core/bootstrap.ts"]);
 
     // memoryMcpConfig：一处定义、一处传给 SessionService，再一处给完整分叉（UI 重做第 5 层：跟开发 session 同一组 server，
     // 只读 hook 只放行 recall/facts/why）；别的地方（HandoffRunner、MCP 探测、定时任务）都拿不到。

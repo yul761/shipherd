@@ -122,7 +122,8 @@ function smoke(app, home, problems) {
   const exe = join(app, "Contents", "MacOS", "Shipherd");
   const env = { ...process.env, HOME: home };
   const main = run(exe, ["--smoke"], { env, timeout: 90_000 });
-  if (main.status !== 0 || !/pty-ok/.test(main.stdout ?? "")) problems.push(`smoke: Shipherd --smoke failed (exit ${main.status}, signal ${main.signal}):\n${both(main).trim()}`);
+  // pty-ok：主进程里的检查；core-ok：核心进程（utilityProcess，BTL-310）里的同一套检查。
+  if (main.status !== 0 || !/pty-ok/.test(main.stdout ?? "") || !/core-ok/.test(main.stdout ?? "")) problems.push(`smoke: Shipherd --smoke failed (exit ${main.status}, signal ${main.signal}):\n${both(main).trim()}`);
   const script = 'const { DatabaseSync } = require("node:sqlite"); const n = new DatabaseSync(":memory:").prepare("SELECT 41 + 1 AS n").get().n; let s = 0; for (let i = 0; i < 1e6; i++) s += i; process.stdout.write(`node-ok ${n}`);';
   const node = run(exe, ["-e", script], { env: { ...env, ELECTRON_RUN_AS_NODE: "1" }, timeout: 60_000 });
   if (node.status !== 0 || !/node-ok 42/.test(node.stdout ?? "")) problems.push(`smoke: ELECTRON_RUN_AS_NODE Shipherd failed (exit ${node.status}, signal ${node.signal}):\n${both(node).trim()}`);

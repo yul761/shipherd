@@ -25,7 +25,7 @@
   "src/main/fork/fork-service.ts": {"fsSync":5},
   "src/main/hooks/health.ts": {"fsSync":5},
   "src/main/hooks/inbox.ts": {"fsSync":1},
-  "src/main/index.ts": {"fsSync":16,"interval":2},
+  "src/main/index.ts": {"fsSync":1},
   "src/main/infoflow/infoflow-service.ts": {"interval":1},
   "src/main/lessons/drip.ts": {"fsSync":7},
   "src/main/lessons/enrich.ts": {"fsSync":1},

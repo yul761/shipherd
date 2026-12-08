@@ -69,9 +69,9 @@ describe("CI workflows (design 1.3, 11)", () => {
       expect(job.steps.some((s) => s.uses?.startsWith("actions/setup-node@") && s.with?.["node-version-file"] === ".node-version")).toBe(true);
       expect(job["timeout-minutes"]).toBeGreaterThan(0);
     }
-    // 装包、release 的 ci-gate 要等的是 push 到 main 的这次 run：所有检查都过了才打包。
+    // 装包、release 的 ci-gate 要等的是 push 到 main 的这次 run：所有检查都过了才打包。手动跑（workflow_dispatch）也打包，PR 上不打。
     expect(ci.jobs.package.needs).toEqual(["check", "unit", "e2e"]);
-    expect(ci.jobs.package.if).toBe("github.event_name == 'push'");
+    expect(ci.jobs.package.if).toBe("github.event_name == 'push' || github.event_name == 'workflow_dispatch'");
   });
 
   it("runs on pull requests, pushes to main, nightly and by hand, and only the nightly / manual run includes the slow parts (BTL-281)", () => {
@@ -176,10 +176,11 @@ describe("CI workflows (design 1.3, 11)", () => {
       const r = runs(job);
       expect(r.indexOf("pnpm build:hook")).toBeGreaterThan(r.indexOf("pnpm build"));
       expect(r.indexOf("pnpm dist")).toBeGreaterThan(r.indexOf("pnpm build:hook"));
-      expect(r.indexOf("node scripts/verify-package.mjs dist")).toBeGreaterThan(r.lastIndexOf("pnpm dist"));
+      // --smoke：Windows 上还跑包里的 Shipherd.exe --smoke（主进程 pty-ok、核心进程 core-ok，BTL-310）。
+      expect(r.indexOf("node scripts/verify-package.mjs dist --smoke")).toBeGreaterThan(r.lastIndexOf("pnpm dist"));
       const verify = job.steps.find((s) => s.run?.startsWith("node scripts/verify-mac-signing.mjs dist --mode "));
       expect(verify?.if).toBe("runner.os == 'macOS'");
-      expect(job.steps.indexOf(verify as Step)).toBeGreaterThan(job.steps.findIndex((s) => s.run === "node scripts/verify-package.mjs dist"));
+      expect(job.steps.indexOf(verify as Step)).toBeGreaterThan(job.steps.findIndex((s) => s.run === "node scripts/verify-package.mjs dist --smoke"));
     }
     // ci.yml never signs: ad-hoc only.
     expect(ci.jobs.package.steps.find((s) => s.run?.startsWith("node scripts/verify-mac-signing.mjs"))?.run).toBe("node scripts/verify-mac-signing.mjs dist --mode ad-hoc");

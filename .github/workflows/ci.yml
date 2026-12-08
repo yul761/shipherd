@@ -201,7 +201,8 @@ jobs:
 
   package:
     needs: [check, unit, e2e]
-    if: github.event_name == 'push'
+    # Also on a manual run (workflow_dispatch), to try the installers of a branch before it merges.
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     strategy:
       fail-fast: false
       matrix:
@@ -225,8 +226,9 @@ jobs:
       - run: pnpm build:hook
       - name: Installers (Windows unsigned, macOS ad-hoc)
         run: pnpm dist
-      - name: Verify the package contents (hook, memory MCP, node-pty prebuilds)
-        run: node scripts/verify-package.mjs dist
+      # On Windows also runs the packaged Shipherd.exe --smoke: the main-process checks (pty-ok) and the core process (core-ok).
+      - name: Verify the package contents (hook, memory MCP, node-pty prebuilds) and run the Windows package
+        run: node scripts/verify-package.mjs dist --smoke
       # The ad-hoc signature survives the zip and the dmg, and the packaged app, memory MCP runtime and hook run (BTL-258).
       - name: Verify the ad-hoc signature and run the packaged app
         if: runner.os == 'macOS'

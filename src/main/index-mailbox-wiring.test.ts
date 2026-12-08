@@ -6,7 +6,9 @@ import { describe, expect, it } from "vitest";
 // BTL-279 第四轮复核建议 1：index.ts 里巡检那一轮、补查回复、恢复全局总控、启动失败对话框的接线。
 // 判断本身抽成了纯函数（PatrolTurns.messageDelivered、wakeStateFor、startupErrorText），各自有单测；这里守着 index.ts 真的把它们接上。
 const root = fileURLToPath(new URL("../../", import.meta.url));
-const indexSource = readFileSync(join(root, "src", "main", "index.ts"), "utf8");
+const indexSource = readFileSync(join(root, "src", "main", "core", "bootstrap.ts"), "utf8");
+/** 主进程（BTL-310 之后只管窗口、托盘、菜单、生命周期，和终端宿主的守护）。 */
+const mainSource = readFileSync(join(root, "src", "main", "index.ts"), "utf8");
 
 /** index.ts 里从 start 开始到 close 为止的那一段。 */
 function block(start: string, close: string): string {
@@ -62,16 +64,20 @@ describe("index.ts mailbox and patrol wiring (BTL-279 fourth review)", () => {
     expect(block("const resumableCtx = {", "\n  };")).toMatch(/\n {4}latestShipherd: \(\) => sessionService\.latestShipherd\(\)\?\.id \?\? null,$/);
   });
 
-  it("the startup failure dialog shows startupErrorText, after the declined-backup branch", () => {
-    const fail = indexSource.slice(indexSource.lastIndexOf("    .then(bootstrap)"));
-    expect(fail).toMatch(/\.catch\(\(e: unknown\) => \{[\s\S]*if \(e instanceof DatabaseBackupError && e\.declined\) \{[\s\S]*return;\n {6}\}[\s\S]*dialog\.showErrorBox\(M\(\)\.startupFailed, startupErrorText\(e\)\);\n {6}app\.exit\(1\);/);
-    expect(indexSource.match(/startupErrorText\(/g)).toHaveLength(1);
+  // BTL-310：启动在核心进程里跑。失败时核心只报 fatal（备份失败单独一类，主进程问用户），别的错误带上 startupErrorText 的那句话；
+  // 主进程弹框说这句话、退出。核心进程自己不弹框。
+  it("the startup failure dialog shows startupErrorText, after the backup-failed branch", () => {
+    const entry = readFileSync(join(root, "src", "main", "core", "entry.ts"), "utf8");
+    expect(entry).toMatch(/if \(e instanceof DatabaseBackupError\) post\(\{ type: "fatal", fatal: \{ kind: "backup-failed", \.\.\.e\.failure \} \}\);\n\s+else post\(\{ type: "fatal", fatal: \{ kind: "startup-failed", text: startupErrorText\(e\) \} \}\);/);
+    expect(indexSource).not.toMatch(/startupErrorText\(|showErrorBox/);
+    const shell = readFileSync(join(root, "src", "main", "index.ts"), "utf8");
+    expect(shell).toMatch(/if \(f\.kind === "backup-failed"\) \{[\s\S]*?return;\n {2}\}[\s\S]*?if \(f\.kind === "startup-failed"\) dialog\.showErrorBox\(M\(\)\.startupFailed, f\.text\);\n {2}app\.exit\(1\);/);
   });
 });
 
 describe("index.ts mail-wakes-a-session wiring (BTL-272 rebase review suggestion 1)", () => {
   it("the background restore asks wake.ts's hasSessionMail with the queued messages and the head mapping", () => {
-    expect(indexSource).toContain('import { hasSessionMail as sessionMailWakes, headsWithWakingMail, wakesUrgently } from "./mailbox/wake";');
+    expect(indexSource).toContain('import { hasSessionMail as sessionMailWakes, headsWithWakingMail, wakesUrgently } from "../mailbox/wake";');
     expect(indexSource).toContain("  const headOf = (id: string): string => sessions.head(id)?.id ?? id;\n");
     // 只读这个 head 的（BTL-305：queuedForHead，和信箱 flush 同一个函数）。
     expect(indexSource).toContain("  const hasSessionMail = (headId: string): boolean => sessionMailWakes(queuedForHead(messagesRepo, headOf, headId), headOf, headId);\n");
@@ -112,14 +118,27 @@ describe("index.ts terminal-host crash wiring (BTL-300 pre-review S1)", () => {
   });
 
   it("the host restarting hands the lost terminals over once, through take()", () => {
-    const restart = block("    onRestart: () => {", "\n    },");
-    expect(restart).toContain("resumeAfterHostCrash?.(lostToHostCrash.take());");
+    // BTL-310：宿主由主进程守护，重启好了把新的 port 标成 restarted 交给核心；核心接上后恢复崩时带走的终端。
+    expect(mainSource).toContain("  onRestart: () => sendTermHostPort(true),\n");
+    expect(mainSource).toContain("  onLost: () => supervisor.notice(\"termHost.lost\", null),\n");
+    const connect = block("  termHostSlot.bind((port, restarted) => {", "\n  });");
+    expect(connect).toContain("    pty.connect(port);\n    if (restarted) resumeAfterHostCrash?.(lostToHostCrash.take());");
+    expect(indexSource).toContain('host.onNotice("termHost.lost", () => termHostLost?.());');
     expect(indexSource.match(/new LostTerminals\(sessions\)/g)).toHaveLength(1);
+  });
+
+  it("revive re-hands a port when the host is running (the core may have none), and otherwise goes through the crash guard", () => {
+    const from = mainSource.indexOf("function reviveTermHost(): void {");
+    const revive = mainSource.slice(from, mainSource.indexOf("\n}", from));
+    expect(revive).toContain("  if (termHost.running) {\n    sendTermHostPort(false);\n    return;\n  }");
+    expect(revive).toContain("if (!termHost.restartNow() && termHost.gaveUp) promptTermHostGaveUp();");
+    expect(mainSource).toContain("  termHostRevive: reviveTermHost,\n");
   });
 });
 
 describe("index.ts terminal-host stall hook (BTL-309 typing stress)", () => {
   it("the host supervisor gets the shared stallTargets only when test hooks are on", () => {
-    expect(indexSource).toContain("    stallTargets: testHooksEnabled(process.env, app.isPackaged) ? stallTargets : undefined,\n");
+    expect(mainSource).toContain("const TEST_HOOKS = testHooksEnabled(process.env, app.isPackaged);");
+    expect(mainSource).toContain("  stallTargets: TEST_HOOKS ? stallTargets : undefined,\n");
   });
 });

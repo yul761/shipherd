@@ -77,14 +77,18 @@ describe("PageReads (BTL-298 follow-up 7)", () => {
 describe("page reads cannot be bypassed (BTL-298 follow-up 7)", () => {
   it("every IPC handler in main goes through register's handle wrapper, which tracks its reads", () => {
     const main = join(__dirname, "..");
+    // BTL-310：界面的 invoke 经 port 进核心进程（register 挂在 RendererHub 上）；ipcMain.handle 只剩主进程自己的几个（剪贴板、选目录），也包 ipcHandler。
     const sites = sources(main, /\.ts$/).flatMap((f) => [...readFileSync(f, "utf8").matchAll(/ipcMain\.handle(?:Once)?\(/g)].map(() => rel(f)));
-    expect(sites).toEqual(["src/main/ipc/register.ts"]);
+    expect(sites).toEqual(["src/main/index.ts"]);
+    const shell = readFileSync(join(main, "index.ts"), "utf8");
+    expect(shell).toMatch(/const h = ipcHandler\(channel, fn, \{\}\);\s+ipcMain\.handle\(channel, \(_e, \.\.\.args: unknown\[\]\) => h\(\.\.\.args\)\);/);
     const register = readFileSync(join(main, "ipc", "register.ts"), "utf8");
-    const wrapper = register.slice(register.indexOf("const handle = (channel"), register.indexOf("ipcMain.handle(") + 200);
+    expect(register).not.toMatch(/ipcMain|from "electron"/);
+    const wrapper = register.slice(register.indexOf("const handle = (channel"), register.indexOf("d.router.handle(") + 200);
     // 外壳本身（只记读通道、读通道不交 onInvoked）在 ipc/handle.ts，handle.test 整条测。
-    expect(wrapper).toMatch(/const h = ipcHandler\(channel, fn, d\);\s+ipcMain\.handle\(channel, \(_e, \.\.\.args: unknown\[\]\) => h\(\.\.\.args\)\);/);
+    expect(wrapper).toMatch(/const h = ipcHandler\(channel, fn, d\);\s+d\.router\.handle\(channel, \(\.\.\.args: unknown\[\]\) => h\(\.\.\.args\)\);/);
     // 主进程真的把它传进去了。
-    expect(readFileSync(join(main, "index.ts"), "utf8")).toMatch(/onWrite: \(\) => viewCache\.invalidate\(\),\s+pageReads,/);
+    expect(readFileSync(join(main, "core", "bootstrap.ts"), "utf8")).toMatch(/onWrite: \(\) => viewCache\.invalidate\(\),\s+pageReads,/);
   });
 
   it("the cached view channels are exactly the ones the live store and the boards fetch, and nothing else in the renderer fetches them", () => {

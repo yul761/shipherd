@@ -13,7 +13,7 @@ import { readAllowlist, type Allowlist } from "../../lint/main-thread-rule.mjs";
  * 白名单引入时（4.5.0）的总数。只能往下改：删掉违规以后跑 `node lint/main-thread-count.mjs --write`，再把这里改成新的总数。
  * 往上改等于放开新的卡顿，不要这么做：新代码用异步 fs、异步子进程，定时器包 perfTick。
  */
-const CEILING = { fsSync: 248, procSync: 7, interval: 11 };
+const CEILING = { fsSync: 233, procSync: 7, interval: 9 };
 
 const PROBE = [
   'import { readFileSync, promises } from "node:fs";',

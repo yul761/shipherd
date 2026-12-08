@@ -249,11 +249,12 @@ test.describe("typing stress (BTL-309)", () => {
     }
   });
 
-  // 核心进程卡 5 秒（BTL-310）：打字和界面都要照常。核心进程登记了卡住钩子（stallTargets.register("core", …)）以后自动开始跑。
+  // 核心进程卡 5 秒（BTL-310）：打字和界面都要照常。核心进程一定登记了卡住钩子（stallTargets.register("core", …)），
+  // 没登记就是接线坏了：直接失败，不跳过。
   test("core stalled for 5s: typing and the UI stay responsive", async ({ makeSandbox, launch }) => {
     const { s, app, page } = await launchWithHooks(makeSandbox, launch);
     await openTerminal(app, page, s, "TYPE-3");
-    test.skip(!(await stallTargets(app)).includes("core"), "no core process registered a stall hook yet (BTL-310)");
+    expect(await stallTargets(app), "the core process registered its stall hook").toContain("core");
     const { r } = await typeThroughStall(app, page, "core");
     const v = report("core-stalled", r);
     expectAllInOrder(r);

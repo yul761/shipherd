@@ -197,7 +197,7 @@ describe("Invalidator", () => {
   });
 
   it("main wires show, restore and focus to windowBackHook, not to a full refresh (BTL-298 follow-up 1)", () => {
-    const index = readFileSync(join(__dirname, "..", "index.ts"), "utf8");
+    const index = readFileSync(join(__dirname, "..", "core", "bootstrap.ts"), "utf8");
     expect(index).toMatch(/windowBackHook = makeWindowBackHook\(invalidator\);/);
   });
 });

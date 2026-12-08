@@ -1,8 +1,10 @@
 // 检查 pnpm dist 的产物真的带上了该带的东西（计划 5 任务 10，承接任务 7 的遗留项）。
 // 用法：node scripts/verify-package.mjs [dist 目录]，按当前平台检查 win-unpacked 或 mac-arm64/Shipherd.app 和安装包。
 // 缺任何一项就列出来并以非零退出码结束；CI 在 pnpm dist 之后运行它。
-import { closeSync, existsSync, openSync, readdirSync, readSync, statSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readSync, rmSync, statSync } from "node:fs";
 import { Buffer } from "node:buffer";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -91,12 +93,43 @@ export function missingFromPackage(platform, distDir) {
   return missing;
 }
 
+/**
+ * --smoke（Windows；macOS 的在 verify-mac-signing.mjs 里）：跑 win-unpacked/Shipherd.exe --smoke。
+ * 主进程里的检查（sqlite、StateCore、node-pty 经 conpty 跑 echo）要打出 pty-ok，核心进程（utilityProcess，BTL-310）里的要打出 core-ok。
+ * HOME、APPDATA 指向临时目录，不碰这台机器上的数据。返回问题列表；空数组表示通过。
+ */
+export function windowsSmoke(distDir) {
+  const exe = join(distDir, "win-unpacked", "Shipherd.exe");
+  if (!existsSync(exe)) return [`smoke: ${exe} is missing`];
+  const scratch = mkdtempSync(join(tmpdir(), "shipherd-smoke-"));
+  try {
+    const home = join(scratch, "home");
+    for (const d of [home, join(home, "AppData", "Roaming"), join(home, "AppData", "Local")]) mkdirSync(d, { recursive: true });
+    const env = { ...process.env, HOME: home, USERPROFILE: home, APPDATA: join(home, "AppData", "Roaming"), LOCALAPPDATA: join(home, "AppData", "Local") };
+    const r = spawnSync(exe, ["--smoke"], { env, encoding: "utf8", timeout: 120_000 });
+    const out = `${r.stdout ?? ""}${r.stderr ?? ""}`.trim();
+    if (r.status !== 0 || !/pty-ok/.test(r.stdout ?? "") || !/core-ok/.test(r.stdout ?? "")) return [`smoke: Shipherd.exe --smoke failed (exit ${r.status}, signal ${r.signal}${r.error ? `, ${r.error.message}` : ""}):\n${out}`];
+    console.log(`smoke ok:\n${out}`);
+    return [];
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const dist = process.argv[2] ?? "dist";
+  const args = process.argv.slice(2);
+  const dist = args.find((a) => !a.startsWith("--")) ?? "dist";
   const missing = missingFromPackage(process.platform, dist);
   if (missing.length > 0) {
     console.error(`package is missing ${missing.length} expected item(s):\n${missing.map((m) => `  ${m}`).join("\n")}`);
     process.exit(1);
   }
   console.log(`package contents ok (${process.platform}, ${dist})`);
+  if (args.includes("--smoke") && process.platform === "win32") {
+    const problems = windowsSmoke(dist);
+    if (problems.length > 0) {
+      console.error(problems.join("\n"));
+      process.exit(1);
+    }
+  }
 }

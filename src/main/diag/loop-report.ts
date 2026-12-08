@@ -132,7 +132,7 @@ export function startLoopReporter(o: LoopReporterOptions): { block: LoopMonitor[
 export function isLoopReport(m: unknown): m is LoopReportMessage {
   if (!m || typeof m !== "object") return false;
   const r = m as Partial<LoopReportMessage>;
-  return r.type === LOOP_REPORT && r.v === 1 && typeof r.name === "string" && (r.kind === "utility" || r.kind === "worker");
+  return r.type === LOOP_REPORT && r.v === 1 && typeof r.name === "string" && (r.kind === "main" || r.kind === "utility" || r.kind === "worker");
 }
 
 /**
