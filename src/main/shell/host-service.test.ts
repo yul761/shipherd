@@ -1,3 +1,4 @@
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { memoryPortPair, RpcEndpoint, typedCaller } from "../../shared/rpc-endpoint";
 import type { HostRequests } from "../../shared/host-api";
@@ -37,7 +38,7 @@ describe("registerHostServices", () => {
   it("builds the save dialog's default path in main from the documents folder", async () => {
     const { call, calls } = setup();
     await expect(call("dialog.save", { defaultName: "x.json" })).resolves.toEqual({ path: "/p/documents/x.json" });
-    expect(calls[0]).toEqual(["save", { defaultPath: "/p/documents/x.json" }]);
+    expect(calls[0]).toEqual(["save", { defaultPath: path.join("/p/documents", "x.json") }]);
   });
 
   it("answers idle, metrics, clipboard and shell requests through Electron", async () => {
