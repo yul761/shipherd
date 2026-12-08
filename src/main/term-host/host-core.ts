@@ -20,6 +20,7 @@ import { attachSince, attachSnapshot } from "../sessions/pty-attach";
 import { isUserInput, PtyManager, type PtyFactory } from "../sessions/pty-manager";
 import { PtySubscriptions } from "../sessions/pty-subscriptions";
 import { INPUT_NOTIFY_MS, isDialogKey, RECHECK_TIMEOUT_MS, STATE_PUSH_MS, type HostCommands, type OpenParams, type TermState, type WireDeliverOptions } from "./protocol";
+import { perfTick } from "../diag/perf-stats";
 
 /** 没有新东西时也每隔这么久把所有终端重算一遍（草稿校正要等用户停手几秒，屏幕上的输入框才算数）。 */
 const FULL_RECOMPUTE_MS = 1000;
@@ -52,7 +53,7 @@ function errText(e: unknown): string | undefined {
 /** p 在 ms 之内没结果就用 fallback 的值（p 之后的结果丢掉）。 */
 function withTimeout<T>(p: Promise<T>, ms: number, fallback: () => T): Promise<T> {
   return new Promise<T>((resolve, reject) => {
-    const h = setTimeout(() => resolve(fallback()), ms);
+    const h = setTimeout(() => perfTick("termHost.recheckTimeout", () => resolve(fallback())), ms);
     p.then(
       (v) => {
         clearTimeout(h);

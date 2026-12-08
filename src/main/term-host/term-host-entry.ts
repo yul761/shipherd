@@ -4,6 +4,7 @@
 import { createNodePtyFactory } from "../sessions/pty-node";
 import { TermHostCore } from "./host-core";
 import type { PortLike } from "../../shared/rpc";
+import { perfTick } from "../diag/perf-stats";
 
 interface ParentPort {
   on(ev: "message", cb: (e: { data: unknown; ports: PortLike[] }) => void): void;
@@ -22,7 +23,7 @@ const core = new TermHostCore({
   factory: (bundled) => createNodePtyFactory({ bundledConpty: () => bundled, log: (m, e) => log(m, e) }),
   log,
   interval: (fn, ms) => {
-    const h = setInterval(fn, ms);
+    const h = setInterval(() => perfTick("termHost.tick", fn), ms);
     return { stop: () => clearInterval(h) };
   },
 });

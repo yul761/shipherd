@@ -45,6 +45,8 @@ interface Term {
   /** 已经截出缓冲的那部分输出留下的终端模式，回放时补在缓冲前面（见 modePrefix）。 */
   cutModes: Map<number, boolean>;
   lastOutputAt: number;
+  /** 流控暂停着读（BTL-300）：输出还在 pty 里排着，这段时间按一直在输出算（outputAt）。 */
+  paused: boolean;
   exited: boolean;
   /** claude 的 SessionStart hook 到了（信任文件夹之类的启动对话框已经过去）。 */
   started: boolean;
@@ -394,7 +396,7 @@ export class PtyManager {
     const proc = this.factory(spec.file, spec.args, { cwd: opts.cwd, env: opts.env, cols: opts.cols ?? 120, rows: opts.rows ?? 32 });
     const cols = opts.cols ?? 120, rows = opts.rows ?? 32;
     const term: Term = {
-      proc, chunks: [], chunkLen: 0, written: 0, epoch: nextEpoch++, cutModes: new Map(), lastOutputAt: 0, exited: false, started: false, lastUserInputAt: 0, draft: "", typedSinceEmpty: false, submittedDraft: null, lastEscAt: 0, openedAt: this.now(), seq: EscState.Ground, clearPendingFor: -1,
+      proc, chunks: [], chunkLen: 0, written: 0, epoch: nextEpoch++, cutModes: new Map(), lastOutputAt: 0, paused: false, exited: false, started: false, lastUserInputAt: 0, draft: "", typedSinceEmpty: false, submittedDraft: null, lastEscAt: 0, openedAt: this.now(), seq: EscState.Ground, clearPendingFor: -1,
       // 屏幕解析抛错时用回放缓冲重建（BTL-277）：和渲染进程挂终端时重放的是同一份。
       screen: new TermScreen(cols, rows, () => screenTail(term)), submittedAt: 0, held: null,
     };
@@ -529,7 +531,8 @@ export class PtyManager {
   private checkDraftOnScreen(termId: string, t: Term): void {
     const now = this.now();
     if (t.lastUserInputAt > 0 && now - t.lastUserInputAt < DRAFT_SCREEN_QUIET_MS) return;
-    if (t.lastOutputAt > 0 && now - t.lastOutputAt < DRAFT_OUTPUT_QUIET_MS) return;
+    const out = this.outputAt(t);
+    if (out > 0 && now - out < DRAFT_OUTPUT_QUIET_MS) return;
     const box = this.boxState(termId, t);
     if (box.empty === true) {
       t.typedSinceEmpty = false;
@@ -581,9 +584,15 @@ export class PtyManager {
     }
   }
 
-  /** 终端最后一次输出的时间；还没输出过、终端不在了返回 0。 */
+  /** 终端最后一次输出的时间；还没输出过、终端不在了返回 0。流控暂停着的算正在输出（现在）。 */
   lastOutputAt(termId: string): number {
-    return this.terms.get(termId)?.lastOutputAt ?? 0;
+    const t = this.terms.get(termId);
+    return t ? this.outputAt(t) : 0;
+  }
+
+  /** 判断「输出停没停」用的时间：暂停读的时候输出还排在 pty 里，不能当成安静了（BTL-300 复核）。 */
+  private outputAt(t: Term): number {
+    return t.paused && !t.exited ? this.now() : t.lastOutputAt;
   }
 
   /** 用户上一次在这个终端里输入的时间；没输入过、终端不在了返回 0。往里贴通知前看它，免得把用户打了一半的话一起提交。 */
@@ -636,11 +645,19 @@ export class PtyManager {
 
   /** 暂停读这个终端的输出（流控，BTL-300）；pty 不支持暂停就什么都不做。 */
   pause(termId: string): void {
-    this.guard(termId, "pause", () => this.terms.get(termId)?.proc.pause?.());
+    const t = this.terms.get(termId);
+    if (!t) return;
+    t.paused = true;
+    this.guard(termId, "pause", () => t.proc.pause?.());
   }
 
   resume(termId: string): void {
-    this.guard(termId, "resume", () => this.terms.get(termId)?.proc.resume?.());
+    const t = this.terms.get(termId);
+    if (!t) return;
+    // 刚接着读：排着的那些马上就来，从这一刻起算安静。
+    if (t.paused) t.lastOutputAt = this.now();
+    t.paused = false;
+    this.guard(termId, "resume", () => t.proc.resume?.());
   }
 
   killAll(): void {
@@ -785,6 +802,20 @@ export class PtyManager {
     return true;
   }
 
+  /**
+   * 复查回来以后：从判定就绪那一刻起终端又有了输出（或者暂停读了）。就绪是按「输入框以上没变」判的（状态栏一直在刷），
+   * 就看输入框以上还是不是那样。
+   */
+  private busySince(termId: string, quietSince: number, above: string | null): boolean {
+    const t = this.terms.get(termId);
+    if (!t || t.exited) return false;
+    if (t.paused) return true;
+    if (t.lastOutputAt === quietSince) return false;
+    if (above === null) return true;
+    const now = stableArea(this.screenLines(termId));
+    return now === null || now.join("\n") !== above;
+  }
+
   private async deliverOnce(termId: string, text: string, o: DeliverOptions): Promise<DeliverResult> {
     const idleMs = o.idleMs ?? 800;
     const stableMs = Math.max(idleMs, o.screenStableMs ?? SCREEN_STABLE_MS);
@@ -798,8 +829,10 @@ export class PtyManager {
       const now = this.now();
       // 从终端打开起算（BTL-279）：开了很久、只是 SessionStart 没来的不再从这次 deliver 起重新等一分钟（deliver 自己也只等一分钟）。
       const started = t.started || now - Math.min(start, t.openedAt) >= (o.startWaitMs ?? 60_000);
-      let idle = t.lastOutputAt > 0 && now - t.lastOutputAt >= idleMs;
-      if (!idle && started && t.lastOutputAt > 0) {
+      const out = this.outputAt(t);
+      let idle = out > 0 && now - out >= idleMs;
+      // 暂停读着的屏幕不会变，不能拿「输入框以上没变」当就绪。
+      if (!idle && started && out > 0 && !t.paused) {
         // 输出一直不停，但只是输入框下面的状态栏在刷新（BTL-269 review）：输入框以上的内容 stableMs 没变也算就绪。
         const above = stableArea(this.screenLines(termId));
         const key = above === null ? null : above.join("\n");
@@ -810,7 +843,18 @@ export class PtyManager {
       const dialog = (started && idle) || o.waitOutDialogs ? dialogOnScreen(this.screenLines(termId)) : false;
       if (dialog && o.waitOutDialogs) budgetFrom = now;
       if (started && idle && !dialog) {
-        if (o.recheck && !(await this.recheckPasses(termId, o.recheck))) return "blocked";
+        if (o.recheck) {
+          // 复查可能要等一个来回（BTL-300）：等的时候 claude 开始了一轮，就回去接着等就绪（按执行这一刻的状态算）。
+          const quietSince = t.lastOutputAt;
+          const above = shown?.key ?? null;
+          if (!(await this.recheckPasses(termId, o.recheck))) return "blocked";
+          if (this.busySince(termId, quietSince, above)) {
+            this.log(`pty ${termId}: output started while the delivery was being rechecked; waiting again`);
+            shown = null;
+            await new Promise((r) => setTimeout(r, 100));
+            continue;
+          }
+        }
         // 粘贴里的换行按终端的惯例写成 \r（xterm 的粘贴也是这样）：Windows 的 ConPTY 会吞掉输入里的 \n。
         const body = o.singleLine ? text.replace(/\s*\r?\n\s*/g, " ") : text.replace(/\r?\n/g, "\r");
         this.guard(termId, "deliver paste", () => t.proc.write(`\x1b[200~${body}\x1b[201~`));
@@ -830,7 +874,7 @@ export class PtyManager {
         return "exited";
       }
       const now = this.now();
-      if ((now - Math.max(t.lastOutputAt, pasted) >= (o.settleMs ?? 300)) || now - pasted >= (o.settleCapMs ?? 5000)) {
+      if ((now - Math.max(this.outputAt(t), pasted) >= (o.settleMs ?? 300)) || now - pasted >= (o.settleCapMs ?? 5000)) {
         this.guard(termId, "deliver enter", () => t.proc.write("\r"));
         const held = t.held ?? [];
         t.held = null;
@@ -887,7 +931,8 @@ export class PtyManager {
       const t = this.terms.get(termId);
       if (!t || t.exited) return false;
       const now = this.now();
-      if (t.lastOutputAt > 0 && now - t.lastOutputAt >= idleMs) {
+      const out = this.outputAt(t);
+      if (out > 0 && now - out >= idleMs) {
         this.guard(termId, "prefill write", () => t.proc.write(text));
         t.draft = nextDraft(t.draft, text);
         // 输入框里有了这些字：按字认提示（NO_COLOR 的 Try "…"）的规矩不能把它当空。

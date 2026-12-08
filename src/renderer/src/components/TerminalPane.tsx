@@ -103,6 +103,17 @@ export function TerminalPane({ termId, visible, hibernated = null, onClose, onRe
     };
   }, [termId, visible]);
 
+  // 退出了又开回来（续接、终端宿主重启后恢复，BTL-300）：主进程在退出时忘了它在显示，新进程按默认尺寸开的，重新告诉一次。
+  const lastExit = useRef<number | null>(null);
+  useEffect(() => {
+    const was = lastExit.current;
+    lastExit.current = exitCode;
+    if (!visible || was === null || exitCode !== null) return;
+    api.ptyVisible(termId, true);
+    const live = liveRef.current;
+    if (live) api.ptyResize(termId, live.term.cols, live.term.rows);
+  }, [exitCode, visible, termId]);
+
   // Windows / Linux 上右键和 Windows Terminal 一样：有选区复制，没有就粘贴。macOS 保持原样。
   function onContextMenu(e: React.MouseEvent) {
     const live = liveRef.current;

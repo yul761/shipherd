@@ -220,7 +220,7 @@ import { autoRefreshNeedsYou, refreshKindOf, SessionRefresher, startRefresh } fr
 import { SessionCleanup, working } from "./sessions/session-cleanup";
 import { Hibernator } from "./sessions/hibernator";
 import { WakeQueue } from "./sessions/wake-queue";
-import { Resumer, controllerMailSince, restartOrder, resumable, resumeStartOfWake, wakeStateFor } from "./sessions/resumer";
+import { Resumer, controllerMailSince, crashResumable, restartOrder, resumable, resumeStartOfWake, wakeStateFor } from "./sessions/resumer";
 import { childrenWorking } from "./sessions/managed-by";
 import { needsDiscovery, scanClaudeProjects, syncDiscovered, TranscriptLocator, UNCLAIMED_WINDOW_MS, type HeadCache } from "./sessions/discovery";
 import { fillBranchFromCwd, outsideSessionsOn } from "./sessions/outside-sessions";
@@ -377,6 +377,9 @@ import { loopWithWorkflow, preReviewWithWorkflow } from "./workflow/overrides";
 import { workflowControl } from "./workflow/workflow-control";
 import { workflowHandlers } from "./workflow/workflow-ipc";
 import { WorkflowService } from "./workflow/workflow-service";
+
+/** 终端宿主放弃自动重启以后，再问用户的最短间隔（BTL-300）。 */
+const TERM_HOST_PROMPT_EVERY_MS = 10 * 60_000;
 
 /** session 只是又有了输出时，最多隔这么久告诉界面一次（ticket 速览的上下文、最后一句）。 */
 const OUTPUT_NOTIFY_MS = 5000;
@@ -1011,8 +1014,10 @@ async function bootstrap(): Promise<void> {
   const pty = new PtyHostClient({
     // 每次起终端时读（BTL-294），宿主照这个决定用不用自带的 conpty.dll。
     bundledConpty: () => winBundledConptyOn(settings),
-    // 宿主崩太多次不再自动重启以后，用户开新 session 时再拉一次（设计 §8.3）。
-    revive: () => void termHost?.restartNow(),
+    // 宿主没在跑时开终端：从没起来过就起；崩太多次放弃了的不越过保护（后台开终端会把崩溃循环一直转下去），再问一次用户。
+    revive: () => {
+      if (!termHost?.restartNow() && termHost?.gaveUp) promptTermHostGaveUp();
+    },
     now: Date.now,
     log: (m, e) => logger(m, e),
     events: {
@@ -1022,9 +1027,9 @@ async function bootstrap(): Promise<void> {
       // 重启后自动恢复（BTL-256）：记下终端开着；Shipherd 运行时退出才清，退出 Shipherd 时留着，下次启动看得到。
       sessions.markTermOpen(id, Date.now());
     },
-    exit: (id, code) => {
-      // 平常的退出由宿主经 port 告诉渲染进程（排在最后一段输出后面）；宿主没了、起不来时宿主说不了，这里补一条。
-      if (code === HOST_LOST_EXIT_CODE || code === TERM_OPEN_FAILED_EXIT) safeSend(IPC.ptyExit, id, code);
+    exit: (id, code, reason) => {
+      // 平常的退出由宿主经 port 告诉渲染进程（排在最后一段输出后面）；宿主没了、起不来时宿主说不了，这里补一条（起不来的带上原因）。
+      if (code === HOST_LOST_EXIT_CODE || code === TERM_OPEN_FAILED_EXIT) safeSend(IPC.ptyExit, id, code, reason ?? null);
       if (closing) return;
       if (code === HOST_LOST_EXIT_CODE && !quitState.quitting) lostToHostCrash.push(id);
       if (!quitState.quitting) sessions.clearTermOpen(id);
@@ -1043,7 +1048,7 @@ async function bootstrap(): Promise<void> {
       const exitedHead = sessions.head(id);
       const exitedTicket = exitedHead?.ticketKey ?? null;
       try {
-        sessionService.handleExit(id);
+        sessionService.handleExit(id, { hostLost: code === HOST_LOST_EXIT_CODE });
       } catch (e) {
         logger("handleExit failed", e);
       }
@@ -1059,11 +1064,11 @@ async function bootstrap(): Promise<void> {
   termHost = new TermHostSupervisor({
     entry: TERM_HOST_ENTRY,
     log: (m, e) => logger(m, e),
+    // 卡死了（不回 ping）就 kill，走崩了重启那条路。
+    ping: () => pty.ping(),
     // 宿主没了：它的 pty 都跟着没了，开着的终端都按退出处理（退出码 HOST_LOST_EXIT_CODE），记下来等它重启后恢复。
-    onLost: () => {
-      lostToHostCrash = [];
-      pty.hostLost();
-    },
+    // 上一次崩了、还没等到重启的那些接着留着，重启后一起恢复。
+    onLost: () => pty.hostLost(),
     onRestart: () => {
       pty.connect(termHost!.backendPort());
       const ids = lostToHostCrash;
@@ -1071,9 +1076,28 @@ async function bootstrap(): Promise<void> {
       resumeAfterHostCrash?.(ids);
     },
     onGaveUp: () => {
-      if (win && !win.isDestroyed()) void dialog.showMessageBox(win, { type: "error", message: M().termHostGaveUp });
+      gaveUpPromptAt = null;
+      promptTermHostGaveUp();
     },
   });
+  /** 上一次问用户「终端宿主停了，要不要重新启动」的时间：放弃以后有终端要开时再问，最多十分钟一次。 */
+  let gaveUpPromptAt: number | null = null;
+  let gaveUpPromptOpen = false;
+  function promptTermHostGaveUp(): void {
+    const now = Date.now();
+    if (!win || win.isDestroyed() || gaveUpPromptOpen || (gaveUpPromptAt !== null && now - gaveUpPromptAt < TERM_HOST_PROMPT_EVERY_MS)) return;
+    gaveUpPromptOpen = true;
+    gaveUpPromptAt = now;
+    void dialog
+      .showMessageBox(win, { type: "error", message: M().termHostGaveUp, buttons: [M().termHostRestart, M().termHostLater], defaultId: 0, cancelId: 1 })
+      .then((r) => {
+        if (r.response === 0) termHost?.restartNow({ user: true });
+      })
+      .catch((e: unknown) => logger("asking about the terminal host failed", e))
+      .finally(() => {
+        gaveUpPromptOpen = false;
+      });
+  }
   /** 宿主崩了重启以后，把当时开着的终端用 --resume 开回来（不看 autoResumeAfterRestart：不是用户重启的）。恢复服务建好才接上。 */
   let resumeAfterHostCrash: ((ids: string[]) => void) | null = null;
   try {
@@ -3985,6 +4009,7 @@ async function bootstrap(): Promise<void> {
     running: (id) => gateTerm(id) !== null,
     // 熔断压着的不恢复：排完队（可能等了几分钟）Resumer 会按这个再看一次（BTL-290）。
     resumable: (h, insisted) => !costBreaker?.sessionPaused(h.id) && resumable(h, resumableCtx, insisted),
+    crashResumable: (h) => !costBreaker?.sessionPaused(h.id) && crashResumable(h),
     // 「关了的就打开」（BTL-279）：它自己的总控（全局总控 → epic 总控，epic 总控 → 它的 ticket / 修复 session）发来的指示。
     controllerMailSince: (headId) => controllerMailSince(queuedForHead(messagesRepo, headOf, headId), headId, headOf, mailboxControls),
     transcript: (id) => transcriptLocator.state(id),
@@ -4030,13 +4055,13 @@ async function bootstrap(): Promise<void> {
       const h = sessions.head(id);
       if (!h || seen.has(h.id)) return [];
       seen.add(h.id);
-      return !h.hibernatedAt && h.userEndedAt == null && resumable(h, resumableCtx) ? [h] : [];
+      return !h.hibernatedAt && h.userEndedAt == null && crashResumable(h) ? [h] : [];
     });
     if (heads.length === 0) return;
     const mail = headsWithWakingMail(messagesRepo.queued(), (id) => sessions.head(id)?.id ?? id);
     const order = restartOrder(heads, (id) => mail.has(id), (h) => h.ticketKey !== null && prWatcher.statusOf(h.ticketKey).some((p) => p.state === "open" || p.state === null));
     logger(`terminal host restarted: resuming ${order.length} of ${ids.length} terminal(s) it took down`);
-    void theResumer.resumeAll(order).then(
+    void theResumer.resumeAll(order, "hostCrash").then(
       (r) => {
         if (r.waitingMemory.length > 0) logger(`terminal host restarted: memory ran short, left closed: ${r.waitingMemory.join(", ")}`);
       },

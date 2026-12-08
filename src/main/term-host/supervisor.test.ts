@@ -1,6 +1,6 @@
 import { EventEmitter } from "node:events";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { MAX_QUICK_CRASHES, RESTART_DELAYS, STOP_GRACE_MS, TermHostSupervisor, type SupervisorDeps } from "./supervisor";
+import { HEALTH_EVERY_MS, HEALTH_MISSES, MAX_QUICK_CRASHES, RESTART_DELAYS, STOP_GRACE_MS, TermHostSupervisor, type SupervisorDeps } from "./supervisor";
 import { TERM_PORT_CHANNEL } from "../../shared/term-port";
 
 class FakeChild extends EventEmitter {
@@ -151,7 +151,22 @@ describe("TermHostSupervisor (BTL-300)", () => {
     expect(s.sup.running).toBe(true);
   });
 
-  it("restartNow brings it back after giving up (a new session was opened) and counts crashes afresh", () => {
+  it("after giving up, automatic restartNow calls (background opens, page loads) leave it stopped", () => {
+    const s = setup();
+    s.sup.start();
+    for (let i = 0; i <= MAX_QUICK_CRASHES; i++) {
+      s.last().die();
+      s.advance(10_000);
+    }
+    const n = s.children.length;
+    expect(s.sup.gaveUp).toBe(true);
+    expect(s.sup.restartNow()).toBe(false);
+    expect(s.sup.restartNow()).toBe(false);
+    expect(s.children).toHaveLength(n);
+    expect(s.calls.filter((c) => c === "gaveUp")).toHaveLength(1);
+  });
+
+  it("restartNow by the user brings it back after giving up and counts crashes afresh", () => {
     const s = setup();
     s.sup.start();
     for (let i = 0; i <= MAX_QUICK_CRASHES; i++) {
@@ -159,7 +174,8 @@ describe("TermHostSupervisor (BTL-300)", () => {
       s.advance(10_000);
     }
     expect(s.calls).toContain("gaveUp");
-    expect(s.sup.restartNow()).toBe(true);
+    expect(s.sup.restartNow({ user: true })).toBe(true);
+    expect(s.sup.gaveUp).toBe(false);
     expect(s.sup.running).toBe(true);
     expect(s.calls.at(-1)).toBe("restart");
     // 重新计数：再崩一次会自动重启，不会马上又放弃。
@@ -169,14 +185,33 @@ describe("TermHostSupervisor (BTL-300)", () => {
     expect(s.calls.filter((c) => c === "gaveUp")).toHaveLength(1);
   });
 
-  it("restartNow during a backoff starts it now and the pending timer does not start a second host", () => {
+  it("an automatic restartNow during a backoff waits for it instead of speeding up a crash loop", () => {
     const s = setup();
     s.sup.start();
     s.last().die();
     s.advance(RESTART_DELAYS[0]);
     s.last().die(); // 第二次：要等 RESTART_DELAYS[1]
     const before = s.children.length;
+    expect(s.sup.restartNow()).toBe(false);
+    expect(s.children).toHaveLength(before);
+    s.advance(RESTART_DELAYS[1]);
+    expect(s.children).toHaveLength(before + 1);
+  });
+
+  it("restartNow when it never started (the first start failed) starts it", () => {
+    const s = setup();
     expect(s.sup.restartNow()).toBe(true);
+    expect(s.children).toHaveLength(1);
+  });
+
+  it("restartNow by the user during a backoff starts it now and the pending timer does not start a second host", () => {
+    const s = setup();
+    s.sup.start();
+    s.last().die();
+    s.advance(RESTART_DELAYS[0]);
+    s.last().die(); // 第二次：要等 RESTART_DELAYS[1]
+    const before = s.children.length;
+    expect(s.sup.restartNow({ user: true })).toBe(true);
     expect(s.children).toHaveLength(before + 1);
     s.advance(10_000);
     expect(s.children).toHaveLength(before + 1);
@@ -221,6 +256,41 @@ describe("TermHostSupervisor (BTL-300)", () => {
     c.die(0);
     s.advance(STOP_GRACE_MS);
     expect(c.killed).toBe(false);
+  });
+
+  it("kills a host that stops answering pings, and the crash path restarts it", async () => {
+    let answer = true;
+    const s = setup({ ping: () => (answer ? Promise.resolve() : new Promise(() => undefined)) });
+    s.sup.start();
+    const first = s.last();
+    await vi.advanceTimersByTimeAsync(HEALTH_EVERY_MS * 5);
+    expect(first.killed).toBe(false);
+    answer = false;
+    await vi.advanceTimersByTimeAsync(HEALTH_EVERY_MS * (HEALTH_MISSES + 1));
+    expect(first.killed).toBe(true);
+    first.die(null as unknown as number);
+    s.advance(RESTART_DELAYS[0]);
+    expect(s.calls).toEqual(["lost", "restart"]);
+    expect(s.children).toHaveLength(2);
+  });
+
+  it("a failed ping counts as a miss; a good answer resets the count", async () => {
+    let n = 0;
+    const s = setup({ ping: () => (++n % HEALTH_MISSES === 0 ? Promise.resolve() : Promise.reject(new Error("no"))) });
+    s.sup.start();
+    await vi.advanceTimersByTimeAsync(HEALTH_EVERY_MS * HEALTH_MISSES * 4);
+    expect(s.last().killed).toBe(false);
+  });
+
+  it("stops pinging after stop", async () => {
+    const ping = vi.fn(() => Promise.resolve());
+    const s = setup({ ping });
+    s.sup.start();
+    await vi.advanceTimersByTimeAsync(HEALTH_EVERY_MS);
+    const n = ping.mock.calls.length;
+    s.sup.stop();
+    await vi.advanceTimersByTimeAsync(HEALTH_EVERY_MS * 5);
+    expect(ping.mock.calls.length).toBe(n);
   });
 
   it("forgets a destroyed renderer", () => {

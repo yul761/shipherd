@@ -2,6 +2,7 @@
 // 用法：node scripts/verify-package.mjs [dist 目录]，按当前平台检查 win-unpacked 或 mac-arm64/Shipherd.app 和安装包。
 // 缺任何一项就列出来并以非零退出码结束；CI 在 pnpm dist 之后运行它。
 import { closeSync, existsSync, openSync, readdirSync, readSync, statSync } from "node:fs";
+import { Buffer } from "node:buffer";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 

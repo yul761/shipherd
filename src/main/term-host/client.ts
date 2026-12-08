@@ -45,7 +45,8 @@ export interface PtyApi {
 
 export interface PtyHostClientEvents {
   opened?(termId: string): void;
-  exit(termId: string, code: number): void;
+  /** reason：终端起不来时（TERM_OPEN_FAILED_EXIT）宿主说的原因。 */
+  exit(termId: string, code: number, reason?: string): void;
   /** 用户在终端里按了键（宿主节流过的通知）：key 只在是对话框键时有。 */
   input?(termId: string, at: number, key?: string): void;
 }
@@ -123,11 +124,11 @@ export class PtyHostClient implements PtyApi {
     for (const id of ids) this.exited(id, HOST_LOST_EXIT_CODE);
   }
 
-  private exited(id: string, code: number): void {
+  private exited(id: string, code: number, reason?: string): void {
     if (!this.terms.delete(id)) return;
     this.localStarted.delete(id);
     try {
-      this.o.events.exit(id, code);
+      this.o.events.exit(id, code, reason);
     } catch (e) {
       this.log(`pty ${id}: exit handler failed`, e);
     }
@@ -170,7 +171,7 @@ export class PtyHostClient implements PtyApi {
       case "openFailed": {
         const p = payload as BackendEvents["openFailed"];
         this.log(`pty ${p.id}: the terminal host could not start it: ${p.message}`);
-        this.exited(p.id, TERM_OPEN_FAILED_EXIT);
+        this.exited(p.id, TERM_OPEN_FAILED_EXIT, p.message);
         return;
       }
       case "exit": {
@@ -390,16 +391,11 @@ export class PtyHostClient implements PtyApi {
     }
   }
 
-  /** 回放缓冲（判断 session 在干什么时看最后一段输出用）。宿主没了返回空。 */
-  async snapshot(termId: string): Promise<PtySnapshot> {
+  /** 回放缓冲（判断 session 在干什么时看最后一段输出用）。宿主没了就失败（EndpointClosedError）：不能拿空内容当终端的样子去判断。 */
+  snapshot(termId: string): Promise<PtySnapshot> {
     const ep = this.ep;
-    if (!ep || ep.isClosed) return { data: "", exitCode: null };
-    try {
-      return await ep.call<PtySnapshot>("snapshot", { id: termId });
-    } catch (e) {
-      if (e instanceof EndpointClosedError) return { data: "", exitCode: null };
-      throw e;
-    }
+    if (!ep || ep.isClosed) return Promise.reject(new EndpointClosedError());
+    return ep.call<PtySnapshot>("snapshot", { id: termId });
   }
 
   /** 等宿主把这个终端已有的输出都画到屏幕上、把状态推过来（测试用）。 */

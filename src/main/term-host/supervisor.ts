@@ -4,7 +4,8 @@
 // - 渲染进程那条：attachRenderer(webContents) 拿一条新的，一头交给宿主（替换之前的），一头 webContents.postMessage 给渲染进程。
 //   渲染进程（重新）加载时自己发 term:port-request 来要；宿主重启以后这里主动再发一条。
 // - 宿主退出（崩了、被杀了）：onLost 回调（PtyHostClient.hostLost），按退避重启，起来以后 onRestart 回调（接后端、恢复终端）。
-//   一分钟内崩太多次就不再自动重启，等下一次 open 时再试（restartNow）。
+//   一分钟内崩太多次就不再自动重启，等用户点「重新启动」（restartNow({ user: true })）。
+// - 卡死（不再回 ping）：连着 HEALTH_MISSES 次没回就 kill，走上面崩了重启的路（挂着的请求跟着失败，不会一直等）。
 // - 退出 Shipherd（stop）：先发 quit 让宿主自己结束 pty 再走，STOP_GRACE_MS 之后还在就直接 kill。
 import { MessageChannelMain, utilityProcess, type UtilityProcess, type WebContents } from "electron";
 import { perfTick } from "../diag/perf-stats";
@@ -17,6 +18,9 @@ export const CRASH_WINDOW_MS = 60_000;
 export const MAX_QUICK_CRASHES = 3;
 /** stop 时等宿主自己收尾的时间，过了就 kill。 */
 export const STOP_GRACE_MS = 2000;
+/** 多久 ping 一次宿主；连着 HEALTH_MISSES 次没按时回（上一次还没回、或者失败）就当它卡死了。 */
+export const HEALTH_EVERY_MS = 5000;
+export const HEALTH_MISSES = 3;
 
 export interface SupervisorDeps {
   /** 宿主入口打包后的文件（entry-path.ts）。 */
@@ -26,6 +30,8 @@ export interface SupervisorDeps {
   onRestart: () => void;
   /** 一分钟里崩太多次、不再自动重启了：提示用户。 */
   onGaveUp?: () => void;
+  /** 问宿主还活着没有（PtyHostClient.ping）；不给就不查。 */
+  ping?: () => Promise<unknown>;
   /** 测试用：换掉 utilityProcess.fork / MessageChannelMain。 */
   fork?: typeof utilityProcess.fork;
   channel?: () => { port1: Electron.MessagePortMain; port2: Electron.MessagePortMain };
@@ -36,9 +42,12 @@ export class TermHostSupervisor {
   private child: UtilityProcess | null = null;
   private stopping = false;
   private crashes: number[] = [];
-  /** 崩太多次，不再自动重启了（restartNow 才会再起）。 */
-  private gaveUp = false;
+  /** 崩太多次，不再自动重启了（用户的 restartNow 才会再起）。 */
+  private gaveUpFlag = false;
   private restartTimer: ReturnType<typeof setTimeout> | null = null;
+  private healthTimer: ReturnType<typeof setInterval> | null = null;
+  private pingOut = false;
+  private misses = 0;
   private readonly renderers = new Set<WebContents>();
   private readonly now: () => number;
 
@@ -54,6 +63,11 @@ export class TermHostSupervisor {
     return this.child !== null;
   }
 
+  /** 崩太多次，自动的重启都停了，等用户。 */
+  get gaveUp(): boolean {
+    return this.gaveUpFlag;
+  }
+
   /** 起宿主。fork 本身失败时抛错（第一次在启动时调，抛给调用方；重启时按崩了一次算）。 */
   start(): void {
     if (this.child || this.stopping) return;
@@ -63,11 +77,52 @@ export class TermHostSupervisor {
     child.stdout?.on("data", (b: Buffer) => this.d.log(`[term host] ${b.toString().trimEnd()}`));
     child.stderr?.on("data", (b: Buffer) => this.d.log(`[term host] ${b.toString().trimEnd()}`));
     child.on("exit", (code) => this.exited(child, code));
+    this.watch();
+  }
+
+  /** 定时 ping；宿主没在跑时不算。 */
+  private watch(): void {
+    if (!this.d.ping || this.healthTimer) return;
+    this.misses = 0;
+    this.healthTimer = setInterval(() => perfTick("termHost.health", () => this.checkHealth()), HEALTH_EVERY_MS);
+  }
+
+  private checkHealth(): void {
+    const child = this.child;
+    if (!child || this.stopping) return;
+    if (this.pingOut) {
+      this.missed(child, "did not answer a ping");
+      return;
+    }
+    this.pingOut = true;
+    void this.d.ping!().then(
+      () => {
+        if (this.child === child) this.misses = 0;
+      },
+      () => {
+        if (this.child === child) this.missed(child, "failed a ping");
+      },
+    ).finally(() => {
+      this.pingOut = false;
+    });
+  }
+
+  private missed(child: UtilityProcess, what: string): void {
+    if (++this.misses < HEALTH_MISSES) return;
+    this.misses = 0;
+    this.d.log(`the terminal host ${what} ${HEALTH_MISSES} times in a row; killing it so it restarts`);
+    try {
+      child.kill();
+    } catch (e) {
+      this.d.log("killing the stuck terminal host failed", e);
+    }
   }
 
   private exited(child: UtilityProcess, code: number): void {
     if (this.child !== child) return;
     this.child = null;
+    this.misses = 0;
+    this.pingOut = false;
     if (this.stopping) return;
     const reason = `the terminal host exited (code ${code})`;
     this.d.log(reason);
@@ -84,8 +139,8 @@ export class TermHostSupervisor {
     const now = this.now();
     this.crashes = [...this.crashes.filter((t) => now - t < CRASH_WINDOW_MS), now];
     if (this.crashes.length > MAX_QUICK_CRASHES) {
-      this.gaveUp = true;
-      this.d.log(`the terminal host crashed ${this.crashes.length} times in a minute; not restarting it until a terminal is opened`);
+      this.gaveUpFlag = true;
+      this.d.log(`the terminal host crashed ${this.crashes.length} times in a minute; not restarting it until the user asks`);
       try {
         this.d.onGaveUp?.();
       } catch (e) {
@@ -98,14 +153,16 @@ export class TermHostSupervisor {
   }
 
   /**
-   * 马上重启（没在跑时）：用户开终端、页面要 port 时调。自动重启放弃以后从头计崩溃次数；退避中的那次提前做。
-   * 返回现在在不在跑。
+   * 没在跑时马上起：开终端、页面要 port 时调（自动的），用户点「重新启动」时带 user。
+   * 自动的不越过崩溃保护：放弃了就不起，退避中就等那一次（不然后台不停开终端会把崩溃循环一直转下去）；
+   * 只在从没起来过（启动时 fork 就失败了）时直接起。用户的：放弃了从头计崩溃次数，退避中的那次提前做。返回现在在不在跑。
    */
-  restartNow(): boolean {
+  restartNow(o: { user?: boolean } = {}): boolean {
     if (this.stopping) return false;
     if (this.child) return true;
-    if (this.gaveUp) {
-      this.gaveUp = false;
+    if (!o.user && (this.gaveUpFlag || this.restartTimer)) return false;
+    if (this.gaveUpFlag) {
+      this.gaveUpFlag = false;
       this.crashes = [];
     }
     if (this.restartTimer) clearTimeout(this.restartTimer);
@@ -162,6 +219,8 @@ export class TermHostSupervisor {
   /** 退出 Shipherd：让宿主结束它的 pty 再走，不再重启。STOP_GRACE_MS 之后还没走就 kill。 */
   stop(): void {
     this.stopping = true;
+    if (this.healthTimer) clearInterval(this.healthTimer);
+    this.healthTimer = null;
     if (this.restartTimer) clearTimeout(this.restartTimer);
     this.restartTimer = null;
     const c = this.child;

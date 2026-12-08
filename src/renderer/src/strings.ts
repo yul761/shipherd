@@ -1,4 +1,4 @@
-import { TERM_HOST_LOST_EXIT } from "../../shared/term-port";
+import { TERM_HOST_LOST_EXIT, TERM_OPEN_FAILED_EXIT } from "../../shared/term-port";
 import type { BridgeLink, BridgeProblem } from "../../shared/mobile-bridge";
 import type { DevSendBlock, ForkRefusal } from "../../shared/fork";
 import type { BacktestSkipReason, CheckLifecycleReason, PromotionBlocker } from "../../shared/backtest";
@@ -785,7 +785,7 @@ const ZH = {
   },
   noSessions: "还没有 session。点“新 session”开始。",
   resume: "续接",
-  exited: (code: number) => (code === TERM_HOST_LOST_EXIT ? "终端宿主意外重启了，正在用 --resume 恢复这个 session…" : `claude 已退出（退出码 ${code}）`),
+  exited: (code: number) => (code === TERM_OPEN_FAILED_EXIT ? "claude 没能启动（终端打不开），原因见上面。" : code === TERM_HOST_LOST_EXIT ? "终端宿主意外重启了，Shipherd 正在用 --resume 把它接回来；没接回来的话点「续接」。" : `claude 已退出（退出码 ${code}）`),
   branchMismatch: (current: string, expected: string) => `仓库当前在 ${current} 上，这个 ticket 的分支是 ${expected}。`,
   branchBusy: (ticket: string, branch: string) => `这个目录正被 ${ticket} 用着（branch ${branch}），切过去会影响它。`,
   dirtyWarning: "工作区有未提交的改动，不会自动切换分支。",

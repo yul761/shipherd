@@ -9,6 +9,7 @@ import { Terminal } from "@xterm/xterm";
 import { api, platform, terminalCacheMaxPref, terminalRendererPref } from "../api";
 import { termPort } from "../term-port";
 import type { TermAttached, TermMark } from "../../../shared/term-port";
+import { EndpointClosedError } from "../../../shared/term-endpoint";
 import { setXtermRenderer } from "../diag";
 import { reportError } from "../errors";
 import { clipboardAction } from "../terminal-keys";
@@ -69,6 +70,8 @@ export class LiveTerminal {
   private listening = false;
   /** xterm 里已经写过东西：没有 mark 时（上次取快照失败）重放之前先清屏，免得重复。 */
   private dirty = false;
+  /** 宿主重启后挂上时宿主不认识它（isUnknownTerm）：恢复后的第一段输出先清屏。 */
+  private resetOnData = false;
   /** 每次挂上加一：摘下又挂回时，上一次还没回来的回包不再写进来。 */
   private loadSeq = 0;
   private disposed = false;
@@ -160,7 +163,16 @@ export class LiveTerminal {
             port.ack(this.termId, data.length);
             return;
           }
-          this.term.write(data, () => port.ack(this.termId, data.length));
+          // 宿主重启后不认识的终端恢复了：旧屏幕清掉再写新的（不然新画面叠在旧的上面）。
+          if (this.resetOnData) {
+            this.resetOnData = false;
+            this.term.reset();
+          }
+          // 窗口藏着（托盘、最小化）时 xterm 的写入回调被节流到一秒一次以上：收到就 ack，免得宿主暂停读、claude 卡在输出上。
+          if (document.hidden) {
+            port.ack(this.termId, data.length);
+            this.term.write(data);
+          } else this.term.write(data, () => port.ack(this.termId, data.length));
           this.dirty = true;
           if (this.mark) this.mark = { epoch: this.mark.epoch, end: this.mark.end + data.length };
           // 退出后又收到数据，说明终端被重新打开（续接）了。
@@ -168,8 +180,11 @@ export class LiveTerminal {
         }),
         port.onExit(this.termId, (code) => this.setExit(code)),
         // 宿主没了、终端起不来：这两种退出宿主说不了，主进程补一条（BTL-300）。
-        api.onPtyExit((id, code) => {
-          if (id === this.termId) this.setExit(code);
+        api.onPtyExit((id, code, reason) => {
+          if (id !== this.termId) return;
+          // 起不来的原因写在终端里（退出提示只说起不来），用户不用去翻日志。
+          if (reason) this.term.write(`\r\n\x1b[31m${reason.replace(/\r?\n/g, "\r\n")}\x1b[0m\r\n`);
+          this.setExit(code);
         }),
         // 换了新 port（宿主崩了重启）：挂着的重新挂；mark 是旧宿主的，补不上，宿主会回整份快照。
         port.onReconnect(() => {
@@ -189,8 +204,10 @@ export class LiveTerminal {
         if (isUnknownTerm(snap)) {
           this.mark = null;
           this.ready = true;
+          this.resetOnData = true;
           return;
         }
+        this.resetOnData = false;
         if (snap.reset || (mark === null && this.dirty)) this.term.reset();
         this.term.write(snap.data);
         this.dirty = true;
@@ -204,7 +221,8 @@ export class LiveTerminal {
           this.mark = null;
           this.ready = true;
         }
-        reportError(e);
+        // port 换了（宿主重启）：onReconnect 会重新挂，不是错。
+        if (!(e instanceof EndpointClosedError)) reportError(e);
       });
   }
 

@@ -38,7 +38,7 @@ describe("index.ts mailbox and patrol wiring (BTL-279 fourth review)", () => {
   });
 
   it("a terminal exiting, and a session being hidden, forget that head's patrol records", () => {
-    const exit = block("    exit: (id, code) => {", "\n    },");
+    const exit = block("    exit: (id, code, reason) => {", "\n    },");
     expect(exit).toContain("      patrolTurns.forget(sessions.head(id)?.id ?? id);\n");
     // 退出 Shipherd 时（closing）不管：那时这些内存都不要了。
     expect(exit.indexOf("patrolTurns.forget")).toBeGreaterThan(exit.indexOf("if (closing) return;"));

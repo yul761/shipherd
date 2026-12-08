@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { Session } from "../../shared/types";
 import type { SessionMessage } from "../db/session-messages-repo";
 import { WakeQueue } from "./wake-queue";
-import { MAX_RESUME_ATTEMPTS, MEMORY_RETRY_MS, RESUME_RETRY_MS, Resumer, controllerMailSince, restartOrder, resumable, resumeStartOfWake, wakeStateFor, type ResumerDeps, type WakeState } from "./resumer";
+import { MAX_RESUME_ATTEMPTS, MEMORY_RETRY_MS, RESUME_RETRY_MS, Resumer, controllerMailSince, crashResumable, restartOrder, resumable, resumeStartOfWake, wakeStateFor, type ResumerDeps, type WakeState } from "./resumer";
 
 const session = (over: Partial<Session> = {}): Session => ({
   id: "s1", ticketKey: "ABC-1", cwd: "/w", origin: "shipherd", gitBranch: null, firstPrompt: null, lastActivityAt: null, waitingForInput: false,
@@ -48,6 +48,21 @@ describe("resumable", () => {
   it("leaves out archived tickets and epics", () => {
     expect(resumable(session(), { ...ctx, ticketArchived: () => true })).toBe(false);
     expect(resumable(session({ ticketKey: null, featureId: 3, coordinator: true }), { ...ctx, epicArchived: () => true })).toBe(false);
+  });
+});
+
+describe("crashResumable (BTL-300: the terminal host took it down)", () => {
+  it("takes every kind that can be reopened, whoever opened it", () => {
+    expect(crashResumable(session({ spawnedBy: null }))).toBe(true);
+    expect(crashResumable(session({ origin: "discovered" as Session["origin"], spawnedBy: null }))).toBe(true);
+    expect(crashResumable(session({ id: "g1", ticketKey: null, shipherd: true, spawnedBy: null }))).toBe(true);
+    expect(crashResumable(session({ ticketKey: null, featureId: 3, coordinator: true, spawnedBy: null }))).toBe(true);
+  });
+  it("still leaves out lesson sessions, hidden, replaced ones and ones with no kind to open", () => {
+    expect(crashResumable(session({ ticketKey: null, lessonRunId: 4 }))).toBe(false);
+    expect(crashResumable(session({ dismissed: true }))).toBe(false);
+    expect(crashResumable(session({ replacedBy: "s2" }))).toBe(false);
+    expect(crashResumable(session({ ticketKey: null, featureId: null, shipherd: false }))).toBe(false);
   });
 });
 
@@ -392,6 +407,34 @@ describe("Resumer", () => {
     expect(done).toEqual({ resumed: ["a"], waitingMemory: ["b", "c"] });
     expect(admit).toHaveBeenCalledTimes(2);
     expect(d.open).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("Resumer after a terminal host crash (BTL-300)", () => {
+  it("reopens a ticket session the user opened, which a restart leaves closed", async () => {
+    const mine = session({ spawnedBy: null });
+    const { r, d } = setup({ head: () => mine });
+    await expect(r.resumeAll([mine])).resolves.toEqual({ resumed: [], waitingMemory: [] });
+    expect(d.open).not.toHaveBeenCalled();
+    await expect(r.resumeAll([mine], "hostCrash")).resolves.toEqual({ resumed: ["s1"], waitingMemory: [] });
+    expect(d.open).toHaveBeenCalledTimes(1);
+  });
+  it("checks the crash rule again after queueing (cost breaker in index.ts)", async () => {
+    const mine = session({ spawnedBy: null });
+    let paused = false;
+    const admit = vi.fn(async () => {
+      paused = true;
+      return { ok: true as const, release: () => undefined };
+    });
+    const { r, d } = setup({ head: () => mine, admit, crashResumable: (h) => !paused && crashResumable(h) });
+    await expect(r.request("s1", "hostCrash")).resolves.toEqual({ state: "not_managed" });
+    expect(d.open).not.toHaveBeenCalled();
+  });
+  it("does not reopen what the user ended", async () => {
+    const mine = session({ spawnedBy: null, userEndedAt: 5 });
+    const { r, d } = setup({ head: () => mine });
+    await expect(r.request("s1", "hostCrash")).resolves.toEqual({ state: "ended_by_user" });
+    expect(d.open).not.toHaveBeenCalled();
   });
 });
 

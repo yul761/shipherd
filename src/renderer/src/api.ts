@@ -332,7 +332,8 @@ export const api = {
   memoryWhy: (ticketKey: string, factId: string) => call<WhyEntry[] | null>(IPC.memoryWhy, ticketKey, factId),
   usageSummary: () => call<UsageSummary>(IPC.usageSummary),
   dismissActivity: (sessionId: string) => call<void>(IPC.activityDismiss, sessionId),
-  onPtyExit: (cb: (termId: string, code: number) => void) => window.shipherd.on(IPC.ptyExit, cb),
+  /** reason：终端起不来（TERM_OPEN_FAILED_EXIT）时的原因，别的为 null。 */
+  onPtyExit: (cb: (termId: string, code: number, reason: string | null) => void) => window.shipherd.on(IPC.ptyExit, cb),
   /** 不给 scopes 只听 data；跟着 session 活动变的视图传 LIVE_SCOPES（BTL-242）。 */
   onStateChanged: (cb: (scopes: StateScope[]) => void, scopes?: readonly StateScope[]) => {
     ensureStateBus();
