@@ -219,25 +219,25 @@ export class RpcEndpoint {
 }
 
 /** 请求表：名字 → 参数和结果（host-api.ts 里的 HostRequests 等）。 */
-export type RpcMap = { [method: string]: { params: unknown; result: unknown } };
+export type RpcMap<M> = { [K in keyof M]: { params: unknown; result: unknown } };
 
 /** 按请求表带类型地发请求。 */
-export function typedCaller<M extends RpcMap>(ep: RpcEndpoint): <K extends keyof M & string>(method: K, params: M[K]["params"], opts?: RequestOptions) => Promise<M[K]["result"]> {
+export function typedCaller<M extends RpcMap<M>>(ep: RpcEndpoint): <K extends keyof M & string>(method: K, params: M[K]["params"], opts?: RequestOptions) => Promise<M[K]["result"]> {
   return (method, params, opts) => ep.request(method, params, opts) as Promise<never>;
 }
 
 /** 按请求表带类型地装 handler。 */
-export function typedHandler<M extends RpcMap>(ep: RpcEndpoint): <K extends keyof M & string>(method: K, fn: (params: M[K]["params"]) => M[K]["result"] | Promise<M[K]["result"]>) => void {
+export function typedHandler<M extends RpcMap<M>>(ep: RpcEndpoint): <K extends keyof M & string>(method: K, fn: (params: M[K]["params"]) => M[K]["result"] | Promise<M[K]["result"]>) => void {
   return (method, fn) => ep.handle(method, fn as Handler);
 }
 
 /** 按推送表带类型地发推送。 */
-export function typedEmitter<E extends Record<string, unknown>>(ep: RpcEndpoint): <K extends keyof E & string>(name: K, payload: E[K]) => void {
+export function typedEmitter<E extends { [K in keyof E]: unknown }>(ep: RpcEndpoint): <K extends keyof E & string>(name: K, payload: E[K]) => void {
   return (name, payload) => ep.emit(name, payload);
 }
 
 /** 按推送表带类型地订阅。 */
-export function typedListener<E extends Record<string, unknown>>(ep: RpcEndpoint): <K extends keyof E & string>(name: K, cb: (payload: E[K]) => void) => () => void {
+export function typedListener<E extends { [K in keyof E]: unknown }>(ep: RpcEndpoint): <K extends keyof E & string>(name: K, cb: (payload: E[K]) => void) => () => void {
   return (name, cb) => ep.onEvent(name, cb as (p: unknown) => void);
 }
 
@@ -256,8 +256,8 @@ export function memoryPortPair(o: { json?: boolean } = {}): [PortLike, PortLike]
         if (!peer.closed) for (const cb of peer.cbs) cb({ data });
       }, 0);
     },
-    on(_event: "message", cb: (e: { data: unknown }) => void) {
-      this.cbs.push(cb);
+    on(event: "message", cb: (e: { data: unknown }) => void) {
+      if (event === "message") this.cbs.push(cb);
       return this;
     },
     start() {},

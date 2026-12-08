@@ -232,7 +232,7 @@ describe("off by default: no thread, no network", () => {
       for (const m of valueImports) expect(m, `${f} imports ${m}`).not.toMatch(/bridge-core|relay-link|bridge-worker|mobile-crypto|mobile-worker/);
     }
     // index.ts 只经 ?nodeWorker 的 host 文件拿到 worker，不直接 import 桥的代码。
-    const index = readFileSync(fileURLToPath(new URL("../index.ts", import.meta.url)), "utf8");
+    const index = readFileSync(fileURLToPath(new URL("../core/bootstrap.ts", import.meta.url)), "utf8");
     expect(index).not.toMatch(/from "\.\/mobile\/(bridge-core|relay-link|bridge-worker|mobile-crypto|mobile-worker)"/);
   });
 

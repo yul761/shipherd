@@ -324,6 +324,15 @@ export const INVOKE_CHANNELS: readonly string[] = [
   IPC.mobileView, IPC.mobileSetEnabled, IPC.mobileSetRelay, IPC.mobilePair, IPC.mobileCancelPair, IPC.mobileUnpair, IPC.mobileAudit,
 ];
 /** 渲染进程 → 主进程，单向高频（键盘输入、尺寸变化）。 */
+/**
+ * BTL-310：只能在 Electron 主进程里处理的 invoke（剪贴板、挂在窗口上的选目录框）。其余 invoke 经 port 直接发给核心进程。
+ */
+export const MAIN_ONLY_INVOKE: readonly string[] = [IPC.clipboardRead, IPC.clipboardWrite, IPC.dialogPickDir];
+/** 主进程 ↔ preload 之间转交核心进程 port 的通道（不在 EVENT_CHANNELS 里，界面代码碰不到）。 */
+export const CORE_PORT_REQUEST = "core:port-request";
+export const CORE_PORT = "core:port";
+export const CORE_DOWN = "core:down";
+
 export const SEND_CHANNELS: readonly string[] = [IPC.ptyVisible, IPC.termPortRequest, IPC.diagRenderer];
 /** 主进程 → 渲染进程。 */
 export const EVENT_CHANNELS: readonly string[] = [IPC.ptyExit, IPC.stateChanged, IPC.activityEvent, IPC.memoryChanged, IPC.appKeepAwakeChanged, IPC.convAppended, IPC.turnChanged, IPC.forkChanged, IPC.appMenu];

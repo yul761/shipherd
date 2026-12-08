@@ -27,7 +27,7 @@ export interface DiagServiceDeps {
   /** 每类进程累计用过的 CPU 秒数（app.getAppMetrics 的 cumulativeCPUUsage 按 type 加起来）。 */
   cpuTimes?: () => Record<string, number>;
   /** 渲染进程最近的崩溃、卡住、恢复（BTL-262）。 */
-  rendererEvents?: () => unknown[];
+  rendererEvents?: () => unknown[] | Promise<unknown[]>;
   /** 信箱现在的状态（BTL-279）：导出时才读。 */
   mailbox?: () => unknown;
   /** BTL-299：每个窗口结束时的完整记录交给它（写进 perf-YYYY-MM-DD.jsonl）。 */
@@ -241,10 +241,20 @@ export class DiagService {
       // 还没结束的这一分钟也带上到现在为止的事件循环延迟（BTL-309：perf.eventLoop 的最后一项）。
       current: this.stats ? { ...this.stats.current(), eld: this.eld() } : { start: now, end: now, eld: null, sends: {}, invokes: {}, ops: {}, renderer: { longTasks: 0, totalMs: 0, maxMs: 0, xterm: null } },
       history: this.stats?.history() ?? [],
-      rendererEvents: this.d.rendererEvents?.() ?? [],
+      rendererEvents: await this.rendererEvents(),
       mailbox: this.mailboxState(),
       logTail: await readLogTail(this.d.logFile),
     });
+  }
+
+  /** 渲染进程的事件在主进程里（BTL-310）：拿不到也照样导出。 */
+  private async rendererEvents(): Promise<unknown[]> {
+    try {
+      return (await this.d.rendererEvents?.()) ?? [];
+    } catch (e) {
+      this.d.log(`diag: reading renderer events failed: ${String(e)}`);
+      return [];
+    }
   }
 
   /** 读信箱状态出错不该让整份诊断导不出来。 */

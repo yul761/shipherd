@@ -15,6 +15,11 @@ export class SecretsRepo {
       .run(name, value, at);
   }
 
+  /** 全部密文（核心进程启动时一次性请主进程解开旧版 safeStorage 的那些，BTL-310）。 */
+  values(): Uint8Array[] {
+    return (this.db.prepare(`SELECT value FROM secrets`).all() as { value: Uint8Array }[]).map((r) => new Uint8Array(r.value));
+  }
+
   delete(name: string): void {
     this.db.prepare(`DELETE FROM secrets WHERE name = ?`).run(name);
   }

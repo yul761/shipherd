@@ -4,6 +4,9 @@
 // 以后核心进程换成 Rust 独立进程时，这份接口原样保留，主进程这一侧不用改。
 import type { AppMenuAction } from "./update";
 
+export type AppPathName = "userData" | "temp" | "downloads" | "documents" | "desktop" | "exe" | "appData" | "home";
+export const APP_PATH_NAMES: readonly AppPathName[] = ["userData", "temp", "downloads", "documents", "desktop", "exe", "appData", "home"];
+
 export interface FileFilter {
   name: string;
   extensions: string[];
@@ -33,7 +36,7 @@ export interface HostAppMetric {
 }
 
 /** 渲染进程健康的事件（rendererHealth.events() 的形状，at 是 ISO 时间）。 */
-export type HostRendererEvent = Record<string, unknown>;
+export type HostRendererEvent = unknown;
 
 /** 核心 → 主进程的请求：名字 → 参数和结果。 */
 export interface HostRequests {
@@ -52,6 +55,8 @@ export interface HostRequests {
   "app.loginItem.set": { params: { openAtLogin: boolean }; result: null };
   /** 用户或系统要退出（Windows 注销、托盘菜单、崩溃对话框选了退出）。 */
   "app.quit": { params: null; result: null };
+  /** app.getPath 的实时值（e2e 会在运行中改下载目录）。 */
+  "app.getPath": { params: { name: AppPathName }; result: string };
   "power.idle": { params: null; result: { idleSeconds: number; locked: boolean } };
   /** 防休眠（prevent-display-sleep）开 / 关。 */
   "power.keepAwake": { params: { on: boolean }; result: { on: boolean } };
@@ -89,6 +94,8 @@ export interface CoreNotices {
   "renderer.reset": null;
   /** 开始退出（before-quit）：不再发起新任务，结束终端。 */
   "quit.begin": null;
+  /** 主进程的日志行（写进同一份 main.log，诊断导出看得到）。 */
+  log: { line: string };
 }
 
 /** 主进程 → 核心的请求。 */
@@ -97,6 +104,8 @@ export interface CoreRequests {
   "core.shutdown": { params: null; result: null };
   /** 健康检查（看门狗 / 诊断）。 */
   "core.ping": { params: null; result: { at: number } };
+  /** 崩溃对话框里的「导出诊断」：核心弹保存框、写文件。 */
+  "diag.export": { params: null; result: null };
 }
 
 /** 核心进程启动时主进程给的东西（第一条消息）。 */
@@ -106,7 +115,7 @@ export interface CoreInit {
   /** 打包后的 resources 目录；开发时为 null。 */
   resourcesPath: string | null;
   /** app.getPath 的几项（诊断脱敏、默认存储位置）。 */
-  appPaths: Record<"userData" | "temp" | "downloads" | "documents" | "desktop" | "exe" | "appData", string>;
+  appPaths: Record<AppPathName, string>;
   preferredSystemLanguages: string[];
   /** 系统加密存储能用时，主进程给的数据密钥（base64）；核心用它加解密 webhook 地址等。null 表示不能加密。 */
   secretKeyB64: string | null;
@@ -133,7 +142,9 @@ export type CoreControl =
   | { type: "renderer-port"; id: number }
   /** 终端宿主的 backend port（BTL-300）。 */
   | { type: "term-host-port" }
-  | { type: "fatal"; fatal: CoreFatal };
+  | { type: "fatal"; fatal: CoreFatal }
+  /** --smoke：核心进程里 sqlite、node-pty 能不能用（0 = 能）。 */
+  | { type: "smoke"; code: number };
 
 export const isCoreControl = (m: unknown): m is CoreControl =>
   !!m && typeof m === "object" && typeof (m as { type?: unknown }).type === "string" && !("t" in m);

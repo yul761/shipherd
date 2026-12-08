@@ -6,7 +6,7 @@ import { ticketFinished, type Ticket } from "../../shared/types";
 import { stackTicketLive } from "./stack-service";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
-const indexSource = readFileSync(join(root, "src", "main", "index.ts"), "utf8");
+const indexSource = readFileSync(join(root, "src", "main", "core", "bootstrap.ts"), "utf8");
 
 /** index.ts 里从 start 开始到同一缩进的结束符为止的那一段。 */
 function block(start: string, close: string): string {

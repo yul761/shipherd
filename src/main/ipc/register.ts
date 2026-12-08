@@ -35,7 +35,6 @@ import type { CommentAction, CommentItemView, FlakyAction, FlakyEntry, LoopEffec
 import type { ConfigIoStatus, ExportResult, ImportApplyResult, ImportPreviewResult } from "../../shared/config-io";
 import type { MemoryHistoryPoint } from "../../shared/mem-usage";
 import type { StackActionResult, StackLayerMode, StackPolicyLayer, StackPolicySetResult, StackPolicyView, StacksFilter, StacksView } from "../../shared/stacks";
-import { clipboard, dialog, ipcMain, type BrowserWindow } from "electron";
 import { IPC } from "../../shared/ipc";
 import {
   FOLLOWUP_STATUSES, type AutostartState, type CiItemRef, type FollowupStatus, type InboxView, type JobStateView, type McpProbe, type MergeEvent, type DeliverNowResult, type MessageScope, type MessageView, type NowView, type OpenSessionRequest, type RefreshSessionResult, type TicketStatus, type ManualTicketStatus, type WatchedPr, type TicketView, type FeatureView,
@@ -88,7 +87,7 @@ import type { FeaturePolicyState } from "../../shared/feature-rows";
 import { interruptsActionArg, type InterruptsFacade } from "../interrupts/facade";
 import type { InterruptsActResult, InterruptsState, ProfileScan } from "../../shared/interrupts";
 import {
-  addRepoArg, automationLevelArg, closeRetryArg, closeTicketArg, backgroundActionArg, costSetArg, costSubjectArg, commentActionArg, flakyActionArg, loopSetArg, routingActionArg, switchModelArg, availabilityActionArg, boolArg, ciItemArg, turnFilterArg, turnSendArg, clipboardTextArg, createFeatureArg, createTicketArg, dirArg, featureIdArg, featureNameArg, inboxAnswerArg, inboxBehalfArg, inboxIdArg, inboxScopeArg, messageScopeArg, lessonActionArg, lessonRunIdArg, lessonSlugArg, prStagesScopeArg, prUrlArg,
+  addRepoArg, automationLevelArg, closeRetryArg, closeTicketArg, backgroundActionArg, costSetArg, costSubjectArg, commentActionArg, flakyActionArg, loopSetArg, routingActionArg, switchModelArg, availabilityActionArg, boolArg, ciItemArg, turnFilterArg, turnSendArg, createFeatureArg, createTicketArg, dirArg, featureIdArg, featureNameArg, inboxAnswerArg, inboxBehalfArg, inboxIdArg, inboxScopeArg, messageScopeArg, lessonActionArg, lessonRunIdArg, lessonSlugArg, prStagesScopeArg, prUrlArg,
   openShipherdArg, openFeatureArg, openFixArg, repoIdArg, sessionIdArg, sessionIdsArg, ticketKeyArg, updateRepoArg, updateTicketArg, batchIdArg, batchListArg, exportRequestArg, importApplyArg, importRetargetArg, policyScopeArg, policySetArg, checkScopeArg, checkKeyArg, checksActionArg, checkLessonIdArg, admissionScopeArg, wizardActionArg, calibrationSinceArg, calibrationActionArg, baselinesActionArg, legacyActionArg, legacyViolationsArg, checkExportActionArg,
   versionArg, relayUrlArg, stacksFilterArg, stackIdArg, stackLayerModeArg, stackPolicySetArg, backtestActionArg, prIdArg, prPolicySetArg, intakeActionArg, intakeClassifyArg, intakePolicySetArg, reportsPageArg, feedbackOpenArg, linkUrlArg, preReviewStatusArg, preReviewQueueActionArg, messageIdArg, flowScopeArg, flowIdArg, flowActArg } from "./validate";
 import type { BaselineSummary, BaselinesAction, BaselinesActResult, BaselinesView, CheckExportAction, CheckExportResult, CheckExportView, LegacyScanView, LegacyViolation, RuleRowView } from "../../shared/baselines";
@@ -310,7 +309,8 @@ export interface IpcDeps {
   };
   /** 工作流程（BTL-273）：设置页的分层、ticket 和 epic 的流程条。 */
   workflow?: ReturnType<typeof workflowHandlers>;
-  window: () => BrowserWindow | null;
+  /** 渲染进程请求的入口（BTL-310：核心进程里是渲染进程 port 的路由表）。 */
+  router: IpcRouter;
   now: () => number;
   notify: () => void;
   /** 记忆开关真的变了之后调用（on 是新的状态）：通知记忆标签，打开时补同步一次。 */
@@ -331,12 +331,21 @@ export interface IpcDeps {
   aborted: () => boolean;
 }
 
+/** 收渲染进程请求的地方：handle 是要回复的 invoke，on 是单向的 send。 */
+export interface IpcRouter {
+  handle(channel: string, fn: (...args: unknown[]) => unknown): void;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  on(channel: string, fn: (...args: any[]) => void): void;
+}
+
+/** 只在主进程里处理的通道（BTL-310）：剪贴板和选目录对话框，核心进程卡住时粘贴也不受影响。 */
+
 export function registerIpc(d: IpcDeps): void {
   // 处理外壳（作废缓存、计时、记读到的表、记手动触发）在 ipcHandler 里，说明也在那边。
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const handle = (channel: string, fn: (...args: any[]) => unknown) => {
     const h = ipcHandler(channel, fn, d);
-    ipcMain.handle(channel, (_e, ...args: unknown[]) => h(...args));
+    d.router.handle(channel, (...args: unknown[]) => h(...args));
   };
 
   const setFollowupStatus = (id: string, status: FollowupStatus) => {
@@ -570,7 +579,7 @@ export function registerIpc(d: IpcDeps): void {
     if (d.pty.isOpen(id)) d.userEnded?.(id);
     d.pty.kill(id);
   });
-  ipcMain.on(IPC.diagRenderer, (_e, report: unknown) => d.diag?.report(report));
+  d.router.on(IPC.diagRenderer, (report: unknown) => d.diag?.report(report));
   handle(IPC.diagSnapshot, (reset: unknown) => d.diag?.snapshot(reset === true) ?? null);
   handle(IPC.diagExport, () => d.diag?.export() ?? null);
   handle(IPC.feedbackOpen, (r: unknown) => {
@@ -596,7 +605,7 @@ export function registerIpc(d: IpcDeps): void {
     if (!d.feedback) throw new Error("feedback unavailable");
     return d.feedback.saveDiagnostics();
   });
-  ipcMain.on(IPC.ptyVisible, (_e, id: unknown, visible: unknown) => {
+  d.router.on(IPC.ptyVisible, (id: unknown, visible: unknown) => {
     if (typeof id === "string") d.terminalVisible?.(id, visible === true);
   });
 
@@ -604,16 +613,7 @@ export function registerIpc(d: IpcDeps): void {
   handle(IPC.healthInstallHooks, () => d.health.installHooks());
   handle(IPC.healthUninstallHooks, () => d.health.uninstallHooks());
 
-  // 终端的复制粘贴：xterm 在 Windows 上把 Ctrl+V 当成 ^V 发给 claude，渲染进程拦下按键后经这里读写系统剪贴板。
-  handle(IPC.clipboardRead, () => clipboard.readText());
-  handle(IPC.clipboardWrite, (text: unknown) => clipboard.writeText(clipboardTextArg(text)));
-
-  handle(IPC.dialogPickDir, async () => {
-    const w = d.window();
-    const options = { properties: ["openDirectory" as const] };
-    const r = w ? await dialog.showOpenDialog(w, options) : await dialog.showOpenDialog(options);
-    return r.canceled ? null : (r.filePaths[0] ?? null);
-  });
+  // 剪贴板（终端的复制粘贴）和选目录对话框在主进程里处理（shell/main-ipc.ts，BTL-310）。
 
   // 「现在」页的“最近合并”：最近 7 天、最多 20 条。
   handle(IPC.mergeEvents, (): MergeEvent[] => recentMerges(d.gateRepo, d.now()));
