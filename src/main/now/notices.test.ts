@@ -15,6 +15,16 @@ describe("buildNotices", () => {
     expect(buildNotices({ availability: view(), recentRuns: [], routing: { limited: ["H"], fallbacks: 2 } })).toEqual([{ kind: "routing", limited: ["H"], fallbacks: 2 }]);
   });
 
+  it("lessons switched off (BTL-308): no lessons notice, and a limit doesn't say lessons are paused", () => {
+    const h = hit("usage_limit");
+    const paused = view({ state: "limited", current: h, retryAt: 5000, lessonsPause: { reason: "limit", since: 1, until: 5000 } });
+    expect(buildNotices({ availability: paused, recentRuns: runs("failed", "failed", "failed", "failed", "failed"), lessons: false })).toEqual([{ kind: "claude_limited", hit: h, retryAt: 5000, lessonsPaused: false }]);
+    expect(buildNotices({ availability: view({ lessonsPause: { reason: "manual", since: 1, until: null } }), recentRuns: [], lessons: false })).toEqual([]);
+    // 「复盘用的模型不可用」也不出（界面不显示，首页「你」的计数也不该算它）；开着时照旧有。
+    const gone = view({ state: "model_unavailable", current: hit("model_unavailable"), retryAt: null });
+    expect(buildNotices({ availability: gone, recentRuns: [], lessons: false })).toEqual([]);
+    expect(buildNotices({ availability: gone, recentRuns: [] }).map((n) => n.kind)).toEqual(["model_unavailable"]);
+  });
   it("a usage limit gives claude_limited with the pause flag", () => {
     const h = hit("usage_limit");
     const paused = view({ state: "limited", current: h, retryAt: 5000, lessonsPause: { reason: "limit", since: 1, until: 5000 } });

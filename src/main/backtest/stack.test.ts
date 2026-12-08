@@ -15,7 +15,7 @@ import { checkDef } from "./service";
 
 const T0 = Date.UTC(2026, 10, 1);
 
-function setup() {
+function setup(o: { reviewLessons?: boolean } = {}) {
   const db = memDb();
   const lessons = new LessonsRepo(db);
   lessons.upsertRepo("acme/web", "/w", 1);
@@ -33,7 +33,7 @@ function setup() {
     gh: { mergedPrs: async () => [], prDiff: async () => null, anchors: async () => [], fileAt: async () => ({ status: "failed", content: null }) },
     evaluate: inProcessEvaluator, run: vi.fn(), judgments: new JudgmentCache(db), lang: () => "en", localPath: () => null, ticketPattern: () => "",
     lastReview: { get: () => lastReview, set: (at) => (lastReview = at) },
-    onChanged, fallbackCwd: "/tmp", now: () => now,
+    onChanged, fallbackCwd: "/tmp", now: () => now, reviewLessons: o.reviewLessons,
   });
   const save = (over: Partial<CheckInput> = {}) => {
     const input: CheckInput = { type: "forbidden_pattern", name: "no foo", params: { pattern: "foo\\(" }, globs: [], excludeGlobs: [], severity: "block", mode: "shadow", enabled: true, message: "m", ...over };
@@ -102,6 +102,14 @@ describe("backtest stack", () => {
     expect(t.stack.act({ op: "rerun", checkId: 999 })).toEqual({ ok: false, error: "not_found" });
     expect(t.stack.act({ op: "rerun", checkId: id })).toEqual({ ok: true });
     expect(t.queue.enqueue).toHaveBeenCalledWith("backtest", expect.objectContaining({ op: "check", checkId: id }), expect.anything());
+  });
+
+  it("refuses a rerun with pre-review and lessons switched off (BTL-308): nothing runs backtests then, so nothing is queued", () => {
+    const t = setup({ reviewLessons: false });
+    const id = t.save();
+    t.queue.enqueue.mockClear();
+    expect(t.stack.act({ op: "rerun", checkId: id })).toEqual({ ok: false, error: "disabled" });
+    expect(t.queue.enqueue).not.toHaveBeenCalled();
   });
 
   it("shows automatic promotions as notices that undo puts back and dismiss hides", () => {

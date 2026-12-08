@@ -5,6 +5,7 @@ import { FEATURE_SERVER, featureScope, MEMORY_SERVER, ticketScope, WORKSPACE_SCO
 import { currentLang } from "../i18n";
 import { renameWithRetrySync } from "../util/fs-retry";
 import { ticketFileStem } from "../util/ticket-file";
+import { REVIEW_LESSONS_ENV } from "../../shared/review-lessons-flag";
 import type { HubRouteSpec } from "./mcp-hub";
 
 // 三个记忆 server 的名字定义在 shared/memory.ts（hook 程序也要用来认记忆写入，BTL-280）。
@@ -97,6 +98,8 @@ export function sessionsServer(o: {
   resultsDir: string;
   /** 大脑账本 brain.db 的路径（BTL-280 第 2 步）：MCP 进程只读打开它查 brain_search；hub 路由跟着 SHIPHERD_* 一起带过去。 */
   brainDb?: string;
+  /** 预审和复盘与规矩开着（BTL-308）：写 SHIPHERD_REVIEW_LESSONS=1，MCP 才列那几个工具；不给、false 都不写，算停用。 */
+  reviewLessons?: boolean;
 }): Record<string, StdioServerSpec> {
   const scope = o.scope;
   const target: Record<string, string> =
@@ -113,6 +116,7 @@ export function sessionsServer(o: {
       env: {
         ELECTRON_RUN_AS_NODE: "1", ...target, SHIPHERD_CONTROL_REQUESTS: o.requestsDir, SHIPHERD_CONTROL_RESULTS: o.resultsDir,
         ...(o.brainDb !== undefined && { SHIPHERD_BRAIN_DB: o.brainDb }),
+        ...(o.reviewLessons === true && { [REVIEW_LESSONS_ENV]: "1" }),
       },
     },
   };

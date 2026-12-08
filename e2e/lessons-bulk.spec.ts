@@ -9,6 +9,8 @@ import { completeWizard, expect, test, openLessonsAdvanced } from "./fixtures";
  */
 test("pending lessons are confirmed by filter in one action and the batch is undone", async ({ makeSandbox, launch }) => {
   const s = makeSandbox();
+  // 预审和复盘的内部开关（BTL-308）：默认关，这条用例要用预审、复盘的界面，打开它跑。
+  s.env.SHIPHERD_REVIEW_LESSONS = "1";
   const { page } = await launch(s);
   await completeWizard(page, s);
 

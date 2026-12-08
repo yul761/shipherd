@@ -45,6 +45,7 @@ function registerRepos(s: Sandbox, repos: [string, string][]): void {
  */
 test("baselines: scan, adopt, profile in the ticket guide, inferred fallback, legacy count and export with push refused", async ({ makeSandbox, launch }) => {
   const s = makeSandbox();
+  // 预审和复盘的内部开关（BTL-308）默认关：检查和仓库现状不受它影响，这条用例就在关着时跑。
   const fakeLog = () => (existsSync(s.fakeLog) ? readFileSync(s.fakeLog, "utf8") : "");
   seedRepo(s.repo, { ...JS_REPO, "src/legacy-a.ts": "debugger;\n", "src/legacy-b.ts": "const a = 1;\ndebugger;\n" }, "acme/web");
   const ciRepo = makeGitRepo(join(s.dir, "repos", "ci"));

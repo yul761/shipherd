@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from "electron";
 import { EVENT_CHANNELS, INVOKE_CHANNELS, SEND_CHANNELS } from "../shared/ipc";
 import { mobileUiEnabled } from "../shared/mobile-flag";
+import { reviewLessonsEnabled } from "../shared/review-lessons-flag";
 
 function assertAllowed(list: readonly string[], channel: string): void {
   if (!list.includes(channel)) throw new Error(`IPC channel not allowed: ${channel}`);
@@ -14,6 +15,8 @@ contextBridge.exposeInMainWorld("shipherd", {
   terminalCacheMax: /^\d+$/.test(process.env.SHIPHERD_TERMINAL_CACHE ?? "") ? Number(process.env.SHIPHERD_TERMINAL_CACHE) : null,
   // 手机端的内部开关（BTL-307），和主进程同一个判断。
   mobileUi: mobileUiEnabled(process.env),
+  // 预审和复盘的内部开关（BTL-308），和主进程同一个判断。
+  reviewLessons: reviewLessonsEnabled(process.env),
   pathForFile(file: File): string {
     return webUtils.getPathForFile(file);
   },

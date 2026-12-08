@@ -78,7 +78,7 @@ const ZH = {
   // 工具
   stepDone: (step: WorkflowStepId, next: WorkflowStepId | null) => (next ? `记下了：「${ZH_STEPS[step]}」做完了。下一步是「${ZH_STEPS[next]}」。` : `记下了：「${ZH_STEPS[step]}」做完了，流程走完了。`),
   stepNotInWorkflow: (step: WorkflowStepId) => `这个 ticket 的工作流程里没有「${ZH_STEPS[step]}」这一步。`,
-  stepAuto: (step: WorkflowStepId) => `「${ZH_STEPS[step]}」不用你标：Shipherd 会按实际情况（预审、PR、CI、review、合并）自己判断。`,
+  stepAuto: (step: WorkflowStepId, preReview = true) => `「${ZH_STEPS[step]}」不用你标：Shipherd 会按实际情况（${preReview ? "预审、" : ""}PR、CI、review、合并）自己判断。`,
   stepTooEarly: (step: WorkflowStepId, before: WorkflowStepId) => `现在还不能标「${ZH_STEPS[step]}」：前面的「${ZH_STEPS[before]}」还没做完。`,
   stepNoteTooLong: (max: number) => `说明太长了（最多 ${max} 字），请写短一点再标。`,
   noWorkflow: "这个 ticket 没有设工作流程，不用标步骤。",
@@ -127,6 +127,8 @@ const ZH = {
   ctlCleared: (scope: string) => `${scope} 的工作流程清掉了，改用上一层的（都没有就照旧）。`,
   ctlUnchanged: "和现在的一样，没改。",
   uiBadScope: "认不出这一层。",
+  /** 预审停用时（BTL-308）bot review 的说明：不提预审。 */
+  botReviewHelpPlain: "请 bot review 并等结果（bot: copilot / codex）",
   ctlPresetsNote: "steps 可以直接用这里的 id，也可以写成 { id, note, draft, bot, maxRounds, mergeBy }。merge 不写 mergeBy 是总控来合；流程里没有 merge 就是用户自己合。",
   stepHelp: {
     implement: "写代码（session 标）",
@@ -195,7 +197,7 @@ const EN: WorkflowStrings = {
   mergePending: (ids) => `Can't merge yet: the workflow still has ${EN.list(ids)} before the merge.`,
   stepDone: (step, next) => (next ? `Noted: "${EN_STEPS[step]}" is done. Next is "${EN_STEPS[next]}".` : `Noted: "${EN_STEPS[step]}" is done, and the workflow is complete.`),
   stepNotInWorkflow: (step) => `This ticket's workflow has no "${EN_STEPS[step]}" step.`,
-  stepAuto: (step) => `You don't mark "${EN_STEPS[step]}": Shipherd tells from the facts (pre-review, PR, CI, reviews, merge).`,
+  stepAuto: (step, preReview = true) => `You don't mark "${EN_STEPS[step]}": Shipherd tells from the facts (${preReview ? "pre-review, " : ""}PR, CI, reviews, merge).`,
   stepTooEarly: (step, before) => `You can't mark "${EN_STEPS[step]}" yet: "${EN_STEPS[before]}" before it isn't done.`,
   stepNoteTooLong: (max) => `The note is too long (${max} characters at most). Shorten it and mark again.`,
   noWorkflow: "This ticket has no workflow, so there are no steps to mark.",
@@ -243,6 +245,7 @@ const EN: WorkflowStrings = {
   ctlCleared: (scope) => `The workflow for ${scope} is cleared; the layer above applies (or the old behavior if none is set).`,
   ctlUnchanged: "Same as now; nothing changed.",
   uiBadScope: "That layer isn't recognized.",
+  botReviewHelpPlain: "ask a bot for a review and wait (bot: copilot / codex)",
   ctlPresetsNote: "steps can use these ids directly, or objects { id, note, draft, bot, maxRounds, mergeBy }. A merge without mergeBy is done by the coordinator; a workflow without merge leaves it to the user.",
   stepHelp: {
     implement: "write the code (the session marks it)",

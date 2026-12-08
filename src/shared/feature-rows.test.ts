@@ -6,6 +6,8 @@ import {
   FEATURE_POLICY_KEYS,
   FEATURES,
   featureRows,
+  REVIEW_LESSONS_FEATURES,
+  visibleFeatureRows,
   type FeaturePolicyState,
   type FeatureRow,
   type PolicyOverrideEntry,
@@ -136,5 +138,16 @@ describe("feature rows", () => {
   it("treats a policy global as off when the state has no entry for it", () => {
     expect(row(featureRows(defaults(), empty), "ci_triage").state).toBe("off");
     expect(row(featureRows(defaults(), { globals: { "loop:ci.enabled": true }, overrides: [] }), "ci_triage").state).toBe("on");
+  });
+});
+
+describe("feature rows behind the pre-review and lessons switch (BTL-308)", () => {
+  const rows = featureRows(SETTING_DEFAULTS, { globals: {}, overrides: [] });
+  it("drops the pre-review and lessons rows with the switch off and keeps the rest in order", () => {
+    expect(REVIEW_LESSONS_FEATURES).toEqual(["prereview", "lessons_auto"]);
+    expect(visibleFeatureRows(rows, false).map((r) => r.id)).toEqual(FEATURE_IDS.filter((id) => id !== "prereview" && id !== "lessons_auto"));
+  });
+  it("keeps every row with the switch on", () => {
+    expect(visibleFeatureRows(rows, true).map((r) => r.id)).toEqual([...FEATURE_IDS]);
   });
 });

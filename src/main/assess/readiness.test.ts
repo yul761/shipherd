@@ -27,6 +27,11 @@ describe("computeReadiness", () => {
   it("pre_review: off when disabled, fail for an older sha or violations, should-level blocks only by policy", () => {
     expect(state(computeReadiness(base({ preReviewEnabled: false }), P), "pre_review")).toBe("off");
     expect(computeReadiness(base({ preReviewEnabled: false, evidenceGaps: null, preReview: null }), P).ready).toBe(true);
+    // 预审整体停用（BTL-308）：两条都不列
+    const retired = computeReadiness(base({ preReviewEnabled: false, preReviewRetired: true, evidenceGaps: null, preReview: null }), P);
+    expect(retired.conditions.map((c) => c.key)).not.toEqual(expect.arrayContaining(["pre_review"]));
+    expect(retired.conditions.map((c) => c.key)).not.toEqual(expect.arrayContaining(["evidence"]));
+    expect(retired.ready).toBe(true);
     expect(computeReadiness(base({ headSha: "s2" }), P).missing[0]).toMatchObject({ key: "pre_review", state: "fail", detail: "pre-review is for an older commit" });
     expect(state(computeReadiness(base({ preReview: { headSha: "s1", status: "done", verdict: "violations", should: 0 } }), P), "pre_review")).toBe("fail");
     expect(state(computeReadiness(base({ preReview: { headSha: "s1", status: "running", verdict: null, should: 0 } }), P), "pre_review")).toBe("unknown");

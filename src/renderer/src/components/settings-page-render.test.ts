@@ -1,13 +1,17 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ADVANCED_GROUPS, SETTINGS_TABS, visibleSettingsTabs } from "../../../shared/settings-layout";
 import { S, setUiLang } from "../strings";
-import { AdvancedSettings } from "./AdvancedSettings";
+import { AdvancedSettings, advancedGroupTitle } from "./AdvancedSettings";
+import { stubReviewLessons } from "../review-lessons-switch.testkit";
 import { AuditBody } from "./AuditPage";
 import { SettingsPage } from "./SettingsPage";
 
-afterEach(() => setUiLang("zh"));
+afterEach(() => {
+  setUiLang("zh");
+  vi.unstubAllGlobals();
+});
 
 const HAN = /[一-鿿]/;
 const render = (openGroup: (typeof ADVANCED_GROUPS)[number] | null) => renderToStaticMarkup(createElement(AdvancedSettings, { openGroup }));
@@ -31,6 +35,7 @@ describe("settings › advanced", () => {
   });
 
   it("lists the groups in order with their names", () => {
+    stubReviewLessons(true);
     const html = render(null);
     let at = -1;
     for (const g of ADVANCED_GROUPS) {
@@ -80,5 +85,51 @@ describe("phone entry points behind the internal switch (BTL-307)", () => {
     expect(audit(false)).toContain('data-testid="audit-empty-note"');
     expect(audit(true)).toContain('data-testid="mobile-audit"');
     expect(audit(true)).not.toContain('data-testid="audit-empty-note"');
+  });
+});
+
+describe("pre-review and lessons settings behind the internal switch (BTL-308)", () => {
+  it("renames the review and lessons groups so they no longer name pre-review or lessons; every group is still there", () => {
+    stubReviewLessons(false);
+    const html = render(null);
+    for (const g of ADVANCED_GROUPS) expect(html).toContain(`data-testid="adv-group-${g}"`);
+    expect(html).not.toContain(S.set.groups.review);
+    expect(html).not.toContain(S.set.groups.lessons);
+    expect(html).toContain(S.set.groupsBare.review);
+    expect(html).toContain(S.set.groupsBare.lessons);
+  });
+
+  it("the review group keeps only readiness and risk; the lessons group only backups", () => {
+    stubReviewLessons(false);
+    const review = render("review");
+    expect(review).toContain(S.rv.titleBare);
+    expect(review).toContain(S.rv.introBare);
+    expect(review).not.toContain(S.rv.intro);
+    expect(review).toContain('data-testid="review-policy-editor"');
+    const lessons = render("lessons");
+    expect(lessons).toContain(S.lessonsSettingsNoteBare);
+    expect(lessons).not.toContain(S.lessonsSettingsNote);
+    expect(lessons).not.toContain('data-testid="principles"');
+    expect(lessons).not.toContain('data-testid="policy-editor"');
+  });
+
+  it("with the switch on both groups are as before", () => {
+    stubReviewLessons(true);
+    const review = render("review");
+    expect(review).toContain(S.rv.intro);
+    expect(review).not.toContain(S.rv.introBare);
+    const lessons = render("lessons");
+    expect(lessons).toContain(S.lessonsSettingsNote);
+    expect(lessons).toContain('data-testid="principles"');
+    expect(lessons).toContain('data-testid="policy-editor"');
+  });
+
+  it("keeps the usual names with the switch on, in both languages", () => {
+    for (const lang of ["zh", "en"] as const) {
+      setUiLang(lang);
+      for (const g of ADVANCED_GROUPS) expect(advancedGroupTitle(g, true)).toBe(S.set.groups[g]);
+      expect(advancedGroupTitle("loop", false)).toBe(S.set.groups.loop);
+      if (lang === "en") for (const g of ["review", "lessons"] as const) expect(HAN.test(advancedGroupTitle(g, false))).toBe(false);
+    }
   });
 });

@@ -51,6 +51,8 @@ async function callTool(page: Page, s: Sandbox, tool: string, args: unknown): Pr
 test("evidence goes through pre-review into readiness, risk and a review brief", async ({ makeSandbox, launch }) => {
   test.skip(process.platform === "win32", "the fake gh is an sh wrapper; resolveGh only accepts gh.exe on Windows");
   const s = makeSandbox({ gh: { branches: {}, prs: {} } });
+  // 预审和复盘的内部开关（BTL-308）：默认关，这条用例要用预审、复盘的界面，打开它跑。
+  s.env.SHIPHERD_REVIEW_LESSONS = "1";
   const repo = makeGitRepo(join(s.dir, "proj", "app"), FAKE_GH_ORIGIN);
   const git = (...a: string[]) =>
     execFileSync("git", ["-c", "user.name=e2e", "-c", "user.email=e2e@example.com", "-c", "commit.gpgsign=false", ...a], { cwd: repo, encoding: "utf8" });

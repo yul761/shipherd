@@ -19,7 +19,12 @@ export interface GuideIndex {
 export type GuideKind = "ticket" | "coordinator" | "shipherd" | "lessons";
 
 /** 每段一个函数，按语言返回一段文字（返回 null 表示这个 kind 不需要）；后续计划往里加段落。 */
-export const GUIDE_SECTIONS: Array<(lang: Lang, kind: GuideKind) => string | null> = [
+/** 段落按开关取舍用的（BTL-308）：reviewLessons 是预审和复盘的内部开关。 */
+export interface GuideSwitches {
+  reviewLessons: boolean;
+}
+
+export const GUIDE_SECTIONS: Array<(lang: Lang, kind: GuideKind, sw: GuideSwitches) => string | null> = [
   // Shipherd 总控和复盘分析 session 不 push，没有自己的 PR。
   (lang, kind) =>
     kind === "shipherd" || kind === "lessons"
@@ -121,9 +126,9 @@ export const GUIDE_SECTIONS: Array<(lang: Lang, kind: GuideKind) => string | nul
       : lang === "zh"
       ? "上下文太长时 Shipherd 会替你写 handoff、清空、再让你从记忆里接上，这时按它的话做就行。重要的决定和约定随时用 remember 写进记忆。"
       : "Shipherd may refresh a session whose context grows too long: it writes a handoff for you, clears the session, and has you pick up from memory; just follow what it says. Save important decisions and agreements to memory with remember as you go.",
-  // 预审看得见、查得到（BTL-271）：两级总控。
-  (lang, kind) =>
-    kind !== "coordinator" && kind !== "shipherd"
+  // 预审看得见、查得到（BTL-271）：两级总控。预审停用时（BTL-308）不写。
+  (lang, kind, sw) =>
+    (kind !== "coordinator" && kind !== "shipherd") || !sw.reviewLessons
       ? null
       : lang === "zh"
         ? "预审的状态在 list_tickets、list_sessions、list_prs 的 preReview 里（queued / paused / running 是在等预审，不是在等 CI）。" +
@@ -131,15 +136,15 @@ export const GUIDE_SECTIONS: Array<(lang: Lang, kind: GuideKind) => string | nul
         : "Pre-review state is in preReview on list_tickets, list_sessions and list_prs (queued, paused or running means it is waiting on pre-review, not on CI). " +
           "When the user asks whether something was pre-reviewed or how it went, use pre_review_status (ticket or pr); to pre-review again, use pre_review_run; when pre-reviews are not moving, pre_review_queue shows what is running, what is queued and why it is stopped; to cancel one or move it forward, use pre_review_queue_act (it throws away a pre-review that already spent quota, so the user confirms it).",
   // 工作流程（BTL-273）：两级总控能看、能设。epic 总控只能改自己的 epic 和它的 ticket。
-  (lang, kind) =>
+  (lang, kind, sw) =>
     kind !== "coordinator" && kind !== "shipherd"
       ? null
       : lang === "zh"
-        ? "用户想定 ticket 的做法（写完直接合、要不要预审、要不要 Copilot review、谁来合并）时，用 get_workflow 看现在的流程，list_workflow_presets 看能用的步骤和预设，set_workflow 设好。" +
+        ? `用户想定 ticket 的做法（写完直接合、${sw.reviewLessons ? "要不要预审、" : ""}要不要 Copilot review、谁来合并）时，用 get_workflow 看现在的流程，list_workflow_presets 看能用的步骤和预设，set_workflow 设好。` +
           "流程按 全局 → 产品/仓库 → epic → ticket 一层层覆盖；Shipherd 会按流程提醒 session 下一步，开 PR、合并的顺序不对会被拦住。" +
           "流程里没有合并这一步时，由用户自己合，你也别合。" +
           (kind === "coordinator" ? "你只能改这个 epic 和它的 ticket；全局、产品、仓库那几层要在全局总控里改。" : "")
-        : "When the user wants to decide how tickets get done (merge right after writing, whether to pre-review, whether Copilot reviews, who merges), check the current one with get_workflow, see the steps and presets with list_workflow_presets, and set it with set_workflow. " +
+        : `When the user wants to decide how tickets get done (merge right after writing, ${sw.reviewLessons ? "whether to pre-review, " : ""}whether Copilot reviews, who merges), check the current one with get_workflow, see the steps and presets with list_workflow_presets, and set it with set_workflow. ` +
           "Workflows layer global → product/repo → epic → ticket, each overriding the one before; Shipherd nudges sessions to the next step and stops a PR or merge that comes out of order. " +
           "When a workflow has no merge step, the user merges; don't merge it yourself." +
           (kind === "coordinator" ? " You can change only this epic and its tickets; the global, product and repo layers are changed from the global control." : ""),
@@ -172,6 +177,8 @@ export interface GuideOptions {
   drip?: boolean;
   /** 有自动预审（G）时才写「开 PR 之前会自动跑一次预审」；没有时不写，否则是假话。 */
   preReview?: boolean;
+  /** 预审和复盘的内部开关（BTL-308）：false 时总控的预审段落、流程段里的「要不要预审」都不写。不给当作开着。 */
+  reviewLessons?: boolean;
   /** 仓库相关的几行（WS-M I 的 watcher 规定），放在最后。 */
   extra?: string[];
   /** 仓库档案（工作流 E2）：在规矩后面、extra 前面，只给 ticket session。 */
@@ -227,7 +234,8 @@ function lessonsSection(lang: Lang, kind: GuideKind, lessons: SessionLesson[], o
 }
 
 export function sessionGuide(lang: Lang, kind: GuideKind, lessons: SessionLesson[] = [], opts: GuideOptions = {}): string {
-  const parts = GUIDE_SECTIONS.map((s) => s(lang, kind)).filter((s): s is string => !!s);
+  const sw: GuideSwitches = { reviewLessons: opts.reviewLessons !== false };
+  const parts = GUIDE_SECTIONS.map((s) => s(lang, kind, sw)).filter((s): s is string => !!s);
   const l = lessonsSection(lang, kind, lessons, opts);
   if (l) parts.push(l);
   const p = profileSection(lang, kind, opts.profile ?? "");

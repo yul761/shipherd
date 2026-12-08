@@ -88,6 +88,8 @@ async function openLog(detail: Locator, testid: string): Promise<Locator> {
 test("a failed run shows its reason and log, and retry succeeds", async ({ makeSandbox, launch }) => {
   skipOnWindows();
   const s = makeSandbox({ gh: ghFor([7]) });
+  // 预审和复盘的内部开关（BTL-308）：默认关，这条用例要用预审、复盘的界面，打开它跑。
+  s.env.SHIPHERD_REVIEW_LESSONS = "1";
   s.lessonsMode("fail");
   const { page, ids } = await launchSeeded(s, launch, [7]);
   const q7 = ids.get(7)!;
@@ -126,6 +128,8 @@ test("a failed run shows its reason and log, and retry succeeds", async ({ makeS
 test("a usage-limit run pauses the queue and shows the Now notice", async ({ makeSandbox, launch }) => {
   skipOnWindows();
   const s = makeSandbox({ gh: ghFor([7, 8]) });
+  // 预审和复盘的内部开关（BTL-308）：默认关，这条用例要用预审、复盘的界面，打开它跑。
+  s.env.SHIPHERD_REVIEW_LESSONS = "1";
   const resetSec = Math.floor(Date.now() / 1000) + 3 * 3600;
   s.lessonsMode(`limit:${resetSec}`);
   const { page, ids } = await launchSeeded(s, launch, [7, 8]);
@@ -170,6 +174,8 @@ test("a usage-limit run pauses the queue and shows the Now notice", async ({ mak
 
 test("a session that hits a limit shows the badge, the notice and the Health entry", async ({ makeSandbox, launch }) => {
   const s = makeSandbox();
+  // 预审和复盘的内部开关（BTL-308）：默认关，这条用例要用预审、复盘的界面，打开它跑。
+  s.env.SHIPHERD_REVIEW_LESSONS = "1";
   s.env = { SHIPHERD_ACTIVITY_TICK_MS: "200" };
   const { page } = await launch(s);
   await completeWizard(page, s);

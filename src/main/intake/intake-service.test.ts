@@ -17,6 +17,7 @@ const ticket = (key: string, o: Partial<IncomingTicket> = {}): IncomingTicket =>
 });
 
 interface Opts {
+  preReviewRetired?: boolean;
   policy?: Partial<IntakePolicy>;
   enabled?: boolean;
   model?: ModelClassification | null;
@@ -68,6 +69,7 @@ function setup(o: Opts = {}) {
     classifyModel: async () => (o.model === undefined ? { size: "medium", risk: "low", confidence: 0.9, reasons: ["looks medium"], expectedPaths: [], model: "m" } : o.model),
     lang: () => "en",
     preReviewOn: () => flags.preReview,
+    preReviewRetired: o.preReviewRetired,
     gateOpen: () => true,
     enqueue: (k) => void queue.push(k),
     costAllows: () => flags.cost,
@@ -247,6 +249,13 @@ describe("IntakeService: classify and start", () => {
     noReview.setTickets([ticket("PROJ-5")]);
     await noReview.s.poll();
     expect(noReview.repo.get("PROJ-5")).toMatchObject({ state: "held", waitReason: "prereview_off" });
+
+    // 预审整体停用（BTL-308）：自动开工不再要求预审开着；之前因此搁着的，重新决定时放出来。
+    const retired = setup({ preReview: false, preReviewRetired: true });
+    retired.setTickets([ticket("PROJ-6")]);
+    await retired.s.poll();
+    expect(retired.repo.get("PROJ-6")?.waitReason).not.toBe("prereview_off");
+    expect(retired.repo.get("PROJ-6")?.state).not.toBe("held");
   });
 
   it("an unmapped ticket needs a repo; choosing one classifies it", async () => {

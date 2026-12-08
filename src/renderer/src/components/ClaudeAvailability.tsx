@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { api } from "../api";
+import { api, reviewLessonsUi } from "../api";
 import { availabilityButtons, availabilityRows } from "../availability-view";
 import { reportError } from "../errors";
 import { TONE_PILL } from "../lesson-runs-view";
@@ -43,8 +43,8 @@ export function ClaudeAvailability({ scrollIntoView = false }: { scrollIntoView?
     };
   }, [scrollIntoView, ready]);
   if (!view) return null;
-  const rows = availabilityRows(view, S, Date.now());
-  const { resume, pause } = availabilityButtons(view);
+  const rows = availabilityRows(view, S, Date.now(), reviewLessonsUi());
+  const { resume, pause } = availabilityButtons(view, reviewLessonsUi());
   const act = async (a: AvailabilityAction) => {
     try {
       await api.availabilityAct(a);

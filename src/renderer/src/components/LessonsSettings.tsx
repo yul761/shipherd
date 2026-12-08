@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import type { PolicyGroup, PolicyScope } from "../../../shared/admission-policy";
 import type { EditableSettingKey, EditableSettings } from "../../../shared/settings";
-import { api, ShipherdError } from "../api";
+import { settingShown } from "../../../shared/settings-layout";
+import { api, reviewLessonsUi, ShipherdError } from "../api";
 import { reportError } from "../errors";
 import { parsePolicyInput, policyGroups, policyInputValue, policyOverridesFromDraft, policyScopeFromKey, policyScopeKey, type PolicyDraft } from "../policy-view";
 import { S } from "../strings";
@@ -159,8 +160,12 @@ export function PolicyEditor({ groups, title }: { groups?: readonly PolicyGroup[
   );
 }
 
-/** 设置页的「复盘规矩」一节：自动备份、导出提醒，加上准入策略编辑器。 */
+/**
+ * 设置页的「复盘规矩」一节：自动备份、导出提醒，加上准入策略编辑器。
+ * 预审和复盘停用（BTL-308 的内部开关关着）时只剩备份和导出提醒：复盘的开关、原则、准入策略都不列。
+ */
 export function LessonsSettings() {
+  const lessons = reviewLessonsUi();
   const [values, setValues] = useState<EditableSettings | null>(null);
   const [draft, setDraft] = useState<Partial<EditableSettings>>({});
   const [error, setError] = useState<string | null>(null);
@@ -206,8 +211,8 @@ export function LessonsSettings() {
 
   return (
     <section className="settings-section" data-testid="lessons-settings">
-      <h2>{S.lessonsSettings}</h2>
-      <p className="muted">{S.lessonsSettingsNote}</p>
+      <h2>{lessons ? S.lessonsSettings : S.lessonsSettingsBare}</h2>
+      <p className="muted">{lessons ? S.lessonsSettingsNote : S.lessonsSettingsNoteBare}</p>
       {error && <p className="error">{error}</p>}
       {values &&
         BACKUP_KEYS.map((k) => (
@@ -217,14 +222,14 @@ export function LessonsSettings() {
           </label>
         ))}
       {values &&
-        TOGGLE_KEYS.map((k) => (
+        TOGGLE_KEYS.filter((k) => settingShown(k, lessons)).map((k) => (
           <label key={k} className="inline">
             <input type="checkbox" data-testid={`setting-${k}`} checked={values[k] === "1"} onChange={(e) => void saveValue(k, e.target.checked ? "1" : "0")} />
             {S[k]}
           </label>
         ))}
-      <Principles />
-      <PolicyEditor />
+      {lessons && <Principles />}
+      {lessons && <PolicyEditor />}
     </section>
   );
 }

@@ -12,6 +12,14 @@ export const FEATURE_IDS = [
 ] as const;
 export type FeatureId = (typeof FEATURE_IDS)[number];
 
+/** 预审和复盘的那几行：内部开关（SHIPHERD_REVIEW_LESSONS，BTL-308）关着时功能页不列。 */
+export const REVIEW_LESSONS_FEATURES: readonly FeatureId[] = ["prereview", "lessons_auto"];
+
+/** 功能页要列的行：开关关着时去掉预审和复盘的。 */
+export function visibleFeatureRows<T extends { id: FeatureId }>(rows: readonly T[], reviewLessons: boolean): T[] {
+  return rows.filter((r) => reviewLessons || !REVIEW_LESSONS_FEATURES.includes(r.id));
+}
+
 export type PolicyFamily = "loop" | "stacks" | "intake";
 export const POLICY_FAMILIES: readonly PolicyFamily[] = ["loop", "stacks", "intake"];
 

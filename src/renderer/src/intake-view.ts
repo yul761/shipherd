@@ -1,7 +1,7 @@
 import {
   CLARIFY_MODES, CONFLICT_ACTIONS, INTAKE_RISKS, INTAKE_SIZES, parseIntakeOverrides,
   type IntakeAction, type IntakeItemView, type IntakeNoticeInfo, type IntakePolicyKey, type IntakePolicyOverrides, type IntakePolicyValue,
-  type IntakePolicyView, type IntakeRecentEntry,
+  type IntakePolicyView, type IntakeRecentEntry, type IntakeView,
 } from "../../shared/intake";
 import { TIERS } from "../../shared/model-routing";
 import type { UiStrings } from "./strings";
@@ -113,3 +113,6 @@ export function intakeRecentText(e: IntakeRecentEntry, S: UiStrings): string {
 export function intakeActError(code: string, S: UiStrings): string {
   return S.ik.actError[code] ?? S.ik.actFailed(code);
 }
+
+/** 「预审关着」的提示：接活开着、预审没开时才说；预审和复盘停用（BTL-308 的内部开关关着）时不说（界面上没有预审）。 */
+export const intakePreReviewOffShown = (v: Pick<IntakeView, "active" | "preReviewOn">, reviewLessons: boolean): boolean => reviewLessons && v.active && !v.preReviewOn;

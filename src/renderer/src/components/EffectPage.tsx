@@ -3,7 +3,7 @@ import type { IntakeEffect } from "../../../shared/intake";
 import type { LoopEffect } from "../../../shared/loop";
 import type { ReviewEffectView, ReviewGroupStats } from "../../../shared/review-effect";
 import { INTERRUPT_CATEGORIES, type CompareSide, type GroupMetrics, type KeyCount, type MetricsOverview, type TrendPoint } from "../../../shared/metrics";
-import { api } from "../api";
+import { api, reviewLessonsUi } from "../api";
 import {
   barWidths, compare, comparisonText, DAY_CHOICES, DASH, fmtDay, fmtDuration, fmtNumber, fmtTokens, fmtUsd,
   groupName, interventionName, interventionRows, lineGeometry, spendName,
@@ -392,6 +392,8 @@ function ReviewGroupRow({ label, g }: { label: string; g: ReviewGroupStats }) {
 
 /** Review 效果（工作流 G）：每 PR 的可避免评论按周、Shipherd 和其他 PR / 带不带简报的对比、规矩上线前后、评论落点。 */
 export function ReviewEffectSection({ v }: { v: ReviewEffectView }) {
+  // 预审和复盘停用（BTL-308）：简报（预审产出的）分组、规矩上线前后、评论落点（按规矩归类）都不显示，只留每周趋势和 Shipherd / 其他 PR 对比。
+  const reviewLessons = reviewLessonsUi();
   const points = v.weeks.map((w) => ({ start: dayString(w.weekStart), prs: w.prs, perPr: w.perPr }));
   const cols = RV().effCols;
   return (
@@ -409,10 +411,11 @@ export function ReviewEffectSection({ v }: { v: ReviewEffectView }) {
         <tbody>
           <ReviewGroupRow label={RV().effGroup.shipherd} g={v.shipherd} />
           <ReviewGroupRow label={RV().effGroup.others} g={v.others} />
-          <ReviewGroupRow label={RV().effGroup.withBrief} g={v.withBrief} />
-          <ReviewGroupRow label={RV().effGroup.withoutBrief} g={v.withoutBrief} />
+          {reviewLessons && <ReviewGroupRow label={RV().effGroup.withBrief} g={v.withBrief} />}
+          {reviewLessons && <ReviewGroupRow label={RV().effGroup.withoutBrief} g={v.withoutBrief} />}
         </tbody>
       </table>
+      {reviewLessons && <>
       <h4>{RV().effLessons}</h4>
       {v.lessons.length === 0 ? <p className="muted">{RV().effLessonsNone}</p> : (
         <table className="ticket-table" data-testid="effect-review-lessons">
@@ -432,6 +435,7 @@ export function ReviewEffectSection({ v }: { v: ReviewEffectView }) {
         </table>
       )}
       <p className="muted" data-testid="effect-review-landing">{RV().effLanding(v.landing.confirmedBefore, v.landing.notYet, v.landing.unattributed)}</p>
+      </>}
     </section>
   );
 }

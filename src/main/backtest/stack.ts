@@ -51,6 +51,8 @@ export interface BacktestStackDeps {
   /** 阈值复查上次跑的时间（存在设置里）。 */
   lastReview: { get(): number | null; set(at: number): void };
   onMaterial?: (slug: string) => void;
+  /** 预审和复盘开着（BTL-308 的内部开关）：关着时回测不跑（handler 没注册），手动「重新回测」也不收，免得任务一直排着。默认开。 */
+  reviewLessons?: boolean;
   record?: (kind: string, data: Record<string, unknown>) => void;
   onChanged?: () => void;
   onChecksChanged?: () => void;
@@ -187,6 +189,7 @@ export function createBacktestStack(d: BacktestStackDeps) {
   const act = (a: BacktestAction): BacktestActResult => {
     switch (a.op) {
       case "rerun":
+        if (d.reviewLessons === false) return { ok: false, error: "disabled" };
         if (!d.checks.repo.get(a.checkId)) return { ok: false, error: "not_found" };
         service.enqueueCheck(a.checkId);
         d.onChanged?.();

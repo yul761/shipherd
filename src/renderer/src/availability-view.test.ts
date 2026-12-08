@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { NowNotice } from "../../shared/types";
 import { S, STRINGS } from "./strings";
-import { availabilityButtons, availabilityRows, ciReasonText, limitLine, noticeText, openCommentsNotice, resetClock } from "./availability-view";
+import { availabilityButtons, availabilityRows, ciReasonText, limitLine, noticeShown, noticeText, openCommentsNotice, resetClock } from "./availability-view";
 import { pickTab } from "./page-tabs";
 import { TICKET_TABS } from "./ticket-tabs";
 
@@ -213,5 +213,37 @@ describe("info flow notices (BTL-272)", () => {
     expect(noticeText({ ...c, dropped: 4 }, STRINGS.zh, now).text).toContain("已经有 4 轮等太久、不再处理了");
     expect(noticeText({ ...c, dropped: 4 }, STRINGS.en, now).text).toContain("4 rounds waited too long and were dropped");
     expect(noticeText({ ...c, dropped: 1 }, STRINGS.en, now).text).toContain("1 round waited too long and was dropped");
+  });
+});
+
+describe("notices and availability with pre-review and lessons switched off (BTL-308)", () => {
+  const now = new Date(2026, 9, 31, 9, 5).getTime();
+  const at = new Date(2026, 9, 31, 14, 30).getTime();
+  const hit = { kind: "usage_limit" as const, resetsAt: at, message: "m", at: 1, source: "headless" as const, job: null, sessionId: null };
+
+  it("hides the lessons-queue notices and keeps the others", () => {
+    for (const n of [{ kind: "lessons_paused" }, { kind: "lessons_failing", count: 2 }, { kind: "model_unavailable", hit, retryAt: null }] as const) {
+      expect(noticeShown(n, false), n.kind).toBe(false);
+      expect(noticeShown(n, true), n.kind).toBe(true);
+    }
+    expect(noticeShown({ kind: "claude_limited", hit, retryAt: at, lessonsPaused: true }, false)).toBe(true);
+    expect(noticeShown({ kind: "check_promoted", eventId: 1, batchId: 5, names: ["a"], at: 1 }, false)).toBe(true);
+  });
+
+  it("drops the lessons wording and the buttons that lead to the lessons queue or the lessons; keeps look-at-checks", () => {
+    const limited = { kind: "claude_limited" as const, hit, retryAt: at, lessonsPaused: true };
+    expect(noticeText(limited, S, now, false)).toEqual({ text: "Claude 用量已达上限，14:30 恢复", actions: ["health"] });
+    expect(noticeText(limited, S, now, true)).toEqual({ text: "Claude 用量已达上限，14:30 恢复，复盘已暂停", actions: ["resume", "health"] });
+    const promoted = { kind: "check_promoted" as const, eventId: 1, batchId: 5, names: ["a"], at: 1 };
+    expect(noticeText(promoted, S, now, true).actions).toContain("checks");
+    expect(noticeText(promoted, S, now, false).actions).toEqual(noticeText(promoted, S, now, true).actions);
+  });
+
+  it("the health page has no lessons-queue row and no pause or resume buttons", () => {
+    const v = { state: "limited" as const, current: hit, lastHit: null, retryAt: at, lessonsPause: { reason: "limit" as const, since: 1, until: at } };
+    expect(availabilityRows(v, S, now, false).map((r) => r[0])).not.toContain("复盘队列");
+    expect(availabilityRows(v, S, now, true).map((r) => r[0])).toContain("复盘队列");
+    expect(availabilityButtons(v, false)).toEqual({ resume: false, pause: false });
+    expect(availabilityButtons(v, true)).toEqual({ resume: true, pause: true });
   });
 });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseWorkflow, type WorkflowStep } from "../../shared/workflow";
-import { addableSteps, insertStep, layerTitle, moveStep, removeStep, scopeFor, setStepOption } from "./workflow-edit";
+import { addableSteps, insertStep, layerTitle, moveStep, removeStep, scopeFor, setStepOption, stepShown } from "./workflow-edit";
 
 const ids = (s: WorkflowStep[]) => s.map((x) => x.id);
 
@@ -44,3 +44,26 @@ describe("workflow editor (BTL-273)", () => {
     expect(layerTitle({ kind: "feature", featureId: 4 }, "4.3.0")).toBe("epic · 4.3.0");
   });
 });
+
+describe("workflow editor with pre-review and lessons switched off (BTL-308)", () => {
+  const strict = (): WorkflowStep[] => [{ id: "implement" }, { id: "self_review" }, { id: "pre_review" }, { id: "open_pr" }];
+
+  it("cannot add the pre-review step", () => {
+    expect(addableSteps([{ id: "implement" }], false)).not.toContain("pre_review");
+    expect(addableSteps([{ id: "implement" }], true)).toContain("pre_review");
+    expect(stepShown("pre_review", false)).toBe(false);
+    expect(stepShown("pre_review", true)).toBe(true);
+    expect(stepShown("open_pr", false)).toBe(true);
+  });
+
+  it("moving a step jumps over the hidden pre-review step and keeps it in the workflow", () => {
+    expect(ids(moveStep(strict(), 1, 1, false))).toEqual(["implement", "pre_review", "open_pr", "self_review"]);
+    expect(ids(moveStep(strict(), 3, -1, false))).toEqual(["implement", "open_pr", "self_review", "pre_review"]);
+    // 只剩它挡着：没有看得见的邻居，不动。
+    const s: WorkflowStep[] = [{ id: "pre_review" }, { id: "open_pr" }];
+    expect(moveStep(s, 1, -1, false)).toBe(s);
+    // 开关打开时照旧和预审换位置。
+    expect(ids(moveStep(strict(), 1, 1, true))).toEqual(["implement", "pre_review", "self_review", "open_pr"]);
+  });
+});
+

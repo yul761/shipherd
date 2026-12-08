@@ -19,6 +19,8 @@ async function stubDialogs(app: ElectronApplication, file: string): Promise<void
 test("an export imports into another SHIPHERD_HOME with a diff preview, and the import can be undone", { tag: "@smoke" }, async ({ makeSandbox, launch }) => {
   // 1. 第一个 Shipherd：一条已确认、一条待确认的规矩，全局准入策略改一个键（走设置页的编辑器）。
   const a = makeSandbox();
+  // 预审和复盘的内部开关（BTL-308）：默认关，这条用例要用预审、复盘的界面，打开它跑。
+  a.env.SHIPHERD_REVIEW_LESSONS = "1";
   const first = await launch(a);
   await completeWizard(first.page, a);
   let db = new DatabaseSync(join(a.shipherdHome, "app.db"));
@@ -52,6 +54,8 @@ test("an export imports into another SHIPHERD_HOME with a diff preview, and the 
 
   // 2. 第二个 Shipherd：本地已有同一条规矩但还是待确认（和文件冲突）。
   const b = makeSandbox();
+  // 预审和复盘的内部开关（BTL-308）：默认关，这条用例要用预审、复盘的界面，打开它跑。
+  b.env.SHIPHERD_REVIEW_LESSONS = "1";
   const second = await launch(b);
   await completeWizard(second.page, b);
   db = new DatabaseSync(join(b.shipherdHome, "app.db"));

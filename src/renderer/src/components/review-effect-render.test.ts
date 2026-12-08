@@ -1,9 +1,12 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ReviewEffectView, ReviewGroupStats } from "../../../shared/review-effect";
 import { S } from "../strings";
+import { stubReviewLessons } from "../review-lessons-switch.testkit";
 import { ReviewEffectSection } from "./EffectPage";
+
+afterEach(() => vi.unstubAllGlobals());
 
 const g = (prs: number): ReviewGroupStats => ({ prs, humanComments: 1.5, rounds: 2, firstReviewMs: 3_600_000, submitToMergeMs: 7_200_000 });
 
@@ -16,9 +19,9 @@ const v = (): ReviewEffectView => ({
 });
 
 describe("the Review effect section (ws-g)", () => {
-  const html = renderToStaticMarkup(createElement(ReviewEffectSection, { v: v() }));
-
   it("shows groups, marks small samples, lists rules and landing", () => {
+    stubReviewLessons(true);
+    const html = renderToStaticMarkup(createElement(ReviewEffectSection, { v: v() }));
     expect(html).toContain('data-testid="effect-review"');
     expect(html).toContain(S.rv.effGroup.shipherd);
     expect(html.split(S.rv.effSmall).length - 1).toBe(2);
@@ -27,7 +30,23 @@ describe("the Review effect section (ws-g)", () => {
   });
 
   it("says when no rule has enough PRs", () => {
+    stubReviewLessons(true);
     const empty = renderToStaticMarkup(createElement(ReviewEffectSection, { v: { ...v(), lessons: [] } }));
     expect(empty).toContain(S.rv.effLessonsNone);
+  });
+});
+
+describe("the Review effect section with pre-review and lessons switched off (BTL-308)", () => {
+  it("keeps the weekly trend and Shipherd vs other PRs, without briefs, lessons or where comments landed", () => {
+    stubReviewLessons(false);
+    const html = renderToStaticMarkup(createElement(ReviewEffectSection, { v: v() }));
+    expect(html).toContain('data-testid="effect-review"');
+    expect(html).toContain(S.rv.effGroup.shipherd);
+    expect(html).toContain(S.rv.effGroup.others);
+    expect(html).not.toContain(S.rv.effGroup.withBrief);
+    expect(html).not.toContain(S.rv.effGroup.withoutBrief);
+    expect(html).not.toContain(S.rv.effLessons);
+    expect(html).not.toContain("No raw SQL");
+    expect(html).not.toContain('data-testid="effect-review-landing"');
   });
 });

@@ -30,7 +30,7 @@ vi.mock("../api", () => {
       return () => h.listeners.delete(fn);
     },
   };
-  return { api: new Proxy({}, { get: (_t, k) => known[String(k)] ?? (String(k).startsWith("on") ? () => () => {} : () => new Promise(() => {})) }) };
+  return { api: new Proxy({}, { get: (_t, k) => known[String(k)] ?? (String(k).startsWith("on") ? () => () => {} : () => new Promise(() => {})) }), reviewLessonsUi: () => false };
 });
 vi.mock("./CloseTicketDialog", () => ({
   CloseTicketDialog: (p: { rest?: boolean; onClose: (closed: string[] | null) => void }) => {

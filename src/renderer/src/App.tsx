@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { NowTarget, OpenSessionRequest } from "../../shared/types";
-import { api } from "./api";
+import { api, reviewLessonsUi } from "./api";
 import { onError, reportError } from "./errors";
 import { firstRunProps, homeOpenedSignal } from "./home-view";
 import { pageChangedSignal, pageIdentity, refreshForPage } from "./page-refresh";
-import { fixLanding, missingTicket, routeGone } from "./route-view";
+import { fixLanding, missingTicket, routeGone, shownRoute } from "./route-view";
 import { ArchivedPage } from "./components/ArchivedPage";
 import { AuditPage } from "./components/AuditPage";
 import { ShipherdPage } from "./components/ShipherdPage";
@@ -53,7 +53,9 @@ export type Route =
   | { page: "lessons"; tab?: "checks" };
 
 export function App() {
-  const [route, setRoute] = useState<Route>({ page: "home" });
+  const [wantedRoute, setRoute] = useState<Route>({ page: "home" });
+  // 预审和复盘停用（BTL-308）时它们的页面不显示：提醒按钮、旧的跳转要去那里时落到首页。
+  const route = shownRoute(wantedRoute, reviewLessonsUi());
   // 切到首页时告诉第 1 层一次（它按需补查「请你 review」）；规则和测试在 homeOpenedSignal。失败第 1 层自己记日志，这里不提示。
   const homeOpened = useRef(homeOpenedSignal());
   useEffect(() => {

@@ -1,12 +1,16 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SETTING_DEFAULTS } from "../../../main/db/settings-repo";
 import { FEATURE_IDS, featureRows, type FeatureRow } from "../../../shared/feature-rows";
 import { S, STRINGS, setUiLang } from "../strings";
 import { FeatureList } from "./FeatureSettings";
+import { stubReviewLessons } from "../review-lessons-switch.testkit";
 
-afterEach(() => setUiLang("zh"));
+afterEach(() => {
+  setUiLang("zh");
+  vi.unstubAllGlobals();
+});
 
 const HAN = /[一-鿿]/;
 const EMPTY = { globals: {}, overrides: [] };
@@ -22,6 +26,8 @@ function rowHtml(html: string, id: string): string {
 }
 
 describe("settings › features", () => {
+  beforeEach(() => stubReviewLessons(true));
+
   it("disables every row's controls while any row is writing", () => {
     // lessons_auto 连写 3 个键时去点别的行：别的行也禁用，不会点了弹回原样。
     const rows = patch("ci_triage", { state: "partial", on: 1, total: 2 });
@@ -95,5 +101,17 @@ describe("settings › features", () => {
   it("says review comments never post anything outside", () => {
     expect(STRINGS.zh.set.feat.review_comments.desc).toContain("不对外发任何东西");
     expect(STRINGS.en.set.feat.review_comments.desc).toContain("does not post anything outside");
+  });
+});
+
+describe("settings › features with pre-review and lessons switched off (BTL-308)", () => {
+  it("has no pre-review or lessons row; the other nine stay", () => {
+    stubReviewLessons(false);
+    const html = render(defaults());
+    expect(html).not.toContain('data-testid="feature-row-prereview"');
+    expect(html).not.toContain('data-testid="feature-row-lessons_auto"');
+    expect(html).not.toContain(S.set.feat.prereview.title);
+    expect(html).not.toContain(S.set.feat.lessons_auto.title);
+    expect(html.match(/data-testid="feature-row-/g)).toHaveLength(9);
   });
 });

@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
 import { LESSON_DELIVERIES, type Lesson, type LessonAction, type LessonRepoView, type LessonsState } from "../../../shared/lessons";
-import { api } from "../api";
+import { api, reviewLessonsUi } from "../api";
 import { reportError } from "../errors";
 import { queueBarButtons, queueBarText, sourceLabel, TONE_PILL } from "../lesson-runs-view";
 import { saveTab, savedTab, setCollapsed } from "../local-prefs";
 import { pickTab } from "../page-tabs";
+import { lessonsPageTabs, type LessonsPageTab } from "../review-lessons-view";
 import { lessonsFor, lessonsTree, pruneLessonsUi, type LessonsSelection } from "../lessons-view";
 import { S } from "../strings";
 import { LessonRuns } from "./LessonRuns";
@@ -28,8 +29,7 @@ import { fullTime } from "../time-text";
 
 const formatTime = (ms: number) => fullTime(ms);
 
-const PAGE_TABS = ["lessons", "wizard", "calibration", "checks", "baselines", "batches", "io"] as const;
-type PageTabId = (typeof PAGE_TABS)[number];
+type PageTabId = LessonsPageTab;
 
 /** 「高级」折叠的开合记号（BTL-244）：默认收起。 */
 const ADVANCED_KEY = "lessons:advanced";
@@ -38,8 +38,12 @@ const openAdvanced = () => setCollapsed(ADVANCED_KEY, false, true);
 /**
  * 复盘规矩页。默认视图只有待确认列表（PendingLessons）；原来的整页原样放在默认收起的「高级」里（BTL-244）。
  * 只有界面状态放在这里；数据都等 stateChanged 之后重取。
+ * 预审和复盘停用（BTL-308 的内部开关关着）时：页名换成「检查与仓库现状」，没有待确认、规矩投递和「高级」折叠，
+ * 直接列检查、仓库现状、导入导出三个标签（lessonsPageTabs）。
  */
 export function LessonsPage({ onOpenSession, tab: initialTab }: { onOpenSession(id: string): void; tab?: "checks" }) {
+  const reviewLessons = reviewLessonsUi();
+  const pageTabs = lessonsPageTabs(reviewLessons);
   const state = useStateRefetch("lessons", api.lessonsState);
   // 「该导出了」的提醒在规矩标签页也显示（导入导出标签页里另有一条）。
   const ioStatus = useStateRefetch("lessons-io-status", api.configStatus);
@@ -56,7 +60,7 @@ export function LessonsPage({ onOpenSession, tab: initialTab }: { onOpenSession(
   const [newName, setNewName] = useState("");
   const [newSlugs, setNewSlugs] = useState<string[]>([]);
   /** 页面顶上的标签：规矩 / 批次历史 / 导入导出。 */
-  const [pageTab, setPageTabRaw] = useState<PageTabId>(() => initialTab ?? (pickTab(savedTab("lessons"), PAGE_TABS, "lessons") as PageTabId));
+  const [pageTab, setPageTabRaw] = useState<PageTabId>(() => initialTab ?? (pickTab(savedTab("lessons"), pageTabs, "lessons") as PageTabId));
   /** 换页面顶上的标签，同时记住（下次进来还停在这里）。 */
   const setPageTab = (t: PageTabId) => {
     saveTab("lessons", t);
@@ -490,9 +494,9 @@ export function LessonsPage({ onOpenSession, tab: initialTab }: { onOpenSession(
 
   return (
     <div className="page lessons-page">
-      <h2>{S.lessons}</h2>
-      <p className="muted">{S.lay.lessonsLede}</p>
-      {ioStatus?.remind && (advancedCollapsed || pageTab !== "io") && (
+      <h2>{reviewLessons ? S.lessons : S.lessonsBare}</h2>
+      <p className="muted">{reviewLessons ? S.lay.lessonsLede : S.lay.lessonsLedeBare}</p>
+      {ioStatus?.remind && ((reviewLessons && advancedCollapsed) || pageTab !== "io") && (
         <p className="lessons-suggest" role="status" data-testid="lessons-export-reminder">
           <span>{S.ioReminder(ioStatus.reminderDays)}</span>
           <button className="link" data-testid="lessons-export-reminder-open" onClick={() => {
@@ -504,21 +508,27 @@ export function LessonsPage({ onOpenSession, tab: initialTab }: { onOpenSession(
           </button>
         </p>
       )}
-      <PendingLessons s={s} act={act} error={(k) => errors[k]} />
-      <LessonDelivery s={s} act={act} error={(k) => errors[k]} makeCheck={(l) => void makeCheck(l)} drafting={drafting} note={(id) => draftNote[id]} />
-      <section className="lessons-advanced" data-testid="lessons-advanced">
-        <h3><GroupToggle open={!advancedCollapsed} onToggle={toggleAdvanced}>{S.lessonsAdvanced}</GroupToggle></h3>
-        {!advancedCollapsed && advanced()}
-      </section>
+      {reviewLessons ? (
+        <>
+          <PendingLessons s={s} act={act} error={(k) => errors[k]} />
+          <LessonDelivery s={s} act={act} error={(k) => errors[k]} makeCheck={(l) => void makeCheck(l)} drafting={drafting} note={(id) => draftNote[id]} />
+          <section className="lessons-advanced" data-testid="lessons-advanced">
+            <h3><GroupToggle open={!advancedCollapsed} onToggle={toggleAdvanced}>{S.lessonsAdvanced}</GroupToggle></h3>
+            {!advancedCollapsed && advanced()}
+          </section>
+        </>
+      ) : (
+        advanced()
+      )}
     </div>
   );
 
   function advanced() {
     return (
     <>
-      <p className="muted">{S.lessonsAdvancedHint}</p>
+      {reviewLessons && <p className="muted">{S.lessonsAdvancedHint}</p>}
       <div className="lessons-tabs lessons-row" role="tablist">
-        {PAGE_TABS.map((t) => (
+        {pageTabs.map((t) => (
           <button key={t} role="tab" aria-selected={pageTab === t} className={pageTab === t ? "primary" : undefined} data-testid={`lessons-page-tab-${t}`} onClick={() => setPageTab(t)}>
             {S.lessonsPageTab[t]}
           </button>

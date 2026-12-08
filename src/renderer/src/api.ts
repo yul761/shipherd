@@ -62,6 +62,7 @@ declare global {
       terminalRenderer?: "webgl" | "dom";
       terminalCacheMax?: number | null;
       mobileUi?: boolean;
+      reviewLessons?: boolean;
       pathForFile(file: File): string;
       invoke(channel: string, ...args: unknown[]): Promise<unknown>;
       send(channel: string, ...args: unknown[]): void;
@@ -86,6 +87,8 @@ export const platform = (): string => window.shipherd.platform;
 export const terminalRendererPref = (): "webgl" | "dom" => window.shipherd.terminalRenderer ?? "webgl";
 /** 手机端的内部开关（BTL-307）：false 时界面上不出现任何手机入口。 */
 export const mobileUi = (): boolean => typeof window !== "undefined" && window.shipherd?.mobileUi === true;
+/** 预审和复盘的内部开关（BTL-308）：false 时界面上不出现任何预审、复盘与规矩的入口。 */
+export const reviewLessonsUi = (): boolean => typeof window !== "undefined" && window.shipherd?.reviewLessons === true;
 export const terminalCacheMaxPref = (): number | null => window.shipherd.terminalCacheMax ?? null;
 export const pathForFile = (file: File): string => window.shipherd.pathForFile(file);
 

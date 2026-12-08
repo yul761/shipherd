@@ -32,6 +32,8 @@ export interface AssessmentDeps {
   preReviewView(row: PreReviewRow): PreReviewView;
   /** 给了 ticket 时它所在 epic 自己选的自动化档位优先（BTL-247）。 */
   preReviewEnabled(ticketKey?: string | null): boolean;
+  /** 预审整体停用了（内部开关关着，BTL-308）：旧的预审结果不显示、不算进就绪和风险，就绪里没有预审和证据两条。 */
+  preReviewRetired?: boolean;
   policy(slug: string): ResolvedPrPolicy;
   /** session 的检查情况（和预审同一个来源）。 */
   checks(sessionId: string | null): { absent: string | null; hits: CheckHitView[] };
@@ -91,6 +93,7 @@ export class AssessmentService {
 
   /** 这个 PR 对应的最新预审（当前 sha 的优先，没有就取这个 PR 最近的一次）。 */
   latestPreReview(pr: TicketPr): PreReviewRow | null {
+    if (this.d.preReviewRetired) return null;
     if (pr.headSha && pr.headBranch) {
       const cur = this.d.preReviews.latestFor({ repoSlug: pr.slug, branch: pr.headBranch, headSha: pr.headSha });
       if (cur) return cur;
@@ -128,8 +131,7 @@ export class AssessmentService {
   ticketView(ticketKey: string): TicketAssessmentView {
     const prs = this.d.prs.byTicket(ticketKey);
     const withPr = new Set(prs.filter((p) => p.headBranch).map((p) => `${p.slug}\0${p.headBranch}`));
-    const branches = this.d.preReviews
-      .latestWithoutPr(ticketKey)
+    const branches = (this.d.preReviewRetired ? [] : this.d.preReviews.latestWithoutPr(ticketKey))
       .filter((r) => !withPr.has(`${r.target.repoSlug}\0${r.target.branch}`))
       .map(
         (r): PrAssessmentView => ({
@@ -229,6 +231,7 @@ export class AssessmentService {
       ci: ciOf(pr),
       blockFailures: failing.filter((f) => f.severity === "block" && f.mode === "enforce").reduce((a, f) => a + f.count, 0),
       preReviewEnabled: enabled,
+      preReviewRetired: this.d.preReviewRetired,
       preReview: row
         ? {
           headSha: row.target.headSha, status: row.status, verdict: row.verdict, should: row.violations.filter((v) => v.severity === "should").length,

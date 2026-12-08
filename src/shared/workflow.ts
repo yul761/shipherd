@@ -206,6 +206,16 @@ export function presetOf(w: Workflow): WorkflowPresetId | null {
   return null;
 }
 
+/**
+ * 预审停用时（BTL-308，内部开关关着）生效的流程：去掉 pre_review 这一步，当作跳过；别的步骤照旧往下走。
+ * 去掉以后一步不剩的是 null（等于没有流程）。库里存的那份不动。
+ */
+export function withoutPreReview(w: Workflow): Workflow | null {
+  if (!w.steps.some((s) => s.id === "pre_review")) return w;
+  const steps = w.steps.filter((s) => s.id !== "pre_review");
+  return steps.length === 0 ? null : { ...w, steps };
+}
+
 export const stepOf = (w: Workflow, id: WorkflowStepId): WorkflowStep | null => w.steps.find((s) => s.id === id) ?? null;
 export const hasStep = (w: Workflow | null, id: WorkflowStepId): boolean => w !== null && w.steps.some((s) => s.id === id);
 

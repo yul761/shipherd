@@ -127,6 +127,15 @@ describe("feature memory and coordinator config (design 2026-10-26)", () => {
     expect(sessionsServer({ launcher, scope: { ticketKey: "A-1" }, requestsDir: "/req", resultsDir: "/res" })["shipherd-sessions"].env.SHIPHERD_BRAIN_DB).toBeUndefined();
   });
 
+  it("passes SHIPHERD_REVIEW_LESSONS=1 only when pre-review and lessons are on, and the shared MCP route carries it (BTL-308)", () => {
+    const on = sessionsServer({ launcher, scope: { ticketKey: "A-1" }, requestsDir: "/req", resultsDir: "/res", reviewLessons: true });
+    expect(on["shipherd-sessions"].env.SHIPHERD_REVIEW_LESSONS).toBe("1");
+    expect(hubRoutes(on, "term-1")?.["shipherd-sessions"]).toMatchObject({ env: { SHIPHERD_REVIEW_LESSONS: "1" } });
+    for (const reviewLessons of [false, undefined]) {
+      expect(sessionsServer({ launcher, scope: { featureId: 7 }, requestsDir: "/req", resultsDir: "/res", reviewLessons })["shipherd-sessions"].env.SHIPHERD_REVIEW_LESSONS).toBeUndefined();
+    }
+  });
+
   it("gives a ticket session a sessions server scoped to its ticket (BTL-190 2+3)", () => {
     const m = sessionsServer({ launcher, scope: { ticketKey: "A-1" }, requestsDir: "/req", resultsDir: "/res" })["shipherd-sessions"];
     expect(m.env).toMatchObject({ SHIPHERD_TICKET: "A-1", SHIPHERD_CONTROL_REQUESTS: "/req", SHIPHERD_CONTROL_RESULTS: "/res" });

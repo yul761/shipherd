@@ -4,7 +4,7 @@ import type { MemoryHistoryPoint, MemorySnapshot } from "../../../shared/mem-usa
 import { noticeNeedsYou } from "../../../shared/turn";
 import type { IntakeRecentEntry } from "../../../shared/intake";
 import type { MergeEvent, NowTarget, NowView, UsageSummary } from "../../../shared/types";
-import { api } from "../api";
+import { api, reviewLessonsUi } from "../api";
 import type { Route } from "../App";
 import { reportError } from "../errors";
 import { intakeRecentText } from "../intake-view";
@@ -15,6 +15,7 @@ import { usageDetails, usageLine } from "../now-view";
 import { S } from "../strings";
 import { LiveWindow } from "./LiveWindow";
 import { Notice, noticeKey } from "./Notice";
+import { noticeShown } from "../availability-view";
 import { useNow } from "./TicketActivity";
 import { useCollapsed } from "./useCollapsed";
 import { shortTime } from "../time-text";
@@ -50,7 +51,9 @@ export function HomeMore({ view, onOpen, onOpenTicket, liveTickets, onGo }: Home
  */
 const InfoNotices = memo(function InfoNotices({ notices, onOpen, onGo }: { notices: NowView["notices"]; onOpen: (t: NowTarget) => void; onGo: (r: Route) => void }) {
   const now = useNow();
-  const info = notices.filter((n) => !noticeNeedsYou(n));
+  // 预审和复盘停用（BTL-308）时复盘队列的提醒不显示：一条都不剩时连标题也不出。
+  const reviewLessons = reviewLessonsUi();
+  const info = notices.filter((n) => !noticeNeedsYou(n) && noticeShown(n, reviewLessons));
   if (info.length === 0) return null;
   return (
     <section className="home-info-notices">

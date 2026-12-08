@@ -298,3 +298,18 @@ describe("workflow tools in the coordinator guide (BTL-273)", () => {
     for (const lang of ["zh", "en"] as const) for (const kind of ["ticket", "lessons"] as const) expect(sessionGuide(lang, kind)).not.toContain("set_workflow");
   });
 });
+
+describe("pre-review and lessons switched off (BTL-308)", () => {
+  it("no guide mentions pre-review, evidence or the lessons tool, in either language", () => {
+    for (const lang of ["zh", "en"] as const) {
+      for (const kind of ["ticket", "coordinator", "shipherd"] as const) {
+        const g = sessionGuide(lang, kind, [], { reviewLessons: false, preReview: false });
+        expect(g).not.toMatch(/预审|pre-review|pre_review|preReview|submit_evidence|lessons tool|lessons 工具/i);
+        // 别的段落照旧
+        if (kind !== "ticket") expect(g).toContain("set_workflow");
+      }
+      // 开着时照旧有
+      expect(sessionGuide(lang, "coordinator")).toContain("pre_review_status");
+    }
+  });
+});

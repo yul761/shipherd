@@ -92,6 +92,7 @@ import { electronSecretBox } from "./notify/secret-box";
 import { MobileHost } from "./mobile/mobile-host";
 import { spawnMobileWorker } from "./mobile/mobile-worker-host";
 import { mobileUiEnabled } from "../shared/mobile-flag";
+import { reviewLessonsEnabled } from "../shared/review-lessons-flag";
 import { buildMobileState, openQuestions } from "./mobile/mobile-state";
 import { sendWebhook } from "./notify/webhook";
 import { auditCutoff } from "./external/retention";
@@ -762,6 +763,12 @@ async function bootstrap(): Promise<void> {
   const blocks = new BlocksRepo(db);
   const featureForCwd = (cwd: string): number | null => features.byWorkspace(cwd)?.id ?? null;
   const settings = new SettingsRepo(db);
+  /**
+   * 预审和复盘的内部开关（BTL-308，shared/review-lessons-flag.ts）：默认关，SHIPHERD_REVIEW_LESSONS=1 才打开。
+   * 关着时预审不排不跑、没有地方等预审，复盘的后台任务不跑，规矩不进 session 说明；库里的设置值和数据都不动，只当成关。
+   */
+  const reviewLessons = reviewLessonsEnabled(process.env);
+  const REVIEW_LESSONS_OFF = "review_lessons_off";
   const applyLanguage = () => applyLangSetting(settings.get("language"));
   applyLanguage();
   const handoffs = new HandoffsRepo(db);
@@ -1055,7 +1062,7 @@ async function bootstrap(): Promise<void> {
     if (existsSync(script)) {
       servers = {
         ...servers,
-        ...sessionsServer({ launcher: launcher(script), scope, requestsDir: paths.controlRequests, resultsDir: paths.controlResults, brainDb: brainFile }),
+        ...sessionsServer({ launcher: launcher(script), scope, requestsDir: paths.controlRequests, resultsDir: paths.controlResults, brainDb: brainFile, reviewLessons }),
       };
     } else if (!sessionsMcpMissingLogged) {
       logger(`sessions MCP bundle missing at ${script}; sessions have no shipherd-sessions tools (run pnpm build:memory-mcp)`);
@@ -1363,7 +1370,7 @@ async function bootstrap(): Promise<void> {
   const workflowOf = (ticketKey?: string | null) => workflowHooks.service?.workflowFor(ticketKey) ?? null;
   /** 有流程时流程说了算（流程里有 pre_review 才跑）；没有时按 epic 的档位和设置。 */
   const preReviewActive = (ticketKey?: string | null): boolean =>
-    preReviewWithWorkflow(workflowOf(ticketKey), automation.preReview(ticketKey, settings.get("preReviewEnabled") === "1"));
+    reviewLessons && preReviewWithWorkflow(workflowOf(ticketKey), automation.preReview(ticketKey, settings.get("preReviewEnabled") === "1"));
   /** 「完成前交证据」那一段的仓库：worktree 目录名和档案（导入的、没扫过的没有档案）。 */
   const guideRepos = (repoPaths: string[]): GuideRepo[] =>
     repoPaths.map((root) => {
@@ -1440,12 +1447,14 @@ async function bootstrap(): Promise<void> {
     // 复盘完了：review 效果里这个 PR 的评论来源归类（工作流 G）。reviewCollector 在下面才建好：回调里才用到。
     onRunDone: (slug, n) => void reviewCollector.retroDone(slug, n).catch((e: unknown) => logger("review effect: after a retro failed", e)),
     // lessonAdmission 在下面才建：分析完成时（启动之后）才用到。
-    onLessonsChanged: (slug) => lessonAdmission.scheduleAuto(slug),
+    onLessonsChanged: (slug) => {
+      if (reviewLessons) lessonAdmission.scheduleAuto(slug);
+    },
   });
-  // 设置页「升级重跑」按钮；另外每小时看一次（档位恢复时路由的变化也会触发）。
-  routing.rerunHook = () => void lessonRunner.requeueUpgrades(true);
-  const upgradeTimer = setInterval(() => perfTick("tick.lessonUpgrades", () => lessonRunner.requeueUpgrades()), 60 * 60_000);
-  upgradeTimer.unref?.();
+  // 设置页「升级重跑」按钮；另外每小时看一次（档位恢复时路由的变化也会触发）。复盘停用时（BTL-308）都不挂。
+  if (reviewLessons) routing.rerunHook = () => void lessonRunner.requeueUpgrades(true);
+  const upgradeTimer = reviewLessons ? setInterval(() => perfTick("tick.lessonUpgrades", () => lessonRunner.requeueUpgrades()), 60 * 60_000) : undefined;
+  upgradeTimer?.unref?.();
   // 规矩质量与自动准入（工作流 D）：模型判断的缓存，老规矩的补填。
   const lessonJudgments = new JudgmentCache(db);
   const lessonEnricher = new LessonEnricher({
@@ -1461,12 +1470,14 @@ async function bootstrap(): Promise<void> {
     run: (req) => execHeadlessJson(judgeDeps, req), judgments: lessonJudgments, lang: () => currentLang(),
     localPath: repoLocalPath, ticketPattern: () => checksConfig(settings).ticketPattern,
     legacy: { run: (checkId, slug) => legacyScans.run(checkId, slug) },
+    reviewLessons,
     lastReview: {
       get: () => Number.parseInt(settings.get("backtestThresholdReviewAt"), 10) || null,
       set: (at) => settings.set("backtestThresholdReviewAt", String(at)),
     },
     // 素材拿到了（或放弃了）：那个仓库排一次自动判，等接受的向导也重判（等着回测的规矩接着判）。两个都在下面才建，回调时才用。
     onMaterial: (slug) => {
+      if (!reviewLessons) return;
       lessonAdmission.scheduleAuto(slug);
       lessonWizard.onMaterial();
     },
@@ -1474,7 +1485,8 @@ async function bootstrap(): Promise<void> {
     onChanged: () => notify(), onChecksChanged: () => checkSnapshots.schedule(),
     fallbackCwd: paths.home, now: Date.now, log: logger,
   });
-  bgQueue.register("backtest", backtest.handler);
+  // 回测是规矩准入的一部分：复盘停用时（BTL-308）不登记，队列里已有的不开跑。
+  if (reviewLessons) bgQueue.register("backtest", backtest.handler);
   // 准入流水线：判（四道闸门 + 打分 + 抽查 + 回测）、全部接受、改了分类以后重判；分析加了或命中了规矩时按设置自动判。
   const lessonAdmission = new AdmissionService({
     db, repo: lessonsRepo, recorder: batchRecorder, policies: admissionPolicies, judgments: lessonJudgments, runs: lessonRuns,
@@ -1489,7 +1501,9 @@ async function bootstrap(): Promise<void> {
     autoAdmitEnabled: () => settings.get("lessonsAutoAdmit") === "1",
     gateOpen: () => bgScheduler.gate("lesson_admission").run,
   });
-  checksService.onLessonClassified((id, before, after, reason) => void lessonAdmission.onClassified(id, before, after, reason));
+  checksService.onLessonClassified((id, before, after, reason) => {
+    if (reviewLessons) void lessonAdmission.onClassified(id, before, after, reason);
+  });
   const admissionCtx = () => ({ run: (req: Parameters<typeof execHeadlessJson>[1]) => execHeadlessJson(judgeDeps, req), judgments: lessonJudgments, lang: () => currentLang(), now: Date.now, cwd: paths.home, gate: OPEN_GATE });
   configIo.setLessonConflictDetector(importConflictDetector(admissionCtx, () => Number(admissionPolicies.resolve({ kind: "global" }).value["dedupe.maxGroup"])));
   // 初始化向导、校准页、原则（工作流 D 第 3 部分）。
@@ -1526,11 +1540,12 @@ async function bootstrap(): Promise<void> {
       principles: { count: Number((db.prepare(`SELECT COUNT(*) AS n FROM lesson_principles`).get() as { n: number }).n), running: principlesRunning },
     }),
     estimate: (scope) => lessonWizard.estimate(scope),
-    wizardAct: (a) => lessonWizard.act(a),
+    // 复盘停用时（BTL-308）向导、整理原则这些手动入口一律不动（页面已经藏起来，这里兜底）。
+    wizardAct: (a) => (reviewLessons ? lessonWizard.act(a) : Promise.resolve({ ok: false, reason: REVIEW_LESSONS_OFF })),
     calibrationSample: (scope) => calibration.sample(scope),
     calibrationStats: (since) => ({ ...calibration.stats(since), marks: since === null ? {} : calibration.marks(since) }),
     calibrationAct: (a) => (a.op === "markCalibrated" ? { ok: true, calibratedAt: calibration.markCalibrated() } : calibration.mark(a.lessonId, a.mark, a.since)),
-    regroupPrinciples,
+    regroupPrinciples: () => (reviewLessons ? regroupPrinciples() : Promise.resolve({ batchId: null, principles: 0, lessons: 0, failed: 0 })),
   };
   /** session 说明怎么挑规矩（BTL-274）：检查引擎开着、hook 装着时已转成检查的由检查管，不占说明的位置。 */
   const guideLessonOptions = () => ({
@@ -1585,7 +1600,7 @@ async function bootstrap(): Promise<void> {
       accept: (id) => lessonMerges.accept(id),
       dismiss: (id) => lessonMerges.dismiss(id),
       // 规矩页的按钮：用户亲手点的，退避中的块也马上再问。
-      suggest: (slug) => void lessonMerges.suggest(slug, { force: true }).catch((e: unknown) => logger("lessons: merge suggestion failed", e)),
+      suggest: (slug) => reviewLessons && void lessonMerges.suggest(slug, { force: true }).catch((e: unknown) => logger("lessons: merge suggestion failed", e)),
     },
     // writeRunFile 写不了会同步抛出：LessonsService 接住，记日志，返回 write_failed。sessionService 在下面才建好：调用时才用到。
     openRun: (d, repoPath) => {
@@ -1742,7 +1757,7 @@ async function bootstrap(): Promise<void> {
         gateCommand: hookInstalled() ? hookCommand(health.hookBin(), process.platform) : undefined,
         mailboxCommand: hookInstalled() ? mailboxHookCommand(hookCommand(health.hookBin(), process.platform), paths.mailbox, process.platform) : undefined,
         brainDigest: o?.coordinator === true && brainStore !== null,
-        lessons: hookInstalled()
+        lessons: hookInstalled() && reviewLessons
           ? { command: lessonsHookCommand(hookCommand(health.hookBin(), process.platform), paths.lessonDrip, process.platform), resetCommand: lessonsResetCommand(hookCommand(health.hookBin(), process.platform), paths.lessonDrip, process.platform) }
           : undefined,
         checks: cc.enabled ? { editTimeoutSec: cc.editTimeoutSec, pushTimeoutSec: cc.pushTimeoutSec } : undefined,
@@ -1751,7 +1766,8 @@ async function bootstrap(): Promise<void> {
     checksAbsence,
     guidePath: (kind, repoPaths, ticketKey, session) => {
       // 规矩按大小装（BTL-274）：全文写得下的写全文，其余列索引、写进旁边的全文文件、编辑时补送；已转成检查的由检查管。
-      const plan = kind === "ticket" ? safeGuidePlan(lessonsRepo, repoIdentity, repoPaths, logger, guideLessonOptions()) : null;
+      // 复盘停用时（BTL-308）规矩不进说明：没有全文、索引、补送，也不提 lessons 工具。
+      const plan = kind === "ticket" && reviewLessons ? safeGuidePlan(lessonsRepo, repoIdentity, repoPaths, logger, guideLessonOptions()) : null;
       const lessons = plan?.full ?? [];
       // 说明里写不写「编辑时补送」，看清单是不是真的写出来了。
       const drip = session
@@ -1763,10 +1779,11 @@ async function bootstrap(): Promise<void> {
       const preReview = kind === "ticket" && preReviewActive(ticketKey);
       return writeSessionGuide(paths.mcp, currentLang(), kind, lessons, {
         index: plan ? { rows: plan.index, more: plan.indexMore, rest: plan.rest } : undefined,
-        lessonsTool: kind === "ticket" && !!ticketKey,
+        lessonsTool: kind === "ticket" && !!ticketKey && reviewLessons,
         drip,
         // 预审（工作流 G）打开时：规矩段那句「PR 前会自动预审」，加上「完成前交证据」一段（按仓库档案列命令）。
         preReview,
+        reviewLessons,
         extra: [
           ...(kind === "ticket" ? watcherGuideLines(currentLang(), repoPaths) : []),
           ...(kind === "ticket" && preReview ? evidenceGuideLines(currentLang(), guideRepos(repoPaths)) : []),
@@ -2005,14 +2022,14 @@ async function bootstrap(): Promise<void> {
   const checkSchedule = (trigger: ScheduleTrigger) => {
     if (headlessAbort.signal.aborted) return Promise.resolve();
     void shipherdPatrol.check();
-    void lessonRunner.daily().catch((e: unknown) => logger("lessons: daily pull failed", e));
+    if (reviewLessons) void lessonRunner.daily().catch((e: unknown) => logger("lessons: daily pull failed", e));
     void metricsGhJob?.daily().catch((e: unknown) => logger("metrics: daily gh job failed", e));
     // 栈（工作流 K）：每分钟看一遍要不要 fetch、rebase；每天一次清备份、对总览。
     void stackService.tick().catch((e: unknown) => logger("stacks: tick failed", e));
     void stackService.dailyJob().catch((e: unknown) => logger("stacks: daily job failed", e));
     // 原则重新分组、找相似规矩（BTL-274）：设置 lessonsPrinciples 开着时每天一次；有仓库单独开 session 全文装不下时，不管设置开没开，每小时看一次。
     // 规矩没变时读缓存，不调模型。走「规矩准入」的后台闸门：闸门关着这次不做，下一轮再看。
-    lessonUpkeep();
+    if (reviewLessons) lessonUpkeep();
     if (configBackups.tick()) notify();
     return scheduler.check(trigger);
   };
@@ -3027,6 +3044,7 @@ async function bootstrap(): Promise<void> {
   const preReviewSessionChain = (id: string): string[] => sessions.chainOf(sessions.head(id)?.id ?? id);
   const preReviewSessionTicket = (id: string): string | null => sessions.head(id)?.ticketKey ?? sessions.get(id)?.ticketKey ?? null;
   const preReview = new PreReviewService({
+    allowed: reviewLessons,
     repo: preReviewRepo,
     sessionChain: (id) => preReviewSessionChain(id),
     sessionTicket: (id) => preReviewSessionTicket(id),
@@ -3091,7 +3109,8 @@ async function bootstrap(): Promise<void> {
     now: Date.now,
     lang: () => currentLang(),
   });
-  preReviewGateHook.gate = preReviewGate;
+  // 预审停用（BTL-308）：栈开 PR、请 bot review、合并闸门都不看预审（连 gh 也不调）。
+  preReviewGateHook.gate = reviewLessons ? preReviewGate : null;
   const assessment = new AssessmentService({
     prs: ticketPrs,
     preReviews: preReviewRepo,
@@ -3099,6 +3118,7 @@ async function bootstrap(): Promise<void> {
     gaps: (row) => preReview.gaps(row),
     preReviewView: (row) => preReview.view(row),
     preReviewEnabled: preReviewActive,
+    preReviewRetired: !reviewLessons,
     policy: prPolicyFor,
     checks: sessionChecks,
     sessionOf: prRecipient,
@@ -3133,8 +3153,10 @@ async function bootstrap(): Promise<void> {
     now: Date.now,
     log: logger,
   });
-  setStackBriefProvider(briefs.briefProvider);
-  bgQueue.register("pre_review", makePreReviewHandler({
+  // 预审停用时（BTL-308）栈开 PR 不贴简报：开关打开那阵子生成的旧简报也不贴（没填 provider 时返回 null）。
+  if (reviewLessons) setStackBriefProvider(briefs.briefProvider);
+  // 预审停用时（BTL-308）不登记处理函数：队列里已有的任务不开跑（启动时 withdrawAll 撤掉）。
+  if (reviewLessons) bgQueue.register("pre_review", makePreReviewHandler({
     repo: preReviewRepo,
     diff: async (row) => {
       const pr = row.prId !== null ? ticketPrs.get(row.prId) : openPrFor(row.ticketKey, row.target);
@@ -3200,9 +3222,12 @@ async function bootstrap(): Promise<void> {
   const reassessAll = (): void => void assessment.assessAll(openPrIds()).catch((e: unknown) => logger("assess: reassessing open PRs failed", e));
   prPolicies.onChange(reassessAll);
   afterConfigApplied = reassessAll;
+  // 预审停用（BTL-308）：以前算的就绪里还带着预审、证据两条，启动时按现在的条件重算一遍开着的 PR。
+  if (!reviewLessons) reassessAll();
   // 工作流程（BTL-273）：分层的步骤、每一步的进度、提醒下一步、请 bot review、开 PR 和合并的顺序。
   const workflowRepo = new WorkflowRepo(db);
   const workflow = new WorkflowService({
+    preReviewAllowed: reviewLessons,
     repo: workflowRepo,
     tickets,
     featureName: (id) => features.get(id)?.name ?? null,
@@ -3270,6 +3295,7 @@ async function bootstrap(): Promise<void> {
     if (key) void workflow.evaluate(key);
   };
   const workflowCtl = workflowControl({
+    preReviewAllowed: reviewLessons,
     service: workflow,
     products: () => lessonsRepo.products().map((p) => ({ id: p.id, name: p.name })),
     features,
@@ -3297,7 +3323,7 @@ async function bootstrap(): Promise<void> {
     owners: branchOwners,
     onMerged: (pr, repoPath) => {
       // 栈底合并了：整栈 rebase、下一层升成栈底（工作流 K；失败只记日志，不让 lessons 那边重来）。
-      lessonRunner.merged({ repoPath, slug: pr.slug }, pr.number);
+      if (reviewLessons) lessonRunner.merged({ repoPath, slug: pr.slug }, pr.number);
       if (repoPath) void stackService.onMerged({ url: pr.url, number: pr.number, headSha: pr.headSha, headBranch: pr.headBranch }, repoPath).catch((e: unknown) => logger(`stacks: after ${pr.url} merged failed`, e));
       void reviewCollector.collect(pr.id).catch((e: unknown) => logger("review effect: collecting failed", e));
       workflowSoon(pr.ticketKey);
@@ -3360,7 +3386,7 @@ async function bootstrap(): Promise<void> {
     // 工作流程（BTL-273）：开 PR 前的步骤、谁能合、合并前的步骤。
     workflow,
     // 预审的先后（BTL-296）：标 ready、请 Copilot review 等预审；开 PR 时建议项没答复拦一次。
-    preReview: preReviewGate,
+    preReview: reviewLessons ? preReviewGate : undefined,
     repoOfSlug: (slug, cwdRepo) => {
       const remotesOf = (p: string) => {
         const origin = [repoIdentity.slugOf(p), repoIdentity.rawSlugOf(p)].filter((x): x is string => x !== null);
@@ -3421,6 +3447,7 @@ async function bootstrap(): Promise<void> {
     classifyModel: (t, decided, cwd) => classifyByModel(prExec, cwd, t, decided, currentLang()),
     lang: () => currentLang(),
     preReviewOn: preReviewActive,
+    preReviewRetired: !reviewLessons,
     gateOpen: () => bgScheduler.gate("intake").run,
     enqueue: (key) => {
       bgQueue.enqueue("intake", { key }, { ticketKey: key, dedupeKey: `intake:${key}` });
@@ -3543,6 +3570,10 @@ async function bootstrap(): Promise<void> {
   });
   bgQueue.register("intake", (ctx) => intake.handle(ctx));
   intake.resume();
+  // 预审停用（BTL-308）以前因为「预审没开」搁着的：按现在的条件重新决定。
+  if (!reviewLessons && intakeRepo.byState(["held"]).some((r) => r.waitReason === "prereview_off")) {
+    void intake.reevaluate().catch((e: unknown) => logger("intake: re-deciding pre-review holds failed", e));
+  }
   intakeEnded = () => intake.sessionEnded(() => bgQueue.wake("intake"));
   // 定时拉：每分钟看一次到没到 intakePollMinutes；总开关关着、来源没配时 poll 直接返回。
   let intakeLastPoll = 0;
@@ -3965,12 +3996,13 @@ async function bootstrap(): Promise<void> {
         recentRuns: lessonRuns.recentFinished(20),
         routing: routing.attention(),
         sharedMcpError: sharedMcpOn(settings) && mcpHub.status().state === "failed" ? mcpHub.status().error : null,
+        lessons: reviewLessons,
       }),
       ci: ciNotices(ciDelivery.undelivered(), (key) => tickets.get(key)?.title ?? null),
       cost: costNotices(costBreaker?.views() ?? [], costTargetOf),
       comments: commentNotices(commentLoop.waiting(), (key) => tickets.get(key)?.title ?? null),
       stack: stackNotices(stackService.notices()),
-      backtest: backtest.notices(),
+      backtest: reviewLessons ? backtest.notices() : [],
       intake: intakeNotices(intake.notices()),
       behalf: inboxService.behalfNotices((key) => tickets.get(key)?.title ?? null),
       infoflow: infoflow.notices(),
@@ -4348,7 +4380,12 @@ async function bootstrap(): Promise<void> {
     },
     wakeSession: async (id) => (hibernator ? hibernator.wake(id, "user") : "not_hibernated"),
     inbox: inboxService,
-    lessons: lessonsService,
+    // 复盘停用时（BTL-308）：读照旧（页面藏着，读也不起任务），动作一律拒绝。
+    lessons: reviewLessons ? lessonsService : {
+      state: () => lessonsService.state(), warm: () => lessonsService.warm(), pendingCount: () => 0,
+      runs: (slug) => lessonsService.runs(slug), run: (id) => lessonsService.run(id),
+      act: () => Promise.resolve({ ok: false, reason: REVIEW_LESSONS_OFF }),
+    },
     batches: batchRecorder,
     policies: admissionPolicies,
     admission: admissionFacade,
@@ -4623,18 +4660,19 @@ async function bootstrap(): Promise<void> {
       workflow: workflowCtl,
       // BTL-280 第 2 步：brain_remember 写进大脑账本。
       brain,
-      preReview: {
+      // 预审和复盘停用时（BTL-308）下面三样都不给：submit_evidence、pre_review_*、lessons 一律拒绝，列表里没有 preReview 字段。
+      preReview: reviewLessons ? {
         submit: (id, raw) => preReview.submitEvidence(id, raw),
         latest: (id, at) => preReview.latestForSession(id, at),
         respond: (id, raw, at) => preReview.respondShould(id, raw, at),
-      },
+      } : undefined,
       // lessons 工具（BTL-274）：这个 ticket 的仓库的规矩全文；路径按 worktree 和主仓库目录对到仓库（同名分支也分得开）。
-      lessons: (t, q) => lookupLessons(
+      lessons: reviewLessons ? (t, q) => lookupLessons(
         lessonsRepo, repoIdentity, t.repos.map((r) => r.repoPath),
         dripRoots(repoIdentity, t.repos.flatMap((r) => [ticketService.workDir(r), r.repoPath])), q, guideLessonOptions(),
-      ),
+      ) : undefined,
       // BTL-271：两级总控的 pre_review_status / pre_review_run / pre_review_queue 和列表里的 preReview。
-      preReviewOps: {
+      preReviewOps: reviewLessons ? {
         status: preReviewStatus,
         view: (id) => {
           const row = preReviewRepo.get(id);
@@ -4651,7 +4689,7 @@ async function bootstrap(): Promise<void> {
           const row = preReviewRepo.get(id);
           return row ? row.ticketKey : undefined;
         },
-      },
+      } : undefined,
       // 和界面上点 × 一样（IPC pty:kill）：只关终端，session 留在列表里。不记成用户结束（BTL-256）。
       kill: (termId) => pty.kill(termId),
       // 后台恢复（BTL-256）：信箱已经调过同一个请求，这里拿到同一个结果；熔断压着的不恢复。
@@ -4738,7 +4776,8 @@ async function bootstrap(): Promise<void> {
   });
   void healthReady
     .then(() => {
-      if (headlessAbort.signal.aborted) return;
+      // 复盘停用时（BTL-308）不起：排着的分析、补跑、向导都停在原地，打开开关后接着跑。
+      if (headlessAbort.signal.aborted || !reviewLessons) return;
       lessonRunner.start();
       lessonWizard.resume();
     })
@@ -4749,10 +4788,12 @@ async function bootstrap(): Promise<void> {
   procServices.start();
   usageScanner.start(usageScanMs(process.env));
   bgScheduler.start();
-  const stopBacktestReview = backtest.keepReviewing();
+  const stopBacktestReview = reviewLessons ? backtest.keepReviewing() : () => undefined;
   bgQueue.start();
   // 预审（工作流 G）：上次没跑完、任务已经不在了的收尾；review 效果补上漏掉的已合并 PR。
-  preReview.sweep((jobId) => {
+  // 预审停用（BTL-308）：排着、跑着的撤掉，信箱里没送的旧结果撤回；打开时照旧收尾。
+  if (!reviewLessons) preReview.withdrawAll();
+  else preReview.sweep((jobId) => {
     const j = bgRepo.get(jobId);
     return j !== null && (j.state === "queued" || j.state === "running") ? j.state : null;
   });

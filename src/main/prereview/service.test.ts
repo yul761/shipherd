@@ -20,7 +20,7 @@ const ok = (value: unknown): HeadlessExecResult => ({ ok: true, value, rawText: 
 const proj: ProfileProject = { dir: "", langs: [], install: null, build: null, testAll: "pnpm test", testOne: null, fastest: null, lint: null, typecheck: null, inferred: [] };
 const lesson = (id: number, text: string): Lesson => ({ id, text, strength: "must", scopeGlobs: [], scopeLang: null } as unknown as Lesson);
 
-function setup(o: { enabled?: boolean | ((ticketKey?: string | null) => boolean); dirty?: string; guardOk?: boolean; review?: unknown; verify?: unknown; placeOf?: PreReviewServiceDeps["placeOf"]; shipherdPr?: boolean; lang?: "zh" | "en" } = {}) {
+function setup(o: { allowed?: boolean; enabled?: boolean | ((ticketKey?: string | null) => boolean); dirty?: string; guardOk?: boolean; review?: unknown; verify?: unknown; placeOf?: PreReviewServiceDeps["placeOf"]; shipherdPr?: boolean; lang?: "zh" | "en" } = {}) {
   const db = memDb();
   const repo = new PreReviewRepo(db);
   const tickets = new TicketsRepo(db);
@@ -40,6 +40,7 @@ function setup(o: { enabled?: boolean | ((ticketKey?: string | null) => boolean)
     repo,
     queue: { enqueue: (kind, payload, x) => (jobs.push({ kind, payload, dedupeKey: x.dedupeKey }), jobs.length), cancel: (id) => (cancelled.push(id), true), moveToFront: (id) => (fronted.push(id), true) },
     placeOf: o.placeOf,
+    allowed: o.allowed ?? true,
     enabled: (k) => (typeof o.enabled === "function" ? o.enabled(k) : (o.enabled ?? true)),
     place: (sid) => (sid === "s1" ? { cwd: "/w", ticketKey: "T-1", slug: "o/app" } : null),
     // s1 被 /clear 以后换成 s1b：同一条链。
@@ -573,6 +574,51 @@ describe("PreReviewService.onPrSeen", () => {
     expect(s.service.onPrSeen(pr(s))).toBeNull();
     expect((await s.service.submitEvidence("s1", {})).ok).toBe(false);
     expect(asked).toEqual(["T-1", "T-1"]);
+  });
+});
+
+describe("pre-review switched off by the internal switch (BTL-308)", () => {
+  const pr = (s: ReturnType<typeof setup>): TicketPr => ({ ...s.prs.link({ ticketKey: "T-1", url: "https://github.com/o/app/pull/4", slug: "o/app", repoId: null, number: 4, headBranch: "feat/x", state: "open", source: "branch", linkedAt: 1 }).pr, headSha: SHA });
+  it("no entry queues one: evidence, a new PR commit, a manual run, a rerun", async () => {
+    const on = setup();
+    const r = await on.service.submitEvidence("s1", evidence);
+    if (!r.ok) throw new Error(r.message);
+    // 同一个库，开关关着重新起服务（重启后）。
+    const s = setup({ allowed: false });
+    const sub = await s.service.submitEvidence("s1", evidence);
+    expect(sub.ok).toBe(false);
+    expect(s.service.onPrSeen(pr(s))).toBeNull();
+    expect(s.service.manual(pr(s))).toBeNull();
+    expect(s.service.rerun(s.repo.insert({ ticketKey: "T-1", sessionId: "s1", target: { repoSlug: "o/app", branch: "feat/x", headSha: SHA }, cwd: "/w", base: null, prId: null, trigger: "evidence", createdAt: 1 }))).toBeNull();
+    expect(s.jobs).toEqual([]);
+    // 跑完没送的结果：flush 不再送。
+    const fin = s.repo.insert({ ticketKey: "T-1", sessionId: "s1", target: { repoSlug: "o/app", branch: "feat/q", headSha: "e".repeat(40) }, cwd: "/w", base: null, prId: null, trigger: "evidence", createdAt: 1 });
+    s.repo.update(fin, { status: "done", verdict: "clean", finishedAt: 999 });
+    s.setGuard(false);
+    await s.service.flush();
+    expect(s.mailbox.queuedByRef(`prereview:${fin}`)).toBeFalsy();
+    expect(s.sent).toEqual([]);
+  });
+  it("withdrawAll takes every queued and running one off the queue, keeps the rows as history and tells the waiting session", async () => {
+    const s = setup();
+    const a = await s.service.submitEvidence("s1", evidence);
+    if (!a.ok) throw new Error(a.message);
+    const b = s.repo.insert({ ticketKey: "T-1", sessionId: null, target: { repoSlug: "o/app", branch: "feat/y", headSha: "c".repeat(40) }, cwd: "/w", base: null, prId: null, trigger: "pr", createdAt: 900 });
+    s.repo.update(b, { status: "running", startedAt: 950 });
+    const done = s.repo.insert({ ticketKey: "T-1", sessionId: null, target: { repoSlug: "o/app", branch: "feat/z", headSha: "d".repeat(40) }, cwd: "/w", base: null, prId: null, trigger: "pr", createdAt: 800 });
+    s.repo.update(done, { status: "done", verdict: "clean", finishedAt: 850 });
+    // 信箱里还排着的旧结果、栈卡住提醒：停用后不再送。
+    s.mailbox.send({ kind: "review", from: null, to: "s1", featureId: null, body: "old result", ref: `prereview:${done}` });
+    s.mailbox.send({ kind: "review", from: null, to: "s1", featureId: null, body: "held", ref: `prereview-held:${done}` });
+    expect(s.service.withdrawAll()).toBe(2);
+    expect(s.mailbox.queuedByRef(`prereview:${done}`)).toBeFalsy();
+    expect(s.mailbox.queuedByRef(`prereview-held:${done}`)).toBeFalsy();
+    expect(s.repo.get(a.preReviewId)).toMatchObject({ status: "skipped", detail: "cancelled" });
+    expect(s.repo.get(b)).toMatchObject({ status: "skipped", detail: "cancelled" });
+    expect(s.repo.get(done)).toMatchObject({ status: "done", verdict: "clean" });
+    expect(s.cancelled).toEqual([1]);
+    expect(s.mailbox.queuedByRef(`prereview:${a.preReviewId}`)).toBeTruthy();
+    expect(s.service.withdrawAll()).toBe(0);
   });
 });
 

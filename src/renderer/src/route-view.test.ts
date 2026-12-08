@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { Route } from "./App";
 import type { FeatureView, TicketView } from "../../shared/types";
-import { fixLanding, missingTicket, routeGone } from "./route-view";
+import { fixLanding, missingTicket, routeGone, shownRoute } from "./route-view";
 
 const tickets = [{ key: "DMS-1" }] as TicketView[];
 const features = [{ id: 2 }] as FeatureView[];
@@ -64,5 +64,24 @@ describe("App wiring: every way into a ticket page checks the ticket is still th
     // openTicketOnly 是 useCallback 包的 (key) => openTicket(key)（BTL-277：给 memo 的卡片、行一个稳定的回调）。
     for (const p of props) expect(p, p).toMatch(/^onOpenTicket \(key\) => openTicket\(key\)$|^onOpenTicket openTicketOnly$|^onGo go$/);
     expect(app).toMatch(/const openTicketOnly = useCallback\(\(key: string\) => openTicket\(key\), \[openTicket\]\);/);
+  });
+});
+
+describe("shownRoute (BTL-308)", () => {
+  it("with pre-review and lessons switched off, the pre-review queue falls back to home; the lessons page (checks, baselines, import and export) and every other page stay", () => {
+    expect(shownRoute({ page: "prereview" }, false)).toEqual({ page: "home" });
+    const lessons: Route = { page: "lessons" };
+    expect(shownRoute(lessons, false)).toBe(lessons);
+    const checks: Route = { page: "lessons", tab: "checks" };
+    expect(shownRoute(checks, false)).toBe(checks);
+    const settings: Route = { page: "settings", section: "review" };
+    expect(shownRoute(settings, false)).toBe(settings);
+  });
+
+  it("with the switch on, nothing changes", () => {
+    const lessons: Route = { page: "lessons", tab: "checks" };
+    expect(shownRoute(lessons, true)).toBe(lessons);
+    const prq: Route = { page: "prereview" };
+    expect(shownRoute(prq, true)).toBe(prq);
   });
 });

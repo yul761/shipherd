@@ -11,6 +11,8 @@ import { completeWizard, expandLessonsAdvanced, expect, openLessonsAdvanced, ter
  */
 test("confirmed lessons reach a ticket session's guide file; rejected and disabled ones do not", async ({ makeSandbox, launch }) => {
   const s = makeSandbox();
+  // 预审和复盘的内部开关（BTL-308）：默认关，这条用例要用预审、复盘的界面，打开它跑。
+  s.env.SHIPHERD_REVIEW_LESSONS = "1";
   const { page } = await launch(s);
   await completeWizard(page, s);
 
@@ -92,6 +94,8 @@ test("confirmed lessons reach a ticket session's guide file; rejected and disabl
 /** 默认视图里「编辑后确认」（BTL-244）：改过的文字成为确认的规矩；「高级」默认收着，展开以后按仓库看得到。 */
 test("the default lessons view edits and confirms a pending lesson", async ({ makeSandbox, launch }) => {
   const s = makeSandbox();
+  // 预审和复盘的内部开关（BTL-308）：默认关，这条用例要用预审、复盘的界面，打开它跑。
+  s.env.SHIPHERD_REVIEW_LESSONS = "1";
   const { page } = await launch(s);
   await completeWizard(page, s);
 

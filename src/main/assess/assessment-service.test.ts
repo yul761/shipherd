@@ -22,7 +22,7 @@ const profile = { projects: [proj], dirs: [], ci: [], pitfalls: [] };
 const DESC = "## Summary\nWhat changed: adds the thing to the parser.\n\n## Why\nBecause the old one dropped input.\n\n## Test\nUnit tests cover the new branch.";
 const route = { task: "pr_brief" as const, requestedTier: "mid" as const, actualModel: "m", fallbackFrom: null, degraded: false, sameModelReview: false };
 
-function setup(o: { allowed?: boolean; withTest?: boolean } = {}) {
+function setup(o: { allowed?: boolean; withTest?: boolean; preReviewRetired?: boolean } = {}) {
   const db = memDb();
   new TicketsRepo(db).insert({ key: "T-1", title: "Parser fix", status: "active", statusManual: null, createdAt: 1, archivedAt: null });
   const prs = new TicketPrsRepo(db);
@@ -45,7 +45,7 @@ function setup(o: { allowed?: boolean; withTest?: boolean } = {}) {
   pre.setVerified(a, "consistent", "matches the diff", null, 3);
   pre.addEvidence({ ...base, kind: "not_run", category: "build", name: "build", command: null, claimed: null, summary: "no build step for this change" });
   const service = new AssessmentService({
-    prs, preReviews: pre, repo: assess, gaps, preReviewView: (row) => ({ ...row, evidence: pre.evidenceOf(row.id), missingEvidence: gaps(row), shouldAnswers: pre.shouldAnswers(row.id) }), preReviewEnabled: () => true, policy, checks: () => ({ absent: null, hits: [] }), sessionOf: () => "s1",
+    prs, preReviews: pre, repo: assess, gaps, preReviewView: (row) => ({ ...row, evidence: pre.evidenceOf(row.id), missingEvidence: gaps(row), shouldAnswers: pre.shouldAnswers(row.id) }), preReviewEnabled: () => !o.preReviewRetired, preReviewRetired: o.preReviewRetired, policy, checks: () => ({ absent: null, hits: [] }), sessionOf: () => "s1",
     openCommentItems: () => null, waitingOnGate: () => false, files: async () => null,
     recordEvent: (kind, refs) => (events.push({ kind, key: refs?.dedupeKey }), true), lang: () => "en", changed: () => undefined, now: () => 10, log: () => undefined,
   });
@@ -95,6 +95,19 @@ describe("AssessmentService", () => {
     expect(r.missing).toEqual([expect.objectContaining({ key: "evidence", state: "fail", detail: expect.stringContaining("missing test output") })]);
     expect(s.assess.risk(s.pr.id)!.level).not.toBe("low");
     expect(s.events.map((e) => e.kind)).not.toContain("pr_ready");
+  });
+  it("pre-review switched off (BTL-308): no pre_review or evidence condition, old results aren't shown or counted", async () => {
+    const s = setup({ withTest: false, preReviewRetired: true });
+    s.pre.insert({ ticketKey: "T-1", sessionId: "s2", target: { repoSlug: "o/app", branch: "feat/x-2", headSha: "b".repeat(40) }, cwd: "/w2", base: "feat/x", prId: null, trigger: "evidence", createdAt: 5 });
+    await s.service.observe([s.pr], s.status);
+    const r = s.assess.readiness(s.pr.id)!;
+    expect(r.conditions.map((c) => c.key)).not.toContain("pre_review");
+    expect(r.conditions.map((c) => c.key)).not.toContain("evidence");
+    expect(r.ready).toBe(true);
+    const v = s.service.ticketView("T-1");
+    expect(v.prs[0].preReview).toBeNull();
+    expect(v.branches).toEqual([]);
+    expect(s.service.latestPreReview(s.pr)).toBeNull();
   });
   it("comments and description are unknown until the PR has been read", async () => {
     const s = setup();

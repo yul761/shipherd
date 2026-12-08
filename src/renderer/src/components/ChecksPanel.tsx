@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import type { CheckEffectiveView, CheckInput, CheckScope, CheckStage, ChecksAction, ChecksActResult, ChecksBulkOp, CheckType, CheckVerdict } from "../../../shared/checks";
 import { CHECK_TYPES, CHECKS_BULK_OPS } from "../../../shared/checks";
 import type { EditableSettingKey } from "../../../shared/settings";
-import { api, ShipherdError } from "../api";
+import { api, reviewLessonsUi, ShipherdError } from "../api";
 import { reportError } from "../errors";
 import { adoption, checksErrorText, emptyForm, formFromInput, inputFromForm, livePickedChecks, paramsSummary, parseScopeKey, scopeKey, scopeOptions, type CheckForm } from "../checks-view";
 import { S } from "../strings";
@@ -227,7 +227,8 @@ function CheckFView({ f, running, onAct }: { f: CheckF; running: boolean; onAct(
       </p>
       {life && <p className={f.lifecycle?.needsReview ? "error" : "muted"} data-testid={`check-life-${f.checkId}`}>{life}</p>}
       <div className="lessons-row">
-        <button data-testid={`check-rerun-${f.checkId}`} disabled={running} onClick={() => onAct({ op: "rerun", checkId: f.checkId })}>{S.bt.rerun}</button>
+        {/* 预审和复盘停用（BTL-308）时回测不跑，没有「重新回测」。 */}
+        {reviewLessonsUi() && <button data-testid={`check-rerun-${f.checkId}`} disabled={running} onClick={() => onAct({ op: "rerun", checkId: f.checkId })}>{S.bt.rerun}</button>}
         {canClearReview(f) && <button data-testid={`check-clear-review-${f.checkId}`} onClick={() => onAct({ op: "clearReview", checkId: f.checkId })}>{S.bt.clearReview}</button>}
       </div>
     </div>

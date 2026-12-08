@@ -8,6 +8,8 @@ import { completeWizard, expect, test, openLessonsAdvanced } from "./fixtures";
  */
 test("old lessons get their scope and checkability filled in, without analysing PRs again", async ({ makeSandbox, launch }) => {
   const s = makeSandbox();
+  // 预审和复盘的内部开关（BTL-308）：默认关，这条用例要用预审、复盘的界面，打开它跑。
+  s.env.SHIPHERD_REVIEW_LESSONS = "1";
   const { page } = await launch(s);
   await completeWizard(page, s);
 
@@ -56,6 +58,8 @@ function addLesson(db: DatabaseSync, text: string, o: { status?: string; score?:
 
 test("a lesson's score parts expand to show each part and the policy version", async ({ makeSandbox, launch }) => {
   const s = makeSandbox();
+  // 预审和复盘的内部开关（BTL-308）：默认关，这条用例要用预审、复盘的界面，打开它跑。
+  s.env.SHIPHERD_REVIEW_LESSONS = "1";
   const { page } = await launch(s);
   await completeWizard(page, s);
   const db = new DatabaseSync(join(s.shipherdHome, "app.db"));
@@ -78,6 +82,8 @@ test("a lesson's score parts expand to show each part and the policy version", a
 
 test("the calibration page draws a sample per band and records each mark as a sample", async ({ makeSandbox, launch }) => {
   const s = makeSandbox();
+  // 预审和复盘的内部开关（BTL-308）：默认关，这条用例要用预审、复盘的界面，打开它跑。
+  s.env.SHIPHERD_REVIEW_LESSONS = "1";
   const { page } = await launch(s);
   await completeWizard(page, s);
   const file = join(s.shipherdHome, "app.db");
@@ -116,6 +122,8 @@ test("the calibration page draws a sample per band and records each mark as a sa
 
 test("the setup wizard picks up after a restart, summarises, and its accept is undone as one batch", async ({ makeSandbox, launch }) => {
   const s = makeSandbox();
+  // 预审和复盘的内部开关（BTL-308）：默认关，这条用例要用预审、复盘的界面，打开它跑。
+  s.env.SHIPHERD_REVIEW_LESSONS = "1";
   const first = await launch(s);
   await completeWizard(first.page, s);
   await first.app.close();

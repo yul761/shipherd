@@ -18,17 +18,23 @@ export function buildNotices(i: {
   recentRuns: { status: LessonRunStatus }[];
   routing?: { limited: string[]; fallbacks: number } | null;
   sharedMcpError?: string | null;
+  /** 复盘开着吗（内部开关，BTL-308）：false 时不出复盘的提醒（暂停、连续失败、复盘用的模型不可用），撞限也不说「复盘暂停了」。不给当作开着。 */
+  lessons?: boolean;
 }): NowNotice[] {
-  const { current, retryAt, lessonsPause } = i.availability;
+  const { current, retryAt } = i.availability;
+  const lessonsPause = i.lessons === false ? null : i.availability.lessonsPause;
   const out: NowNotice[] = [];
   if (current !== null) {
-    if (i.availability.state === "model_unavailable") out.push({ kind: "model_unavailable", hit: current, retryAt });
+    // 「复盘用的模型不可用」（界面文字就这么说）：复盘停用时不出（BTL-308）。
+    if (i.availability.state === "model_unavailable") {
+      if (i.lessons !== false) out.push({ kind: "model_unavailable", hit: current, retryAt });
+    }
     else if (i.availability.state === "limited") out.push({ kind: "claude_limited", hit: current, retryAt, lessonsPaused: lessonsPause?.reason === "limit" });
   }
   if (i.routing) out.push({ kind: "routing", limited: i.routing.limited, fallbacks: i.routing.fallbacks });
   if (lessonsPause?.reason === "manual") out.push({ kind: "lessons_paused" });
   let failed = 0;
-  for (const r of i.recentRuns) {
+  for (const r of i.lessons === false ? [] : i.recentRuns) {
     if (NEUTRAL.has(r.status)) continue;
     if (r.status !== "failed") break;
     failed++;

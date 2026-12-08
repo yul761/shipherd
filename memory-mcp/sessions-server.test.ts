@@ -932,3 +932,59 @@ describe("brain tools (BTL-280 step 2)", () => {
     }
   });
 });
+
+describe("pre-review and lessons switched off (BTL-308)", () => {
+  const RETIRED = ["submit_evidence", "pre_review_result", "pre_review_respond", "lessons", "pre_review_status", "pre_review_run", "pre_review_queue", "pre_review_queue_act"];
+  const off = (scope: SessionsServerOptions["scope"], lang: "zh" | "en") => {
+    const dir = tempDir("shipherd-control-");
+    mkdirSync(join(dir, "results"), { recursive: true });
+    return new SessionsServer({ scope, lang, from: "s1", requestsDir: join(dir, "requests"), resultsDir: join(dir, "results"), timeoutMs: 200, pollMs: 10, reviewLessons: false });
+  };
+
+  it("lists none of the tools and no word of pre-review in any scope or language", async () => {
+    for (const scope of [{ ticketKey: "A-1" }, { featureId: 7 }, { shipherd: true as const }]) {
+      for (const lang of ["zh", "en"] as const) {
+        const list = await tools(off(scope, lang));
+        const names = list.map((t) => t.name);
+        for (const n of RETIRED) expect(names, `${JSON.stringify(scope)} ${lang}`).not.toContain(n);
+        const json = JSON.stringify(list);
+        for (const word of ["pre_review", "preReview", "预审", "pre-review", "submit_evidence", "规矩"]) expect(json, `${JSON.stringify(scope)} ${lang} ${word}`).not.toContain(word);
+      }
+    }
+  });
+
+  it("keeps the other tools", async () => {
+    const names = (await tools(off({ ticketKey: "A-1" }, "zh"))).map((t) => t.name);
+    expect(names).toContain("workflow_step_done");
+    expect(names).toContain("report");
+    const feature = (await tools(off({ featureId: 7 }, "zh"))).map((t) => t.name);
+    expect(feature).toContain("list_tickets");
+    expect(feature).toContain("set_workflow");
+  });
+
+  it("refuses calls to them without writing a request", async () => {
+    for (const scope of [{ ticketKey: "A-1" }, { featureId: 7 }, { shipherd: true as const }]) {
+      const dir = tempDir("shipherd-control-");
+      const requestsDir = join(dir, "requests");
+      mkdirSync(join(dir, "results"), { recursive: true });
+      mkdirSync(requestsDir, { recursive: true });
+      const s = new SessionsServer({ scope, lang: "zh", from: "s1", requestsDir, resultsDir: join(dir, "results"), timeoutMs: 200, pollMs: 10, reviewLessons: false });
+      const valid: Record<string, object> = {
+        submit_evidence: { checks: [{ name: "t", category: "test", command: "pnpm test", result: "pass" }] },
+        pre_review_respond: { answers: [{ item: "S1", status: "fixed" }] },
+        pre_review_status: { ticket: "A-1" }, pre_review_run: { ticket: "A-1" }, pre_review_queue_act: { cancel: 1 },
+      };
+      // 当场答「没有这个工具」，不发给 Shipherd（发了等不到回复会是「Shipherd 没有回应」）。
+      for (const n of RETIRED) {
+        expect(await callTool(s, n, valid[n] ?? {}), `${JSON.stringify(scope)} ${n}`).toMatchObject({ result: { isError: true, content: [{ text: `没有这个工具：${n}` }] } });
+      }
+      expect(readdirSync(requestsDir), JSON.stringify(scope)).toEqual([]);
+    }
+  });
+
+  it("is on by default and read from SHIPHERD_REVIEW_LESSONS", async () => {
+    const env = { SHIPHERD_CONTROL_REQUESTS: "/c/req", SHIPHERD_CONTROL_RESULTS: "/c/res", SHIPHERD_TICKET: "A-1" };
+    expect(sessionsOptionsFromEnv(env)?.reviewLessons).toBe(false);
+    expect(sessionsOptionsFromEnv({ ...env, SHIPHERD_REVIEW_LESSONS: "1" })?.reviewLessons).toBe(true);
+  });
+});
