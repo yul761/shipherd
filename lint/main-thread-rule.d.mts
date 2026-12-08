@@ -1,0 +1,12 @@
+export type Kind = "fsSync" | "procSync" | "interval";
+export type Allowlist = Record<string, Partial<Record<Kind, number>>>;
+export const KINDS: Kind[];
+export const REPO_ROOT: string;
+export const FS_SYNC: Set<string>;
+export const PROC_SYNC: Set<string>;
+export const ALLOWLIST_FILE: URL;
+export function readAllowlist(): Allowlist;
+export const MAIN_THREAD_FILES: string[];
+export const MAIN_THREAD_IGNORES: string[];
+export const mainThreadRule: unknown;
+export const plugin: { meta: { name: string }; rules: Record<string, unknown> };

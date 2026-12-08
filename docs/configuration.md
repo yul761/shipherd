@@ -68,6 +68,8 @@ These buttons, and the same step in the first-run wizard, are the only way Shiph
 
 - the Shipherd, Electron and OS versions, the CPU and memory, and each Shipherd process's CPU and memory
 - the last hour of one-minute performance windows: the main process's event-loop delay (p50 / p99), how many events of each kind went to the window, the IPC calls, the heavy jobs that took longer than 50 ms, the window's long tasks, and whether the terminals draw with WebGL or fell back to the DOM
+- every time the main process was blocked for more than 200 ms: for how long, and what it was doing (the longest ones listed on their own)
+- each process's event-loop delay per minute (p50 / p99 / max), side by side: the main process, the window, and later the terminal and background processes
 - the last 1000 lines of `main.log`
 
 It never contains transcript content, prompts or memory. The counters are always on and cost almost nothing; a minute with nothing notable writes nothing to the log. Set the environment variable `SHIPHERD_PERF_DIAG=off` to turn them off, or `SHIPHERD_PERF_DIAG=verbose` to log every minute.

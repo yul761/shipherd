@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
-import { diagMode, PerfStats, perfActivity, perfOp, perfOpAsync, perfParts, perfTick, setActivitySink, setPerfStats } from "./perf-stats";
+import { performance } from "node:perf_hooks";
+import { describe, expect, it, vi } from "vitest";
+import { diagMode, LONG_SPAN_MIN_MS, PerfStats, perfActivity, perfOp, perfOpAsync, perfParts, perfTick, setActivitySink, setPerfStats, setSpanTracking, takeLongestSpan } from "./perf-stats";
 
 function make(mode: "on" | "verbose" = "on") {
   let t = 0;
@@ -239,5 +240,169 @@ describe("activity (BTL-299)", () => {
       for (const l of prior) process.on("unhandledRejection", l);
       setActivitySink(null);
     }
+  });
+});
+
+// BTL-309：看门狗量到一次 200ms 以上的阻塞时要知道是谁：最长的那段计时的同步活（perfTick、perfOp、IPC handler、perfParts 的部分）。
+describe("longest span (BTL-309)", () => {
+  const clock = () => {
+    let t = 1000;
+    const spy = vi.spyOn(performance, "now").mockImplementation(() => t);
+    return { advance: (ms: number) => (t += ms), restore: () => spy.mockRestore() };
+  };
+
+  it("remembers the longest sync span since the last take, with the nesting it ran in", () => {
+    const c = clock();
+    setSpanTracking(true);
+    try {
+      takeLongestSpan();
+      perfActivity("ipc turn:board", () => {
+        perfOp("views.tickets.all", () => c.advance(300));
+        c.advance(20);
+      });
+      perfTick("tick.mailbox", () => c.advance(LONG_SPAN_MIN_MS + 10));
+      expect(takeLongestSpan()).toEqual({ text: "ipc turn:board", ms: 320 });
+      expect(takeLongestSpan()).toBeNull();
+      // 太短的不记。
+      perfOp("tiny", () => c.advance(LONG_SPAN_MIN_MS - 1));
+      expect(takeLongestSpan()).toBeNull();
+      perfOp("inner", () => c.advance(LONG_SPAN_MIN_MS));
+      expect(takeLongestSpan()).toEqual({ text: "inner", ms: LONG_SPAN_MIN_MS });
+    } finally {
+      setSpanTracking(false);
+      c.restore();
+    }
+  });
+
+  it("records nothing while tracking is off, and a throw still closes the span", () => {
+    const c = clock();
+    try {
+      perfOp("off", () => c.advance(500));
+      expect(takeLongestSpan()).toBeNull();
+      setSpanTracking(true);
+      expect(() => perfOp("boom", () => {
+        c.advance(400);
+        throw new Error("x");
+      })).toThrow("x");
+      expect(takeLongestSpan()).toEqual({ text: "boom", ms: 400 });
+    } finally {
+      setSpanTracking(false);
+      c.restore();
+    }
+  });
+
+  it("keeps the activity sink working alongside tracking", () => {
+    const c = clock();
+    const seen: string[] = [];
+    setActivitySink((t) => seen.push(t));
+    setSpanTracking(true);
+    try {
+      perfOp("a", () => perfOp("b", () => c.advance(100)));
+      expect(seen).toEqual(["a", "a > b", "a", ""]);
+      expect(takeLongestSpan()).toEqual({ text: "a", ms: 100 });
+    } finally {
+      setSpanTracking(false);
+      setActivitySink(null);
+      c.restore();
+    }
+  });
+});
+
+describe("blocks and other processes in the window (BTL-309)", () => {
+  it("adds main-thread blocks to the window, marks it busy and writes them in the perf line", () => {
+    const { s, lines, at } = make();
+    at(5000);
+    s.block({ ms: 850, doing: "tick.mailbox > mailbox.flush" });
+    s.block({ ms: 240, doing: null });
+    const w = s.roll(null);
+    expect(w.blocks).toMatchObject({ n: 2, totalMs: 1090, maxMs: 850 });
+    expect(w.blocks?.top[0]).toEqual({ at: 5000, ms: 850, doing: "tick.mailbox > mailbox.flush" });
+    const line = lines.find((l) => l.startsWith("perf:")) ?? "";
+    expect(line).toContain("blocks n=2 t=1090 max=850 top 850ms tick.mailbox > mailbox.flush");
+    // 下一个窗口从零开始。
+    expect(s.roll(null).blocks).toBeUndefined();
+  });
+
+  it("keeps each process's event loop under its name and merges two reports from the same process", () => {
+    const { s, lines } = make();
+    s.loop("core", { kind: "utility", eld: { p50: 2, p99: 40, max: 90 } });
+    s.loop("core", { kind: "utility", eld: { p50: 3, p99: 30, max: 400 }, blocks: { n: 1, totalMs: 400, maxMs: 400, top: [{ at: 1, ms: 400, doing: "db.query" }], by: { "db.query": { n: 1, totalMs: 400, maxMs: 400 } } } });
+    s.loop("pool-1", { kind: "worker", eld: null });
+    const w = s.roll(null);
+    expect(w.procs?.core).toEqual({ kind: "utility", eld: { p50: 3, p99: 40, max: 400 }, blocks: expect.objectContaining({ n: 1, maxMs: 400 }), reports: 2 });
+    expect(w.procs?.["pool-1"]).toEqual({ kind: "worker", eld: null, reports: 1 });
+    const line = lines.find((l) => l.startsWith("perf:")) ?? "";
+    expect(line).toContain("core p99=40 max=400 blocks=1");
+  });
+
+  it("ignores reports it cannot use and caps how many processes one window holds", () => {
+    const { s } = make();
+    s.loop("", { kind: "utility", eld: null });
+    s.loop("x".repeat(200), { kind: "utility", eld: null });
+    s.loop("bad", { kind: "nope" as never, eld: null });
+    s.loop("bad-eld", { kind: "worker", eld: { p50: "a", p99: -1, max: Infinity } as never });
+    for (let i = 0; i < 100; i++) s.loop(`pool-${i}`, { kind: "worker", eld: { p50: 1, p99: 1, max: 1 } });
+    const procs = s.roll(null).procs ?? {};
+    expect(procs[""]).toBeUndefined();
+    expect(procs.bad).toBeUndefined();
+    expect(procs["bad-eld"]).toEqual({ kind: "worker", eld: null, reports: 1 });
+    expect(Object.keys(procs).length).toBeLessThanOrEqual(32);
+  });
+
+  it("a report named __proto__ or constructor stays its own entry and pollutes nothing (names come from child processes)", () => {
+    const { s } = make();
+    const evil = { n: 1, totalMs: 300, maxMs: 300, top: [], by: JSON.parse('{"__proto__": {"n": 1, "totalMs": 300, "maxMs": 300}, "constructor": {"n": 2, "totalMs": 10, "maxMs": 5}}') };
+    s.loop("__proto__", { kind: "utility", eld: { p50: 1, p99: 2, max: 3 }, blocks: evil });
+    s.loop("__proto__", { kind: "utility", eld: { p50: 1, p99: 2, max: 3 }, blocks: evil });
+    s.loop("constructor", { kind: "worker", eld: null, blocks: evil });
+    s.block({ ms: 250, doing: "__proto__" });
+    const w = s.roll(null);
+    expect(Object.prototype).not.toHaveProperty("n");
+    expect(Object.prototype).not.toHaveProperty("reports");
+    expect(Object.prototype).not.toHaveProperty("blocks");
+    expect(({} as Record<string, unknown>).blocks).toBeUndefined();
+    expect(Object.hasOwn(w.procs!, "__proto__")).toBe(true);
+    expect(Object.getOwnPropertyDescriptor(w.procs!, "__proto__")?.value).toMatchObject({ kind: "utility", reports: 2, blocks: { n: 2 } });
+    expect(Object.getOwnPropertyDescriptor(w.procs!, "constructor")?.value).toMatchObject({ kind: "worker", reports: 1 });
+    const by = Object.getOwnPropertyDescriptor(w.procs!, "__proto__")?.value.blocks.by;
+    expect(Object.getOwnPropertyDescriptor(by, "__proto__")?.value).toEqual({ n: 2, totalMs: 600, maxMs: 300 });
+    expect(Object.getOwnPropertyDescriptor(w.blocks!.by, "__proto__")?.value).toEqual({ n: 1, totalMs: 250, maxMs: 250 });
+    // 下一个窗口的主线程阻塞记在它自己的 blocks 里（没有从原型上继承来的那一份）。
+    s.block({ ms: 300, doing: null });
+    expect(Object.hasOwn(s.roll(null), "blocks")).toBe(true);
+  });
+
+  it("only the renderer may report as renderer", () => {
+    const { s } = make();
+    s.loop("renderer", { kind: "utility", eld: { p50: 1, p99: 999, max: 999 } });
+    s.loop("core", { kind: "renderer", eld: { p50: 1, p99: 999, max: 999 } });
+    expect(s.roll(null).procs).toBeUndefined();
+  });
+
+  it("drops other processes' event loop while asleep and reports whose window covers the wake-up", () => {
+    const { s, at } = make();
+    at(10_000);
+    s.sleeping(true);
+    s.loop("core", { kind: "utility", eld: { p50: 1, p99: 5_000, max: 5_000 }, start: 0 });
+    at(3_600_000);
+    s.sleeping(false);
+    // 子进程睡之前开始的那个窗口：里面是睡眠。
+    s.loop("core", { kind: "utility", eld: { p50: 1, p99: 3_000_000, max: 3_000_000 }, start: 0 });
+    // 渲染进程的不带起点：醒来一分钟以内的不收事件循环（long task 照收）。
+    at(3_630_000);
+    s.renderer({ longTasks: 1, totalMs: 80, maxMs: 80, eld: { p50: 1, p99: 3_000_000, max: 3_000_000 } });
+    expect(s.current().procs).toBeUndefined();
+    expect(s.current().renderer.longTasks).toBe(1);
+    // 醒来以后开始的窗口、醒来一分钟以后的渲染进程报告照收。
+    s.loop("core", { kind: "utility", eld: { p50: 1, p99: 2, max: 3 }, start: 3_600_500 });
+    at(3_700_000);
+    s.renderer({ longTasks: 0, totalMs: 0, maxMs: 0, eld: { p50: 1, p99: 4, max: 6 } });
+    expect(Object.keys(s.current().procs ?? {}).sort()).toEqual(["core", "renderer"]);
+  });
+
+  it("the renderer's event loop delay goes under procs.renderer", () => {
+    const { s } = make();
+    s.renderer({ longTasks: 0, totalMs: 0, maxMs: 0, eld: { p50: 4, p99: 20, max: 60 } });
+    expect(s.roll(null).procs?.renderer).toEqual({ kind: "renderer", eld: { p50: 4, p99: 20, max: 60 }, reports: 1 });
   });
 });

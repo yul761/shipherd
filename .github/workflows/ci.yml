@@ -92,6 +92,9 @@ jobs:
         shell: bash
         env:
           TIMING: ${{ steps.scope.outputs.timing }}
+          # The main-thread lint ratchet (src/main/main-thread-lint.test.ts) compares the allowlist with the PR base's; the
+          # scope step above already fetched that commit. A PR run without it fails instead of silently skipping (BTL-309).
+          SHIPHERD_LINT_BASE: ${{ github.event.pull_request.base.sha }}
           SHIPHERD_UNIT_EXCLUDE: ${{ runner.os == 'Windows' && github.event_name != 'schedule' && github.event_name != 'workflow_dispatch' && 'src/main/stacks/stack-service.*.test.ts' || '' }}
         run: |
           # pnpm's own `test` command rejects --project: call vitest directly.

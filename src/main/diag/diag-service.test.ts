@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { DiagService } from "./diag-service";
 import { perfStats } from "./perf-stats";
+import { acceptLoopReport, LOOP_REPORT } from "./loop-report";
 
 const info = () => ({
   version: "0", versions: {}, platform: "darwin", arch: "arm64", osRelease: "x", cpus: { model: "m", count: 1 },
@@ -205,5 +206,60 @@ describe("DiagService: perf log and sleep (BTL-299)", () => {
     svc.start();
     svc.roll();
     expect(order).toEqual(["check", "log"]);
+  });
+});
+
+describe("DiagService: blocks and other processes (BTL-309)", () => {
+  const make = (t: { v: number }, records: unknown[]) =>
+    new DiagService({ mode: "on", now: () => t.v, log: () => undefined, logFile: "/nope", info, pickSavePath: async () => null, writeFile: async () => undefined, perfLog: (r) => void records.push(r) });
+
+  it("records main-thread blocks in the window, but not while asleep or for the gap a resume explains", () => {
+    const t = { v: 0 };
+    const records: Array<{ blocks?: { n: number; maxMs: number } }> = [];
+    svc = make(t, records);
+    svc.start();
+    svc.block({ ms: 400, doing: "tick.mailbox", span: null });
+    t.v = 10_000;
+    svc.suspend();
+    svc.block({ ms: 5_000, doing: null, span: null });
+    t.v = 900_000;
+    svc.resume();
+    // 醒来后的第一次心跳：晚到的那一段就是睡眠。
+    t.v = 900_100;
+    svc.block({ ms: 890_000, doing: null, span: null });
+    t.v = 930_000;
+    svc.block({ ms: 300, doing: "ipc turn:board", span: null });
+    t.v = 960_000;
+    svc.roll();
+    expect(records.map((r) => r.blocks && { n: r.blocks.n, maxMs: r.blocks.maxMs })).toEqual([{ n: 1, maxMs: 400 }, { n: 1, maxMs: 300 }]);
+  });
+
+  it("windows carry what other processes reported", () => {
+    const t = { v: 0 };
+    const records: Array<{ procs?: Record<string, unknown> }> = [];
+    svc = make(t, records);
+    svc.start();
+    expect(acceptLoopReport({ type: LOOP_REPORT, v: 1, name: "core", kind: "utility", start: 0, end: 60_000, eld: { p50: 1, p99: 2, max: 3 } })).toBe(true);
+    expect(acceptLoopReport({ type: "something-else" })).toBe(false);
+    t.v = 60_000;
+    svc.roll();
+    expect(records[0].procs).toEqual({ core: { kind: "utility", eld: { p50: 1, p99: 2, max: 3 }, reports: 1 } });
+  });
+
+  it("a child's report whose window covers a system sleep is dropped", () => {
+    const t = { v: 0 };
+    const records: Array<{ procs?: Record<string, unknown> }> = [];
+    svc = make(t, records);
+    svc.start();
+    t.v = 30_000;
+    svc.suspend();
+    expect(acceptLoopReport({ type: LOOP_REPORT, v: 1, name: "core", kind: "utility", start: 0, end: 40_000, eld: { p50: 1, p99: 2, max: 3 } })).toBe(true);
+    t.v = 3_600_000;
+    svc.resume();
+    acceptLoopReport({ type: LOOP_REPORT, v: 1, name: "core", kind: "utility", start: 0, end: 3_600_010, eld: { p50: 1, p99: 3_500_000, max: 3_500_000 } });
+    acceptLoopReport({ type: LOOP_REPORT, v: 1, name: "pool-1", kind: "worker", start: 3_600_200, end: 3_650_000, eld: { p50: 1, p99: 2, max: 3 } });
+    t.v = 3_660_000;
+    svc.roll();
+    expect(Object.keys(records.at(-1)?.procs ?? {})).toEqual(["pool-1"]);
   });
 });

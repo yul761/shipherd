@@ -16,6 +16,7 @@ import { WorkClient } from "./workpool/client";
 import { MemoryGate } from "./workpool/memory-gate";
 import { WriteSeq } from "./workpool/write-seq";
 import { monotonicMs } from "./diag/watchdog-shared";
+import { installTestHooks, testHooksEnabled } from "./diag/test-stall";
 import { spawnProcTableWorker } from "./procs/proc-table-worker-host";
 import { NativeTableWorker } from "./procs/native-worker";
 import { RELOAD_WINDOW_MS, RendererHealth } from "./diag/renderer-health";
@@ -730,8 +731,11 @@ async function bootstrap(): Promise<void> {
   diag.start();
   // BTL-299：看门狗 worker：主线程超过 3 秒没心跳，就把它正在做什么写进 main.log（强退以后也看得到卡在哪）；
   // 它自己也停了的话是整个进程停了（睡眠、DarkWake），那段不算进事件循环统计。
-  watchdog = new Watchdog({ now: monotonicMs, logFile: join(paths.logs, "main.log"), spawn: spawnWatchdogWorker, onPause: (ms) => diag?.pause(ms), log: (m) => logger(m) });
+  // BTL-309：心跳晚了 200ms 以上记一次阻塞（多久、当时在跑哪个 perfTick / span），进 perf 窗口和导出诊断。
+  watchdog = new Watchdog({ now: monotonicMs, logFile: join(paths.logs, "main.log"), spawn: spawnWatchdogWorker, onPause: (ms) => diag?.pause(ms), onBlock: (b) => diag?.block(b), log: (m) => logger(m) });
   watchdog.start();
+  // BTL-309：e2e 用的「卡住某个进程」钩子（没打包、SHIPHERD_TEST_HOOKS=1 才有）。
+  if (testHooksEnabled(process.env, app.isPackaged)) installTestHooks();
   // BTL-299：Windows 上读进程表（koffi 同步调系统接口，内存紧张时一次几秒）放到 worker 线程，不再挡主线程。
   if (process.platform === "win32") {
     procTableWorker = new NativeTableWorker({ spawn: spawnProcTableWorker, log: (m) => logger(m) });
