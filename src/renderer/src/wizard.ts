@@ -28,6 +28,14 @@ export function stepNumber(step: WizardStep): { n: number; total: number } {
   return { n: Math.min(WIZARD_STEPS.indexOf(step) + 1, total), total };
 }
 
+/**
+ * 启动时读的设置可能晚回来（核心进程忙的时候）：用户已经在输入框里改过、或者已经保存过，就不拿旧值盖掉输入；
+ * 已经保存过，也不把「已保存」改回旧值。返回 null 的那一项不动。
+ */
+export function adoptLoadedClaudePath(loaded: string, local: { edited: boolean; saved: boolean }): { input: string | null; saved: string | null } {
+  return { input: local.edited || local.saved ? null : loaded, saved: local.saved ? null : loaded };
+}
+
 /** 设置读出来了、而且向导还没做完（或被设置页要求重新运行）。 */
 export function needsOnboarding(settings: Pick<EditableSettings, "onboardingDone"> | null): boolean {
   return settings !== null && settings.onboardingDone !== "1";

@@ -6,7 +6,7 @@ import { savedWizardStep, saveWizardStep, setWizardSkipped } from "../local-pref
 import { S } from "../strings";
 import { LanguagePicker } from "./LanguagePicker";
 import { StuckLink } from "./FeedbackDialog";
-import { canAdvance, nextStep, prevStep, stepNumber, type WizardStep } from "../wizard";
+import { adoptLoadedClaudePath, canAdvance, nextStep, prevStep, stepNumber, type WizardStep } from "../wizard";
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const ghText = (g: HealthReport["gh"]) => (g === "ok" ? S.set.health.ghOk : g === "logged_out" ? S.set.health.ghLoggedOut : S.set.health.ghMissing);
@@ -39,9 +39,16 @@ export function Wizard({ onDone }: { onDone: () => void }) {
     }
   }
 
+  // 输入框改过、保存过没有：启动时读的设置晚回来时不能盖掉（adoptLoadedClaudePath）。
+  const claudePathEdited = useRef(false);
+  const claudePathSaved = useRef(false);
   useEffect(() => {
     void run(api.health);
-    api.settings().then((s) => { setClaudePath(s.claudePath); setSavedClaudePath(s.claudePath); }, reportError);
+    api.settings().then((s) => {
+      const next = adoptLoadedClaudePath(s.claudePath, { edited: claudePathEdited.current, saved: claudePathSaved.current });
+      if (next.input !== null) setClaudePath(next.input);
+      if (next.saved !== null) setSavedClaudePath(next.saved);
+    }, reportError);
   }, []);
 
   // 换步骤时清掉上一步的提示（如“已保存”），并记下当前步骤。
@@ -66,6 +73,7 @@ export function Wizard({ onDone }: { onDone: () => void }) {
     setMessage(null);
     try {
       await api.setSetting("claudePath", claudePath.trim());
+      claudePathSaved.current = true;
       setSavedClaudePath(claudePath.trim());
       await run(api.health);
     } catch (e) {
@@ -140,7 +148,10 @@ export function Wizard({ onDone }: { onDone: () => void }) {
           {report && report.gh !== "ok" && <p className="muted">{S.wizardGhHelp}</p>}
           <div className="field">
             {S.generalFields.claudePath}
-            <input className="mono" value={claudePath} placeholder={S.generalPlaceholders.claudePath} onChange={(e) => setClaudePath(e.target.value)} />
+            <input className="mono" value={claudePath} placeholder={S.generalPlaceholders.claudePath} onChange={(e) => {
+                claudePathEdited.current = true;
+                setClaudePath(e.target.value);
+              }} />
             {claudePath.trim() === "" && <p className="muted">{S.wizardClaudePathEmptyHint}</p>}
             <div className="actions">
               <button disabled={claudePath.trim() === savedClaudePath} onClick={() => void saveClaudePath()}>{S.save}</button>

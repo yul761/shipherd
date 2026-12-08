@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { HealthReport } from "../../shared/types";
-import { canAdvance, needsOnboarding, nextStep, onboardingReducer, type OnboardingState, prevStep, stepNumber, WIZARD_STEPS } from "./wizard";
+import { adoptLoadedClaudePath, canAdvance, needsOnboarding, nextStep, onboardingReducer, type OnboardingState, prevStep, stepNumber, WIZARD_STEPS } from "./wizard";
 
 const report = (claude: Partial<HealthReport["claude"]>): HealthReport => ({
   claude: { path: "/usr/local/bin/claude", version: "2.1.306", flags: {}, missingFlags: [], error: null, ...claude },
@@ -64,5 +64,20 @@ describe("onboarding state (App-level decision)", () => {
   });
   it("treats an unexpected value as not done", () => {
     expect(needsOnboarding({ onboardingDone: "" })).toBe(true);
+  });
+});
+
+describe("the claude path read at startup arrives late (core busy)", () => {
+  it("fills the box and the saved value when the user has not touched it", () => {
+    expect(adoptLoadedClaudePath("/a/claude", { edited: false, saved: false })).toEqual({ input: "/a/claude", saved: "/a/claude" });
+  });
+
+  it("keeps what the user typed, but still learns the saved value so Save stays enabled", () => {
+    expect(adoptLoadedClaudePath("", { edited: true, saved: false })).toEqual({ input: null, saved: "" });
+  });
+
+  it("after a save, neither the box nor the saved value goes back to the old setting", () => {
+    expect(adoptLoadedClaudePath("", { edited: true, saved: true })).toEqual({ input: null, saved: null });
+    expect(adoptLoadedClaudePath("", { edited: false, saved: true })).toEqual({ input: null, saved: null });
   });
 });
