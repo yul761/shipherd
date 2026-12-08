@@ -69,7 +69,7 @@ export class LoopMonitor {
 
   constructor(d: LoopMonitorDeps = {}) {
     this.now = d.now ?? Date.now;
-    let h: LoopHistogram | null = null;
+    let h: LoopHistogram | null;
     try {
       h = (d.histogram ?? realHistogram)();
     } catch {

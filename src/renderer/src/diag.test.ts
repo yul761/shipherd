@@ -48,7 +48,7 @@ describe("startLongTaskReporter", () => {
     for (let i = 0; i < 199; i++) h.sample((t += ELD_SAMPLE_MS + 2));
     h.sample((t += ELD_SAMPLE_MS + 40));
     h.sample((t += ELD_SAMPLE_MS + 300));
-    h.sample((t += ELD_SAMPLE_MS + 40));
+    h.sample(t + ELD_SAMPLE_MS + 40);
     h.tick();
     expect(h.sent).toHaveLength(1);
     expect(h.sent[0].eld).toEqual({ p50: 2, p99: 40, max: 300 });

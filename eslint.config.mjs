@@ -1,5 +1,6 @@
 import js from "@eslint/js";
 import tseslint from "typescript-eslint";
+import { MAIN_THREAD_FILES, MAIN_THREAD_IGNORES, plugin as shipherdPlugin, readAllowlist } from "./lint/main-thread-rule.mjs";
 
 /**
  * Shipherd 自己不往外发网络请求（BTL-243 拿掉了个人 LLM API 和 PrivacyGateway）。
@@ -211,8 +212,8 @@ export default tseslint.config(
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
-    files: ["scripts/**/*.mjs"],
-    languageOptions: { globals: { process: "readonly", console: "readonly" } },
+    files: ["scripts/**/*.mjs", "lint/**/*.mjs"],
+    languageOptions: { globals: { process: "readonly", console: "readonly", URL: "readonly" } },
   },
   // CommonJS 的脚本（electron-builder 的 afterPack、E2E 的假 claude）：Node 的全局变量，允许 require。
   {
@@ -238,4 +239,11 @@ export default tseslint.config(
   { files: STATECORE_ENTRY_FILES, rules: withoutStatecore(productionRules) },
   { files: STATECORE_TEST_FILES, rules: withoutStatecore(egressRules) },
   { files: FAKE_CLAUDE_FILES, rules: withoutHttp(productionRules) },
+  // BTL-309：主进程不新加同步 fs / 同步起子进程 / 没包 perfTick 的定时器。现有的在 lint/main-thread-allowlist.json，只能减。
+  {
+    files: MAIN_THREAD_FILES,
+    ignores: MAIN_THREAD_IGNORES,
+    plugins: { shipherd: shipherdPlugin },
+    rules: { "shipherd/main-thread": ["error", { allow: readAllowlist() }] },
+  },
 );
