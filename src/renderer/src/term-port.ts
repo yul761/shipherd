@@ -4,6 +4,7 @@
 import { IPC } from "../../shared/ipc";
 import { Endpoint } from "../../shared/term-endpoint";
 import { TERM_PORT_WINDOW_MESSAGE, type TermAttached, type TermMark } from "../../shared/term-port";
+import { TERM_PROBE_GLOBAL, type TermProbe } from "../../shared/test-hooks-flag";
 
 type DataCb = (data: string) => void;
 type ExitCb = (code: number) => void;
@@ -20,6 +21,9 @@ export class TermPortClient {
   private readonly exitCbs = new Map<string, Set<ExitCb>>();
   private readonly reconnectCbs = new Set<() => void>();
   private generation = 0;
+
+  /** probe：只在 e2e 测试钩子开着时传（termPort()），每块终端输出写进 xterm 之前先交给它（打字压测量字节到页面的时刻）。 */
+  constructor(private readonly probe?: TermProbe) {}
 
   /** 换上一条新 port。之前那条作废（等着的 attach 失败）。 */
   setPort(port: MessagePort): void {
@@ -53,7 +57,10 @@ export class TermPortClient {
 
   private event(name: string, payload: unknown): void {
     const p = payload as { id: string; data?: string; code?: number };
-    if (name === "data") for (const cb of this.dataCbs.get(p.id) ?? []) cb(p.data ?? "");
+    if (name === "data") {
+      this.probe?.(p.id, p.data ?? "");
+      for (const cb of this.dataCbs.get(p.id) ?? []) cb(p.data ?? "");
+    }
     else if (name === "exit") for (const cb of this.exitCbs.get(p.id) ?? []) cb(p.code ?? 0);
   }
 
@@ -117,10 +124,13 @@ export class TermPortClient {
 
 let client: TermPortClient | null = null;
 
+/** e2e 往 window 上装的探针（没装就什么都不做）。只在测试钩子开着时才会被调到。 */
+const windowProbe: TermProbe = (id, data) => (window as unknown as Record<string, TermProbe | undefined>)[TERM_PROBE_GLOBAL]?.(id, data);
+
 /** 页面里唯一的那个；第一次用到时开始听 port、向主进程要 port。 */
 export function termPort(): TermPortClient {
   if (client) return client;
-  const c = (client = new TermPortClient());
+  const c = (client = new TermPortClient(window.shipherd.testHooks === true ? windowProbe : undefined));
   window.addEventListener("message", (e) => {
     if (e.source !== window || e.data !== TERM_PORT_WINDOW_MESSAGE || !e.ports?.[0]) return;
     c.setPort(e.ports[0]);

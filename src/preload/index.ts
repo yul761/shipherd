@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from "ele
 import { CORE_DOWN, CORE_PORT, CORE_PORT_REQUEST, EVENT_CHANNELS, INVOKE_CHANNELS, MAIN_ONLY_INVOKE, MAIN_ONLY_SEND, SEND_CHANNELS } from "../shared/ipc";
 import { mobileUiEnabled } from "../shared/mobile-flag";
 import { reviewLessonsEnabled } from "../shared/review-lessons-flag";
+import { testHooksFromArgv } from "../shared/test-hooks-flag";
 import { CoreBridge, domPort } from "./core-bridge";
 
 function assertAllowed(list: readonly string[], channel: string): void {
@@ -28,6 +29,8 @@ contextBridge.exposeInMainWorld("shipherd", {
   mobileUi: mobileUiEnabled(process.env),
   // 预审和复盘的内部开关（BTL-308），和主进程同一个判断。
   reviewLessons: reviewLessonsEnabled(process.env),
+  // e2e 测试钩子（BTL-310）：主进程按 testHooksEnabled 决定，开着时才给窗口加启动参数。
+  testHooks: testHooksFromArgv(process.argv),
   pathForFile(file: File): string {
     return webUtils.getPathForFile(file);
   },
