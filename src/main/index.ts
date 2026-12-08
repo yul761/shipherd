@@ -451,7 +451,11 @@ function firstWindow(): void {
 
 function forwardPowerEvents(): void {
   for (const event of ["resume", "suspend", "lock-screen", "unlock-screen", "user-did-resign-active", "user-did-become-active"] as const) {
-    powerMonitor.on(event as "resume", () => supervisor.notice("power", { event }));
+    powerMonitor.on(event as "resume", () => {
+      // 心跳的卡死检测要知道机器睡过：睡眠期间 ping 没回音不算卡死。
+      if (event === "suspend" || event === "resume") supervisor.power(event);
+      supervisor.notice("power", { event });
+    });
   }
   // 关机：和注销一样直接退出（不把关窗口拦成藏到托盘）。
   powerMonitor.on("shutdown", () => quitState.requestQuit());

@@ -65,6 +65,10 @@ export class CoreSupervisor {
   private gaveUp = false;
   private ready = false;
   private restarts: number[] = [];
+  /** 机器睡下了、还没醒（主进程的 powerMonitor 转过来）。睡眠期间 ping 没回音不算卡死。 */
+  private asleep = false;
+  /** 每次睡下、醒来都加一：ping 等待期间变过，说明这次等待被睡眠打断了。 */
+  private powerEpoch = 0;
   private readonly renderers = new Map<number, RendererTarget>();
 
   constructor(private readonly d: CoreSupervisorDeps) {
@@ -150,16 +154,38 @@ export class CoreSupervisor {
     }, delay);
   }
 
-  /** 卡死检测：ping 在 HANG_MS 内没回音就结束这个子进程（exit 走正常的崩溃重启）。 */
+  /**
+   * 机器睡下、醒来（主进程 powerMonitor 的 suspend / resume）。睡眠期间计时器的时钟可能照样走（Windows），
+   * 醒来时 ping 的超时可能比 resume 事件先到：所以既记「睡着没醒」，也记「睡过」，两样都不把超时当卡死。
+   */
+  power(event: "suspend" | "resume"): void {
+    this.powerEpoch++;
+    this.asleep = event === "suspend";
+  }
+
+  /**
+   * 卡死检测：ping 在 HANG_MS 内没回音就结束这个子进程（exit 走正常的崩溃重启）。
+   * 这次等待期间机器睡过（或者还睡着）的不算：重新 ping 一次，从醒来以后重新算 HANG_MS。
+   */
   private heartbeat(child: CoreChild): void {
     const timer = this.d.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
     const beat = (): void => {
       if (this.child !== child || this.stopping) return;
+      const epoch = this.powerEpoch;
       this.call("core.ping", null, { timeoutMs: HANG_MS }).then(
-        () => timer(beat, HEARTBEAT_MS),
+        () => {
+          // 回了就说明醒着：resume 事件万一丢了，也不让卡死检测一直停着。
+          this.asleep = false;
+          timer(beat, HEARTBEAT_MS);
+        },
         (e: unknown) => {
           if (this.child !== child || this.stopping) return;
           if ((e as { code?: unknown }).code !== "timeout") return;
+          if (this.asleep || this.powerEpoch !== epoch) {
+            this.d.log?.("core: a ping went unanswered across a sleep; pinging again after wake");
+            timer(beat, HEARTBEAT_MS);
+            return;
+          }
           this.d.log?.(`core: no answer to a ping in ${HANG_MS / 1000} s; restarting the core process`);
           try {
             child.kill();
