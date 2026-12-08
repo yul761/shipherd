@@ -132,6 +132,8 @@ export interface CoreInit {
    * hook 照常排请求、等结果（最多 GATE_WAIT_MS），核心起来接着处理；写核心自己的 pid 的话这段时间 hook 一律放行。
    */
   shellPid: number;
+  /** 起来时窗口看得见没有（核心重启后不能当作藏着：藏着时推送会攒着不发）。之后的变化走 window.state 通知。 */
+  windowVisible: boolean;
   /** 登录时自动打开（app.getLoginItemSettings().openAtLogin）。 */
   openAtLogin: boolean;
 }

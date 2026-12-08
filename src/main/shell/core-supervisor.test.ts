@@ -1,8 +1,9 @@
 import { EventEmitter } from "node:events";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CoreInit } from "../../shared/host-api";
+import { rpcEvt, rpcOk } from "../../shared/rpc";
 import { RpcEndpoint } from "../../shared/rpc-endpoint";
-import { CoreSupervisor, MAX_RESTARTS, type CoreChild, type RendererTarget } from "./core-supervisor";
+import { CoreSupervisor, HANG_MS, HEARTBEAT_MS, MAX_RESTARTS, type CoreChild, type RendererTarget } from "./core-supervisor";
 
 class FakeChild extends EventEmitter implements CoreChild {
   sent: { msg: unknown; transfer?: unknown[] }[] = [];
@@ -17,7 +18,7 @@ class FakeChild extends EventEmitter implements CoreChild {
   }
 }
 
-function setup() {
+function setup(o: { queueWhileDetached?: boolean } = {}) {
   const children: FakeChild[] = [];
   const timers: { fn: () => void; ms: number }[] = [];
   let now = 0;
@@ -31,7 +32,7 @@ function setup() {
     },
     channel: () => ({ core: `core-${++n}`, renderer: `renderer-${n}` }),
     init: (generation, skip) => ({ generation, skipBackupOnce: skip }) as unknown as CoreInit,
-    ep: new RpcEndpoint(null),
+    ep: new RpcEndpoint(null, { queueWhileDetached: o.queueWhileDetached }),
     now: () => now,
     setTimer: (fn, ms) => timers.push({ fn, ms }),
     onFatal: (f) => events.push(`fatal:${f.kind}`),
@@ -106,5 +107,54 @@ describe("CoreSupervisor", () => {
     expect(children[0].killed).toBe(true);
     children[0].emit("exit", 0);
     expect(timers).toHaveLength(0);
+  });
+
+  it("sends init before the requests main queued while the core was down", async () => {
+    const { sup, children, timers } = setup({ queueWhileDetached: true });
+    sup.start();
+    children[0].emit("exit", 1);
+    void sup.call("diag.export", null).catch(() => undefined);
+    await Promise.resolve();
+    timers[0].fn();
+    expect(children[1].sent[0].msg).toMatchObject({ type: "init" });
+    expect(children[1].sent[1].msg).toMatchObject({ t: "req", method: "diag.export" });
+  });
+
+  describe("heartbeat", () => {
+    afterEach(() => void vi.useRealTimers());
+
+    it("pings a ready core and kills it (so it restarts) when a ping gets no answer for HANG_MS", async () => {
+      vi.useFakeTimers();
+      const { sup, children, timers } = setup();
+      sup.start();
+      children[0].emit("message", rpcEvt("ready", null));
+      expect(timers.map((t) => t.ms)).toEqual([HEARTBEAT_MS]);
+      timers[0].fn();
+      const ping = children[0].sent.at(-1)!.msg as { t: string; id: number; method: string };
+      expect(ping).toMatchObject({ t: "req", method: "core.ping" });
+      // 回了：排下一次。
+      children[0].emit("message", rpcOk(ping.id, { at: 1 }));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(timers.map((t) => t.ms)).toEqual([HEARTBEAT_MS, HEARTBEAT_MS]);
+      expect(children[0].killed).toBe(false);
+      // 卡住了（比如 5 秒的忙碌）：HANG_MS 之内不动它，过了就结束。
+      timers[1].fn();
+      await vi.advanceTimersByTimeAsync(HANG_MS - 1);
+      expect(children[0].killed).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(children[0].killed).toBe(true);
+      expect(sup.generationCount).toBe(1);
+    });
+
+    it("stops pinging an old core once it exited", async () => {
+      vi.useFakeTimers();
+      const { sup, children, timers } = setup();
+      sup.start();
+      children[0].emit("message", rpcEvt("ready", null));
+      children[0].emit("exit", 1);
+      const before = children[0].sent.length;
+      timers[0].fn();
+      expect(children[0].sent).toHaveLength(before);
+    });
   });
 });

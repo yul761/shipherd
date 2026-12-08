@@ -10,6 +10,9 @@ import { RpcEndpoint, typedCaller, typedEmitter, typedListener } from "../../sha
 export const RESTART_BACKOFF_MS = [1000, 2000, 5000] as const;
 export const RESTART_WINDOW_MS = 60_000;
 export const MAX_RESTARTS = 5;
+/** 起来以后每隔这么久 ping 一次核心；这么久都没回音就当它卡死了，结束掉重启（卡几秒的正常忙碌远小于它）。 */
+export const HEARTBEAT_MS = 10_000;
+export const HANG_MS = 30_000;
 
 /** utilityProcess 子进程里用得到的部分。 */
 export interface CoreChild {
@@ -46,7 +49,7 @@ export interface CoreSupervisorDeps {
   log?: (m: string, e?: unknown) => void;
   onFatal?: (f: CoreFatal) => void;
   onGaveUp?: () => void;
-  /** 核心崩了（还会重启）/ 又起来了：gate 的 restarting 标记跟着写、删。 */
+  /** 核心崩了（还会重启）/ 又起来了（generation 从 1 数）。 */
   onDown?: (code: number) => void;
   onReady?: (generation: number) => void;
 }
@@ -71,6 +74,7 @@ export class CoreSupervisor {
     this.onNotice("ready", () => {
       this.ready = true;
       this.d.onReady?.(this.generation);
+      if (this.child) this.heartbeat(this.child);
     });
   }
 
@@ -116,8 +120,9 @@ export class CoreSupervisor {
       for (const cb of listeners) cb({ data: msg });
     });
     child.on("exit", (code: number) => this.exited(child, code));
-    this.d.ep.attach(port);
+    // 先 init 再 attach：attach 会把核心不在时排着的请求一起发出去，核心要先装好处理函数（同一条通道，按顺序到）。
     child.postMessage({ type: "init", init: this.d.init(this.generation, skipBackupOnce) });
+    this.d.ep.attach(port);
     for (const r of this.renderers.values()) this.sendPort(r);
   }
 
@@ -143,6 +148,28 @@ export class CoreSupervisor {
     (this.d.setTimer ?? ((fn, ms) => setTimeout(fn, ms)))(() => {
       if (!this.stopping && !this.child) this.start();
     }, delay);
+  }
+
+  /** 卡死检测：ping 在 HANG_MS 内没回音就结束这个子进程（exit 走正常的崩溃重启）。 */
+  private heartbeat(child: CoreChild): void {
+    const timer = this.d.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
+    const beat = (): void => {
+      if (this.child !== child || this.stopping) return;
+      this.call("core.ping", null, { timeoutMs: HANG_MS }).then(
+        () => timer(beat, HEARTBEAT_MS),
+        (e: unknown) => {
+          if (this.child !== child || this.stopping) return;
+          if ((e as { code?: unknown }).code !== "timeout") return;
+          this.d.log?.(`core: no answer to a ping in ${HANG_MS / 1000} s; restarting the core process`);
+          try {
+            child.kill();
+          } catch {
+            /* 已经退了 */
+          }
+        },
+      );
+    };
+    timer(beat, HEARTBEAT_MS);
   }
 
   /** 用户选了「不备份继续」之类：重新起一次（不算崩溃重启）。 */

@@ -53,6 +53,7 @@ export class CoreHost {
     this.notice = typedEmitter<HostNotices>(d.ep);
     this.onNotice = typedListener<CoreNotices>(d.ep);
     this.openAtLogin = d.init.openAtLogin;
+    this.visible = d.init.windowVisible;
     this.app.isPackaged = d.init.isPackaged;
     this.power.setMaxListeners(50);
     this.windowEvents.setMaxListeners(50);

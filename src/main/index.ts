@@ -1,7 +1,8 @@
 // Electron 主进程（BTL-310 起只剩外壳）：窗口、托盘、菜单、单实例、退出、自动更新的入口，
 // 以及把 port 交给核心进程（core/entry.ts，utilityProcess）和渲染进程。数据库、轮询、MCP、hook 网关等后台的活都在核心进程里；
 // 核心要用 Electron 的能力（对话框、剪贴板、空闲时间……）经 RPC 回来问这里（shell/host-service.ts）。
-// 核心崩了自动重启（shell/core-supervisor.ts），界面重新拿 port，终端不受影响（BTL-300 起在终端宿主进程里）。
+// 核心崩了自动重启（shell/core-supervisor.ts），窗口重新加载、重新拿 port。终端现在还在核心进程里（node-pty），
+// 核心崩了 session 会跟着结束；BTL-300 把终端搬进独立的终端宿主进程以后才不受影响。
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, MessageChannelMain, nativeImage, powerMonitor, powerSaveBlocker, shell, Tray, utilityProcess } from "electron";
 import { appendFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
@@ -283,6 +284,8 @@ function installAppMenu(): void {
 // ---- 核心进程 ----
 const mainEp = new RpcEndpoint(null, { queueWhileDetached: true, log: (m, e) => logger(m, e) });
 
+let dataKey: string | null | undefined;
+
 function coreInit(generation: number, skipBackupOnce: boolean): CoreInit {
   const appPaths = {} as Record<AppPathName, string>;
   for (const name of APP_PATH_NAMES) {
@@ -292,12 +295,16 @@ function coreInit(generation: number, skipBackupOnce: boolean): CoreInit {
       appPaths[name] = "";
     }
   }
-  let secretKeyB64: string | null = null;
-  try {
-    secretKeyB64 = loadDataKey({ box: electronSecretBox, file: join(app.getPath("userData"), DATA_KEY_FILE), log: logger });
-  } catch (e) {
-    logger("data key: could not load the key; secrets cannot be saved", e);
+  // 这次运行只读一次：核心每次重启拿到同一把（解不开时 loadDataKey 会换新的，不能每次重启换一把）。
+  if (dataKey === undefined) {
+    try {
+      dataKey = loadDataKey({ box: electronSecretBox, file: join(app.getPath("userData"), DATA_KEY_FILE), log: logger });
+    } catch (e) {
+      dataKey = null;
+      logger("data key: could not load the key; secrets cannot be saved", e);
+    }
   }
+  const secretKeyB64 = dataKey;
   return {
     version: app.getVersion(),
     isPackaged: app.isPackaged,
@@ -309,6 +316,7 @@ function coreInit(generation: number, skipBackupOnce: boolean): CoreInit {
     generation,
     usingLegacyUserData,
     shellPid: process.pid,
+    windowVisible: windowVisible(win),
     openAtLogin: (() => {
       try {
         return app.getLoginItemSettings().openAtLogin;
@@ -333,16 +341,25 @@ const supervisor: CoreSupervisor = new CoreSupervisor({
   setTimer: (fn, ms) => setTimeout(() => perfTick("core restart", fn), ms).unref(),
   log: (m, e) => logger(m, e),
   onFatal: (f) => void coreFatal(f),
+  // 核心一直起不来：说一句然后退出。不能留着一个没有核心的主进程（没窗口或窗口不动、占着单实例锁、hook 白等）。
   onGaveUp: () => {
     flushPendingLogToFile();
     dialog.showErrorBox(M().startupFailed, "The Shipherd core process keeps crashing. Restart Shipherd to try again; main.log has the details.");
+    app.exit(1);
   },
   onDown: () => {
     coreLogReady = false;
+    // 防休眠由核心记着谁要开；新核心从「没人要」开始，主进程这边跟着关掉，等新核心再要。
+    if (powerBlockerId !== null) powerSaveBlocker.stop(powerBlockerId);
+    powerBlockerId = null;
   },
   onReady: (generation) => {
     flushPendingLog();
-    if (generation > 1) logger(`core: the core process is back (start ${generation})`);
+    if (generation > 1) {
+      logger(`core: the core process is back (start ${generation})`);
+      // 窗口里的状态（列表、终端的连接、在途请求）都是旧核心的：重新加载一次，按新核心重新取。
+      if (win && !win.isDestroyed()) win.webContents.reload();
+    }
     if (!startupDone) {
       startupDone = true;
       firstWindow();
@@ -395,7 +412,8 @@ registerHostServices(mainEp, {
   showWindow,
   quit: () => app.quit(),
   keepAwake: (on) => {
-    if (on && powerBlockerId === null) powerBlockerId = powerSaveBlocker.start("prevent-app-suspension");
+    // prevent-display-sleep 同时阻止系统闲置睡眠（keep-awake.ts 一直这么用）。
+    if (on && powerBlockerId === null) powerBlockerId = powerSaveBlocker.start("prevent-display-sleep");
     if (!on && powerBlockerId !== null) {
       powerSaveBlocker.stop(powerBlockerId);
       powerBlockerId = null;
@@ -486,6 +504,8 @@ async function shutdown(): Promise<void> {
   watchdog = null;
   if (powerBlockerId !== null) powerSaveBlocker.stop(powerBlockerId);
   powerBlockerId = null;
+  // 收尾这几秒的日志（包括「核心没按时收尾」）直接写文件，不交给正在退出的核心。
+  coreLogReady = false;
   await supervisor.stop(CORE_SHUTDOWN_TIMEOUT_MS);
   flushPendingLogToFile();
   tray?.destroy();

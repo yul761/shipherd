@@ -12,6 +12,13 @@ function store() {
       return b;
     },
     write: (f: string, d: Uint8Array) => void files.set(f, Buffer.from(d)),
+    rename: (a: string, b: string) => {
+      const v = files.get(a);
+      if (!v) throw new Error("ENOENT");
+      files.set(b, v);
+      files.delete(a);
+    },
+    now: () => 7,
   };
 }
 
@@ -30,11 +37,23 @@ describe("loadDataKey", () => {
     expect(loadDataKey({ box, file: "/k", ...store() })).toBeNull();
   });
 
-  it("makes a new key when the stored one cannot be decrypted", () => {
+  it("keeps an undecryptable key aside (never overwrites it) and makes a new one", () => {
     const s = store();
     s.files.set("/k", Buffer.from("garbage"));
     const box = { ...fakeSecretBox(), decrypt: () => { throw new Error("bad"); } };
     const k = loadDataKey({ box, file: "/k", ...s });
     expect(Buffer.from(k!, "base64")).toHaveLength(32);
+    expect(s.files.get("/k.unreadable-7")!.toString()).toBe("garbage");
+    expect(s.files.get("/k")!.toString()).not.toBe("garbage");
+  });
+
+  it("returns null instead of an unsaved key, and leaves the old file alone when it cannot be moved aside", () => {
+    const failWrite = { ...store(), write: () => { throw new Error("EACCES"); } };
+    expect(loadDataKey({ box: fakeSecretBox(), file: "/k", ...failWrite })).toBeNull();
+    const s = store();
+    s.files.set("/k", Buffer.from("garbage"));
+    const box = { ...fakeSecretBox(), decrypt: () => { throw new Error("bad"); } };
+    expect(loadDataKey({ box, file: "/k", ...s, rename: () => { throw new Error("EBUSY"); } })).toBeNull();
+    expect(s.files.get("/k")!.toString()).toBe("garbage");
   });
 });

@@ -42,7 +42,7 @@ test("a crashed core process restarts and the window reconnects to it", { tag: "
   await expect.poll(() => core(app, "ready"), { timeout: 30_000 }).toBe(true);
   expect(await core(app, "pid")).not.toBe(pid);
 
-  // 同一个窗口（没有重新加载）：读写都走新的核心进程，之前的数据都在。
+  // 窗口重新加载、接上新的核心进程：读写照常，之前的数据都在。
   await newTicket(page, "CORE-2", s.repo);
   for (const key of ["CORE-1", "CORE-2"]) await expect(page.locator(".sidebar .ticket .key").getByText(key, { exact: true })).toBeVisible();
   const log = readFileSync(join(s.shipherdHome, "logs", "main.log"), "utf8");

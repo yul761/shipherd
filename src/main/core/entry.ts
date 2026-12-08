@@ -77,6 +77,9 @@ process.on("unhandledRejection", (e) => coreLog("unhandledRejection", e));
 process.on("exit", () => coreFlushLog());
 
 async function start(init: CoreInit): Promise<void> {
+  // utilityProcess 里 process.execPath 是 macOS 的 Electron Helper。MCP 启动配置、mcp-hub、sequence editor 都拿它
+  // 当「Shipherd 自己的 node」：换回主程序的路径（和 4.4.x 写进配置的一样，升级不改写用户的 MCP 配置）。
+  if (init.appPaths.exe) process.execPath = init.appPaths.exe;
   const host = new CoreHost({ ep, init, log: (m, e) => coreLog(m, e), tick: perfTick });
   const handle = typedHandler<CoreRequests>(ep);
   handle("core.ping", () => ({ at: Date.now() }));
