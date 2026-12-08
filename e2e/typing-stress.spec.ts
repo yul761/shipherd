@@ -19,10 +19,11 @@ import { completeWizard, expect, newButton, openTicketTab, terminalText, test, t
  * 验收（总控 2026-12-08 定）：
  * - 核心进程卡 5 秒：打字照常，上屏 p95 < 50ms，字节到页面 max < 150ms。
  * - 主进程卡 5 秒：只看三件事——按键在渲染进程里注入后的回显（记下数字）；卡住期间终端输出照常到达页面（假 claude 的 /fake-ticker
- *   每 100ms 改写一次第一行，相邻两次的字节到页面间隔 < 500ms）；卡住期间排队的按键在解除后 1 秒内按顺序到齐（按字节到页面量）。
- * - 护栏（三条都有）：上屏 max ≤ 同一次跑里最长的帧间隔 + 50ms。上屏慢只能是出帧慢；应用自己把回显卡住了（帧照常出、字不上屏），这条会失败。
- * - 上屏的 p95、max 和最长帧间隔每次都打印出来。
- * - Windows CI 上只记录数字，不设时间门槛（丢字、乱序、字节没到页面照样算失败）。
+ *   每 100ms 改写一次第一行，相邻两次的间隔 < 500ms）；卡住期间排队的按键在解除后 1 秒内按顺序到齐。这两条字节到页面和上屏都要满足。
+ * - 护栏（三条都有），逐个字看：字节到页面之后的第一帧，再过 50ms 内这个字要上屏。上屏慢只能是那一刻出帧慢；
+ *   应用自己把回显卡住了（帧照常出、字不上屏），哪怕同一次跑里别处有一次长帧，这条也会失败。
+ * - 上屏的 p95、max、最长帧间隔和护栏余量每次都打印出来。
+ * - Windows CI 上只记录数字，不设时间门槛（丢字、乱序、字节没到页面、没量到帧照样算失败），打印里写明 timingGates=false。
  *
  * 门槛的理由：50ms 以内的回显用户感觉不到「慢一拍」（60Hz 下三帧），平时本地量到 p95 约 10–20ms，留了一倍多的余量给 CI 机器。
  * SHIPHERD_TYPING_P95_MS、SHIPHERD_TYPING_MAX_MS 可调。
@@ -35,7 +36,7 @@ import { completeWizard, expect, newButton, openTicketTab, terminalText, test, t
 const P95_MS = Number(process.env.SHIPHERD_TYPING_P95_MS) || 50;
 /** 字节到页面 max。 */
 const MAX_MS = Number(process.env.SHIPHERD_TYPING_MAX_MS) || 150;
-/** 护栏：上屏 max 最多比最长帧间隔多这么多。 */
+/** 护栏：每个字在它的字节到页面之后的第一帧，再过这么久内要上屏。 */
 const FRAME_SLACK_MS = 50;
 /** 主进程卡住时：终端输出相邻两次到达页面的最大间隔（ticker 每 100ms 一次）。 */
 const OUTPUT_GAP_MS = 500;
@@ -57,6 +58,8 @@ interface TypingResult {
   echoed: number[];
   /** 第 i 个字的回显字节到达渲染进程终端的时刻（同上）；没到的不在里面。 */
   bytes: number[];
+  /** 字节里数到的回显字一共几个（不截断：多出来的说明别处的输出里也有这些字母，按顺序对字就不可信）。 */
+  byteKeyCount: number;
   /** 打出去的字和屏幕上按顺序读回来的字。 */
   typed: string;
   onScreen: string;
@@ -64,8 +67,8 @@ interface TypingResult {
   ticks: number[];
   /** ticker 每次改写的字节到达渲染进程终端的时刻。 */
   byteTicks: number[];
-  /** 打字期间最长的帧间隔（相邻两次 requestAnimationFrame 回调）。 */
-  frameGapMaxMs: number;
+  /** 打字期间每次 requestAnimationFrame 回调的时刻（同上）。 */
+  frames: number[];
   /** 打字期间渲染进程自己的定时器最晚晚了多久（界面还响不响应）。 */
   rendererMaxLateMs: number;
 }
@@ -159,23 +162,44 @@ async function startTyping(page: Page, count: number): Promise<void> {
           framing = false;
           delete (window as unknown as Record<string, unknown>)[o.probe];
           const onScreen = (screen().match(keyRe) ?? []).join("").slice(-typed.length);
-          // 字节里先去掉控制序列（ESC [2J 之类的末尾字母也可能是 J），跨块没收完的序列留到下一块。
+          // 字节里先去掉控制序列（ESC [2J 之类的末尾字母也可能是 J）。块末尾没收完的序列留到下一块；
+          // 不可能再收完的孤立 ESC 只丢掉它自己，后面的字照数（不然会一直攒着，把之后的字全吞掉）。
           // eslint-disable-next-line no-control-regex -- 就是要匹配终端控制序列
           const escRe = /\x1b(?:\[[0-?]*[ -/]*[@-~]|\][\s\S]*?(?:\x07|\x1b\\)|[PX^_][\s\S]*?\x1b\\|(?![[\]PX^_])[ -/]*[0-~])/g;
+          // eslint-disable-next-line no-control-regex -- 同上：还没收完的序列
+          const unfinishedRe = /^\x1b(?:\[[0-?]*[ -/]*|\][^\x07]*|[PX^_][\s\S]*|[ -/]*)$/;
           const bytes: number[] = [];
           const byteTicks: number[] = [];
+          let byteKeyCount = 0;
           let carry = "";
+          // ticker 的「tick N」可能被切在两块里：带上前一块文字的尾巴一起找，只算在这一块里写完的那次。
+          let tail = "";
           for (const [t, data] of chunks) {
-            const s = (carry + data).replace(escRe, "");
-            const cut = s.indexOf("\x1b");
-            carry = cut >= 0 && s.length - cut < 256 ? s.slice(cut) : "";
-            const text = cut >= 0 ? s.slice(0, cut) : s;
-            for (let n = (text.match(keyRe) ?? []).length; n > 0 && bytes.length < sent.length; n--) bytes.push(t);
-            if (/tick \d/.test(text)) byteTicks.push(t);
+            let rest = carry + data;
+            let text = "";
+            carry = "";
+            for (;;) {
+              rest = rest.replace(escRe, "");
+              const cut = rest.indexOf("\x1b");
+              if (cut < 0) {
+                text += rest;
+                break;
+              }
+              text += rest.slice(0, cut);
+              if (unfinishedRe.test(rest.slice(cut)) && rest.length - cut < 4096) {
+                carry = rest.slice(cut);
+                break;
+              }
+              rest = rest.slice(cut + 1);
+            }
+            const n = (text.match(keyRe) ?? []).length;
+            byteKeyCount += n;
+            for (let k = n; k > 0 && bytes.length < sent.length; k--) bytes.push(t);
+            const joined = tail + text;
+            for (const m of joined.matchAll(/tick \d/g)) if (m.index + m[0].length > tail.length) byteTicks.push(t);
+            tail = joined.slice(-5);
           }
-          let frameGapMaxMs = 0;
-          for (let i = 1; i < frames.length; i++) frameGapMaxMs = Math.max(frameGapMaxMs, frames[i] - frames[i - 1]);
-          return { sent, echoed, bytes, typed, onScreen, ticks, byteTicks, frameGapMaxMs, rendererMaxLateMs: maxLate };
+          return { sent, echoed, bytes, byteKeyCount, typed, onScreen, ticks, byteTicks, frames, rendererMaxLateMs: maxLate };
         },
       };
     },
@@ -204,6 +228,28 @@ const latencies = (r: TypingResult): number[] => r.echoed.map((t, i) => t - r.se
 /** 字节到页面的延迟：第 i 个字派发到它的回显字节到渲染进程的终端。没到的算无穷大（没量到不能当通过）。 */
 const byteLatencies = (r: TypingResult): number[] => r.sent.map((t, i) => (r.bytes[i] ?? Infinity) - t);
 
+const frameGapMax = (frames: number[]): number => {
+  let gap = 0;
+  for (let i = 1; i < frames.length; i++) gap = Math.max(gap, frames[i] - frames[i - 1]);
+  return gap;
+};
+
+/**
+ * 护栏余量：每个字上屏的时刻比「它的字节到页面之后的第一帧」晚多少，取最大。字节到了以后一直没有新帧，就按字节到页面的时刻算
+ * （更严）；字节或上屏没量到的算无穷大。
+ */
+function frameBoundExcess(r: TypingResult): number {
+  let excess = 0;
+  for (let i = 0; i < r.sent.length; i++) {
+    const b = r.bytes[i];
+    const e = r.echoed[i];
+    if (b === undefined || e === undefined) return Infinity;
+    const next = r.frames.find((f) => f >= b) ?? b;
+    excess = Math.max(excess, e - next);
+  }
+  return excess;
+}
+
 interface Numbers {
   /** 上屏 */
   p95: number;
@@ -211,7 +257,7 @@ interface Numbers {
   /** 字节到页面 */
   bytesP95: number;
   bytesMax: number;
-  frameGapMaxMs: number;
+  frameBoundExcessMs: number;
 }
 
 function report(name: string, r: TypingResult, extra: Record<string, number> = {}): Numbers {
@@ -222,15 +268,20 @@ function report(name: string, r: TypingResult, extra: Record<string, number> = {
     max: Math.round(Math.max(0, ...l)),
     bytesP95: Math.round(p95(b)),
     bytesMax: Math.round(Math.max(0, ...b)),
-    frameGapMaxMs: Math.round(r.frameGapMaxMs),
+    frameGapMaxMs: Math.round(frameGapMax(r.frames)),
+    frameBoundExcessMs: Math.round(frameBoundExcess(r)),
+    frames: r.frames.length,
     n: l.length,
     missing: r.sent.length - r.echoed.length,
     bytesMissing: r.sent.length - r.bytes.length,
+    byteKeyCount: r.byteKeyCount,
     rendererMaxLateMs: Math.round(r.rendererMaxLateMs),
     ...extra,
   };
-  test.info().annotations.push({ type: "typing", description: `${name}: ${JSON.stringify(v)}` });
-  console.log(`typing-stress ${name}: ${JSON.stringify(v)}`);
+  // Windows 上时间门槛没检查：打印里写明，不让只记了数字的结果看起来像「时间也过了」。
+  const line = `${name}: ${JSON.stringify(v)} timingGates=${TIMING_GATES}`;
+  test.info().annotations.push({ type: "typing", description: line });
+  console.log(`typing-stress ${line}`);
   return v;
 }
 
@@ -239,12 +290,28 @@ function expectAllInOrder(r: TypingResult): void {
   expect(r.echoed.length, "every key echoes").toBe(r.sent.length);
   expect(r.onScreen, "keys reach the screen in the order they were typed").toBe(r.typed);
   expect(r.bytes.length, "every key's echo bytes reach the renderer's terminal (probe wired up)").toBe(r.sent.length);
+  expect(r.frames.length, "the frame sampler ran while typing").toBeGreaterThan(10);
 }
 
-/** 字节到页面 max 和护栏：上屏慢只能是出帧慢（应用自己卡住回显时帧照常出、字不上屏，这条失败）。 */
+/**
+ * 字节和上屏对得上（Windows 不查：ConPTY 会重画整行，字节里的字母会多）：字节里的字母正好是打的那些，
+ * 每个字都是先派发、再到页面、再上屏。多数出来或者先后颠倒，说明字节按顺序对字对错了，量出来的数不能用。
+ */
+function expectBytesMatchKeys(r: TypingResult): void {
+  expect(r.byteKeyCount, "the echo bytes hold exactly the typed keys").toBe(r.sent.length);
+  const bad = r.sent.findIndex((t, i) => !(t <= r.bytes[i] && r.bytes[i] <= r.echoed[i]));
+  expect(bad, "every key: sent ≤ bytes reach the page ≤ on screen").toBe(-1);
+}
+
+/** 护栏：上屏慢只能是那一刻出帧慢（应用自己卡住回显时帧照常出、字不上屏，这条失败）。 */
+function expectFrameBound(v: Numbers): void {
+  expect(v.frameBoundExcessMs, "each key is on screen within 50ms of the first frame after its bytes reached the page").toBeLessThanOrEqual(FRAME_SLACK_MS);
+}
+
+/** 字节到页面 max 和护栏。 */
 function expectFastBytesAndFrameBound(v: Numbers): void {
   expect(v.bytesMax, "echo bytes reach the renderer's terminal within MAX_MS").toBeLessThan(MAX_MS);
-  expect(v.max, "a slow on-screen echo is only a slow frame: max ≤ longest frame gap + 50ms").toBeLessThanOrEqual(v.frameGapMaxMs + FRAME_SLACK_MS);
+  expectFrameBound(v);
 }
 
 /** [from, to] 里相邻两次 ticker 到达的最大间隔（两头也算）。 */
@@ -302,6 +369,7 @@ test.describe("typing stress (BTL-309)", () => {
     expect(r.ticks.length, "the ticker's output reaches the page").toBeGreaterThan(0);
     expect(r.byteTicks.length, "the ticker's bytes reach the renderer's terminal").toBeGreaterThan(0);
     if (TIMING_GATES) {
+      expectBytesMatchKeys(r);
       expect(v.p95).toBeLessThan(P95_MS);
       expectFastBytesAndFrameBound(v);
     }
@@ -317,19 +385,22 @@ test.describe("typing stress (BTL-309)", () => {
     const released = window!.end;
     const stalledFrom = window!.start;
     expect(released - stalledFrom, "main really stalled for the whole STALL_MS").toBeGreaterThanOrEqual(STALL_MS - 50);
-    // 卡住期间（两头各让 200ms，钩子是下一轮事件循环才开始卡）终端输出的最大间隔：门槛按字节到页面量，上屏的照样打印。
+    // 卡住期间（两头各让 200ms，钩子是下一轮事件循环才开始卡）终端输出的最大间隔：字节到页面和上屏都量。
     const gap = Math.round(maxOutputGap(r.byteTicks, stalledFrom + 200, released - 200));
     const screenGap = Math.round(maxOutputGap(r.ticks, stalledFrom + 200, released - 200));
-    // 解除前就打出去的字，最后一个的回显字节比解除晚多久（上屏的照样打印）。
+    // 解除前就打出去的字，最后一个的回显比解除晚多久：字节到页面和上屏都量。
     const queued = r.sent.map((t, i) => ({ t, i })).filter((k) => k.t < released);
     const drain = Math.round(Math.max(0, ...queued.map((k) => (r.bytes[k.i] ?? Infinity) - released)));
     const screenDrain = Math.round(Math.max(0, ...queued.map((k) => (r.echoed[k.i] ?? Infinity) - released)));
     const v = report("main-stalled", r, { outputGapMs: gap, screenOutputGapMs: screenGap, drainMs: drain, screenDrainMs: screenDrain });
     expectAllInOrder(r);
     if (TIMING_GATES) {
+      expectBytesMatchKeys(r);
       expect(gap, "terminal output keeps reaching the page while main is stalled").toBeLessThan(OUTPUT_GAP_MS);
-      expect(drain, "keys queued during the stall all echo within 1s of the release").toBeLessThan(DRAIN_MS);
-      expect(v.max, "a slow on-screen echo is only a slow frame: max ≤ longest frame gap + 50ms").toBeLessThanOrEqual(v.frameGapMaxMs + FRAME_SLACK_MS);
+      expect(screenGap, "terminal output keeps reaching the screen while main is stalled").toBeLessThan(OUTPUT_GAP_MS);
+      expect(drain, "keys queued during the stall all reach the page within 1s of the release").toBeLessThan(DRAIN_MS);
+      expect(screenDrain, "keys queued during the stall are all on screen within 1s of the release").toBeLessThan(DRAIN_MS);
+      expectFrameBound(v);
     }
   });
 
@@ -343,6 +414,7 @@ test.describe("typing stress (BTL-309)", () => {
     const v = report("core-stalled", r);
     expectAllInOrder(r);
     if (TIMING_GATES) {
+      expectBytesMatchKeys(r);
       expect(v.p95).toBeLessThan(P95_MS);
       expectFastBytesAndFrameBound(v);
       expect(r.rendererMaxLateMs).toBeLessThan(250);
