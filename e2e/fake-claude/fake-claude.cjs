@@ -675,14 +675,33 @@ function interactive() {
     }
     const ticker = /^\/fake-ticker (\d+) (\d+)$/.exec(line);
     if (ticker) {
+      // 之后的输入由这里自己回显，不再靠 tty 的回显。tty 回显写满一行时，光标停在行尾「待换行」；这时 ticker 的 ESC 8 在 xterm.js 里
+      // 会把光标夹回最后一列、丢掉待换行，下一个回显的字就盖掉行尾那个字（CI 上压测因此丢过一个字）。自己回显时，写满一行当场补
+      // \r\n，两次写之间光标从不停在待换行上。只有压测用 /fake-ticker，打完字就结束，所以不恢复成行模式。
+      if (process.stdin.isTTY) {
+        process.stdin.setRawMode(true);
+        let col = 2; // 下面的「> 」之后
+        process.stdin.on("data", (d) => {
+          let echo = "";
+          for (const ch of d.toString()) {
+            if (ch < " ") continue;
+            echo += ch;
+            col += 1;
+            if (col >= (process.stdout.columns || 80)) {
+              echo += "\r\n";
+              col = 0;
+            }
+          }
+          if (echo) process.stdout.write(echo);
+        });
+      }
       let n = 0;
-      const h = setInterval(() => {
-        out(`tick ${++n}\n`);
-        if (n >= Number(ticker[1])) {
-          clearInterval(h);
-          out("> ");
-        }
-      }, Number(ticker[2]));
+      const timer = setInterval(() => {
+        n += 1;
+        process.stdout.write(`\x1b7\x1b[1;50Htick ${n}\x1b8`);
+        if (n >= Number(ticker[2])) clearInterval(timer);
+      }, Math.max(10, Number(ticker[1])));
+      out("> ");
       return;
     }
     const tickLines = /^\/fake-tick-lines (\d+) (\d+)$/.exec(line);

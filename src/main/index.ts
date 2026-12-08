@@ -16,7 +16,7 @@ import { WorkClient } from "./workpool/client";
 import { MemoryGate } from "./workpool/memory-gate";
 import { WriteSeq } from "./workpool/write-seq";
 import { monotonicMs } from "./diag/watchdog-shared";
-import { installTestHooks, testHooksEnabled } from "./diag/test-stall";
+import { installTestHooks, stallTargets, testHooksEnabled } from "./diag/test-stall";
 import { spawnProcTableWorker } from "./procs/proc-table-worker-host";
 import { NativeTableWorker } from "./procs/native-worker";
 import { RELOAD_WINDOW_MS, RendererHealth } from "./diag/renderer-health";
@@ -1077,6 +1077,8 @@ async function bootstrap(): Promise<void> {
       gaveUpPromptAt = null;
       promptTermHostGaveUp();
     },
+    // BTL-309 打字压测的卡住钩子：只在测试钩子开着时登记成 term-host。
+    stallTargets: testHooksEnabled(process.env, app.isPackaged) ? stallTargets : undefined,
   });
   /** 上一次问用户「终端宿主停了，要不要重新启动」的时间：放弃以后有终端要开时再问，最多十分钟一次。 */
   let gaveUpPromptAt: number | null = null;

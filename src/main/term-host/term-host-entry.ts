@@ -5,6 +5,8 @@ import { createNodePtyFactory } from "../sessions/pty-node";
 import { TermHostCore } from "./host-core";
 import type { PortLike } from "../../shared/rpc";
 import { perfTick } from "../diag/perf-stats";
+import { handleTestStall } from "../diag/test-stall";
+import { startLoopReporter } from "../diag/loop-report";
 
 interface ParentPort {
   on(ev: "message", cb: (e: { data: unknown; ports: PortLike[] }) => void): void;
@@ -28,7 +30,12 @@ const core = new TermHostCore({
   },
 });
 
+// BTL-309：每分钟把自己的事件循环延迟报给主进程，进 perf 窗口的 procs["terminal-host"]，跟着「导出诊断」出去。
+const loop = startLoopReporter({ name: "terminal-host", kind: "utility", post: (m) => parentPort.postMessage(m) });
+
 parentPort.on("message", (e) => {
+  // BTL-309 打字压测：让宿主的 JS 线程卡一会儿（只在 SHIPHERD_TEST_HOOKS=1 时真卡，主进程也只在那时才发）。
+  if (handleTestStall(e.data)) return;
   const msg = e.data as { kind?: string; replace?: boolean } | null;
   // 退出 Shipherd：先自己把 pty 都结束掉再走（Windows 上 kill 是直接终止，来不及收尾）。
   if (msg?.kind === "quit") return quit();
@@ -41,6 +48,7 @@ parentPort.on("message", (e) => {
 // 主进程让它退出（quit 消息；兜底的 utilityProcess.kill 在 POSIX 上是 SIGTERM）或者主进程走了：pty 都结束掉，不留孤儿。
 function quit(): void {
   try {
+    loop.stop();
     core.dispose();
   } finally {
     process.exit(0);

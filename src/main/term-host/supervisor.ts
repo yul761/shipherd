@@ -8,6 +8,8 @@
 // - 卡死（不再回 ping）：连着 HEALTH_MISSES 次没回就 kill，走上面崩了重启的路（挂着的请求跟着失败，不会一直等）。
 // - 退出 Shipherd（stop）：先发 quit 让宿主自己结束 pty 再走，STOP_GRACE_MS 之后还在就直接 kill。
 import { MessageChannelMain, utilityProcess, type UtilityProcess, type WebContents } from "electron";
+import { stallMessage, type StallTargets } from "../diag/test-stall";
+import { acceptLoopReport } from "../diag/loop-report";
 import { perfTick } from "../diag/perf-stats";
 import { TERM_PORT_CHANNEL } from "../../shared/term-port";
 
@@ -36,6 +38,10 @@ export interface SupervisorDeps {
   fork?: typeof utilityProcess.fork;
   channel?: () => { port1: Electron.MessagePortMain; port2: Electron.MessagePortMain };
   now?: () => number;
+  /** 测试钩子开着时（BTL-309，testHooksEnabled）传 stallTargets：在跑的宿主登记成 term-host，打字压测能让它卡住。 */
+  stallTargets?: StallTargets;
+  /** 宿主报上来的事件循环窗口（BTL-309 的 startLoopReporter）；不给用 loop-report.ts 的 acceptLoopReport。 */
+  acceptLoopReport?: (m: unknown) => boolean;
 }
 
 export class TermHostSupervisor {
@@ -49,6 +55,7 @@ export class TermHostSupervisor {
   private pingOut = false;
   private misses = 0;
   private readonly renderers = new Set<WebContents>();
+  private offStall: (() => void) | null = null;
   private readonly now: () => number;
 
   constructor(private readonly d: SupervisorDeps) {
@@ -77,6 +84,10 @@ export class TermHostSupervisor {
     child.stdout?.on("data", (b: Buffer) => this.d.log(`[term host] ${b.toString().trimEnd()}`));
     child.stderr?.on("data", (b: Buffer) => this.d.log(`[term host] ${b.toString().trimEnd()}`));
     child.on("exit", (code) => this.exited(child, code));
+    const accept = this.d.acceptLoopReport ?? acceptLoopReport;
+    child.on("message", (m: unknown) => void accept(m));
+    this.offStall?.();
+    this.offStall = this.d.stallTargets?.register("term-host", (ms) => child.postMessage(stallMessage(ms))) ?? null;
     this.watch();
   }
 
@@ -121,6 +132,8 @@ export class TermHostSupervisor {
   private exited(child: UtilityProcess, code: number): void {
     if (this.child !== child) return;
     this.child = null;
+    this.offStall?.();
+    this.offStall = null;
     this.misses = 0;
     this.pingOut = false;
     if (this.stopping) return;

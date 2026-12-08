@@ -117,3 +117,9 @@ describe("index.ts terminal-host crash wiring (BTL-300 pre-review S1)", () => {
     expect(indexSource.match(/new LostTerminals\(sessions\)/g)).toHaveLength(1);
   });
 });
+
+describe("index.ts terminal-host stall hook (BTL-309 typing stress)", () => {
+  it("the host supervisor gets the shared stallTargets only when test hooks are on", () => {
+    expect(indexSource).toContain("    stallTargets: testHooksEnabled(process.env, app.isPackaged) ? stallTargets : undefined,\n");
+  });
+});

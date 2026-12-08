@@ -35,12 +35,6 @@ const STALL_MS = 5_000;
 const KEYS = "QJVXZ";
 /** Windows CI 只记数字，不设时间门槛。 */
 const TIMING_GATES = process.platform !== "win32";
-/**
- * 终端数据今天还经过主进程（BTL-300 之前）：主进程卡住时输出一定断档。这条把「现在就是断的」钉住（不是 test.fail：那样开终端超时、
- * 钩子坏了也会算通过）。BTL-300（终端宿主直连渲染进程）合进来以后这里改成 false；改之前这条会先失败，提醒来改。
- */
-const TERMINAL_BYTES_VIA_MAIN = true;
-
 interface TypingResult {
   /** 每个字派发的时刻（墙钟毫秒，performance.timeOrigin + performance.now()）。 */
   sent: number[];
@@ -188,14 +182,27 @@ const stallTargets = (app: ElectronApplication) => app.evaluate(() => (globalThi
 const stall = (app: ElectronApplication, name: string, ms: number) =>
   app.evaluate((_electron, [n, t]) => (globalThis as unknown as { __shipherdTest: { stall: (n: string, ms: number) => void } }).__shipherdTest.stall(n, t), [name, ms] as const);
 
-/** 打字的同时（开始打 500ms 之后）让 target 卡 STALL_MS，打满卡住前后加起来约 7 秒。 */
-async function typeThroughStall(app: ElectronApplication, page: Page, target: string): Promise<{ r: TypingResult; releasedAt?: number }> {
+type StallWindow = { start: number; end: number };
+const lastStall = (app: ElectronApplication) => app.evaluate(() => (globalThis as unknown as { __shipherdTest: { lastStall: () => StallWindow | null } }).__shipherdTest.lastStall());
+
+/**
+ * 打字的同时（开始打 500ms 之后）让 target 卡 STALL_MS，打满卡住前后加起来约 7 秒。
+ * 主进程卡住的起止从钩子自己的记录里拿（主进程的墙钟）：卡着的时候 app.evaluate 未必排在卡住之后（Node 的 inspector 能插进来执行），
+ * 拿下一次 evaluate 的时刻当「放开的时刻」，量的窗口会错到卡住之前去。
+ */
+async function typeThroughStall(app: ElectronApplication, page: Page, target: string): Promise<{ r: TypingResult; window?: StallWindow }> {
   await startTyping(page, Math.round((STALL_MS + 2_000) / KEY_EVERY_MS));
   await page.waitForTimeout(500);
+  const asked = target === "main" ? await app.evaluate(() => Date.now()) : 0;
   await stall(app, target, STALL_MS);
-  // 主进程卡住时，这次 evaluate 要等它醒过来才执行：拿到的是主进程解除卡住的时刻（主进程的墙钟；可能略晚一点，排在它前面的活先跑）。
-  const releasedAt = target === "main" ? await app.evaluate(() => Date.now()) : undefined;
-  return { r: await finishTyping(page), releasedAt };
+  const r = await finishTyping(page);
+  if (target !== "main") return { r };
+  let window: StallWindow | null = null;
+  await expect.poll(async () => {
+    window = await lastStall(app);
+    return window !== null && window.start >= asked;
+  }, { message: "the main-process stall ran and recorded its window" }).toBe(true);
+  return { r, window: window! };
 }
 
 const launchWithHooks = async (makeSandbox: () => Sandbox, launch: (s: Sandbox) => Promise<{ app: ElectronApplication; page: Page }>) => {
@@ -219,16 +226,16 @@ test.describe("typing stress (BTL-309)", () => {
     if (TIMING_GATES) expect(v.p95).toBeLessThan(P95_MS);
   });
 
-  // 主进程卡 5 秒：今天终端数据走主进程，卡住期间终端输出到不了页面（TERMINAL_BYTES_VIA_MAIN 把这一点钉住）。
-  // BTL-300（终端搬进 utilityProcess、渲染进程和它直连）合进来以后把 TERMINAL_BYTES_VIA_MAIN 改成 false，三条验收都要过。
+  // 主进程卡 5 秒：终端宿主（BTL-300）和渲染进程直连，终端数据不经过主进程，卡住期间输出照常到达页面。
   // 注意：这里量的是按键到了渲染进程之后的那一段，真实键盘事件要经过主进程的 UI 线程（见文件头）。
   test("main stalled for 5s: output keeps arriving, queued keys drain in order", async ({ makeSandbox, launch }) => {
     const { s, app, page } = await launchWithHooks(makeSandbox, launch);
     await openTerminal(app, page, s, "TYPE-2");
     await startTicker(page);
-    const { r, releasedAt } = await typeThroughStall(app, page, "main");
-    const released = releasedAt!;
-    const stalledFrom = released - STALL_MS;
+    const { r, window } = await typeThroughStall(app, page, "main");
+    const released = window!.end;
+    const stalledFrom = window!.start;
+    expect(released - stalledFrom, "main really stalled for the whole STALL_MS").toBeGreaterThanOrEqual(STALL_MS - 50);
     // 卡住期间（两头各让 200ms，钩子是下一轮事件循环才开始卡）终端输出的最大间隔。
     const gap = Math.round(maxOutputGap(r.ticks, stalledFrom + 200, released - 200));
     // 解除前就打出去的字，最后一个回显比解除晚多久。
@@ -236,9 +243,7 @@ test.describe("typing stress (BTL-309)", () => {
     const drain = Math.round(Math.max(0, ...queued.map((k) => (r.echoed[k.i] ?? Infinity) - released)));
     report("main-stalled", r, { outputGapMs: gap, drainMs: drain });
     expectAllInOrder(r);
-    if (TIMING_GATES && TERMINAL_BYTES_VIA_MAIN) {
-      expect(gap, "terminal bytes still go through main (before BTL-300): output stops while main is stalled; set TERMINAL_BYTES_VIA_MAIN = false once it no longer does").toBeGreaterThanOrEqual(OUTPUT_GAP_MS);
-    } else if (TIMING_GATES) {
+    if (TIMING_GATES) {
       expect(gap, "terminal output keeps reaching the page while main is stalled").toBeLessThan(OUTPUT_GAP_MS);
       expect(drain, "keys queued during the stall all echo within 1s of the release").toBeLessThan(DRAIN_MS);
     }

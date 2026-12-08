@@ -1,7 +1,7 @@
 // BTL-309：只给测试用的「卡住某个进程」钩子。打字压测（e2e/typing-stress.spec.ts）用它让主进程或别的进程的 JS 线程卡 N 秒，
 // 看这期间打字和界面还动不动。
 //
-// 只在没打包、并且 SHIPHERD_TEST_HOOKS=1 时装上（testHooksEnabled）；装上后 globalThis.__shipherdTest = { stall, targets }，
+// 只在没打包、并且 SHIPHERD_TEST_HOOKS=1 时装上（testHooksEnabled）；装上后 globalThis.__shipherdTest = { stall, targets, lastStall }，
 // Playwright 用 app.evaluate(() => globalThis.__shipherdTest.stall("core", 5000)) 调。
 //
 // 新的核心进程（终端宿主、核心进程……）怎么接：
@@ -61,14 +61,32 @@ export class StallTargets {
 /** 应用里共用的一份：主进程、终端宿主、核心进程都登记在这里。 */
 export const stallTargets = new StallTargets();
 
-/** 在下一轮事件循环卡住当前线程：先让调用方（app.evaluate、IPC）返回。 */
-const stallSoon = (ms: number): void => void setImmediate(() => busyWait(ms));
+/** 这个进程上一次真正卡住的那一段（墙钟毫秒）。 */
+export interface StallWindow {
+  start: number;
+  end: number;
+}
+
+let lastStall: StallWindow | null = null;
+
+/**
+ * 在下一轮事件循环卡住当前线程：先让调用方（app.evaluate、IPC）返回。卡完记下真正的起止时刻（lastStall）：
+ * 主进程卡着时，下一次 app.evaluate 未必排在卡住之后（Node 的 inspector 能插进来执行），拿它的时刻当「放开的时刻」会量错。
+ */
+const stallSoon = (ms: number): void =>
+  void setImmediate(() => {
+    const start = Date.now();
+    busyWait(ms);
+    lastStall = { start, end: Date.now() };
+  });
 
 export function installTestHooks(targets: StallTargets = stallTargets): void {
   targets.register("main", stallSoon);
   (globalThis as { __shipherdTest?: unknown }).__shipherdTest = {
     stall: (name: string, ms: number) => targets.stall(name, ms),
     targets: () => targets.names(),
+    /** 主进程上一次真正卡住的起止（只记主进程自己的；子进程的在它们自己那边）。 */
+    lastStall: () => lastStall,
   };
 }
 

@@ -2,6 +2,7 @@ import { EventEmitter } from "node:events";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HEALTH_EVERY_MS, HEALTH_MISSES, MAX_QUICK_CRASHES, RESTART_DELAYS, STOP_GRACE_MS, TermHostSupervisor, type SupervisorDeps } from "./supervisor";
 import { TERM_PORT_CHANNEL } from "../../shared/term-port";
+import { StallTargets, isTestStall } from "../diag/test-stall";
 
 class FakeChild extends EventEmitter {
   static n = 0;
@@ -303,5 +304,59 @@ describe("TermHostSupervisor (BTL-300)", () => {
     s.last().die();
     s.advance(RESTART_DELAYS[0]);
     expect(wc.posted).toHaveLength(1);
+  });
+});
+
+// BTL-309 的打字压测用 stallTargets 让宿主卡住：宿主在跑时登记成 term-host，重启后换成新进程，退出后注销。
+describe("TermHostSupervisor test-stall target (BTL-309 hook)", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it("registers the running host as term-host and forwards a stall to it", () => {
+    const targets = new StallTargets();
+    const h = setup({ stallTargets: targets });
+    expect(targets.names()).toEqual([]);
+    h.sup.start();
+    expect(targets.names()).toEqual(["term-host"]);
+    targets.stall("term-host", 5000);
+    const sent = h.last().sent.map((x) => x.msg).filter(isTestStall);
+    expect(sent).toEqual([{ type: "shipherd:test-stall", v: 1, ms: 5000 }]);
+  });
+
+  it("unregisters when the host exits and re-registers the restarted host", () => {
+    const targets = new StallTargets();
+    const h = setup({ stallTargets: targets });
+    h.sup.start();
+    const first = h.last();
+    first.die(1);
+    expect(targets.names()).toEqual([]);
+    h.advance(RESTART_DELAYS[0]);
+    const second = h.last();
+    expect(second).not.toBe(first);
+    expect(targets.names()).toEqual(["term-host"]);
+    targets.stall("term-host", 100);
+    expect(first.sent.filter((x) => isTestStall(x.msg))).toHaveLength(0);
+    expect(second.sent.filter((x) => isTestStall(x.msg))).toHaveLength(1);
+  });
+
+  it("does not register anything without stallTargets (test hooks off)", () => {
+    const h = setup();
+    h.sup.start();
+    expect(h.last().sent.filter((x) => isTestStall(x.msg))).toHaveLength(0);
+  });
+});
+
+// BTL-309：宿主每分钟报一次自己的事件循环（startLoopReporter），主进程收下记进 perf 窗口。
+describe("TermHostSupervisor loop reports (BTL-309)", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it("hands the host's messages to acceptLoopReport", () => {
+    const got: unknown[] = [];
+    const h = setup({ acceptLoopReport: (m) => (got.push(m), true) });
+    h.sup.start();
+    const report = { type: "shipherd:loop-report", v: 1, name: "terminal-host", kind: "utility", start: 0, end: 60_000, eld: null };
+    h.last().emit("message", report);
+    expect(got).toEqual([report]);
   });
 });
