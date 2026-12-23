@@ -26,7 +26,7 @@ const item = (text: string): ExtractedItem => ({
   text, kind: "convention", speaker: "user", quote: text, targets: ["epic:4"], importance: "high", confidence: 0.95, change: null,
 });
 
-function world() {
+function world(leadSince = 0) {
   let now = 10_000_000;
   const db = memDb();
   const conv = new ConvRepo(db);
@@ -37,7 +37,7 @@ function world() {
   store.upsertScope({ scope: "epic:4", kind: "epic", label: "Checkout", productIds: [], epicId: 4, ticketStatus: null });
   for (const key of ["BTL-1", "BTL-2"]) store.upsertScope({ scope: `ticket:${key}`, kind: "ticket", label: key, productIds: [], epicId: 4, ticketStatus: "active" });
   const sessions = new Map<string, Session>([
-    ["lead", sess("lead", { featureId: 4, coordinator: true })],
+    ["lead", sess("lead", { featureId: 4, coordinator: true, createdAt: leadSince })],
     ["a", sess("a", { ticketKey: "BTL-1" })],
     ["b", sess("b", { ticketKey: "BTL-2" })],
   ]);
@@ -93,7 +93,12 @@ function world() {
     digest.refresh();
   };
   const inbox = (to: string) => db.prepare(`SELECT kind, body FROM session_messages WHERE to_session = ?`).all(to) as { kind: string; body: string }[];
-  return { store, ledger, say, inbox, at: () => now };
+  /** 账本里直接记一条（回填的历史用 history）。 */
+  const record = (text: string, history: boolean) => {
+    now += 60_000;
+    store.record({ scope: "epic:4", kind: "convention", text, speaker: "user", sourceSession: "a", sourceEpic: 4, origin: "brain", originRef: `t${now}`, saidAt: now, history });
+  };
+  return { store, ledger, say, inbox, record, digest, at: () => now };
 }
 
 describe("restates (BTL-316)", () => {
@@ -117,6 +122,21 @@ describe("restates (BTL-316)", () => {
   });
 });
 
+describe("restates keeps additions (BTL-316)", () => {
+  it.each([
+    ["All production deployments require review and must include a database backup", "All production deployments require review"],
+    ["Every production deployment requires review and a database backup", "All production deployments require review"],
+    ["所有生产环境上线都必须复核，并且要先备份数据库", "所有生产环境上线都必须复核"],
+    ["上线生产环境一律必须复核，还要备份数据库", "所有生产环境上线都必须复核"],
+  ])("does not swallow an added requirement: %s", (a, b) => {
+    expect(restates(a, b)).toBe(false);
+  });
+
+  it("still suppresses a later entry that says less than the earlier one", () => {
+    expect(restates("All production deployments require review", "All production deployments require review and must include a database backup")).toBe(true);
+  });
+});
+
 describe("information only goes up (BTL-316)", () => {
   it("records a ticket session's convention, sends nothing to sibling sessions, and tells the coordinator once", async () => {
     const w = world();
@@ -136,5 +156,19 @@ describe("information only goes up (BTL-316)", () => {
     const lead = w.inbox("lead");
     expect(lead).toHaveLength(1);
     expect(lead[0].body.match(/camelCase/g)).toHaveLength(1);
+  });
+
+  it("does not dedupe against history the coordinator was never sent", async () => {
+    const w = world();
+    w.record("接口返回值统一用 camelCase 命名", true);
+    await w.say("b", [item("接口返回值一律用 camelCase 命名")]);
+    expect(w.inbox("lead").map((m) => m.body).join()).toContain("一律用 camelCase");
+  });
+
+  it("does not dedupe against what was recorded before the coordinator existed", async () => {
+    const w = world(10_090_000);
+    w.record("接口返回值统一用 camelCase 命名", false);
+    await w.say("b", [item("接口返回值一律用 camelCase 命名")]);
+    expect(w.inbox("lead").map((m) => m.body).join()).toContain("一律用 camelCase");
   });
 });

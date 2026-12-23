@@ -456,7 +456,32 @@ function valueSwapped(a: string, b: string): boolean {
   return mx > 0 && my > 0 && mx <= VALUE_SPOT_MAX && my <= VALUE_SPOT_MAX;
 }
 
-/** a 和 b 大体是同一件事：字面够像，数字对得上，没有改主意（polarityClash），也没有换值。拿不准就算两件：多发一遍比吞掉强。 */
+/** 新的比旧的长、又多出这么多个实词（中文一个字算一个），就是加了内容，不是换个说法。 */
+const ADDED_MIN = 3;
+
+/**
+ * a 比 b 多说了东西（「部署要复核」→「部署要复核，还要备份数据库」）：更长，而且多出几个实词。只多一两个字（「方式」「epic」）的还算换个说法。
+ * 反过来（a 比 b 说得少）不算。
+ */
+function addsTo(a: string, b: string): boolean {
+  const [x, y] = [factKey(a).replace(SAME_WORDS, "都"), factKey(b).replace(SAME_WORDS, "都")];
+  if (x.length <= y.length) return false;
+  const han = HAN.test(stripNote(a)) || HAN.test(stripNote(b));
+  const units = (s: string) => [
+    ...latin(s).filter((w) => han || (w.length >= 3 && !EN_FILLERS.has(w))).map(stem),
+    ...[...factKey(s).replace(SAME_WORDS, "都")].filter((c) => HAN.test(c)),
+  ];
+  const left = units(b);
+  let added = 0;
+  for (const u of units(a)) {
+    const i = left.indexOf(u);
+    if (i < 0) added++;
+    else left.splice(i, 1);
+  }
+  return added >= ADDED_MIN;
+}
+
+/** 新的一条 a 只是把旧的 b 换了个说法：字面够像，数字对得上，没有改主意（polarityClash）、没有换值、没有加内容。拿不准就算两件：多发一遍比吞掉强。 */
 export function restates(a: string, b: string): boolean {
-  return similarity(a, b) >= RESTATE_SIMILARITY && !numbersClash(numbersOf(a), numbersOf(b)) && !polarityClash(a, b) && !valueSwapped(a, b);
+  return similarity(a, b) >= RESTATE_SIMILARITY && !numbersClash(numbersOf(a), numbersOf(b)) && !polarityClash(a, b) && !valueSwapped(a, b) && !addsTo(a, b);
 }

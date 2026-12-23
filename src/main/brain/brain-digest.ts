@@ -272,7 +272,10 @@ export class BrainDigest {
       if (!candidates.some((x) => x.change.status === "active")) return candidates;
       const known = s.recentActive(now - DIGEST_DEDUPE_MS, DIGEST_KINDS);
       const own = known.filter((k) => mine(k.sourceSession));
-      const heard = known.filter((k) => !mine(k.sourceSession) && covers(k));
+      // 别人记的那条要这个角色真能收到过才能拿来挡：回填的历史、归档和汇报、角色建起来之前的，摘要从没送过。
+      const from = s.baselineSeq(r.since);
+      const sent = (k: RecentEntry) => !k.history && k.origin !== "archive" && k.origin !== "report" && k.seq > from;
+      const heard = known.filter((k) => !mine(k.sourceSession) && covers(k) && sent(k));
       return candidates.filter((x) => {
         if (x.change.status !== "active") return true;
         const same = (k: RecentEntry) => this.restated(x.change.text, k.text);
