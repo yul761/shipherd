@@ -26,12 +26,10 @@ export function isNoWork(workCount: number, items: TurnItem[] | null, noticeCoun
   return workCount === 0 && (items ?? []).length === 0 && noticeCount === 0;
 }
 
-/** 一条提醒是哪一条（同一类可以有好几条：两个 intake 决定、两个 session 的权限确认）。 */
+/** 一条提醒是哪一条（同一类可以有好几条：两个 session 的权限确认）。 */
 export function noticeKey(n: NowNotice): string {
-  if (n.kind === "cost") return `cost:${n.breaker.subjectKind}:${n.breaker.subjectId}`;
   if (n.kind === "comments_waiting") return `comments_waiting:${n.waiting.reason}:${n.waiting.prId}`;
   if (n.kind === "stack") return `stack:${n.stack.reason}:${n.stack.stackId}:${n.stack.branch}`;
-  if (n.kind === "intake") return `intake:${n.item.key}`;
   if (n.kind === "model_switched") return `model_switched:${n.sessionId}:${n.at}`;
   if (n.kind === "behalf_answered") return `behalf_answered:${n.askId}`;
   if (n.kind === "flow_proposal" || n.kind === "flow_synced" || n.kind === "flow_partial") return `${n.kind}:${n.actionId}`;

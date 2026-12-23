@@ -13,8 +13,6 @@ function shipherdSentence(n: NowNotice, t: UiStrings["turn"]["shipherd"]): strin
     case "limit_blocked":
     case "model_switched":
     case "ci_undelivered":
-    case "cost":
-    case "intake":
       return t[n.kind];
     case "comments_waiting":
       return n.waiting.reason === "review" ? t.commentsReview(n.waiting.count) : t.commentsUndelivered(n.waiting.count);

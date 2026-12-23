@@ -11,7 +11,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const state = (p: Partial<AutomationState> = {}): AutomationState => ({ level: "manual", display: "manual", differs: [], intakeSourceSet: false, ...p });
+const state = (p: Partial<AutomationState> = {}): AutomationState => ({ level: "manual", display: "manual", differs: [], ...p });
 const level = (s: AutomationState, busy = false) => renderToStaticMarkup(createElement(AutomationLevelView, { state: s, busy, onPick: () => undefined }));
 /** 一个选项的 HTML（从它的 testid 到下一个 label 结束）。 */
 const option = (html: string, id: string) => {
@@ -36,11 +36,6 @@ describe("settings › automation level (BTL-247)", () => {
     // 全局的一个点档位能恢复；仓库层的单独列出来，说明要去「高级」tab 改。
     expect(option(html, "custom")).toContain(S.set.auto.customHint(1));
     expect(option(html, "custom")).toContain(S.set.auto.customLayers("o/r"));
-  });
-
-  it("warns on semi when intake has no source", () => {
-    expect(level(state({ level: "semi", display: "semi" }))).toContain('data-testid="automation-no-source"');
-    expect(level(state({ level: "semi", display: "semi", intakeSourceSet: true }))).not.toContain('data-testid="automation-no-source"');
   });
 
   it("renders in English too", () => {

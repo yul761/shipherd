@@ -1,3 +1,4 @@
+import { isRetiredTask } from "../../shared/model-routing";
 import type { SettingsRepo } from "../db/settings-repo";
 import { M } from "../strings";
 import type { RoutingSettings } from "./routing-service";
@@ -48,12 +49,14 @@ export function normalizeRoutingSetting(key: RoutingKey, value: string): string 
     case "routingEffort":
     case "routingMaxConcurrent": {
       const bad = key === "routingEffort" ? s.badEffort : s.badMaxConcurrent;
-      const v = json(value, bad);
+      let v = json(value, bad);
       if (v === null) return "";
       if (typeof v !== "object" || Array.isArray(v)) throw new RoutingSettingError(bad);
+      // 删掉的任务老设置里还存着：丢掉，不当成填错。
+      if (key === "routingEffort") v = Object.fromEntries(Object.entries(v as object).filter(([k]) => !isRetiredTask(k)));
       const raw = JSON.stringify(v);
       const ok = key === "routingEffort" ? parseEffort(raw) : parseMaxConcurrent(raw);
-      if (Object.keys(ok).length !== Object.keys(v).length) throw new RoutingSettingError(bad);
+      if (Object.keys(ok).length !== Object.keys(v as object).length) throw new RoutingSettingError(bad);
       return Object.keys(ok).length === 0 ? "" : JSON.stringify(ok);
     }
     case "routingAutoSwitch": {

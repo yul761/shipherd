@@ -2,10 +2,9 @@
 // 每个 PR、ticket、总控 session、要你动手的 Shipherd 提醒和「别人请你 review 的 PR」都算成一个 Turn。
 // 这里只放纯函数和类型；名字和类型逐字照 docs/superpowers/plans/2026-11-19-ui-redesign-00-index.md 的「第 1 层产出」。
 import type { CiUndeliveredReason, NowNotice, NowTarget } from "./types";
-import { INTAKE_DECISION_STATES } from "./intake";
 import type { PrStatusInput } from "./progress";
 import { isWorking, type SessionActivity } from "./activity";
-import type { InterruptCategory } from "./metrics";
+import type { InterruptCategory } from "./interrupts";
 import type { ReportKind } from "./control";
 
 /** 谁该动。done = 合了；idle = 没开始。 */
@@ -149,12 +148,10 @@ export function noticeNeedsYou(n: NowNotice): boolean {
     case "ci_undelivered":
     case "comments_waiting":
       return true;
-    case "cost": return n.breaker.state === "paused";
     case "model_switched": return n.coordinator;
     // no_push_remote：要你配 branch.<b>.pushRemote（BTL-278）。held_below 不算：拦它的那层自己有一条 markers
     // ticket_closed：要你把关掉的 ticket 的层移出栈（不然整个栈一直不 rebase）
     case "stack": return ["conflict", "stuck", "confirm", "prs_unreadable", "markers", "no_push_remote", "ticket_closed"].includes(n.stack.reason);
-    case "intake": return INTAKE_DECISION_STATES.includes(n.item.state);
     case "flow_proposal":
     case "flow_partial":
       return true;

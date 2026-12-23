@@ -7,8 +7,7 @@ export const USER_TYPING_QUIET_MS = 30_000;
 
 /** 现在不能往这个终端里自动输入的原因。 */
 /** hibernated：终端是 Shipherd 为了省内存结束的（WS-M B），check 已经叫它醒了，醒来以后 sessionStopped 会再递一次。 */
-/** cost_paused：成本熔断暂停了这个 session（工作流 L），用户点「继续并提高上限」之前 Shipherd 不往里输入，休眠的也不叫醒。 */
-export type DeliveryBlock = "closed" | "hibernated" | "busy" | "screen" | "needs_you" | "typing" | "draft" | "cost_paused";
+export type DeliveryBlock = "closed" | "hibernated" | "busy" | "screen" | "needs_you" | "typing" | "draft";
 
 /**
  * busy 的细分（BTL-269）：turn = 这一轮在跑；unsure = 记录说在跑、屏幕看着停了，Shipherd 在等证据够了再确认；
@@ -35,8 +34,6 @@ export interface DeliveryGuardDeps {
    * 醒来以后 SessionStart(resume) 调 sessionStopped，压着的东西在那里再递。
    */
   wakeIfHibernated?: (sessionId: string, o: WakeAsk) => boolean;
-  /** 成本熔断暂停了这个 session（链上任何一个 id）；没接时恒为 false。 */
-  costPaused?: (sessionId: string) => boolean;
   /**
    * 屏幕和输出给出的空闲证据（IdleEvidence.check）。记录说在跑（waitingForInput 不是 true、活动是「在想」）而证据说停着时，
    * 当它停着放行，并调 healed 校正记录（BTL-269 B：Stop hook 没来、transcript 没写结束，就会一直卡着）。没接时只看记录。
@@ -75,7 +72,7 @@ export class DeliveryGuard {
   /**
    * force：用户在界面上点了「现在送进去」（BTL-269）：不看「需要你」、刚打过字，屏幕看着停了、只是还没安静够久的（unsure）也送；
    * 屏幕上看得出还在干活的照样挡（turn：贴不进去，等它下一次调用工具时 hook 送更快）。
-   * 熔断、终端关着、换新、别的自动输入、屏幕上的确认框、输入框里的草稿照样挡（贴进去会替用户点了确认、或者连草稿一起提交）。
+   * 终端关着、换新、别的自动输入、屏幕上的确认框、输入框里的草稿照样挡（贴进去会替用户点了确认、或者连草稿一起提交）。
    * 屏幕证据说它停着、记录还说在干活时，等别的检查都过了才校正记录，这一次先不送（unsure）：
    * 校正会按停下处理，先判断一次「需要你」（卡住的那一轮可能是用文字问了用户问题），再送。
    * 校正放在这里、而不是 IdleEvidence 或调度器里（review 存疑 iii）：只有这里同时知道证据和其他每一道检查的结果，
@@ -87,8 +84,6 @@ export class DeliveryGuard {
    * 判断不准时倾向送达（消息里写着是谁发的）。只跳过 unsure，别的和平常一样挡。
    */
   check(sessionId: string, o: { force?: boolean; lenient?: boolean; wake?: WakeAsk } = {}): DeliveryCheck {
-    // 先看熔断：暂停着的不往里递，也不为了递东西叫醒它。
-    if (this.d.costPaused?.(sessionId)) return { ok: false, block: "cost_paused" };
     const termId = this.d.termOf(sessionId);
     if (termId === null) return { ok: false, block: this.d.wakeIfHibernated?.(sessionId, o.wake ?? {}) ? "hibernated" : "closed" };
     const head = this.d.head(termId);

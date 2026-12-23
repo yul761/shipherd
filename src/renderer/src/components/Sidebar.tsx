@@ -75,8 +75,6 @@ export const Sidebar = memo(function Sidebar({ tickets, features, youCount, dots
       </div>
       <button className={cls("nav shipherd", route.page === "shipherd")} onClick={() => onNavigate({ page: "shipherd" })}>{S.shipherdNav}</button>
       <h3 className="nav-group">{S.selfGroup}</h3>
-      <button className={cls("nav effect", route.page === "effect")} data-testid="nav-effect" onClick={() => onNavigate({ page: "effect" })}>{S.effectNav}</button>
-      <button className={cls("nav", route.page === "audit")} onClick={() => onNavigate({ page: "audit" })}>{S.audit}</button>
       <button className={cls("nav", route.page === "settings")} onClick={() => onNavigate({ page: "settings" })}>{S.settings}</button>
       <label className={cls("keep-awake", keepAwake)} title={S.keepAwakeHint}>
         <input type="checkbox" checked={keepAwake} onChange={(e) => onKeepAwake(e.target.checked)} />

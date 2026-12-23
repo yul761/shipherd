@@ -104,7 +104,7 @@ export class InfoflowRepo {
 
   /**
    * 还没处理过的、已经结束的轮：结束不早于 since（太早的不补），最后一条话不晚于 settledBefore（agent 停下来又接着说的，等它说完），
-   * 只要用户轮和后台轮，最早结束的在前。after 是上一页最后一个（ended_at, id）：这一页都跳过了（熔断压着）就往后翻，不让它们挡住别人。
+   * 只要用户轮和后台轮，最早结束的在前。after 是上一页最后一个（ended_at, id）：这一页都跳过了就往后翻，不让它们挡住别人。
    * skipCapped：已经因为到上限在等着的轮也不要（还在上限时不用每一遍都再看它们）。
    */
   pendingTurns(since: number, settledBefore: number, limit: number, after?: { endedAt: number; id: number }, skipCapped = false): ConvTurn[] {

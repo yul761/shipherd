@@ -145,7 +145,7 @@ export class CiTriageRepo {
     return { checks: rows.filter((r) => r.kind === "check").map((r) => r.name), tests: rows.filter((r) => r.kind === "test").map((r) => r.name) };
   }
 
-  /** 设置页和效果页：名单上的和窗口内 flaky 过的，按次数从多到少。 */
+  /** 设置页：名单上的和窗口内 flaky 过的，按次数从多到少。 */
   flakyEntries(since: number, limit = 200): FlakyEntry[] {
     const rows = this.db
       .prepare(
@@ -164,7 +164,7 @@ export class CiTriageRepo {
     }));
   }
 
-  /** 效果页的 CI 部分。flaky 次数和浪费的时间只算检查（同一次 flaky 的测试名另记，不重复算）。 */
+  /** 统计的 CI 部分。flaky 次数和浪费的时间只算检查（同一次 flaky 的测试名另记，不重复算）。 */
   stats(since: number, until: number): { triaged: number; env: number; flaky: number; code: number; reruns: number; passed: number; deliveredAsCode: number; possiblyFlaky: number; wastedMs: number } {
     const one = (sql: string): number => Number((this.db.prepare(sql).get(since, until) as { c: number }).c ?? 0);
     const range = `BETWEEN ? AND ?`;

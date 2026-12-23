@@ -76,12 +76,15 @@ function parseMeta(s: string | null): unknown {
   }
 }
 
+/** 删掉了的原因（BTL-315 的 cost_paused）：老行里还有，读出来当没有。 */
+const known = <T extends string>(v: T | null): T | null => ((v as string | null) === "cost_paused" ? null : v);
+
 const toMessage = (r: Row): SessionMessage => ({
   id: r.id, kind: r.kind, fromSession: r.from_session, toSession: r.to_session, featureId: num(r.feature_id), body: r.body,
   interrupt: Number(r.interrupt) === 1, ref: r.ref, meta: parseMeta(r.meta), status: r.status, via: r.via, expectsReply: Number(r.expects_reply) === 1,
   baseReplyId: r.base_reply_id, replyText: r.reply_text, queuedAt: Number(r.queued_at), deliveredAt: num(r.delivered_at), repliedAt: num(r.replied_at),
-  blockedReason: r.blocked_reason, blockedSince: num(r.blocked_since), stuckReceiptAt: num(r.stuck_receipt_at),
-  attempts: Number(r.attempts), lastAttemptAt: num(r.last_attempt_at), lastAttempt: r.last_attempt,
+  blockedReason: known(r.blocked_reason), blockedSince: num(r.blocked_since), stuckReceiptAt: num(r.stuck_receipt_at),
+  attempts: Number(r.attempts), lastAttemptAt: num(r.last_attempt_at), lastAttempt: known(r.last_attempt),
 });
 
 /** 界面上的范围：Shipherd 总控发出或收到的（给它的 session id 们），或者一个 feature 的。 */

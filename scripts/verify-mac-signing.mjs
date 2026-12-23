@@ -115,7 +115,7 @@ function checkApp(app, mode, label, problems) {
  * 用打出来的包跑三件事：
  * 1. Shipherd --smoke（src/main/smoke.ts）：Electron 主进程加载 node:sqlite、StateCore，用 node-pty 经 spawn-helper 跑 echo；
  * 2. ELECTRON_RUN_AS_NODE=1 的 Shipherd（记忆 MCP 就这样跑）执行一段 JavaScript 并用 node:sqlite；
- * 3. shipherd-hook readonly：空输入一定回答 deny，不写任何文件。
+ * 3. shipherd-hook（不带参数）：空输入也往收件箱写一个信封。
  * HOME 指向临时目录，不碰这台机器上的 ~/.shipherd。
  */
 function smoke(app, home, problems) {
@@ -127,8 +127,10 @@ function smoke(app, home, problems) {
   const script = 'const { DatabaseSync } = require("node:sqlite"); const n = new DatabaseSync(":memory:").prepare("SELECT 41 + 1 AS n").get().n; let s = 0; for (let i = 0; i < 1e6; i++) s += i; process.stdout.write(`node-ok ${n}`);';
   const node = run(exe, ["-e", script], { env: { ...env, ELECTRON_RUN_AS_NODE: "1" }, timeout: 60_000 });
   if (node.status !== 0 || !/node-ok 42/.test(node.stdout ?? "")) problems.push(`smoke: ELECTRON_RUN_AS_NODE Shipherd failed (exit ${node.status}, signal ${node.signal}):\n${both(node).trim()}`);
-  const hook = run(join(app, "Contents", "Resources", "hook", "shipherd-hook"), ["readonly"], { env, input: "", timeout: 60_000 });
-  if (hook.status !== 0 || !/"permissionDecision":"deny"/.test(hook.stdout ?? "")) {
+  const hookHome = join(home, ".shipherd");
+  const hook = run(join(app, "Contents", "Resources", "hook", "shipherd-hook"), [], { env: { ...env, SHIPHERD_HOME: hookHome }, input: "", timeout: 60_000 });
+  const inbox = join(hookHome, "inbox");
+  if (hook.status !== 0 || !existsSync(inbox) || !readdirSync(inbox).some((f) => f.endsWith(".json"))) {
     problems.push(`smoke: shipherd-hook failed (exit ${hook.status}, signal ${hook.signal}):\n${both(hook).trim()}`);
   }
 }

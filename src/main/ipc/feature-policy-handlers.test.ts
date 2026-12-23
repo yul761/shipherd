@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { PolicyFamily } from "../../shared/feature-rows";
 import { migrate } from "../db/database";
-import { IntakePolicyService } from "../intake/policy";
 import { LoopPolicies } from "../loop/policies";
 import { StackPolicyService } from "../stacks/stack-policy";
 import { memDb } from "../test-utils";
@@ -51,7 +50,7 @@ describe("featurePolicyHandlers", () => {
 
   it("does not notify when the write fails", () => {
     const { d } = deps({}, true);
-    expect(() => featurePolicyHandlers(d).patch({ family: "intake", key: "enabled", value: true })).toThrow("disk full");
+    expect(() => featurePolicyHandlers(d).patch({ family: "stacks", key: "autoRebase", value: true })).toThrow("disk full");
     expect(d.notify).not.toHaveBeenCalled();
   });
 });
@@ -66,7 +65,6 @@ describe("featurePolicyLayers against the real policy services", () => {
     });
     const svc = { db, productsOf: () => [], productName: (id: number) => (id === 1 ? "Shop" : null), now: () => 5, onChange: vi.fn() };
     const stacks = new StackPolicyService(svc);
-    const intake = new IntakePolicyService(svc);
     const result = (f: () => void) => {
       try {
         f();
@@ -78,11 +76,10 @@ describe("featurePolicyLayers against the real policy services", () => {
     const services: FeaturePolicyServices = {
       loop: { policyView: (s) => loop.view(s), policySet: (s, o) => loop.setLayer(s, o) },
       stacks: { policyView: (s) => stacks.view(s), policySet: (s, o) => result(() => stacks.setLayer(s, o)) },
-      intake: { policyView: (s) => intake.view(s), policySet: (s, o) => result(() => intake.setLayer(s, o)) },
     };
     const h = featurePolicyHandlers({ read: () => ({ globals: {}, overrides: [] }), ...featurePolicyLayers(services), notify: vi.fn() });
     const row = (table: string, where: string) => (db.prepare(`SELECT overrides FROM ${table} WHERE ${where}`).get() as { overrides: string } | undefined)?.overrides;
-    return { loop, stacks, intake, h, row };
+    return { loop, stacks, h, row };
   }
 
   it("loop: flipping ci.enabled keeps the other global keys, explicit false, and leaves repo rows alone", () => {
@@ -107,10 +104,4 @@ describe("featurePolicyLayers against the real policy services", () => {
     expect(JSON.parse(row("stack_policies", "scope_kind = 'global'")!)).toEqual({ autoRebase: false, behindCommits: 50, mergeMethod: "squash" });
   });
 
-  it("intake: flipping enabled keeps the other global intake keys", () => {
-    const { intake, h, row } = real();
-    intake.setLayer({ kind: "global" }, { maxParallel: 2, tierSmall: "low" });
-    h.patch({ family: "intake", key: "enabled", value: true });
-    expect(JSON.parse(row("intake_policies", "scope_kind = 'global'")!)).toEqual({ enabled: true, maxParallel: 2, tierSmall: "low" });
-  });
 });

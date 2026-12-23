@@ -25,8 +25,6 @@ export interface RepoRenamesDeps {
   slugOf(path: string): string | null;
   now(): number;
   log(msg: string, e?: unknown): void;
-  /** 改写过数据以后（汇总表要重算）。 */
-  onApplied?(): void;
 }
 
 const describe = (c: RenameCounts): string =>
@@ -143,7 +141,6 @@ export class RepoRenames {
     );
     if (Object.keys(c).length === 0) return;
     this.d.log(`repo renames: ${what} (${describe(c)})`);
-    this.d.onApplied?.();
   }
 
   /**

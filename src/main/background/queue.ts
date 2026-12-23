@@ -2,14 +2,6 @@ import { BACKGROUND_KINDS, type BgKind } from "../../shared/background";
 import type { BackgroundRepo, BgJob } from "../db/background-repo";
 import type { BackgroundScheduler, BgYieldSignal } from "./scheduler";
 
-/**
- * 开新 session 前的内存准入（工作流 W 的 #40：MemoryAdmission.admit 同形）。放行时给 release：
- * 没开成要还回去；开成了不还，W 那边 PENDING_MS 内按刚开的扣内存。
- */
-export interface SessionAdmission {
-  admit(what: string): Promise<{ ok: true; release: () => void } | { ok: false; reason: string }>;
-}
-
 /** 任务说「延后」却没说到什么时候：过这么久再试（免得闸门开着时马上又被取走）。 */
 export const BG_DEFER_MS = 60_000;
 
@@ -28,8 +20,6 @@ export interface BgJobContext {
   save(checkpoint: unknown): void;
   /** 这个 session 醒着吗（休眠的返回 false）：要往里递东西的任务先看它，休眠着就延后，不要叫醒。 */
   sessionAwake(sessionId: string): boolean;
-  /** 要开新 session：先问内存准入。放行后开成了调 opened()；没调就当没开成，队列替你还回去。 */
-  admitSession(what: string): Promise<{ ok: true; opened: () => void } | { ok: false; reason: string }>;
 }
 
 export type BgHandler = (ctx: BgJobContext) => Promise<BgJobResult>;
@@ -40,8 +30,6 @@ export interface BackgroundQueueDeps {
   now: () => number;
   /** M 的休眠：这个 session 休眠着吗。 */
   isHibernated: (sessionId: string) => boolean;
-  /** W 的内存准入（index.ts 接的是 MemoryAdmission）；没接或返回 null（单测）时一律放行。 */
-  admission?: () => SessionAdmission | null;
   setTimer?: (fn: () => void, ms: number) => unknown;
   clearTimer?: (h: unknown) => void;
   log?: (msg: string, err?: unknown) => void;
@@ -68,10 +56,7 @@ interface Live {
   why: "yield" | "cancel" | "quit" | null;
 }
 
-/** 失败、没开成、中止时都要还；开成了不还。 */
-interface AdmitSlot { release: () => void; opened: boolean }
-
-/** 通用后台队列（设计 addendum 第 3.6 节）：D、F、G、N 的任务在这里登记处理函数，排进来的按调度器的闸门跑。 */
+/** 通用后台队列（设计 addendum 第 3.6 节）：D、F、G 的任务在这里登记处理函数，排进来的按调度器的闸门跑。 */
 export class BackgroundQueue {
   private readonly handlers = new Map<BgKind, BgHandler>();
   private readonly options = new Map<BgKind, BgRegisterOptions>();
@@ -128,16 +113,6 @@ export class BackgroundQueue {
     return id;
   }
 
-  /** 这一种延后着的马上再试一次（比如自动接活：session 结束、名额空出来了）。 */
-  wake(kind: BgKind): void {
-    try {
-      if (this.d.repo.wake(kind) > 0) this.d.onChange?.();
-    } catch (e) {
-      this.d.log?.(`background: waking ${kind} jobs failed`, e);
-    }
-    this.pump();
-  }
-
   cancel(id: number): boolean {
     const l = this.live.get(id);
     if (l) {
@@ -178,8 +153,7 @@ export class BackgroundQueue {
   private yield(s: BgYieldSignal): void {
     for (const l of this.live.values()) {
       if (!BACKGROUND_KINDS[l.job.kind].interruptible) continue;
-      const hit = "kinds" in s ? s.kinds.includes(l.job.kind) : l.job.ticketKey === s.ticketKey;
-      if (!hit) continue;
+      if (!s.kinds.includes(l.job.kind)) continue;
       l.why = "yield";
       l.ctl.abort();
     }
@@ -218,7 +192,7 @@ export class BackgroundQueue {
         };
         try {
           job = this.d.repo.take(
-            kind, now, (key) => this.d.scheduler.gate(kind, { ticketKey: key }).run,
+            kind, now,
             lockKey ? (j) => { const k = keyOf(j); return k === null || !held.has(k); } : undefined,
           );
         } catch (e) {
@@ -254,7 +228,6 @@ export class BackgroundQueue {
     const ctl = new AbortController();
     const l: Live = { job, ctl, why: null, lock };
     this.live.set(job.id, l);
-    const slots: AdmitSlot[] = [];
     const ctx: BgJobContext = {
       id: job.id, kind: job.kind, payload: job.payload, checkpoint: job.checkpoint, ticketKey: job.ticketKey, attempts: job.attempts, signal: ctl.signal,
       save: (cp) => {
@@ -266,21 +239,6 @@ export class BackgroundQueue {
         }
       },
       sessionAwake: (id) => !this.d.isHibernated(id),
-      admitSession: async (what) => {
-        const gate = this.d.admission?.() ?? null;
-        if (!gate) return { ok: true, opened: () => undefined };
-        const a = await gate.admit(what);
-        if (!a.ok) return a;
-        const slot: AdmitSlot = { release: a.release, opened: false };
-        slots.push(slot);
-        if (ctl.signal.aborted) {
-          // 刚放行就被叫停：不会去开了，马上还。
-          slot.opened = true;
-          a.release();
-          return { ok: false, reason: "aborted" };
-        }
-        return { ok: true, opened: () => { slot.opened = true; } };
-      },
     };
     this.d.onChange?.();
     let result: BgJobResult;
@@ -291,7 +249,6 @@ export class BackgroundQueue {
         result = { failed: e instanceof Error ? e.message : String(e) };
         if (!ctl.signal.aborted) this.d.log?.(`background: ${job.kind} #${job.id} failed`, e);
       }
-      for (const s of slots) if (!s.opened) s.release();
       this.settle(l, result);
     })();
   }

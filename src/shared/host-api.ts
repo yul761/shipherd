@@ -77,7 +77,7 @@ export interface HostRequests {
 /** 核心 → 主进程的推送。 */
 export interface HostNotices {
   /** 托盘提示和菜单要显示的状态。 */
-  "tray.state": { keepAwake: boolean; costPaused: number };
+  "tray.state": { keepAwake: boolean };
   /** 界面语言（核心按设置定好的）：主进程的托盘、菜单、对话框跟着换。 */
   lang: { lang: string };
   /** 系统通知（BTL-312：额度用完要马上让人知道）。 */

@@ -18,7 +18,7 @@ describe("interrupts view (ws-j)", () => {
     expect(eventsOf("pr_ready, bogus,decision_needed")).toEqual(["decision_needed", "pr_ready"]);
     expect(toggleEvent("pr_ready", "decision_needed", true)).toBe("decision_needed,pr_ready");
     expect(toggleEvent("decision_needed,pr_ready", "pr_ready", false)).toBe("decision_needed");
-    expect(toggleEvent("", "cost_breaker", false)).toBe("");
+    expect(toggleEvent("", "pr_ready", false)).toBe("");
   });
 
   it("accepts empty or HH:MM-HH:MM quiet hours only", () => {

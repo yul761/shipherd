@@ -196,3 +196,6 @@ export function normalizeBody(s: string): string {
 export function sameBody(a: string, b: string): boolean {
   return normalizeBody(a) === normalizeBody(b);
 }
+
+/** 写一条纯文本记忆的结果（MemoryService.rememberUnlessDup）。disabled：记忆关着。 */
+export type RememberWriteResult = "written" | "full" | "disabled" | "failed";

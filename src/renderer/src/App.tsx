@@ -6,12 +6,10 @@ import { firstRunProps, homeOpenedSignal } from "./home-view";
 import { pageChangedSignal, pageIdentity, refreshForPage } from "./page-refresh";
 import { fixLanding, missingTicket, routeGone } from "./route-view";
 import { ArchivedPage } from "./components/ArchivedPage";
-import { AuditPage } from "./components/AuditPage";
 import { ShipherdPage } from "./components/ShipherdPage";
 import { NewFeatureDialog } from "./components/NewFeatureDialog";
 import { FirstRunHome } from "./components/FirstRunHome";
 import { useTurnBoard } from "./components/useTurnBoard";
-import { EffectPage } from "./components/EffectPage";
 import { UpdateBanner } from "./components/UpdateBanner";
 import { SettingsPage } from "./components/SettingsPage";
 import { sameDots, scopeDots, type Dot } from "./sidebar-view";
@@ -36,15 +34,12 @@ export type Route =
   | { page: "feature"; id: number; focusSession?: string | null; landing?: "control"; focusTerm?: string | null; landingSeq?: number }
   /** Shipherd 总控（BTL-190 第 5 点）。 */
   | { page: "shipherd"; focusSession?: string | null }
-  /** 效果与花费页。 */
-  | { page: "effect" }
   /** 全部工作（UI 重做第 2 层）；section：从提醒跳来时要展开的那一块。 */
-  | { page: "all"; section?: "stacks" | "intake" }
+  | { page: "all"; section?: "stacks" }
   | { page: "unclaimed" }
   | { page: "archived" }
   /** section：要看的那个 tab 或高级里的分组（首页的提醒跳来时用 health / routing）。 */
   | { page: "settings"; section?: SettingsSection; /** 每次从菜单打开都换一个：已经在设置页别的 tab 上也切过去。 */ nonce?: number }
-  | { page: "audit" };
 
 export function App() {
   const [wantedRoute, setRoute] = useState<Route>({ page: "home" });
@@ -257,11 +252,9 @@ export function App() {
                 onOpenTicket={openTicketOnly}
               />
             )}
-            {route.page === "effect" && <EffectPage />}
             {route.page === "unclaimed" && <LiveUnclaimedPage />}
             {route.page === "archived" && <ArchivedPage onRestored={showRestored} onFeatureRestored={goFeature} />}
             {route.page === "settings" && <SettingsPage section={route.section} nonce={route.nonce} onRerunWizard={() => dispatchOnboarding({ type: "rerun" })} onOpenShipherd={(id) => setRoute({ page: "shipherd", focusSession: id })} />}
-            {route.page === "audit" && <AuditPage />}
           </>
         )}
       </main>

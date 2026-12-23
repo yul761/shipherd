@@ -27,10 +27,13 @@ export const TASK_IDS = [
   "handoff", "feature_summary",
   "handoff_refresh",
   "comment_classify", "ci_classify",
-  "permission_profile", "intake_classify", "intake_fetch",
+  "permission_profile",
   "model_probe",
 ] as const;
 export type TaskId = (typeof TASK_IDS)[number];
+/** 以前有、现在没有的任务（epic_digest：BTL-246；intake_*：BTL-315 删掉自动接活）：老设置和老导出文件里还可能带着，读到就丢掉。 */
+export const RETIRED_TASKS = ["epic_digest", "intake_classify", "intake_fetch"] as const;
+export const isRetiredTask = (v: string): boolean => (RETIRED_TASKS as readonly string[]).includes(v);
 export function isTaskId(v: unknown): v is TaskId {
   return typeof v === "string" && (TASK_IDS as readonly string[]).includes(v);
 }
@@ -75,8 +78,6 @@ export const TASKS: Readonly<Record<TaskId, TaskDef>> = Object.fromEntries(
     t("comment_classify", "mid", "fallback"),
     t("ci_classify", "low", "fallback"),
     t("permission_profile", "low", "fallback"),
-    t("intake_classify", "mid", "fallback"),
-    t("intake_fetch", "low", "fallback"),
     t("model_probe", "low", "fallback"),
   ].map((d) => [d.id, d]),
 ) as Record<TaskId, TaskDef>;

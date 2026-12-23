@@ -41,7 +41,7 @@ export interface SessionSwitchDeps {
   continueWork?: (termId: string, from: string | null, to: string) => void;
   onChange?: () => void;
   /** 换成功了（记进模型路由的事件记录）。 */
-  onSwitched?: (sessionId: string, from: string | null, to: string, reason: SwitchReason) => void;
+  onSwitched?: (sessionId: string, from: string | null, to: string) => void;
   log?: (msg: string, err?: unknown) => void;
 }
 
@@ -50,9 +50,6 @@ export type LimitOutcome =
   | { kind: "switched"; from: string | null; to: string }
   | { kind: "blocked"; model: string | null; scope: LimitScope }
   | { kind: "ignored" };
-
-/** 为什么换：撞了限额（要接着干、要记一条），或成本熔断降档（熔断自己会说）。 */
-export type SwitchReason = "limit" | "cost";
 
 interface Limited {
   model: string | null;
@@ -113,7 +110,7 @@ export class SessionModelSwitcher {
     if (scope === "model" && hit.kind === "usage_limit" && limitedFamily(hit.message) === null && this.switches().some((r) => r.sessionId === head.id)) return blocked;
     const target = this.d.nextModel(model);
     if (target === null) return blocked;
-    const r = await this.switch(head.id, target, model, "limit", false);
+    const r = await this.switch(head.id, target, model, false);
     if (r.ok) return { kind: "switched", from: model, to: r.model };
     if (r.reason === "busy") return { kind: "ignored" };
     this.d.log?.(`routing: auto-switching ${head.id} failed (${r.reason})`);
@@ -183,7 +180,7 @@ export class SessionModelSwitcher {
   }
 
   /** 换成 model（省略时用下一档），用 --resume 接着。 */
-  async switch(sessionId: string, model?: string, current?: string | null, reason: SwitchReason = "limit", byUser = model !== undefined && reason === "limit"): Promise<SwitchResult> {
+  async switch(sessionId: string, model?: string, current?: string | null, byUser = model !== undefined): Promise<SwitchResult> {
     const head = this.d.head(sessionId);
     if (!head) return { ok: false, reason: "no_session" };
     const from = current ?? this.limited.get(head.id)?.model ?? head.model;
@@ -205,10 +202,10 @@ export class SessionModelSwitcher {
         return { ok: false, reason: "open_failed", detail: r.reason };
       }
       this.limited.delete(head.id);
-      if (reason === "limit") this.records.set(head.id, { sessionId: head.id, from, to: target, at: this.d.now() });
+      this.records.set(head.id, { sessionId: head.id, from, to: target, at: this.d.now() });
       this.d.log?.(`routing: session ${head.id} switched ${from ?? "(default)"} → ${target}`);
-      this.d.onSwitched?.(head.id, from, target, reason);
-      if (reason === "limit") this.d.continueWork?.(r.termId, from, target);
+      this.d.onSwitched?.(head.id, from, target);
+      this.d.continueWork?.(r.termId, from, target);
       return { ok: true, model: target, termId: r.termId };
     } finally {
       this.switching.delete(head.id);

@@ -419,7 +419,7 @@ describe("Resumer after a terminal host crash (BTL-300)", () => {
     await expect(r.resumeAll([mine], "hostCrash")).resolves.toEqual({ resumed: ["s1"], waitingMemory: [] });
     expect(d.open).toHaveBeenCalledTimes(1);
   });
-  it("checks the crash rule again after queueing (cost breaker in index.ts)", async () => {
+  it("checks the crash rule again after queueing (the caller's own check)", async () => {
     const mine = session({ spawnedBy: null });
     let paused = false;
     const admit = vi.fn(async () => {

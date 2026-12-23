@@ -1,4 +1,4 @@
-// 待 review（工作流 G，设计 §10）：原来在进度页上，UI 重做第 3 层放进全部工作页的「更多」，挨着栈和 intake。
+// 待 review（工作流 G，设计 §10）：原来在进度页上，UI 重做第 3 层放进全部工作页的「更多」，挨着栈。
 import type { ReviewQueueItem } from "../../../shared/assess";
 import { api } from "../api";
 import { reportError } from "../errors";

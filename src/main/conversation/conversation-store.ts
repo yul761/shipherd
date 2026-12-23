@@ -4,11 +4,10 @@ import { CONV_LIST_MAX, type ConvListOpts, type ConvMessage, type ConvPage } fro
 import type { ConvRepo } from "../db/conv-repo";
 import type { SessionsRepo } from "../db/sessions-repo";
 import { M } from "../strings";
-import { capText } from "./conv-parse";
 
 /**
- * 对话另存（UI 重做第 4 层）对外的读写口：conv:* IPC、换新的恢复提示、第 5 层的分叉讨论都走这里。
- * 传进来的 session id 可以是链上任意一段，一律先转成链根。非分叉的对话只从 transcript 来（ConvIngester），这里不写。
+ * 对话另存（UI 重做第 4 层）对外的读写口：conv:* IPC 和换新的恢复提示都走这里，只读。
+ * 传进来的 session id 可以是链上任意一段，一律先转成链根。对话只从 transcript 来（ConvIngester），这里不写。
  */
 
 /** 换新的恢复提示里，最近的问答一共最多这么多字。 */
@@ -20,8 +19,6 @@ const QA_BATCH = 20;
 export interface ConversationStoreDeps {
   repo: ConvRepo;
   sessions: Pick<SessionsRepo, "rootOf" | "head" | "chainOf" | "get">;
-  onAppended: (rootSessionId: string) => void;
-  now: () => number;
 }
 
 const cps = (s: string): number => [...s].length;
@@ -71,7 +68,7 @@ export class ConversationStore {
     return this.d.repo.search(sessionId === null ? null : this.rootOf(sessionId), query);
   }
 
-  /** 最近的问答（不含分叉），按时间先后拼成 markdown；没有问答返回 ""。总长度不超过 maxChars。 */
+  /** 最近的问答，按时间先后拼成 markdown；没有问答返回 ""。总长度不超过 maxChars。 */
   recentQa(rootSessionId: string, maxChars: number): string {
     if (maxChars <= 0) return "";
     const root = this.rootOf(rootSessionId);
@@ -106,36 +103,6 @@ export class ConversationStore {
     }
     if (blocks.length === 0) return "";
     return `${header(blocks.length)}${blocks.reverse().join("\n\n")}\n`;
-  }
-
-  /**
-   * 第 5 层写分叉讨论的一条消息。forkId 必须非空；rootSessionId 先转成链根；text 过 capText；msg.turnId 和 msg.qa 不用。
-   * user 开一轮 fork（qa=no、qa_by=fork）；assistant 挂在这个分叉最新的那一轮上，没有就先开一轮。写完调 onAppended(链根)。
-   */
-  append(msg: Omit<ConvMessage, "id">): ConvMessage {
-    const forkId = msg.forkId;
-    if (forkId === null) throw new Error("ConversationStore.append only takes fork messages; the main conversation comes from the transcript");
-    const root = this.rootOf(msg.rootSessionId);
-    const { repo } = this.d;
-    const saved = repo.transaction(() => {
-      const open = (): number => {
-        const id = repo.openTurn({ rootSessionId: root, sessionId: msg.sessionId, sourceKey: null, forkId, kind: "fork", at: msg.at, asked: false });
-        repo.setQa(id, "no", "fork");
-        return id;
-      };
-      const turnId = msg.role === "user" ? open() : (repo.latestForkTurn(root, forkId)?.id ?? open());
-      repo.touchTurn(turnId, { at: msg.at });
-      const m = repo.addMessage({ turnId, rootSessionId: root, sessionId: msg.sessionId, role: msg.role, text: capText(msg.text), at: msg.at, forkId, sourceKey: null });
-      if (!m) throw new Error("fork message was not stored");
-      return m;
-    });
-    this.d.onAppended(root);
-    return saved;
-  }
-
-  /** 这个分叉的全部消息，按时间升序；没有返回 []。 */
-  byFork(forkId: number): ConvMessage[] {
-    return this.d.repo.forkMessages(forkId);
   }
 }
 

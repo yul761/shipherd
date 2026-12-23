@@ -475,12 +475,6 @@ export class SessionsRepo {
     return ids;
   }
 
-  /** 最早的 Shipherd session（复盘分析的除外）的创建时间；没有为 null。度量的基线截止点（ws-h）。 */
-  firstShipherdCreatedAt(): number | null {
-    const r = this.db.prepare(`SELECT MIN(created_at) AS at FROM sessions WHERE origin = '${LEGACY_ORIGIN}' AND lesson_run_id IS NULL`).get() as { at: number | null } | undefined;
-    return r?.at ?? null;
-  }
-
   setOrigin(id: string, origin: SessionOrigin): void {
     this.db.prepare(`UPDATE sessions SET origin = ? WHERE id = ?`).run(originToDb(origin), id);
   }
@@ -503,7 +497,7 @@ export class SessionsRepo {
   }
 
   /** 沿 replaced_by 链走到最新的 session（/clear、compact 会产生新 id）。 */
-  /** 这个 id 所在链最早的那一段（成本熔断按它记一个 session 的花费，换新、换模型都不变）；不认识为 null。 */
+  /** 这个 id 所在链最早的那一段（换新、换模型都不变）；不认识为 null。 */
   rootOf(id: string): string | null {
     const head = this.head(id);
     if (!head) return null;

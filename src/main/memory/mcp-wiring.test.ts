@@ -36,25 +36,16 @@ describe("the ticket memory MCP only reaches interactive sessions (P4-R6)", () =
     );
     expect(importers).toEqual(["src/main/core/bootstrap.ts"]);
 
-    // memoryMcpConfig：一处定义、一处传给 SessionService，再一处给完整分叉（UI 重做第 5 层：跟开发 session 同一组 server，
-    // 只读 hook 只放行 recall/facts/why）；别的地方（HandoffRunner、MCP 探测、定时任务）都拿不到。
-    expect(indexSource.match(/\bmemoryMcpConfig\b/g)).toHaveLength(3);
+    // memoryMcpConfig：一处定义、一处传给 SessionService；别的地方（HandoffRunner、MCP 探测、定时任务）都拿不到。
+    expect(indexSource.match(/\bmemoryMcpConfig\b/g)).toHaveLength(2);
     expect(block("const sessionService = new SessionService({")).toContain("mcpConfig: memoryMcpConfig,");
-    expect(block("const forkMcpConfig = (dev: DevLaunch, runId: string)", "\n  };")).toMatch(/memoryMcpConfig\(s\.ticketKey, [^\n]*, termId\)/);
   });
 
-  it("forks never go through the shared MCP hub: every builder they call takes termId null, which writes the fork's own stdio file (Task 8 review I1)", () => {
-    const fork = block("const forkMcpConfig = (dev: DevLaunch, runId: string)", "\n  };");
-    expect(fork).toContain("const termId = null;");
-    expect(fork).not.toMatch(/sharedMcpConfig|mcpHub|writeTerminalMcpConfig/);
+  it("every MCP config builder goes through placeMcp, and headless runs only use projectMcp", () => {
     for (const name of ["memoryMcpConfig", "featureMcpConfig", "shipherdMcpConfig"]) {
-      expect(fork, name).toMatch(new RegExp(`\\b${name}\\([^\\n]*termId\\)`));
       // 每个配置函数都经 placeMcp 决定写到哪。
       expect(block(`const ${name} = (`, "\n  };"), name).toMatch(/return placeMcp\(termId, servers, /);
     }
-    // termId 是 null：直接写分叉自己的文件，不碰 hub（sharedMcpConfig 里才 route）。
-    const place = block("const placeMcp = (", "\n  };");
-    expect(place).toMatch(/termId === null\s*\?\s*writeForkMcpConfig\(\{ mcpDir: paths\.mcp, servers \}\)\s*:\s*\(sharedMcpConfig\(termId, servers\) \?\? stdio\(\)\)/);
     expect(indexSource.match(/\bwriteTicketMcpConfig\(/g)).toHaveLength(1);
     expect(block("const memoryMcpConfig =", "\n  };")).toContain("writeTicketMcpConfig(");
 

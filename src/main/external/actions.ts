@@ -77,7 +77,7 @@ export class ExternalActions {
 
   /**
    * 开关开着才跑 run，并按结果记 done / failed（run 抛错照样抛出去）；关着不跑，记一笔 skipped，
-   * 方便在审计页抽查"本来会做什么"。
+   * 方便事后抽查"本来会做什么"。
    */
   async attempt<T>(kind: ExternalActionKind, detail: ExternalDetail, run: () => Promise<T>): Promise<AttemptResult<T>> {
     const scope = detail.scope ?? {};

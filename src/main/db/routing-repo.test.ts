@@ -97,3 +97,14 @@ describe("RoutingRepo", () => {
     expect(r.events().map((e) => e.kind)).toEqual(["wait"]);
   });
 });
+
+describe("task routes left by removed tasks", () => {
+  it("are ignored (BTL-315)", () => {
+    const db = memDb();
+    migrate(db);
+    const r = new RoutingRepo(db);
+    r.setTaskRoute({ task: "comment_classify", tier: "high", minTier: null, policy: null, critical: null });
+    db.prepare("UPDATE task_routes SET task = 'intake_classify'").run();
+    expect(r.taskRoutes()).toEqual([]);
+  });
+});

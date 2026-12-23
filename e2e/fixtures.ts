@@ -2,6 +2,7 @@ import { _electron as electron, test as base, expect, type ElectronApplication, 
 import { execFileSync, spawnSync, type ChildProcess } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { DatabaseSync } from "node:sqlite";
 import { basename, dirname, join, parse, resolve } from "node:path";
 import { S, type UiStrings } from "../src/renderer/src/strings";
 import type { AdvancedGroupId, SettingsTabId } from "../src/shared/settings-layout";
@@ -9,6 +10,16 @@ import { e2eExecutable } from "./desktop/electron-app";
 import { noteLaunched } from "./desktop/launched";
 
 export const ROOT = resolve(__dirname, "..");
+
+/** 这个沙盒记下的对外动作种类（external_action_audit），按时间顺序。 */
+export function auditKinds(s: Sandbox): string[] {
+  const db = new DatabaseSync(join(s.shipherdHome, "app.db"), { readOnly: true });
+  try {
+    return (db.prepare("SELECT kind FROM external_action_audit ORDER BY id").all() as { kind: string }[]).map((r) => r.kind);
+  } finally {
+    db.close();
+  }
+}
 
 export interface Sandbox {
   dir: string;
@@ -467,7 +478,7 @@ export const test = base.extend<{ e2eCleanup: Tracker; makeSandbox: (opts?: Sand
 export { expect };
 
 /**
- * 页面上面的 tab（ticket、feature、效果、审计页）：名字开头是 name 的那个（后面跟着数量和记号）。
+ * 页面上面的 tab（ticket、feature、总控页）：名字开头是 name 的那个（后面跟着数量和记号）。
  * tab 永远有一个选中，页面记着上次停在哪个；openTab 已选中就不点，点完等它选中。
  */
 export const pageTab = (page: Page, name: string) =>
@@ -542,7 +553,7 @@ export async function newButton(page: Page, which: "newTicket" | "newFeature", T
   return page.locator(".all-work").getByRole("button", { name: `+ ${T[which]}`, exact: true });
 }
 
-/** 去全部工作页，展开下面的「栈、自动接活和待 review」（原来在进度页上的托管栈、自动接活队列和待 review）。 */
+/** 去全部工作页，展开下面的「栈和待 review」（原来在进度页上的托管栈和待 review）。 */
 export async function openAllWorkMore(page: Page, T: UiStrings = S): Promise<void> {
   await openAllWork(page, T);
   const fold = page.locator(".all-work-more").getByRole("button", { name: T.hm.all.moreHeading });

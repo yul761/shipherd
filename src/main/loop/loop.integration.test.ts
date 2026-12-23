@@ -34,7 +34,6 @@ function world() {
   let t = 1000;
   let info = run(1, false);
   const reruns: number[] = [];
-  const events: string[] = [];
   const deliver = vi.fn<(to: string, body: string) => void>();
   const box: { ci: CiDelivery | null } = { ci: null };
   const triage = new CiTriage({
@@ -45,7 +44,6 @@ function world() {
     where: () => ({ cwd: "/r", slug: "o/r", ticketKey: "T-1", prId: pr.id, target: pr.url }),
     wake: (item) => void box.ci?.settled(item),
     soon: () => undefined,
-    recordEvent: (k) => (events.push(k), true),
     later: () => undefined,
     now: () => t, log: () => undefined,
   });
@@ -62,7 +60,7 @@ function world() {
     if (state !== "pending") await ci.settled({ kind: "pr", id: pr.id });
     await settle();
   };
-  return { read, deliver, reruns, events, repo, advance: (ms: number) => void (t += ms), setInfo: (i: RunInfo) => void (info = i) };
+  return { read, deliver, reruns, repo, advance: (ms: number) => void (t += ms), setInfo: (i: RunInfo) => void (info = i) };
 }
 
 describe("comment and CI loop acceptance", () => {
@@ -77,7 +75,6 @@ describe("comment and CI loop acceptance", () => {
     await w.read("passing");
     expect(w.deliver).toHaveBeenCalledTimes(1);
     expect((w.deliver.mock.calls[0] as unknown as [string, string])[1]).toMatch(/CI 全部通过|CI passed/);
-    expect(w.events).toEqual(["ci_rerun", "ci_flaky"]);
     expect(w.repo.flakyEntries(0)).toMatchObject([{ kind: "check", name: "test", count: 1 }]);
   });
 

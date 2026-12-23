@@ -29,7 +29,7 @@ export const CONV_STALE_TURN_MS = 30 * 60_000;
 /** tick 里同一条错误最多这么久记一次。 */
 const TICK_ERROR_LOG_MS = 10 * 60_000;
 
-/** 某个 ticket 的判断一时问不了模型（花费熔断、限流、超时……）：这么久之内不再为它问（别的 ticket 照常判）。 */
+/** 某个 ticket 的判断一时问不了模型（限流、超时……）：这么久之内不再为它问（别的 ticket 照常判）。 */
 export const CONV_PAUSE_RETRY_MS = CONV_SWEEP_MS;
 const JUDGE_BATCH = 20;
 
@@ -212,7 +212,7 @@ export class ConvIngester {
 
   /**
    * 判断队列：串行，一次一个；正在跑就直接返回。
-   * 规则能定的、太旧的当场写；要问模型的按 ticket 走：某个 ticket 一时问不了（花费熔断、限流、超时……），它的轮留着
+   * 规则能定的、太旧的当场写；要问模型的按 ticket 走：某个 ticket 一时问不了（限流、超时……），它的轮留着
    * （CONV_PAUSE_RETRY_MS 之后再试，结束超过 CONV_JUDGE_MAX_AGE_MS 记 no / old），后面别的 ticket 的轮照常判。
    */
   async runJudges(): Promise<void> {

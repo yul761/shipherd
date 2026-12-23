@@ -24,7 +24,7 @@ import type { ControlHandlerDeps } from "./control-handler";
 import { controlHandler } from "./control-handler";
 
 /** Shipherd 总控（BTL-190 第 5 点）：三个 feature（一个归档了）、四个 ticket（一个归档了）和各种 session。 */
-function setup(o: { shipherdDeps?: boolean; admission?: ControlHandlerDeps["admission"]; noMetrics?: boolean; stacks?: ControlHandlerDeps["stacks"]; assessment?: boolean; patrolling?: (id: string) => boolean; patrolTurns?: PatrolTurns } = {}) {
+function setup(o: { shipherdDeps?: boolean; admission?: ControlHandlerDeps["admission"]; stacks?: ControlHandlerDeps["stacks"]; assessment?: boolean; patrolling?: (id: string) => boolean; patrolTurns?: PatrolTurns } = {}) {
   const db = memDb();
   const tickets = new TicketsRepo(db);
   const sessions = new SessionsRepo(db);
@@ -102,7 +102,6 @@ function setup(o: { shipherdDeps?: boolean; admission?: ControlHandlerDeps["admi
     lastReply: (id) => replies.get(id) ?? null, nameOf: (id) => id ?? "Shipherd", notify: () => {}, now: () => now, log: () => {},
   });
   const progressCalls: ProgressFilter[] = [];
-  const metricsCalls: (number | undefined)[] = [];
   const progressView = { filter: { featureId: null }, features: [], counts: { merged: 0, closed: 0, blocked: 0, in_review: 0, in_progress: 0, not_started: 0, total: 0 },
     stuck: [], stacks: [], groups: { byLabel: [], byPrefix: [] }, featureGroups: [], freshness: { generatedAt: 0, prsCheckedOldest: null, prsCheckedNewest: null, readErrors: 0, unread: 0, summaryOldest: null } } satisfies ProgressView;
   const summaryState = { running: new Set<number>(), stale: new Set<number>(), prStatusAt: new Map<number, number>(), refreshed: [] as number[] };
@@ -142,7 +141,6 @@ function setup(o: { shipherdDeps?: boolean; admission?: ControlHandlerDeps["admi
         ...(o.patrolling && { patrolling: o.patrolling }),
         ...(patrolTurns && { patrolling: (id: string) => patrolTurns.active(id) }),
         progress: (f) => (progressCalls.push(f), progressView),
-        ...(!o.noMetrics && { metrics: (days: number | undefined) => (metricsCalls.push(days), { days: days ?? 30 } as never) }),
         ...(o.assessment && {
           assessment: {
             summaries: (ids: number[]) => new Map(ids.filter((id) => id === 1).map((id) => [id, { risk: "high" as const, ready: false, missing: [{ key: "checks" as const, state: "fail" as const, detail: "missing test output" }] }])),
@@ -163,7 +161,7 @@ function setup(o: { shipherdDeps?: boolean; admission?: ControlHandlerDeps["admi
   const call = (req: Record<string, unknown>) => handle({ ...base, ...req } as ShipherdControlRequest);
   return {
     awaiting, handle, call, base, checkout, docs, payment, cart, sessions, features, open, activities, needs, delivered, refreshed, opened, submitted, inboxView, asked, setGuard: (f: typeof guardCheck) => (guardCheck = f),
-    prs, replies, mailbox, mailboxRoot, repo, interrupts, progressCalls, metricsCalls, summaryState, setNow: (t: number) => (now = t),
+    prs, replies, mailbox, mailboxRoot, repo, interrupts, progressCalls, summaryState, setNow: (t: number) => (now = t),
   };
 }
 
@@ -185,7 +183,6 @@ describe("Shipherd 总控 read-only tools (BTL-190 5)", () => {
     expect((list[0].summary as string).length).toBe(1000);
     expect(list[0].blockers).toEqual(["等 API"]);
     expect(list[0]).toMatchObject({
-      jiraEpic: null,
       features: [{ id: cart, name: "Cart", position: 1, merged: 0, closed: 0, total: 0 }, { id: payment, name: "Payment", position: 2, merged: 0, closed: 0, total: 1 }],
     });
     expect(list[1]).toMatchObject({ features: [] });
@@ -281,14 +278,6 @@ describe("Shipherd 总控 read-only tools (BTL-190 5)", () => {
     await call({ op: "progress_overview", epic: "checkout" });
     expect(progressCalls).toEqual([{ featureId: null }, { featureId: checkout }]);
     expect(err(await call({ op: "progress_overview", epic: "gone" }))).toContain("checkout");
-  });
-
-  it("metrics_overview passes the days through and fails without effect data (ws-h)", async () => {
-    const { call, metricsCalls } = setup();
-    expect(value(await call({ op: "metrics_overview" }))).toEqual({ days: 30 });
-    expect(value(await call({ op: "metrics_overview", days: 90 }))).toEqual({ days: 90 });
-    expect(metricsCalls).toEqual([undefined, 90]);
-    expect((await setup({ noMetrics: true }).call({ op: "metrics_overview" })).ok).toBe(false);
   });
 
   it("refresh_epic_summary starts a background run once, only for the open Shipherd 总控 (ws-b)", async () => {

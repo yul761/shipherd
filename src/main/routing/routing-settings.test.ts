@@ -20,6 +20,8 @@ describe("routing settings", () => {
     expect(() => n("routingPeriodStartDay", "29")).toThrow();
     expect(n("routingEffort", '{"needs_you":"low","high":"max"}')).toBe('{"needs_you":"low","high":"max"}');
     expect(() => n("routingEffort", '{"needs_you":"ultra"}')).toThrow();
+    // BTL-315 / BTL-246：删掉的任务老设置里还存着：丢掉它，不挡着别的改动。
+    expect(n("routingEffort", '{"intake_fetch":"low","intake_classify":"high","needs_you":"low"}')).toBe('{"needs_you":"low"}');
     expect(n("routingMaxConcurrent", '{"high":1}')).toBe('{"high":1}');
     expect(() => n("routingMaxConcurrent", '{"high":0}')).toThrow();
     expect(n("routingAutoSwitch", "1")).toBe("1");

@@ -14,7 +14,6 @@ import { join } from "node:path";
 import { SessionMessagesRepo } from "../db/session-messages-repo";
 import { Mailbox } from "../mailbox/mailbox";
 import { TASK_LIMIT } from "../../shared/control";
-import type { RecordEvent } from "../metrics/events";
 import { AutoChoicesRepo, ChoiceDefaultsRepo } from "../db/interrupts-repo";
 import { ChoiceService } from "../interrupts/choices";
 import { ANSWERING_TTL_MS, InboxService, REPORT_DELIVERY_MAX_AGE_MS, roleOf, type AskedQuestion, type InboxServiceDeps } from "./inbox-service";
@@ -29,7 +28,7 @@ const ticket = (key: string, featureId: number | null, repos: { id: number; repo
 
 /** 链：chains 里 old → new 的映射，head 沿着走到底。 */
 function setup(o: {
-  sessions: Session[]; tickets?: Ticket[]; open?: string[]; recordEvent?: RecordEvent;
+  sessions: Session[]; tickets?: Ticket[]; open?: string[];
   onAsked?: (q: AskedQuestion) => void; choices?: InboxServiceDeps["choices"]; latestCoordinator?: InboxServiceDeps["latestCoordinator"]; brain?: InboxServiceDeps["brain"];
 }) {
   const repo = new InboxRepo(memDb());
@@ -78,7 +77,7 @@ function setup(o: {
     openHeads: () => [...state.open].map((id) => sessions.get(id)!).filter(Boolean),
     refreshing: (id) => state.refreshing.has(head(id)?.id ?? id),
     mailbox, latestCoordinator: o.latestCoordinator, notify, now: () => state.now, log: () => {},
-    recordEvent: o.recordEvent, onAsked: o.onAsked, choices: o.choices, brain: o.brain,
+    onAsked: o.onAsked, choices: o.choices, brain: o.brain,
   });
   inboxRef = inbox;
   const replace = (from: string, to: Session) => {
@@ -137,9 +136,7 @@ describe("InboxService ask_user (BTL-190 2+3)", () => {
 
   it("a phone answer takes the card's path, first answer wins both ways (BTL-302)", async () => {
     const s = session("s1", { ticketKey: "BTL-1" });
-    const events: { name: string; data: unknown }[] = [];
-    const recordEvent = ((name: string, e: { data?: unknown }) => void events.push({ name, data: e.data })) as unknown as RecordEvent;
-    const { inbox, repo, deliver, state, notify } = setup({ sessions: [s], recordEvent });
+    const { inbox, repo, deliver, state, notify } = setup({ sessions: [s] });
     // 终端在忙：答案记下、等着送
     state.answerGate = { ok: false, block: "busy" };
     const a = inbox.ask(s, { question: "A or B?", options: ["A", "B"] });
@@ -147,7 +144,6 @@ describe("InboxService ask_user (BTL-190 2+3)", () => {
     expect(inbox.answerFirst(a, " B ")).toBe("ok");
     expect(repo.get(a)).toMatchObject({ status: "pending", answer: "B" });
     expect(notify.mock.calls.length).toBe(calls + 1);
-    expect(events.filter((e) => e.name === "needs_you_answer").map((e) => e.data)).toEqual([{ via: "phone", options: 2 }]);
     // 手机先答了：手机再答不改；桌面卡片还能改（手机不给 Shipherd 加限制）
     expect(inbox.answerFirst(a, "A")).toBe("already_answered");
     expect(repo.get(a)?.answer).toBe("B");
@@ -703,74 +699,39 @@ describe("InboxService and the Shipherd 总控 (BTL-190 5)", () => {
   });
 });
 
-describe("InboxService metrics (ws-h)", () => {
-  it("records needs_you_answer for a card answer, once per item", () => {
-    const s = session("s1", { ticketKey: "BTL-1" });
-    const recordEvent = vi.fn<RecordEvent>(() => true);
-    const { inbox } = setup({ sessions: [s], tickets: [ticket("BTL-1", null)], recordEvent });
-    const id = inbox.ask(s, { question: "q?", options: ["A", "B"] });
-    inbox.answer(id, "A");
-    expect(recordEvent).toHaveBeenCalledWith("needs_you_answer", { sessionId: "s1", ticketKey: "BTL-1", dedupeKey: `answer:${id}`, data: { via: "card", options: 2 } });
-    expect(inbox.answer(id, "   ")).toBe(false);
-    expect(recordEvent).toHaveBeenCalledTimes(1);
-  });
-
+describe("InboxService onAsked", () => {
   it("hands every new question to onAsked", () => {
     const s = session("s1", { ticketKey: "BTL-1" });
     const onAsked = vi.fn();
     const { inbox } = setup({ sessions: [s], tickets: [ticket("BTL-1", null)], onAsked });
     const id = inbox.ask(s, { question: "Which?", options: ["A", "B"], context: "c" });
-    expect(onAsked).toHaveBeenCalledWith({ id, sessionId: "s1", ticketKey: "BTL-1", question: "Which?", options: ["A", "B"], context: "c", supersedes: [] });
+    expect(onAsked).toHaveBeenCalledWith({ id, sessionId: "s1", ticketKey: "BTL-1", question: "Which?", options: ["A", "B"], context: "c" });
   });
 
-  it("tells onAsked which pending items the same question replaced", () => {
-    const s = session("s1");
-    const onAsked = vi.fn();
-    const { inbox } = setup({ sessions: [s], onAsked });
-    const first = inbox.ask(s, { question: "Which?" });
-    inbox.ask(s, { question: "Which?" });
-    expect(onAsked).toHaveBeenLastCalledWith(expect.objectContaining({ supersedes: [first] }));
-  });
-
-  it("lists unanswered questions by head, not ones answered on the card", () => {
-    const s = session("s1");
-    const t = session("t1");
-    const { inbox } = setup({ sessions: [s, t] });
-    const a = inbox.ask(s, { question: "a?" });
-    const b = inbox.ask(s, { question: "b?" });
-    const c = inbox.ask(t, { question: "c?" });
-    expect(inbox.unansweredAsksByHead()).toEqual(new Map([["s1", [a, b]], ["t1", [c]]]));
-    inbox.answer(a, "yes");
-    expect(inbox.unansweredAsksByHead().get("s1")).toEqual([b]);
-    expect(inbox.unansweredAsksByHead().get("other")).toBeUndefined();
-  });
 });
 
 describe("InboxService choices (ws-j)", () => {
   function withChoices(enabled = "1") {
     const db = memDb();
-    const events: { kind: string; data?: Record<string, unknown> }[] = [];
-    const recordEvent: RecordEvent = (kind, refs) => (events.push({ kind, data: refs?.data }), true);
     const choices = new ChoiceService({
-      choices: new AutoChoicesRepo(db), defaults: new ChoiceDefaultsRepo(db), setting: () => enabled, recordEvent, now: () => 5, markEffective: () => {},
+      choices: new AutoChoicesRepo(db), defaults: new ChoiceDefaultsRepo(db), setting: () => enabled, now: () => 5,
     });
-    return { choices, events };
+    return { choices };
   }
 
-  it("stores a choice report for review instead of the report list, and counts it as auto-resolved", () => {
+  it("stores a choice report for review instead of the report list", () => {
     const s = session("s1", { ticketKey: "BTL-1" });
-    const { choices, events } = withChoices();
+    const { choices } = withChoices();
     const { inbox, repo } = setup({ sessions: [s], tickets: [ticket("BTL-1", 3)], choices });
     const r = inbox.report(s, "picked rebase", "choice");
     expect(r).toMatchObject({ queued: false, noCoordinator: false });
     expect(repo.reportsForTicket("BTL-1")).toEqual([]);
     expect(choices.list()).toEqual([expect.objectContaining({ source: "rule", sessionId: "s1", ticketKey: "BTL-1", text: "picked rebase" })]);
-    expect(events).toEqual([{ kind: "interrupt_auto_resolved", data: { category: "choice", via: "rule" } }]);
   });
 
-  it("answers a matching question with the default right away, without counting an interrupt", async () => {
+  it("answers a matching question with the default right away, without notifying", async () => {
     const s = session("s1", { ticketKey: "BTL-1" });
-    const { choices, events } = withChoices();
+    const { choices } = withChoices();
     choices.saveDefault({ id: null, pattern: "rebase|merge", answer: "", enabled: true });
     const onAsked = vi.fn();
     const { inbox, repo, deliver } = setup({ sessions: [s], tickets: [ticket("BTL-1", null)], choices, onAsked });
@@ -780,7 +741,6 @@ describe("InboxService choices (ws-j)", () => {
     expect(deliver.mock.calls[0]![1]).toContain("Rebase");
     expect(repo.get(id)?.status).toBe("answered");
     expect(choices.list()[0]).toMatchObject({ source: "default" });
-    expect(events.map((e) => e.data?.via)).toEqual(["default"]);
   });
 
   it("leaves questions alone when the switch is off, nothing matches, there are no options, or no recommended option for an empty answer", () => {

@@ -1,4 +1,4 @@
-/** 评论闭环和 CI 分类（工作流 I）给界面和 H 的「效果」页用的类型。 */
+/** 评论闭环和 CI 分类（工作流 I）给界面用的类型。 */
 
 export const COMMENT_CATEGORIES = ["fix", "question", "ignore", "human"] as const;
 export type CommentCategory = (typeof COMMENT_CATEGORIES)[number];
@@ -86,7 +86,7 @@ export type FlakyAction =
   | { op: "add"; repoSlug: string; kind: FlakyKind; name: string }
   | { op: "remove"; repoSlug: string; kind: FlakyKind; name: string };
 
-/** 给 H 的「效果」页（设计补充第 5 节）。 */
+/** 「评论与 CI」设置页的统计（设计补充第 5 节）。 */
 export interface LoopEffect {
   since: number;
   until: number;

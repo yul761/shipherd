@@ -7,25 +7,24 @@ import { HIGH, LOW, LOW_PAIR, NORMAL, UNLISTED } from "./test-kinds.testkit";
 
 const at = (h: number, m = 0) => new Date(2026, 10, 18, h, m).getTime();
 
-function setup(o: { settings?: Record<string, string>; idleSeconds?: number; locked?: boolean; now?: number; level?: SpendLevel; maxRatio?: number | null; cost?: Set<string> } = {}) {
+function setup(o: { settings?: Record<string, string>; idleSeconds?: number; locked?: boolean; now?: number; level?: SpendLevel; maxRatio?: number | null } = {}) {
   const settings: Record<string, string> = { ...o.settings };
   const idle = fakeIdleSignal({ idleSeconds: o.idleSeconds ?? 0, locked: o.locked ?? false });
   let now = o.now ?? at(12);
   let level: SpendLevel = o.level ?? "ok";
   let maxRatio: number | null = o.maxRatio === undefined ? null : o.maxRatio;
-  const cost = o.cost ?? new Set<string>();
   const quota: BgQuota = { level: () => level, maxRatio: () => maxRatio, until: () => at(23, 59) };
   const events: string[] = [];
   const s = new BackgroundScheduler({
     settings: () => readBgSettings({ get: (k) => settings[k] ?? "" }),
     setSetting: (k, v) => { settings[k] = v; },
-    idle, quota: () => quota, costBlocked: (key) => cost.has(key), now: () => now,
+    idle, quota: () => quota, now: () => now,
     onEvent: (kind, refs) => events.push(`${kind}:${refs.kind}`), log: () => undefined,
     setInterval: () => 1, clearInterval: () => undefined,
   });
   s.start();
   return {
-    s, idle, settings, events, cost,
+    s, idle, settings, events,
     setNow: (t: number) => { now = t; },
     setLevel: (l: SpendLevel) => { level = l; },
     setRatio: (r: number | null) => { maxRatio = r; },
@@ -67,7 +66,7 @@ describe("background scheduler gate", () => {
 
   it("does not hold high-priority or not-idle-eligible kinds to the window", () => {
     const t = setup({ settings: { bgWindow: "idle" }, idleSeconds: 0 });
-    expect(t.s.gate("intake")).toEqual({ run: true });
+    expect(t.s.gate("pre_review")).toEqual({ run: true });
     t.settings.bgKinds = JSON.stringify({ [LOW]: { priority: "high" } });
     expect(t.s.gate(LOW)).toEqual({ run: true });
   });
@@ -84,7 +83,7 @@ describe("background scheduler gate", () => {
     expect(t.s.gate(NORMAL)).toEqual({ run: true });
     t.setLevel("hard");
     expect(t.s.gate(NORMAL).run).toBe(false);
-    expect(t.s.gate("intake")).toEqual({ run: true });
+    expect(t.s.gate("pre_review")).toEqual({ run: true });
   });
 
   it("downgrade-first: soft stops nothing, hard stops only low priority", () => {
@@ -95,7 +94,7 @@ describe("background scheduler gate", () => {
     expect(t.s.gate(NORMAL).run).toBe(true);
   });
 
-  it("plentiful quota lifts the window but not the quota or cost checks", () => {
+  it("plentiful quota lifts the window but not the quota check", () => {
     const t = setup({ settings: { bgWindow: "idle", bgPlentifulPercent: "30" }, idleSeconds: 0, maxRatio: 0.1 });
     expect(t.s.gate(LOW_PAIR).run).toBe(true);
     t.setRatio(0.5);
@@ -104,12 +103,11 @@ describe("background scheduler gate", () => {
     expect(t.s.gate(LOW_PAIR).run).toBe(false);
   });
 
-  it("manual pause and cost pause come first", () => {
-    const t = setup({ cost: new Set(["T-1"]) });
-    expect(t.s.gate(HIGH, { ticketKey: "T-1" })).toEqual({ run: false, reason: "cost", until: null });
-    expect(t.s.gate(HIGH, { ticketKey: "T-2" })).toEqual({ run: true });
+  it("manual pause comes first", () => {
+    const t = setup();
+    expect(t.s.gate(HIGH)).toEqual({ run: true });
     t.s.setKindPaused(HIGH, true);
-    expect(t.s.gate(HIGH, { ticketKey: "T-2" })).toEqual({ run: false, reason: "manual", until: null });
+    expect(t.s.gate(HIGH)).toEqual({ run: false, reason: "manual", until: null });
     expect(JSON.parse(t.settings.bgKinds)).toEqual({ [HIGH]: { paused: true } });
     t.s.setKindPaused(HIGH, false);
     expect(t.settings.bgKinds).toBe("");
@@ -132,7 +130,6 @@ describe("background scheduler changes", () => {
     t.idle.set({ idleSeconds: 3600 });
     t.idle.set({ idleSeconds: 0 });
     expect(yielded).toHaveBeenCalledWith({ kinds: expect.arrayContaining([NORMAL, LOW_PAIR, LOW]) });
-    expect(yielded.mock.calls[0][0].kinds).not.toContain("intake");
     expect(t.events).toContain(`yield:${LOW_PAIR}`);
     expect(t.events).toContain(`resume:${LOW_PAIR}`);
   });
@@ -148,14 +145,6 @@ describe("background scheduler changes", () => {
     expect(changed).toHaveBeenCalledTimes(1);
   });
 
-  it("asks a ticket's tasks to yield when its background is cost-paused", () => {
-    const t = setup();
-    const yielded = vi.fn();
-    t.s.onYield(yielded);
-    t.s.yieldTicket("T-9");
-    expect(yielded).toHaveBeenCalledWith({ ticketKey: "T-9" });
-  });
-
   it("reports counts from registered sources in the status view", () => {
     const t = setup({ settings: { bgWindow: "idle" } });
     t.s.registerSource(() => ({ [LOW_PAIR]: { queued: 3, running: 1 } }));
@@ -169,6 +158,5 @@ describe("background scheduler changes", () => {
     const kinds = setup().s.status().kinds.map((k) => k.kind);
     expect(kinds).not.toContain(UNLISTED);
     expect(kinds).toContain(NORMAL);
-    expect(kinds).toContain("intake");
   });
 });

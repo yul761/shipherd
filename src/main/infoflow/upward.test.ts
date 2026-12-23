@@ -68,7 +68,6 @@ function world(leadSince = 0) {
     epicOfTicket: featureOf,
     extract: async () => ({ ok: true, items: next, dropped: 0 }),
     cwdOf: () => "/",
-    paused: () => false,
     remember: async (scope, text) => {
       memory.set(scope, [...(memory.get(scope) ?? []), text]);
       return { result: "written", dupOf: null };

@@ -28,7 +28,7 @@ test("export diagnostics writes a JSON file with perf counters and the log tail"
  * 线程池（BTL-301）：打包后的 app 里 worker 真的起得来、真的在那里算。起不来时会悄悄回到主线程算，页面照样有数，
  * 所以看诊断里的 pool.* 计数：只有 worker 回了结果才记。
  */
-test("usage summary and the metrics rollup run in the worker pool of the built app", { tag: "@smoke" }, async ({ makeSandbox, launch }) => {
+test("the usage summary runs in the worker pool of the built app", { tag: "@smoke" }, async ({ makeSandbox, launch }) => {
   const s = makeSandbox();
   const { app, page } = await launch(s);
   await completeWizard(page, s);
@@ -36,8 +36,6 @@ test("usage summary and the metrics rollup run in the worker pool of the built a
   const invoke = (js: string) => app.evaluate(({ BrowserWindow }, code) => BrowserWindow.getAllWindows()[0].webContents.executeJavaScript(code), js);
   const usage = await invoke("window.shipherd.invoke(\"usage:summary\")");
   expect(usage).toMatchObject({ ok: true });
-  const metrics = await invoke("window.shipherd.invoke(\"metrics:view\", 30)");
-  expect(metrics).toMatchObject({ ok: true });
   await app.evaluate(({ dialog }, f) => {
     dialog.showSaveDialog = (async () => ({ canceled: false, filePath: f })) as unknown as typeof dialog.showSaveDialog;
   }, file);
@@ -45,7 +43,6 @@ test("usage summary and the metrics rollup run in the worker pool of the built a
   const d = JSON.parse(readFileSync(file, "utf8"));
   const ops = d.perf.current.ops as Record<string, { n: number }>;
   expect(ops["pool.usage.summary"]?.n ?? 0, JSON.stringify(Object.keys(ops).filter((k) => k.startsWith("pool")))).toBeGreaterThan(0);
-  expect(ops["pool.metrics.rollup"]?.n ?? 0).toBeGreaterThan(0);
   expect(d.logTail.some((l: string) => l.includes("worker pool"))).toBe(false);
 });
 

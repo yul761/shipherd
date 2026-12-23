@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AvailabilityHit, AvailabilityView } from "../../shared/availability";
-import type { CostBreakerView } from "../../shared/cost";
-import { buildNotices, ciNotices, collectNotices, commentNotices, costNotices, stackNotices, type NoticeSources } from "./notices";
+import { buildNotices, ciNotices, collectNotices, commentNotices, stackNotices, type NoticeSources } from "./notices";
 import type { NowNotice } from "../../shared/types";
 
 const hit = (kind: AvailabilityHit["kind"]): AvailabilityHit => ({ kind, resetsAt: 5000, message: "m", at: 1, source: "headless", job: "judge", sessionId: null });
@@ -36,19 +35,6 @@ describe("ciNotices", () => {
   });
 });
 
-describe("costNotices (workstream L)", () => {
-  const v = (subjectId: string, state: CostBreakerView["state"], trippedAt: number): CostBreakerView => ({
-    subjectKind: "session", subjectId, sessionId: subjectId, ticketKey: "T-1", title: subjectId, state, spent: 1, cap: 1, unit: "usd",
-    partial: false, pauseScope: "session", fromModel: null, toModel: null, trippedAt, pausedAt: null, stoppedAt: null, takenOver: false,
-  });
-  it("puts paused first and links each to its target", () => {
-    const out = costNotices([v("a", "warned", 1), v("b", "paused", 5), v("c", "downgraded", 2), v("d", "paused", 3)], (b) => (b.subjectId === "a" ? null : { page: "ticket", key: "T-1", sessionId: b.sessionId }));
-    expect(out.map((n) => (n.kind === "cost" ? n.breaker.subjectId : ""))).toEqual(["d", "b", "c", "a"]);
-    expect(out[3]).toMatchObject({ kind: "cost", target: null });
-    expect(out[0]).toMatchObject({ target: { page: "ticket", key: "T-1", sessionId: "d" } });
-  });
-});
-
 describe("commentNotices", () => {
   it("makes one notice per waiting PR that opens the ticket", () => {
     const w = { reason: "review" as const, ticketKey: "T-2", prId: 4, number: 9, count: 3, since: 1 };
@@ -71,10 +57,9 @@ describe("collectNotices", () => {
   it("keeps every source, the behalf answers and the info flow ones included, in a fixed order", () => {
     const behalf: NowNotice = { kind: "behalf_answered", askId: 7, question: "q", answer: "a", by: "epic 总控", at: 1, target: { page: "ticket", key: "BTL-1", sessionId: null }, title: null };
     const flow: NowNotice = { kind: "flow_synced", actionId: 3, label: "关掉 BTL-12", source: "epic 总控", at: 1 };
-    const intake: NowNotice = { kind: "flow_capped", used: 1, cap: 1, resumesAt: 0, dropped: 0 };
-    const empty: NoticeSources = { built: [], ci: [], cost: [], comments: [], stack: [], intake: [], behalf: [], infoflow: [] };
+    const empty: NoticeSources = { built: [], ci: [], comments: [], stack: [], behalf: [], infoflow: [] };
     expect(collectNotices({ ...empty, behalf: [behalf] })).toEqual([behalf]);
     expect(collectNotices({ ...empty, infoflow: [flow] })).toEqual([flow]);
-    expect(collectNotices({ ...empty, infoflow: [flow], behalf: [behalf], intake: [intake] })).toEqual([intake, behalf, flow]);
+    expect(collectNotices({ ...empty, infoflow: [flow], behalf: [behalf] })).toEqual([behalf, flow]);
   });
 });

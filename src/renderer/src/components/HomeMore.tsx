@@ -1,13 +1,11 @@
-// 首页「运行情况」折叠里的东西（UI 重做第 2 层）：从原来的「现在」页原样搬来——实况窗口、内存、最近合并、自动接活、用量。
+// 首页「运行情况」折叠里的东西（UI 重做第 2 层）：从原来的「现在」页原样搬来——实况窗口、内存、最近合并、用量。
 import { Fragment, memo, useEffect, useState, type ReactNode } from "react";
 import type { MemoryHistoryPoint, MemorySnapshot } from "../../../shared/mem-usage";
 import { noticeNeedsYou } from "../../../shared/turn";
-import type { IntakeRecentEntry } from "../../../shared/intake";
 import type { MergeEvent, NowTarget, NowView, UsageSummary } from "../../../shared/types";
 import { api } from "../api";
 import type { Route } from "../App";
 import { reportError } from "../errors";
-import { intakeRecentText } from "../intake-view";
 import { setWizardSkipped, wizardSkipped } from "../local-prefs";
 import { shipherdLines, formatKb, heavyMcp, peakKb, sharedMcpSavingKb, snapshotLine, sparkPath } from "../mem-view";
 import { mergeEventText } from "../merge-events-view";
@@ -29,7 +27,7 @@ export interface HomeMoreProps {
   onGo: (r: Route) => void;
 }
 
-/** 运行情况：内存、实况窗口、最近合并、自动接活、一行用量。空的块不出。 */
+/** 运行情况：内存、实况窗口、最近合并、一行用量。空的块不出。 */
 export function HomeMore({ view, onOpen, onOpenTicket, liveTickets, onGo }: HomeMoreProps) {
   const usage = useUsage();
   return (
@@ -38,7 +36,6 @@ export function HomeMore({ view, onOpen, onOpenTicket, liveTickets, onGo }: Home
       {view.mem && <MemoryCard snap={view.mem} view={view} />}
       <LiveWindow view={view} onOpen={onOpen} />
       <RecentMerges merges={view.merges} onOpenTicket={onOpenTicket} liveTickets={liveTickets} />
-      {view.intake && <IntakeRecent entries={view.intake} onGo={onGo} />}
       {usage && <UsageLine usage={usage} />}
     </div>
   );
@@ -165,34 +162,6 @@ function MemoryCard({ snap, view }: { snap: MemorySnapshot; view: NowView }) {
     </section>
   );
 }
-
-/** 自动接活（工作流 N）最近 24 小时自动做了什么：不用你管的那些，收起着。 */
-/** memo（BTL-277）：nowView 按结构留旧引用，这一块的数据没变就不重画。 */
-const IntakeRecent = memo(function IntakeRecent({ entries, onGo }: { entries: IntakeRecentEntry[]; onGo: (r: Route) => void }) {
-  const [open, toggle] = useCollapsed("now:intake");
-  if (entries.length === 0) return null;
-  return (
-    <section className="now-merges" data-testid="now-intake">
-      <h3>
-        <GroupToggle open={open} onToggle={toggle}>
-          {S.ik.recentTitle}
-          <span className="now-summary">{entries.length}</span>
-        </GroupToggle>
-      </h3>
-      {open && (
-        <>
-          {entries.map((e) => (
-            <div key={`${e.key}:${e.at}`} className="merge-event" data-testid="now-intake-entry">
-              <span className="muted">{shortTime(e.at)}</span>
-              <span className="text">{intakeRecentText(e, S)}</span>
-            </div>
-          ))}
-          <div className="actions"><button onClick={() => onGo({ page: "all", section: "intake" })}>{S.ik.noticeOpen}</button></div>
-        </>
-      )}
-    </section>
-  );
-});
 
 /** 最近合并（默认收起）：一行一条；已归档或不存在的 ticket 只显示文字。 */
 /** memo（BTL-277）：nowView 按结构留旧引用，这一块的数据没变就不重画。 */

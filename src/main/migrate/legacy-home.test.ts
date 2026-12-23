@@ -15,7 +15,6 @@ import {
   MIGRATED_MARKER,
   moveClaudeProjects,
   readMigrationMarker,
-  rewriteForkPaths,
   rewriteSessionCwds,
   rewriteTranscriptCursors,
 } from "./legacy-home";
@@ -504,22 +503,6 @@ describe("database paths", () => {
     const cwd = (id: string) => (db.prepare(`SELECT cwd FROM sessions WHERE id = ?`).get(id) as { cwd: string }).cwd;
     expect(cwd("a")).toBe("C:\\Users\\u\\.shipherd\\workspaces\\_shipherd");
     expect(cwd("b")).toBe("C:/Users/u/.shipherd/workspaces/BTL-1");
-  });
-
-  it("rewrites the folder and the --settings / --mcp-config paths a fork discussion resumes with", () => {
-    const db = memDb();
-    const m = { from: join("/h", ".butler"), to: join("/h", ".shipherd") };
-    session(db, "s", join("/h", "code", "app"));
-    const fork = (cwd: string, args: string[]) =>
-      Number(db.prepare(`INSERT INTO fork_discussions (root_session_id, mode, started_at, last_at, cwd, launch_args) VALUES ('s', 'full', 1, 1, ?, ?)`).run(cwd, JSON.stringify(args)).lastInsertRowid);
-    const mine = fork(join(m.from, "workspaces", "_butler"), ["--settings", join(m.from, "mcp", "fork-1.json"), "--mcp-config", join(m.from, "mcp", "s.json"), "--model", "opus"]);
-    const other = fork(join("/h", "code", "app"), ["--settings", join("/h", "code", "butler.json")]);
-    expect(rewriteForkPaths(db, m)).toBe(1);
-    const row = (id: number) => db.prepare(`SELECT cwd, launch_args FROM fork_discussions WHERE id = ?`).get(id) as { cwd: string; launch_args: string };
-    expect(row(mine).cwd).toBe(join(m.to, "workspaces", "_shipherd"));
-    expect(JSON.parse(row(mine).launch_args)).toEqual(["--settings", join(m.to, "mcp", "fork-1.json"), "--mcp-config", join(m.to, "mcp", "s.json"), "--model", "opus"]);
-    expect(JSON.parse(row(other).launch_args)).toEqual(["--settings", join("/h", "code", "butler.json")]);
-    expect(rewriteForkPaths(db, m)).toBe(0);
   });
 
   it("moves transcript cursors with the files, so usage and conversations are not read twice", () => {

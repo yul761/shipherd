@@ -1,20 +1,18 @@
 /**
- * 设置 › 功能页要的策略状态（UI 重做 spec §5.3）：三张策略表各读一次，算出全局那一层的值，
+ * 设置 › 功能页要的策略状态（UI 重做 spec §5.3）：两张策略表各读一次，算出全局那一层的值，
  * 并列出仓库、产品层里改了功能开关的覆盖。一个用户可能有上百个仓库层，所以不逐层调 policyView。
  */
 import type { PolicyScope } from "../../shared/policy-scope";
 import { GOVERNED_POLICY_KEYS, type GovernedLayer } from "../../shared/automation";
 import { FEATURE_POLICY_KEYS, POLICY_FAMILIES, policyGlobalKey, type FeaturePolicyState, type PolicyFamily, type PolicyOverrideEntry } from "../../shared/feature-rows";
-import { sanitizeIntakeOverrides } from "../../shared/intake";
 import { sanitizeLoopOverrides } from "../../shared/loop-policy";
 import { sanitizeStackOverrides } from "../../shared/stacks";
 import type { Db } from "../db/database";
 
-const TABLE: Record<PolicyFamily, string> = { loop: "loop_policies", stacks: "stack_policies", intake: "intake_policies" };
+const TABLE: Record<PolicyFamily, string> = { loop: "loop_policies", stacks: "stack_policies" };
 const SANITIZE: Record<PolicyFamily, (raw: unknown) => object> = {
   loop: sanitizeLoopOverrides,
   stacks: sanitizeStackOverrides,
-  intake: sanitizeIntakeOverrides,
 };
 
 interface Row {

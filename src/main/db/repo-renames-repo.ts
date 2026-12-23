@@ -139,11 +139,10 @@ export class RepoRenamesRepo {
   /**
    * 一个事务里把 old 改写成 new：
    * - ticket_prs：同一个 ticket 在新旧两个链接下各有一行的，合并到旧行（id 小、别的表引用的多），后读到的状态为准；
-   *   新行的子表（阶段事件、预审、证据、简报、评论、CI 分诊、指标事件，和一对一的 review 效果、就绪、风险）挪到旧行，冲突时按时间留较新的。
+   *   新行的子表（阶段事件、预审、证据、简报、评论、CI 分诊、通知去重键，和一对一的 review 效果、就绪、风险）挪到旧行，冲突时按时间留较新的。
    * - lesson_repos（主键 slug，lessons / lesson_queue / lesson_runs / lesson_product_repos 引用它）：挪到新名字，两个都有就并进新的。
    * - 其余 slug 列、链接列：改成新的；改了会和已有的行冲突（唯一约束）的，按 CONFLICTS 的时间列留较新的那行（检查规则的历史并过去），
    *   没配的留新名字下的；删了哪一行交给 note（写日志）。
-   * - metrics_daily 按仓库分的行：并进新名字（相加）；调用方随后重算汇总。
    * - handoff、epic handoff、阶段事件里的 JSON 文本：链接和正好是 slug 的字符串换成新的。
    */
   apply(oldSlug: string, newSlug: string, note?: (msg: string) => void): RenameCounts {
@@ -177,7 +176,6 @@ export class RepoRenamesRepo {
       this.moveLessonRepo(o, n, add);
       for (const [table, col] of SLUG_COLUMNS) this.moveValue(`${table}.${col}`, add, table, col, `lower(${col}) = ?`, "?", [o], [n]);
       for (const [table, col] of URL_COLUMNS) this.moveUrl(`${table}.${col}`, add, table, col, o, n);
-      add("metrics_daily", this.mergeDaily(o, n));
       for (const [table, col] of JSON_COLUMNS) {
         // 原地改写：按（行数、最大 id）缓存的读者（HandoffsRepo.knownPrs）认不出来，告诉它们（回滚了也只是多算一次）。
         bumpTableGen(this.db, table);
@@ -289,7 +287,7 @@ export class RepoRenamesRepo {
         if (t === "review_effect_prs") this.db.prepare(`UPDATE review_effect_comments SET pr_id = ? WHERE pr_id = ?`).run(into, from);
       }
     }
-    // 指标事件：pr_id 改过去，去重键里的 PR id（merge:<id>、ready:<id>:<sha>…）也改；旧行已经有同一个事件的，删掉新行的。
+    // 通知去重键（metrics_events）：pr_id 改过去，键里的 PR id（ready:<id>:<sha>…）也改；旧行已经有同一个事件的，删掉新行的。
     const events = this.db.prepare(`SELECT id, dedupe_key FROM metrics_events WHERE pr_id = ?`).all(from) as { id: number; dedupe_key: string | null }[];
     const token = new RegExp(`^([^:]+):${from}(?=:|$)`);
     for (const e of events) {
@@ -323,18 +321,6 @@ export class RepoRenamesRepo {
     add("lesson_repos", 1);
     for (const t of ["lesson_product_repos", "lessons", "lesson_queue", "lesson_runs"]) this.moveValue(`${t}.repo_slug`, add, t, "repo_slug", "lower(repo_slug) = ?", "?", [o], [n]);
     if (exists) this.db.prepare(`DELETE FROM lesson_repos WHERE slug = ?`).run(old.slug as string);
-  }
-
-  private mergeDaily(o: string, n: string): number {
-    const moved = this.db
-      .prepare(
-        `INSERT INTO metrics_daily (day, group_kind, group_key, shipherd, metric, n, total)
-           SELECT day, group_kind, ?, shipherd, metric, n, total FROM metrics_daily WHERE group_kind = 'repo' AND lower(group_key) = ? AND true
-         ON CONFLICT (day, group_kind, group_key, shipherd, metric) DO UPDATE SET n = n + excluded.n, total = total + excluded.total`,
-      )
-      .run(n, o).changes;
-    this.db.prepare(`DELETE FROM metrics_daily WHERE group_kind = 'repo' AND lower(group_key) = ?`).run(o);
-    return Number(moved);
   }
 
   private rewriteText(table: string, col: string, o: string, n: string): number {
@@ -381,7 +367,7 @@ const DELIVERY_COLS = ["delivered_key", "delivered_at", "delivered_to"];
  */
 const CONFLICTS: Record<string, { key: string[]; time: string }> = {
   ...Object.fromEntries(
-    ["admission_policies", "cost_caps", "intake_policies", "loop_policies", "pr_policies", "stack_policies"].map((t) => [
+    ["admission_policies", "cost_caps", "loop_policies", "pr_policies", "stack_policies"].map((t) => [
       `${t}.repo_slug`, { key: ["scope_kind", "product_id"], time: "updated_at" },
     ]),
   ),
@@ -389,7 +375,6 @@ const CONFLICTS: Record<string, { key: string[]; time: string }> = {
   "checks.repo_slug": { key: ["scope_kind", "product_id", "key"], time: "updated_at" },
   "permission_profiles.slug": { key: ["rule"], time: "decided_at" },
   "ci_flaky_list.repo_slug": { key: ["kind", "name"], time: "added_at" },
-  "metrics_baseline_prs.slug": { key: ["number"], time: "fetched_at" },
   "review_requests.url_key": { key: [], time: "last_seen_at" },
   "pr_comment_items.pr_id": { key: ["comment_key"], time: "updated_at" },
   "ci_triage.item_id": { key: ["item_kind", "head_sha", "run_id"], time: "updated_at" },
@@ -401,9 +386,8 @@ const SLUG_COLUMNS: [string, string][] = [
     "admission_policies", "checks", "check_hits", "external_action_audit", "metrics_events", "lesson_principles", "lesson_wizard_runs", "cost_caps",
     "loop_policies", "ci_triage", "ci_flaky_events", "ci_flaky_list", "repo_baselines", "baseline_rules", "legacy_scans", "check_exports", "stacks",
     "stack_policies", "backtest_prs", "backtest_repos", "backtest_comments", "backtest_files", "check_backtests", "check_bypasses", "pre_reviews",
-    "pr_evidence", "pr_briefs", "pr_policies", "review_effect_prs", "intake_items", "intake_policies", "lesson_sources",
+    "pr_evidence", "pr_briefs", "pr_policies", "review_effect_prs", "lesson_sources",
   ].map((t): [string, string] => [t, "repo_slug"]),
-  ["metrics_baseline_prs", "slug"],
   ["permission_profiles", "slug"],
   ["review_requests", "slug"],
 ];
@@ -411,7 +395,7 @@ const SLUG_COLUMNS: [string, string][] = [
 /** 存仓库链接（PR 链接之类）的列。 */
 const URL_COLUMNS: [string, string][] = [
   ["merge_holds", "pr_url"], ["lesson_sources", "url"], ["lesson_runs", "pr_url"], ["pr_comment_items", "url"], ["check_exports", "pr_url"],
-  ["stacks", "overview_url"], ["stack_layers", "pr_url"], ["pr_briefs", "posted_url"], ["intake_items", "url"], ["review_requests", "url"],
+  ["stacks", "overview_url"], ["stack_layers", "pr_url"], ["pr_briefs", "posted_url"], ["review_requests", "url"],
   ["review_requests", "url_key"],
 ];
 

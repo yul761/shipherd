@@ -21,7 +21,7 @@ import { MAIN_STRINGS } from "../strings";
  *     信箱直接输入（mailboxIntro 开头）里有一段是转来的回答也算。其余信箱直接输入是 silent。
  *  7. silent（不存，开一轮 qa=no；agent 的话照存）：其他斜杠命令（含 <command-name>）；Shipherd：/Shipherd: 开头的通知；
  *     换新的恢复提示（refreshResume）、转来的汇报（inboxReportsIntro）、每日巡检（shipherdPatrolMessage），中英各取前 16 个字符；
- *     总控发来的消息、花费上限后的「接着做」取整段固定开头（SILENT_HEADS）；别的 session 的回复、预审结果、进件缺信息时
+ *     总控发来的消息取整段固定开头（SILENT_HEADS）；别的 session 的回复、预审结果、进件缺信息时
  *     让总控去问，开头和占位符之间的固定段都要对上（SILENT_SHAPES）。
  *  8. 其余都是 user。
  *  9. assistant：只取 text 块（不要 thinking），用 \n\n 连起来，放在第一个 text 块的位置；每个 tool_use 一个 tool entry；
@@ -138,21 +138,15 @@ const RETIRED_PRE_REVIEW_HEADS = [
  */
 const SILENT_SHAPES: Shape[] = [
   ...shapes((s) => s.shipherdReplyLine("\u0000", ["\u0001"], "")),
-  ...shapes((s) => s.intakeClarify("\u0000", "\u0001", "", false)),
-  ...shapes((s) => s.intakeClarify("\u0000", "\u0001", "", true)),
-  ...shapes((s) => s.intakeEpicTickets("\u0000", "\u0001", "")),
-  ...shapes((s) => s.intakeEpicTickets("\u0000", null, "")),
   ...RETIRED_PRE_REVIEW_HEADS.flatMap((head) => withLegacyName(head).map(shapeOf)),
 ];
-/** 总控发来的消息、每日巡检、花费上限后的「接着做」：固定开头本身就够长。 */
+/** 总控发来的消息、每日巡检：固定开头本身就够长。 */
 const SILENT_HEADS = [
   ...heads((s) => s.refreshResume("ticket", "X-1", null), 16),
   ...heads((s) => s.inboxReportsIntro, 16),
   ...heads((s) => s.shipherdMessagePrefix, Number.MAX_SAFE_INTEGER),
   ...LEGACY_SHIPHERD_MESSAGE_PREFIXES.flatMap(withLegacyName),
   ...heads((s) => s.shipherdPatrolMessage, 16),
-  ...heads((s) => before0(s.cost.continueAfterDowngrade("\u0000")), Number.MAX_SAFE_INTEGER),
-  ...heads((s) => before0(s.cost.continueAfterRaise("\u0000")), Number.MAX_SAFE_INTEGER),
 ];
 
 /** 去掉提醒和 IDE 上下文块，再 trim。 */

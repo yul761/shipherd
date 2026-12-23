@@ -1,9 +1,8 @@
 import { useEffect, useRef, useState, type ComponentType } from "react";
 import { ADVANCED_GROUPS, type AdvancedGroupId } from "../../../shared/settings-layout";
 import { S } from "../strings";
-import { CostBackgroundSettings } from "./CostBackgroundSettings";
+import { BackgroundSettings } from "./BackgroundSettings";
 import { ExternalActionSettings } from "./ExternalActionSettings";
-import { IntakeSettings } from "./IntakeSettings";
 import { InterruptSettings } from "./InterruptSettings";
 import { LoopSettings } from "./LoopSettings";
 import { ReviewSettings } from "./ReviewSettings";
@@ -17,11 +16,10 @@ const GROUP_BODY: Record<AdvancedGroupId, ComponentType> = {
   schedule: ScheduleSettings,
   sessions: SessionPerfSettings,
   routing: RoutingSettings,
-  cost: CostBackgroundSettings,
+  cost: BackgroundSettings,
   loop: LoopSettings,
   review: ReviewSettings,
   stacks: StackSettings,
-  intake: IntakeSettings,
   interrupts: InterruptSettings,
   external: ExternalActionSettings,
 };

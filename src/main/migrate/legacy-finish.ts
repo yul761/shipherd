@@ -5,7 +5,7 @@ import {
   moveClaudeProjects,
   readMigrationMarker,
   renameWorkspace,
-  rewriteForkPaths,
+ 
   rewriteSessionCwds,
   rewriteTranscriptCursors,
   type LegacyHomeResult,
@@ -15,7 +15,7 @@ import {
 /**
  * 记下迁移结果；新目录里有迁移标记时（这次刚搬的，或者以前搬过、上次收尾没做完）做一遍幂等的收尾：
  * 总控工作区改名，Claude 的 projects 目录（连同读对话记录的游标）、~/.claude.json 的项目条目、
- * 数据库里的 session 工作目录和分叉讨论的路径，都从旧路径换到新路径。
+ * 数据库里的 session 工作目录，都从旧路径换到新路径。
  * 每一步单独兜住错误：一步失败不影响启动，下次启动再做。
  */
 export async function finishLegacyHome(
@@ -40,7 +40,6 @@ export async function finishLegacyHome(
   };
   await step("coordinator workspace renamed", () => (renameWorkspace(paths.home) ? 1 : 0));
   await step("session cwds rewritten", () => rewriteSessionCwds(db, marker));
-  await step("fork discussion paths rewritten", () => rewriteForkPaths(db, marker));
   await step("claude project dirs moved", () => moveClaudeProjects(paths.claudeProjects, marker));
   await step("transcript cursors rewritten", () => rewriteTranscriptCursors(db, paths.claudeProjects, marker));
   await step("claude.json project entries copied", () => copyClaudeJsonProjects(paths.claudeJson, marker));

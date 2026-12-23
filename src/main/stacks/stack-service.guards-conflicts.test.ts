@@ -294,13 +294,9 @@ describe("StackService guards before rewriting branches (BTL-278)", () => {
       await defineAll(w);
       g(w.repo, "config", "--local", "--add", "rerere.enabled", "true");
       g(w.repo, "config", "--local", "--add", "rerere.enabled", "true");
-      const record = vi.fn();
-      w.deps.record = record;
       await upgraded(w).tick();
       w.advance(5 * 60_000);
       await new StackService(w.deps).tick();
-      const calls = record.mock.calls.filter((c) => c[0] === "stack.rerere_cleanup");
-      expect(calls).toEqual([["stack.rerere_cleanup", { cleaned: false, failed: true }]]);
       expect(g(w.repo, "config", "--local", "--get-all", "rerere.enabled").split("\n")).toEqual(["true", "true"]);
     } finally {
       if (prevGlobal === undefined) delete process.env.GIT_CONFIG_GLOBAL;

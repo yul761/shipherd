@@ -1,13 +1,13 @@
 import { EXTERNAL_ACTIONS } from "../src/shared/external";
 import { S } from "../src/renderer/src/strings";
-import { completeWizard, expect, openAllWork, openSettingsGroup, test } from "./fixtures";
+import { completeWizard, expect, openAllWork, openSettingsGroup, test, auditKinds } from "./fixtures";
 
 /**
- * 设置里的「对外动作」十个开关默认全关、改了能存住；审计页有「对外动作」一节；全局总控页右栏有折起的「消息」。
+ * 设置里的「对外动作」十个开关默认全关、改了能存住；全局总控页右栏有折起的「消息」。
  * 进度页在 UI 重做第 2 层拆掉了：原来这里对它每一块的断言一起删掉（PR 表、feature 分组由第 3 层并进 feature 页）。
  * 不用 gh，Windows 上也跑。
  */
-test("outward actions are off by default; the audit page and Shipherd replies are there", async ({ makeSandbox, launch }) => {
+test("outward actions are off by default; Shipherd replies are there", async ({ makeSandbox, launch }) => {
   const s = makeSandbox();
   const { page } = await launch(s);
   await completeWizard(page, s);
@@ -23,9 +23,8 @@ test("outward actions are off by default; the audit page and Shipherd replies ar
   await openSettingsGroup(page, "external");
   await expect(page.getByTestId("external-ci_rerun")).toBeChecked();
 
-  // 审计页的「对外动作」一节；Shipherd 页右栏折起的「消息」。
-  await page.locator(".sidebar").getByRole("button", { name: S.audit, exact: true }).click();
-  await expect(page.getByTestId("external-audit")).toContainText(S.externalAuditNone);
+  // Shipherd 页右栏折起的「消息」。
+  expect(auditKinds(s).filter((k) => k !== "update_check")).toEqual([]);
   await page.locator(".sidebar").getByRole("button", { name: S.shipherdNav, exact: true }).click();
   await page.locator(".messages-box > summary").click();
   await expect(page.getByText(S.messagesNone, { exact: true })).toBeVisible();

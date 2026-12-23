@@ -48,7 +48,7 @@ export interface PtyHostClientEvents {
   /** reason：终端起不来时（TERM_OPEN_FAILED_EXIT）宿主说的原因。 */
   exit(termId: string, code: number, reason?: string): void;
   /** 用户在终端里按了键（宿主节流过的通知）：key 只在是对话框键时有。 */
-  input?(termId: string, at: number, key?: string): void;
+  input?(termId: string, at: number): void;
 }
 
 export interface PtyHostClientOptions {
@@ -203,7 +203,7 @@ export class PtyHostClient implements PtyApi {
         const t = this.terms.get(p.id);
         if (t && p.at > t.lastUserInputAt) t.lastUserInputAt = p.at;
         try {
-          this.o.events.input?.(p.id, p.at, p.key);
+          this.o.events.input?.(p.id, p.at);
         } catch (e) {
           this.log(`pty ${p.id}: input handler failed`, e);
         }

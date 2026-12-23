@@ -5,8 +5,8 @@ import { STACK_POLICY_DEFAULTS } from "../../shared/stacks";
 import { AutomationLevels } from "./levels";
 
 function fixture(init: { level?: string; settings?: Record<string, string>; layers?: Partial<Record<GovernedFamily, Record<string, unknown>>> } = {}) {
-  const settings: Record<string, string> = { automationLevel: init.level ?? "manual", intakeSource: "none", ...Object.fromEntries(GOVERNED_SETTINGS.map((k) => [k, "0"])), ...init.settings };
-  const global: Record<GovernedFamily, Record<string, unknown>> = { loop: {}, stacks: {}, intake: {}, ...init.layers };
+  const settings: Record<string, string> = { automationLevel: init.level ?? "manual", ...Object.fromEntries(GOVERNED_SETTINGS.map((k) => [k, "0"])), ...init.settings };
+  const global: Record<GovernedFamily, Record<string, unknown>> = { loop: {}, stacks: {}, ...init.layers };
   const writes: string[] = [];
   const features = new Map<number, AutomationLevel | null>([[1, "semi"], [2, "manual"], [3, null]]);
   const tickets = new Map<string, number | null>([["A-1", 1], ["B-1", 2], ["C-1", 3], ["D-1", null]]);
@@ -23,7 +23,7 @@ function fixture(init: { level?: string; settings?: Record<string, string>; laye
       writes.push(`layer:${f}`);
     },
     layers: () => [
-      ...(["loop", "stacks", "intake"] as const).map((f): GovernedLayer => ({ family: f, scope: "global", label: "", values: global[f] })),
+      ...(["loop", "stacks"] as const).map((f): GovernedLayer => ({ family: f, scope: "global", label: "", values: global[f] })),
       ...repoLayers,
     ],
     featureLevel: (id) => features.get(id) ?? null,
@@ -36,7 +36,7 @@ describe("AutomationLevels", () => {
   it("defaults to manual and treats a broken stored value as manual", () => {
     expect(fixture().levels.global()).toBe("manual");
     expect(fixture({ level: "full" }).levels.global()).toBe("manual");
-    expect(fixture().levels.state()).toEqual({ level: "manual", display: "manual", differs: [], intakeSourceSet: false });
+    expect(fixture().levels.state()).toEqual({ level: "manual", display: "manual", differs: [] });
   });
 
   it("resolves an epic's level, falling back to the global one", () => {
@@ -62,7 +62,6 @@ describe("AutomationLevels", () => {
     expect(f.settings.externalCommentReply).toBe("0");
     expect(f.global.loop).toEqual({ "ci.flakyTests": ["x"], "comments.enabled": true, "comments.reply": false, "comments.resolve": false, "ci.enabled": true, "ci.maxReruns": 1 });
     expect(f.global.stacks).toEqual({ autoRebase: true });
-    expect(f.global.intake).toEqual({ enabled: true });
     f.settings.automationLevel = "semi";
     expect(f.levels.state().display).toBe("semi");
 
@@ -98,7 +97,4 @@ describe("AutomationLevels", () => {
     expect(levels.stack({ ...STACK_POLICY_DEFAULTS, autoRebase: true }, ["A-1", "B-1"]).autoRebase).toBe(false);
   });
 
-  it("reports whether an intake source is set", () => {
-    expect(fixture({ settings: { intakeSource: "tracker" } }).levels.state().intakeSourceSet).toBe(true);
-  });
 });

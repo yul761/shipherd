@@ -2,7 +2,7 @@
 // 只对 open 的 PR 算；合并、关闭以后留着最后一次的结果。
 import type { AssessRepo } from "../db/assess-repo";
 import type { TicketPr } from "../db/ticket-prs-repo";
-import type { RecordEvent } from "../metrics/events";
+import type { PrNotify } from "../notify/claims";
 import type { PrReview, PrStatus } from "../tickets/gh";
 import type { ResolvedPrPolicy } from "../../shared/pr-policy";
 import type { EvidenceItem } from "../../shared/evidence";
@@ -31,7 +31,8 @@ export interface AssessmentDeps {
   waitingOnGate(pr: TicketPr): boolean;
   /** 改动文件（worktree 里算，不行就走 GitHub compare）；拿不到为 null。 */
   files(pr: TicketPr): Promise<DiffFile[] | null>;
-  recordEvent: RecordEvent;
+  /** PR 刚变成可以合并 / 高风险：通知用（claims 按 head 去重）。 */
+  signal(n: PrNotify): void;
   lang(): Lang;
   changed(): void;
   now(): number;
@@ -163,7 +164,7 @@ export class AssessmentService {
     const r1 = this.d.repo.setReadiness(pr.id, pr.headSha, readiness, now);
     changed ||= r1.changed;
     if (r1.changed && readiness.ready && r1.before !== true && pr.headSha) {
-      this.d.recordEvent("pr_ready", { prId: pr.id, ticketKey: pr.ticketKey, repoSlug: pr.slug, dedupeKey: `ready:${pr.id}:${pr.headSha}`, data: { prNumber: pr.number } });
+      this.d.signal({ kind: "pr_ready", pr: { id: pr.id, ticketKey: pr.ticketKey, slug: pr.slug, number: pr.number, headSha: pr.headSha } });
     }
     if (files) {
       const input = this.riskInput(pr, files);
@@ -175,7 +176,7 @@ export class AssessmentService {
       const r2 = this.d.repo.setRisk(pr.id, pr.headSha, { level: risk.level, reasons: risk.reasons }, inputs, RISK_RULES_VERSION, now);
       changed ||= r2.changed;
       if (r2.changed && risk.level === "high" && r2.before !== "high" && !pr.isDraft && pr.headSha) {
-        this.d.recordEvent("pr_risk_high", { prId: pr.id, ticketKey: pr.ticketKey, repoSlug: pr.slug, dedupeKey: `risk_high:${pr.id}:${pr.headSha}`, data: { prNumber: pr.number, level: "high" } });
+        this.d.signal({ kind: "pr_risk_high", pr: { id: pr.id, ticketKey: pr.ticketKey, slug: pr.slug, number: pr.number, headSha: pr.headSha } });
       }
     }
     if (changed) this.d.changed();

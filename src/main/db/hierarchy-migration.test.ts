@@ -113,20 +113,20 @@ describe("BlocksRepo", () => {
   });
 });
 
-describe("FeaturesRepo Jira epic key", () => {
-  it("finds the open epic by Jira key; an archived one frees the key, and unarchiving it then drops its key", () => {
+describe("jira_epic_key left by the removed automatic intake", () => {
+  // BTL-315：列和唯一索引还在老库里；恢复归档的 epic 时不能撞上索引。
+  it("drops the key of an unarchived epic when a live one holds it", () => {
     const db = memDb();
     const features = new FeaturesRepo(db);
+    const setKey = db.prepare(`UPDATE features SET jira_epic_key = ? WHERE id = ?`);
     const old = features.insert({ name: "x", workspaceDir: "/w/x", createdAt: 1 });
-    features.setJiraEpic(old, "EP-1");
-    expect(features.byJiraEpic("EP-1")?.id).toBe(old);
+    setKey.run("EP-1", old);
     features.archive(old, 2);
-    expect(features.byJiraEpic("EP-1")).toBeNull();
     const fresh = features.insert({ name: "y", workspaceDir: "/w/y", createdAt: 3 });
-    features.setJiraEpic(fresh, "EP-1");
+    setKey.run("EP-1", fresh);
     features.unarchive(old);
-    expect(features.get(old)?.jiraEpicKey).toBeNull();
-    expect(features.byJiraEpic("EP-1")?.id).toBe(fresh);
+    expect(features.get(old)?.archivedAt).toBeNull();
+    expect(db.prepare(`SELECT id FROM features WHERE jira_epic_key = 'EP-1'`).all()).toEqual([{ id: fresh }]);
   });
 });
 

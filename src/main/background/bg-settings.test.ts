@@ -67,6 +67,8 @@ describe("background settings", () => {
     expect(normalizeBgSetting("bgKinds", `{"intake":{"priority":"high","window":"idle"},"${LOW_PAIR}":{"paused":true}}`)).toBe(
       `{"intake":{"priority":"high","window":"idle"},"${LOW_PAIR}":{"paused":true}}`,
     );
+    // BTL-315：老设置里还有自动接活这一种；改别的种类时原样带回来，不能因此存不进去。
+    expect(normalizeBgSetting("bgKinds", `{"intake":{"paused":true},"backtest":{"paused":true}}`)).toBe(`{"backtest":{"paused":true}}`);
     expect(() => normalizeBgSetting("bgKinds", `{"nope":{}}`)).toThrow(BgSettingError);
     expect(() => normalizeBgSetting("bgKinds", `{"intake":{"priority":"urgent"}}`)).toThrow(BgSettingError);
     expect(normalizeBgSetting("bgKinds", `{"intake":{}}`)).toBe("");

@@ -5,7 +5,7 @@ import { ChoiceService, patternMatches } from "./choices";
 
 function setup(enabled = "1") {
   const db = memDb();
-  return new ChoiceService({ choices: new AutoChoicesRepo(db), defaults: new ChoiceDefaultsRepo(db), setting: () => enabled, now: () => 9, markEffective: () => {} });
+  return new ChoiceService({ choices: new AutoChoicesRepo(db), defaults: new ChoiceDefaultsRepo(db), setting: () => enabled, now: () => 9 });
 }
 
 describe("ChoiceService", () => {

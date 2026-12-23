@@ -19,7 +19,7 @@ import { OutputBatcher, type BatchClock } from "../sessions/output-batcher";
 import { attachSince, attachSnapshot } from "../sessions/pty-attach";
 import { isUserInput, PtyManager, type PtyFactory } from "../sessions/pty-manager";
 import { PtySubscriptions } from "../sessions/pty-subscriptions";
-import { INPUT_NOTIFY_MS, isDialogKey, RECHECK_TIMEOUT_MS, STATE_PUSH_MS, type HostCommands, type OpenParams, type TermState, type WireDeliverOptions } from "./protocol";
+import { INPUT_NOTIFY_MS, RECHECK_TIMEOUT_MS, STATE_PUSH_MS, type HostCommands, type OpenParams, type TermState, type WireDeliverOptions } from "./protocol";
 import { perfTick } from "../diag/perf-stats";
 
 /** 没有新东西时也每隔这么久把所有终端重算一遍（草稿校正要等用户停手几秒，屏幕上的输入框才算数）。 */
@@ -319,15 +319,14 @@ export class TermHostCore {
     }
   }
 
-  /** 用户在终端里按了键：后端要恢复这个终端的优先级、记度量（对话框键）。不是每个键都发。 */
+  /** 用户在终端里按了键：后端要恢复这个终端的优先级。不是每个键都发。 */
   private notifyInput(id: string, data: string): void {
     if (!isUserInput(data)) return;
     const now = this.now();
-    const dialog = isDialogKey(data);
     const last = this.lastInputNotify.get(id) ?? 0;
-    if (!dialog && now - last < INPUT_NOTIFY_MS) return;
+    if (now - last < INPUT_NOTIFY_MS) return;
     this.lastInputNotify.set(id, now);
-    this.backend?.ep.emit("input", { id, at: now, ...(dialog && { key: data }) });
+    this.backend?.ep.emit("input", { id, at: now });
   }
 
   // ---------- pty 的输出和退出 ----------

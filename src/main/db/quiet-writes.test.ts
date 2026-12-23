@@ -116,9 +116,8 @@ describe("quiet writes (BTL-298)", () => {
     audit.insert({ ...row, kind: "pr_open" });
     await flush();
     expect(seen.map((s) => s.loud)).toEqual([true]);
-    // 审计页：对外动作那一栏不含手机桥，手机桥单独取。
+    // 按种类取时 LIMIT 在 SQL 里生效。
     for (let i = 0; i < 250; i++) audit.insert({ ...row, ts: 10 + i, kind: "mobile_bridge" }, { quiet: true });
-    expect(audit.list({ limit: 200, except: ["mobile_bridge"] }).map((e) => e.kind)).toEqual(["pr_open"]);
     expect(audit.list({ limit: 200, kind: "mobile_bridge" })).toHaveLength(200);
     db.close();
   });

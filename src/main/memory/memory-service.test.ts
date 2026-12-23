@@ -339,11 +339,14 @@ describe("MemoryService epic memory: Plan, Conventions and the overflow archive 
   });
 });
 
-describe("MemoryService.rememberText and recallText (fork light mode)", () => {
+describe("MemoryService.rememberUnlessDup", () => {
+  const note = (memory: ReturnType<typeof setup>["memory"], scope: string, text: string) =>
+    memory.rememberUnlessDup(scope, text, () => null).then((r) => r.result);
+
   it("writes a plain note that view shows, and reconcile leaves alone", async () => {
     const t = setup();
     t.addHandoff(payload({ decisions: [{ key: "db", statement: "用 PostgreSQL" }] }));
-    expect(await t.memory.rememberText("ticket:PROJ-1", "结论：先改接口再改界面")).toBe("written");
+    expect(await note(t.memory, "ticket:PROJ-1", "结论：先改接口再改界面")).toBe("written");
     expect((await t.memory.view("PROJ-1")).items.map((i) => i.text)).toContain("结论：先改接口再改界面");
     await t.memory.syncTicket("PROJ-1");
     const texts = await t.texts();
@@ -353,7 +356,7 @@ describe("MemoryService.rememberText and recallText (fork light mode)", () => {
 
   it("skips a fact that is already there, checking inside the write queue (BTL-272)", async () => {
     const t = setup();
-    expect(await t.memory.rememberText("ticket:PROJ-1", "接口一律分页")).toBe("written");
+    expect(await note(t.memory, "ticket:PROJ-1", "接口一律分页")).toBe("written");
     const seen: string[][] = [];
     const dup = (e: readonly string[]) => {
       seen.push([...e]);
@@ -371,8 +374,8 @@ describe("MemoryService.rememberText and recallText (fork light mode)", () => {
 
   it("forgets only the notes the matcher picks, and returns null when memory is off (BTL-272)", async () => {
     const t = setup();
-    await t.memory.rememberText("ticket:PROJ-1", "BTL-12 不做了（来自 S 的对话）");
-    await t.memory.rememberText("ticket:PROJ-1", "导出放右上角");
+    await note(t.memory, "ticket:PROJ-1", "BTL-12 不做了（来自 S 的对话）");
+    await note(t.memory, "ticket:PROJ-1", "导出放右上角");
     expect(await t.memory.forgetText("ticket:PROJ-1", (x) => x.startsWith("BTL-12"))).toBe(1);
     expect(await t.texts()).toEqual(["导出放右上角"]);
     expect(await t.memory.forgetText("ticket:PROJ-1", () => false)).toBe(0);
@@ -382,7 +385,7 @@ describe("MemoryService.rememberText and recallText (fork light mode)", () => {
 
   it("cuts the text to NOTE_BODY_LIMIT", async () => {
     const t = setup();
-    expect(await t.memory.rememberText("ticket:PROJ-1", "字".repeat(NOTE_BODY_LIMIT + 50))).toBe("written");
+    expect(await note(t.memory, "ticket:PROJ-1", "字".repeat(NOTE_BODY_LIMIT + 50))).toBe("written");
     expect(await t.texts()).toEqual(["字".repeat(NOTE_BODY_LIMIT)]);
   });
 
@@ -392,26 +395,26 @@ describe("MemoryService.rememberText and recallText (fork light mode)", () => {
       for (let i = 0; i < NOTES_CAP; i++) await s.remember(`已有 ${distinct(i)}`);
     });
     const before = await t.texts();
-    expect(await t.memory.rememberText("ticket:PROJ-1", "新的一条")).toBe("full");
+    expect(await note(t.memory, "ticket:PROJ-1", "新的一条")).toBe("full");
     expect(await t.texts()).toEqual(before);
   });
 
   it("returns disabled when memory is off", async () => {
     const t = setup({ enabled: false });
-    expect(await t.memory.rememberText("ticket:PROJ-1", "x")).toBe("disabled");
+    expect(await note(t.memory, "ticket:PROJ-1", "x")).toBe("disabled");
     expect(await t.texts()).toEqual([]);
   });
 
   it("returns failed instead of rejecting when StateCore throws", async () => {
     const t = setup();
     vi.mocked(withScope).mockRejectedValueOnce(new Error("boom"));
-    await expect(t.memory.rememberText("ticket:PROJ-1", "x")).resolves.toBe("failed");
+    await expect(note(t.memory, "ticket:PROJ-1", "x")).resolves.toBe("failed");
     expect(t.logs.some((l) => l.includes("boom"))).toBe(true);
   });
 
   it("rejects blank text without writing", async () => {
     const t = setup();
-    expect(await t.memory.rememberText("ticket:PROJ-1", "   ")).toBe("failed");
+    expect(await note(t.memory, "ticket:PROJ-1", "   ")).toBe("failed");
     expect(await t.texts()).toEqual([]);
   });
 
@@ -423,55 +426,14 @@ describe("MemoryService.rememberText and recallText (fork light mode)", () => {
       await s.forget(it.factKey);
     });
     expect(await t.texts()).toEqual([]);
-    expect(await t.memory.rememberText("ticket:PROJ-1", "结论甲")).toBe("written");
+    expect(await note(t.memory, "ticket:PROJ-1", "结论甲")).toBe("written");
     expect(await t.texts()).toHaveLength(1);
   });
 
   it("returns failed instead of written when the text never becomes visible", async () => {
     const t = setup();
     wrapScopes(() => true, (s) => ({ ...s, remember: async () => ({ superseded: null }) as Awaited<ReturnType<ScopeHandle["remember"]>> }));
-    expect(await t.memory.rememberText("ticket:PROJ-1", "看不见")).toBe("failed");
-  });
-
-  it("recallText does not wait for the write queue", async () => {
-    const t = setup();
-    t.addHandoff(payload({ done_today: ["做完了"] }));
-    await t.memory.syncTicket("PROJ-1");
-    let release!: () => void;
-    const gate = new Promise<void>((r) => (release = r));
-    wrapScopes(() => true, (s) => ({ ...s, remember: async (x: string) => (await gate, s.remember(x)) }));
-    const write = t.memory.rememberText("ticket:PROJ-1", "排着队");
-    const got = await Promise.race([t.memory.recallText("ticket:PROJ-1", 1000), new Promise<string>((r) => setTimeout(() => r("TIMEOUT"), 2000))]);
-    expect(got).toContain("做完了");
-    release();
-    expect(await write).toBe("written");
-  });
-
-  it("recallText joins the handoff and the notes, capped at maxChars", async () => {
-    const t = setup();
-    t.addHandoff(payload({ done_today: ["做完了登录页"], decisions: [{ key: "db", statement: "用 PostgreSQL" }] }));
-    await t.memory.syncTicket("PROJ-1");
-    const all = await t.memory.recallText("ticket:PROJ-1", 10_000);
-    expect(all).toContain("做完了登录页");
-    expect(all).toContain("用 PostgreSQL");
-    expect(all.indexOf("用 PostgreSQL")).toBeLessThan(all.indexOf("做完了登录页"));
-    const cut = await t.memory.recallText("ticket:PROJ-1", 40);
-    expect(cut.length).toBeLessThanOrEqual(40);
-    expect(cut).toContain("用 PostgreSQL");
-    // 交接很长时，记忆条目也不会被挤出预算
-    t.addHandoff(payload({ done_today: ["长".repeat(5000)] }));
-    await t.memory.syncTicket("PROJ-1");
-    expect(await t.memory.recallText("ticket:PROJ-1", 300)).toContain("用 PostgreSQL");
-  });
-
-  it("recallText is empty when memory is off or the read fails", async () => {
-    const t = setup();
-    t.addHandoff(payload({ done_today: ["x"] }));
-    await t.memory.syncTicket("PROJ-1");
-    vi.mocked(withScope).mockRejectedValueOnce(new Error("boom"));
-    expect(await t.memory.recallText("ticket:PROJ-1", 1000)).toBe("");
-    t.setEnabled(false);
-    expect(await t.memory.recallText("ticket:PROJ-1", 1000)).toBe("");
+    expect(await note(t.memory, "ticket:PROJ-1", "看不见")).toBe("failed");
   });
 });
 

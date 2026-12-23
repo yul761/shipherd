@@ -40,9 +40,9 @@ function setup(o: { pausable?: boolean } = {}) {
   core.connectBackend(hostSide);
   const exits: [string, number][] = [];
   const opened: string[] = [];
-  const inputs: [string, number, string | undefined][] = [];
+  const inputs: [string, number][] = [];
   const client = new PtyHostClient({
-    events: { exit: (id, code) => exits.push([id, code]), opened: (id) => opened.push(id), input: (id, at, key) => inputs.push([id, at, key]) },
+    events: { exit: (id, code) => exits.push([id, code]), opened: (id) => opened.push(id), input: (id, at) => inputs.push([id, at]) },
     now: () => now,
     bundledConpty: () => true,
   });
@@ -99,7 +99,7 @@ describe("终端宿主（BTL-300）", () => {
     expect(again.data).toBe("afterhidden");
   });
 
-  it("渲染进程的按键直接写进 pty；后端收到节流过的按键通知，对话框键每次都到", async () => {
+  it("渲染进程的按键直接写进 pty；后端收到节流过的按键通知", async () => {
     const s = setup();
     const pty = await s.open();
     const r = s.renderer();
@@ -108,7 +108,7 @@ describe("终端宿主（BTL-300）", () => {
     r.ep.emit("write", { id: "t1", data: "1" });
     await drain();
     expect(pty.written).toEqual(["a", "b", "1"]);
-    expect(s.inputs.map((i) => i[2])).toEqual([undefined, "1"]);
+    expect(s.inputs).toHaveLength(1);
     expect(s.client.lastUserInputAt("t1")).toBe(s.nowOf());
   });
 

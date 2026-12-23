@@ -14,8 +14,8 @@ import type { LoopPolicy } from "../../shared/loop-policy";
 import type { StackPolicy } from "../../shared/stacks";
 
 export interface AutomationDeps {
-  setting(key: GovernedSetting | "automationLevel" | "intakeSource"): string;
-  /** 写一个受管的设置项，并跑设置变了以后该跑的（接活马上拉一次……）。 */
+  setting(key: GovernedSetting | "automationLevel"): string;
+  /** 写一个受管的设置项，并跑设置变了以后该跑的（通知、轮询……）。 */
   writeSetting(key: GovernedSetting, value: "0" | "1"): void;
   /** 一族策略全局层现有的覆盖。 */
   globalLayer(family: GovernedFamily): Record<string, unknown>;
@@ -88,7 +88,7 @@ export class AutomationLevels {
     const level = this.global();
     const settings = Object.fromEntries(GOVERNED_SETTINGS.map((k) => [k, this.d.setting(k)])) as Record<GovernedSetting, string>;
     const { display, differs } = automationDisplay(level, { settings, layers: this.d.layers() });
-    return { level, display, differs, intakeSourceSet: this.d.setting("intakeSource").trim() !== "none" && this.d.setting("intakeSource").trim() !== "" };
+    return { level, display, differs };
   }
 
   // ------------------------------------------------ 盖在原来的开关上

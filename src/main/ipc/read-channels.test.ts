@@ -10,7 +10,7 @@ describe("isReadChannel", () => {
   });
 
   it("treats writes as writes", () => {
-    for (const c of [IPC.ticketsCreate, IPC.ticketsArchive, IPC.ticketsSetStatus, IPC.settingsSet, IPC.loopPolicySet, IPC.turnSendToAgent, IPC.ptyKill, IPC.intakePoll, IPC.convSend]) {
+    for (const c of [IPC.ticketsCreate, IPC.ticketsArchive, IPC.ticketsSetStatus, IPC.settingsSet, IPC.loopPolicySet, IPC.turnSendToAgent, IPC.ptyKill, IPC.convSend]) {
       expect(isReadChannel(c), c).toBe(false);
     }
   });
@@ -20,7 +20,7 @@ describe("isReadChannel", () => {
     expect(isReadChannel(IPC.sessionsRefresh)).toBe(false);
   });
 
-  it("the effect pages and the other getters pages refetch are reads: pages refetch them on every data push (BTL-298 follow-up 7)", () => {
-    for (const c of [IPC.loopEffect, IPC.intakeEffect, IPC.settingsFeaturePolicy, IPC.workflowTicket, IPC.workflowFeature]) expect(isReadChannel(c), c).toBe(true);
+  it("the effect page and the other getters pages refetch are reads: pages refetch them on every data push (BTL-298 follow-up 7)", () => {
+    for (const c of [IPC.loopEffect, IPC.settingsFeaturePolicy, IPC.workflowTicket, IPC.workflowFeature]) expect(isReadChannel(c), c).toBe(true);
   });
 });

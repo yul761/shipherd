@@ -59,7 +59,7 @@ if (BACKGROUND_WINDOWS) {
 }
 const quitState = createQuitState(() => app.quit());
 /** 托盘上显示的状态：核心进程推过来（tray.state）。 */
-let trayState = { keepAwake: false, costPaused: 0 };
+let trayState = { keepAwake: false };
 let powerBlockerId: number | null = null;
 let watchdog: Watchdog | null = null;
 /** BTL-309：主进程每分钟的事件循环报告（送到核心进程的 perf 窗口，记成 procs.main）。 */
@@ -254,8 +254,7 @@ function showWindow(): void {
 
 // ---- 托盘和菜单 ----
 function trayTooltip(): string {
-  const base = trayState.keepAwake ? M().trayTooltipKeepAwake : "Shipherd";
-  return trayState.costPaused > 0 ? `${base}\n${M().cost.trayPaused(trayState.costPaused)}` : base;
+  return trayState.keepAwake ? M().trayTooltipKeepAwake : "Shipherd";
 }
 
 function trayMenu(): Menu {

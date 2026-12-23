@@ -30,7 +30,6 @@ function setup(over: Partial<LoopPolicy> = {}, o: { verdicts?: (ids: string[]) =
   let patch = "@@ -10,5 +10,6 @@\n-x\n+y";
   const calls = {
     threads: 0, compares: 0, replies: [] as string[], prComments: [] as string[], resolves: [] as string[], model: [] as string[][], audits: [] as string[],
-    events: [] as { kind: string; dedupeKey?: string; data?: Record<string, unknown> }[],
   };
   const deliver = vi.fn<(term: string, text: string) => Promise<"sent">>(async () => "sent");
   const guard = { ok: o.guardOk ?? true };
@@ -61,7 +60,6 @@ function setup(over: Partial<LoopPolicy> = {}, o: { verdicts?: (ids: string[]) =
     },
     recipient: () => ({ ok: true, sessionId: "h1", via: "owner" }),
     mailbox,
-    recordEvent: (kind, refs) => (calls.events.push({ kind, dedupeKey: refs?.dedupeKey, data: refs?.data }), true),
     changed: () => undefined, now: () => t, log: () => undefined, headOf: (id) => (id === "old-h1" ? "h1" : id),
   };
   const loop = new CommentLoop(d);
@@ -123,7 +121,6 @@ describe("CommentLoop", () => {
     expect(it).toMatchObject({ state: "addressed", verified: "patch", addressedSha: "bbb2222" });
     expect(s.calls.replies).toEqual(["101:Addressed in bbb2222.\n\n<sub>(automated reply from Shipherd)</sub>"]);
     expect(s.calls.resolves).toEqual(["T1"]);
-    expect(s.calls.events).toEqual([{ kind: "comment_auto_handled", dedupeKey: `comment:${s.row.id}:101`, data: { who: "copilot", category: "fix", source: "model", verified: "patch" } }]);
     expect(it.repliedAt).not.toBeNull();
     expect(it.resolvedAt).not.toBeNull();
   });

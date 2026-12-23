@@ -38,8 +38,6 @@ test("manual by default; semi writes its preset; touching a managed switch shows
   expect(setting(s, "externalForcePush")).toBe("1");
   expect(setting(s, "externalCommentReply")).not.toBe("1");
   expect(loopGlobal(s)).toMatchObject({ "comments.enabled": true, "comments.reply": false, "ci.enabled": true, "ci.maxReruns": 1 });
-  // 半自动但还没选接活来源：提示一句。
-  await expect(page.getByTestId("automation-no-source")).toBeVisible();
 
   await openAutomationAdvanced(page);
   await expect(page.getByTestId("feature-row-ci_triage")).toHaveAttribute("data-state", "on");

@@ -1,5 +1,5 @@
 import {
-  BG_PRIORITIES, BG_QUOTA_ORDERS, BG_WINDOWS, BG_YIELDS, isBgKind,
+  BG_PRIORITIES, BG_QUOTA_ORDERS, BG_WINDOWS, BG_YIELDS, RETIRED_BG_KINDS, isBgKind,
   type BgKind, type BgKindOverride, type BgQuotaOrder, type BgWindow, type BgYield,
 } from "../../shared/background";
 import { M } from "../strings";
@@ -198,6 +198,7 @@ export function normalizeBgSetting(key: BgSettingKey, value: string): string {
       if (typeof v !== "object" || v === null || Array.isArray(v)) throw new BgSettingError(s.badKinds);
       const out: Partial<Record<BgKind, BgKindOverride>> = {};
       for (const [k, raw] of Object.entries(v as Record<string, unknown>)) {
+        if (RETIRED_BG_KINDS.includes(k)) continue;
         if (!isBgKind(k) || typeof raw !== "object" || raw === null || Array.isArray(raw)) throw new BgSettingError(s.badKinds);
         const o = parseOverride(raw)!;
         const fields = Object.keys(raw as object);

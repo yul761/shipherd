@@ -34,7 +34,7 @@ describe("Sidebar", () => {
 
   it("lists the entries in order and drops the old ones", () => {
     const html = render(null);
-    const order = [S.home, S.allWork, "Feature 11", "BTL-11", "Feature 12", "BTL-12", "BTL-9", S.shipherdNav, S.selfGroup, S.effectNav, S.audit, S.settings, S.keepAwake];
+    const order = [S.home, S.allWork, "Feature 11", "BTL-11", "Feature 12", "BTL-12", "BTL-9", S.shipherdNav, S.selfGroup, S.settings, S.keepAwake];
     let at = -1;
     for (const s of order) {
       const i = html.indexOf(s, at + 1);
@@ -74,7 +74,6 @@ describe("Sidebar", () => {
 describe("Notice (moved out of the Now page)", () => {
   it("keeps the notice keys", () => {
     expect(noticeKey({ kind: "routing", limited: [], fallbacks: 1 })).toBe("routing");
-    expect(noticeKey({ kind: "cost", breaker: { subjectKind: "ticket", subjectId: "BTL-1" } } as unknown as NowNotice)).toBe("cost:ticket:BTL-1");
   });
 
   it("an approval notice has a Take-a-look button", () => {
@@ -93,14 +92,12 @@ describe("HomeMore (the old Now page's run-status blocks)", () => {
   });
   const render = (v: NowView) => renderToStaticMarkup(createElement(HomeMore, { view: v, onOpen: () => {}, onOpenTicket: () => {}, liveTickets: new Set<string>(), onGo: () => {} }));
 
-  it("shows the live window, recent merges and the intake log", () => {
+  it("shows the live window, recent merges", () => {
     const html = render(view({
       merges: [{ id: 1, repoPath: "/r/app", kind: "wait", ticketKey: "BTL-1", branch: "b", otherTicket: null, otherBranch: null, files: [], createdAt: 1 }],
-      intake: [{ at: 1, key: "BTL-2", what: "started", detail: null }],
     }));
     expect(html).toContain(S.liveTitle);
     expect(html).toContain(S.nowRecentMerges);
-    expect(html).toContain('data-testid="now-intake"');
   });
 
   it("lists Shipherd's tell-you-only notices; the ones that need you are cards, not here", () => {
@@ -117,7 +114,6 @@ describe("HomeMore (the old Now page's run-status blocks)", () => {
   it("leaves out empty blocks", () => {
     const html = render(view());
     expect(html).not.toContain(S.nowRecentMerges);
-    expect(html).not.toContain('data-testid="now-intake"');
     expect(html).not.toContain("now-mem-card");
   });
 });
@@ -223,7 +219,7 @@ describe("AllWorkBody", () => {
     expect(render({ features: [{ ...feature(1), name: long }] })).toContain(`title="${long}"`);
   });
 
-  it("opens the stacks and intake fold only when a notice sent you here", () => {
+  it("opens the stacks fold only when a notice sent you here", () => {
     const fold = (open: boolean) => new RegExp(`aria-expanded="${open}"[^>]*>(?:(?!</button>).)*${S.hm.all.moreHeading}`);
     expect(render({ focusMore: "stacks" })).toMatch(fold(true));
     expect(render()).toMatch(fold(false));

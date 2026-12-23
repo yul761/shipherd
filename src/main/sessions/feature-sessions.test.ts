@@ -57,7 +57,6 @@ async function setup() {
   const retired: string[] = [];
   let submit: (termId: string, message: string) => Promise<"sent" | "exited" | "timeout"> = async (termId, message) => (submitted.push([termId, message]), "sent");
   let n = 0;
-  const events: Record<string, unknown>[] = [];
   const service = new SessionService({
     tickets, sessions, settings, ticketService, pty, features, featureHandoffs, handoffs, blocks,
     activity: (id) => activities.get(id) ?? null,
@@ -79,10 +78,9 @@ async function setup() {
     shipherdMcpConfig: () => "/mcp/shipherd.json",
     guidePath: (kind, paths) => (guidesAsked.push([kind, paths]), null),
     hidden: (id) => void retired.push(id),
-    recordEvent: (kind, refs) => (events.push({ kind, ...refs }), true),
   });
   return { blocks,
-    retired, events,
+    retired,
     service, featureService, ticketService, db, featureHandoffs, handoffs, sessions, tickets, features, spawned, pty, feature, fe, be, frontend, backend, mcpAsked, featureMcpAsked, settingsAsked,
     guidesAsked, shipherdWorkspace, activities, names, namesAsked, submitted, claude, logs, setSubmit: (f: typeof submit) => (submit = f),
   };
@@ -269,13 +267,6 @@ describe("fix sessions (design 2026-10-31)", () => {
     expect(sessions.get("new-2")?.model).toBe("sonnet");
     expect(s.opts.env.SHIPHERD_TICKET).toBeUndefined();
     expect(s.opts.env.SHIPHERD_SESSION).toBe("new-2");
-  });
-
-  it("records stuck_fix_opened once per fix session (ws-j)", async () => {
-    const { service, events, req, stuckId } = await stuckSetup();
-    await service.openFix(req);
-    await service.openFix(req);
-    expect(events).toEqual([expect.objectContaining({ kind: "stuck_fix_opened", sessionId: stuckId, ticketKey: "DMS-1" })]);
   });
 
   it("asks the guide as a ticket session with the stuck ticket's repos, also when resumed after closing", async () => {

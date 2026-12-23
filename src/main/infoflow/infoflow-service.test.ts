@@ -76,7 +76,6 @@ function setup(
   ]);
   /** 这些 ticket 在「找目标」那边看不到了（归档了），world 里照样找得到。 */
   const hidden = new Set<string>();
-  const paused = new Set<string>();
   const order = new Map<number, number[]>([[4, [1, 2]]]);
   const tickets = new TicketsRepo(db);
   const closedPrs = new Set<string>();
@@ -165,7 +164,6 @@ function setup(
     known: () => [],
     extract: () => (o.extract ?? (async () => ({ ok: true, items: [item({})], dropped: 0 })))(++extracts),
     cwdOf: () => "/",
-    paused: (id) => paused.has(id),
     remember: async (scope, text, findDup) => {
       if (o.rememberGate) await o.rememberGate;
       if (rememberFails > 0) {
@@ -215,7 +213,7 @@ function setup(
       return { ...it, source: d.nameOf(it.sessionId), action };
     });
   return {
-    svc, items, repo, conv, d, calls, previews, tickets, closedPrs, memory, ticket, sessions, order, turn, run, hidden, paused,
+    svc, items, repo, conv, d, calls, previews, tickets, closedPrs, memory, ticket, sessions, order, turn, run, hidden,
     extracts: () => extracts, setNow: (n: number) => (now = n), now: () => now,
   };
 }
@@ -616,17 +614,6 @@ describe("InfoflowService (BTL-272)", () => {
     t.turn("t50", USER, AGENT);
     await t.run();
     expect(t.items().map((i) => i.memory)).toEqual(["written", "written"]);
-  });
-
-  it("skips turns of a paused session without starving the others behind them", async () => {
-    const t = setup({ extract: decision() });
-    t.paused.add("t13");
-    const base = t.now() - FLOW_SETTLE_MS - 10_000;
-    for (let i = 0; i < 40; i++) t.turn("t13", USER, AGENT, "user", base + i);
-    t.turn("c4", USER, AGENT, "user", base + 100);
-    await t.run();
-    expect(t.extracts()).toBe(1);
-    expect(t.repo.pendingTurns(0, t.now(), 100)).toHaveLength(40);
   });
 
 
@@ -1104,8 +1091,8 @@ describe("InfoflowService (BTL-272)", () => {
       expect(ab.repo.asksSince(0).count).toBe(FLOW_MAX_ATTEMPTS + 1);
       expect(ab.repo.pendingTurns(0, ab.now(), 10)).toHaveLength(1);
 
-      // 熔断、限流、没装 claude：没真的跑，不算一次，也不算试了一次。
-      for (const error of ["rate_limited", "cost_paused", "claude_missing"]) {
+      // 限流、没装 claude：没真的跑，不算一次，也不算试了一次。
+      for (const error of ["rate_limited", "claude_missing"]) {
         const busy = setup({ extract: async () => ({ ok: false, later: true, error }) });
         busy.turn("c4", USER, AGENT);
         for (let i = 0; i < FLOW_MAX_ATTEMPTS + 1; i++) await busy.run();

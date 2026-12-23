@@ -1,10 +1,9 @@
 import { turnFilterArg, turnSendArg } from "./validate";
 import { describe, expect, it } from "vitest";
-import { backgroundActionArg, costSetArg, costSubjectArg } from "./validate";
+import { backgroundActionArg } from "./validate";
 import { convListOptsArg, convQueryArg, convRootArg } from "./validate";
-import { devMessageArg, forkIdArg, forkQuestionArg, messageIdArg, reportsPageArg } from "./validate";
+import { devMessageArg, messageIdArg, reportsPageArg } from "./validate";
 import { TASK_LIMIT } from "../../shared/control";
-import { FORK_QUESTION_MAX } from "../../shared/fork";
 import { CONV_LIST_MAX, CONV_QUERY_MAX } from "../../shared/conversation";
 import { commentActionArg, flakyActionArg, loopSetArg, policyScopeArg, boolArg, addRepoArg, CLOSE_RETRY_MAX, closeRetryArg, closeTicketArg, createFeatureArg, createTicketArg, dirArg, featureIdArg, inboxAnswerArg, inboxBehalfArg, inboxIdArg, inboxScopeArg, messageScopeArg, prStagesScopeArg, prUrlArg, linkUrlArg, openShipherdArg, openFeatureArg, openFixArg, clipboardTextArg, factIdArg, repoIdArg, routingActionArg, sessionIdArg, switchModelArg, sessionIdsArg, ticketKeyArg, updateRepoArg, updateTicketArg, versionArg, flowActArg, flowIdArg } from "./validate";
 import { EXTERNAL_LINK_MAX } from "../util/external-link";
@@ -195,19 +194,10 @@ describe("routingActionArg", () => {
   });
 });
 
-describe("cost and background IPC args (workstream L)", () => {
-  it("accepts a cost layer change and a subject, rejects anything else", () => {
-    expect(costSetArg({ scope: { kind: "repo", slug: "acme/web" }, overrides: { sessionCap: 5 } })).toEqual({ scope: { kind: "repo", slug: "acme/web" }, overrides: { sessionCap: 5 } });
-    expect(() => costSetArg({ scope: { kind: "global" }, overrides: [] })).toThrow();
-    expect(() => costSetArg({ scope: { kind: "global" }, overrides: {}, extra: 1 })).toThrow();
-    expect(costSubjectArg({ subjectKind: "ticket", subjectId: "T-1" })).toEqual({ subjectKind: "ticket", subjectId: "T-1" });
-    expect(costSubjectArg({ subjectKind: "session", subjectId: "abc-1" })).toEqual({ subjectKind: "session", subjectId: "abc-1" });
-    expect(() => costSubjectArg({ subjectKind: "session", subjectId: "a b" })).toThrow();
-    expect(() => costSubjectArg({ subjectKind: "repo", subjectId: "x" })).toThrow();
-  });
-
-  it("accepts pausing a known background kind only", () => {
-    expect(backgroundActionArg({ op: "pauseKind", kind: "intake" })).toEqual({ op: "pauseKind", kind: "intake" });
+describe("background IPC args (workstream L)", () => {
+  it("rejects kinds that are not registered", () => {
+    // 登记表现在是空的：删掉的种类也不认。
+    expect(() => backgroundActionArg({ op: "pauseKind", kind: "intake" })).toThrow();
     expect(() => backgroundActionArg({ op: "pauseKind", kind: "nope" })).toThrow();
     expect(() => backgroundActionArg({ op: "drop", kind: "intake" })).toThrow();
   });
@@ -293,23 +283,7 @@ describe("turn args (UI redesign layer 1)", () => {
 
 });
 
-describe("fork and report args (UI redesign layer 5)", () => {
-  it("forkIdArg takes only a positive integer", () => {
-    expect(forkIdArg(1)).toBe(1);
-    expect(forkIdArg(42)).toBe(42);
-    for (const bad of [0, -1, 1.5, "1", null, undefined, Number.NaN, 2 ** 60]) expect(() => forkIdArg(bad), String(bad)).toThrow();
-  });
-
-  it("forkQuestionArg trims, refuses blank and over-long questions", () => {
-    expect(forkQuestionArg("  为什么用 sqlite？ ")).toBe("为什么用 sqlite？");
-    expect(forkQuestionArg("问".repeat(FORK_QUESTION_MAX))).toHaveLength(FORK_QUESTION_MAX);
-    // 按字算：emoji 是两个 UTF-16 单元，也只算一个字。
-    expect([...forkQuestionArg("😀".repeat(FORK_QUESTION_MAX))]).toHaveLength(FORK_QUESTION_MAX);
-    for (const bad of ["  ", "", "x".repeat(FORK_QUESTION_MAX + 1), 5, null, undefined, ["q"]]) {
-      expect(() => forkQuestionArg(bad), typeof bad === "string" ? `len ${bad.length}` : String(bad)).toThrow();
-    }
-  });
-
+describe("report and dev message args (UI redesign layer 5)", () => {
   it("reportsPageArg takes limit 1–100 and an optional positive before", () => {
     expect(reportsPageArg({ limit: 1 })).toEqual({ limit: 1 });
     expect(reportsPageArg({ limit: 100, before: 1_700_000_000_000 })).toEqual({ limit: 100, before: 1_700_000_000_000 });

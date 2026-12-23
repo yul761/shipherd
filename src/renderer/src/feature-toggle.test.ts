@@ -23,7 +23,7 @@ describe("featuresView", () => {
   it("is ready with one row per feature when both are read", () => {
     const v = featuresView({ settings: SETTING_DEFAULTS, policy: EMPTY, error: null });
     expect(v.kind).toBe("ready");
-    if (v.kind === "ready") expect(v.rows).toHaveLength(9);
+    if (v.kind === "ready") expect(v.rows).toHaveLength(8);
   });
 });
 

@@ -1,13 +1,12 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { CONV_LIST_MAX, type ConvMessage } from "../../shared/conversation";
+import { CONV_LIST_MAX } from "../../shared/conversation";
 import { ConvRepo } from "../db/conv-repo";
 import { SessionsRepo } from "../db/sessions-repo";
 import { setLang } from "../i18n";
 import { M } from "../strings";
 import { memDb, tempDir } from "../test-utils";
-import { CONV_TEXT_MAX } from "./conv-parse";
 import { ConversationStore, RECENT_QA_QUESTION_CHARS, withRecentQa } from "./conversation-store";
 
 afterEach(() => setLang("zh"));
@@ -22,8 +21,7 @@ function env() {
   sessions.insertIfAbsent({ id: "c", ticketKey: null, cwd: "/w", origin: "shipherd", createdAt: 3000 });
   sessions.setReplacedBy("a", "b");
   sessions.setReplacedBy("b", "c");
-  const appended: string[] = [];
-  const store = new ConversationStore({ repo, sessions, onAppended: (r) => appended.push(r), now: () => 9999 });
+  const store = new ConversationStore({ repo, sessions });
   let key = 0;
   /** 在链根 a 下写一轮问答。 */
   const turn = (q: string, a: string, at: number, qa: "yes" | "no" | "pending" = "yes", sessionId = "a"): number => {
@@ -34,12 +32,8 @@ function env() {
     if (qa !== "pending") repo.setQa(id, qa, "rule");
     return id;
   };
-  return { db, sessions, repo, store, appended, turn };
+  return { sessions, repo, store, turn };
 }
-
-const fork = (forkId: number, role: "user" | "assistant", text: string, at: number, extra: Partial<Omit<ConvMessage, "id">> = {}): Omit<ConvMessage, "id"> => ({
-  rootSessionId: "a", sessionId: "c", role, text, at, forkId, qa: false, turnId: 0, ...extra,
-});
 
 describe("ConversationStore: any id on the chain means the chain", () => {
   it("lists, searches and summarises the same for a, b and c; unknown ids are empty", () => {
@@ -176,66 +170,6 @@ describe("ConversationStore.recentQa", () => {
     const e = env();
     e.turn("why?", "because", 100);
     expect(e.store.recentQa("a", 6000).startsWith("# Recent questions and answers")).toBe(true);
-  });
-});
-
-describe("ConversationStore.append (fork messages, layer 5)", () => {
-  it("opens a fork turn on a user message and hangs the reply on it", () => {
-    const e = env();
-    const q = e.store.append(fork(1, "user", "分叉问一下？", 100, { qa: true }));
-    expect(q).toMatchObject({ forkId: 1, qa: false, rootSessionId: "a", sessionId: "c", role: "user", text: "分叉问一下？" });
-    const a = e.store.append(fork(1, "assistant", "分叉的回答", 101));
-    expect(a.turnId).toBe(q.turnId);
-    expect(e.repo.turn(q.turnId)).toMatchObject({ kind: "fork", forkId: 1, qa: "no", qaBy: "fork" });
-    const other = e.store.append(fork(2, "user", "另一个分叉", 102));
-    expect(other.turnId).not.toBe(q.turnId);
-  });
-
-  it("refuses non-fork messages and writes nothing", () => {
-    const e = env();
-    expect(() => e.store.append(fork(1, "user", "x", 1, { forkId: null }))).toThrow();
-    expect(e.db.prepare(`SELECT COUNT(*) AS n FROM conv_messages`).get()).toEqual({ n: 0 });
-    expect(e.db.prepare(`SELECT COUNT(*) AS n FROM conv_turns`).get()).toEqual({ n: 0 });
-    expect(e.appended).toEqual([]);
-  });
-
-  it("files under the chain root and tells the page about the root", () => {
-    const e = env();
-    const m = e.store.append(fork(1, "user", "x", 1, { rootSessionId: "b" }));
-    expect(m.rootSessionId).toBe("a");
-    expect(e.appended).toEqual(["a"]);
-  });
-
-  it("an assistant message with no fork turn yet opens one", () => {
-    const e = env();
-    const a = e.store.append(fork(3, "assistant", "先回答了", 1));
-    expect(e.repo.turn(a.turnId)).toMatchObject({ kind: "fork", forkId: 3 });
-  });
-
-  it("never shows up in recentQa, even when the fork turn is marked yes", () => {
-    const e = env();
-    const q = e.store.append(fork(1, "user", "分叉问一下？", 100));
-    e.store.append(fork(1, "assistant", "分叉的回答", 101));
-    e.repo.setQa(q.turnId, "yes", "judge");
-    expect(e.store.recentQa("a", 6000)).toBe("");
-  });
-
-  it("caps very long text", () => {
-    const e = env();
-    const m = e.store.append(fork(1, "assistant", "长".repeat(CONV_TEXT_MAX + 5000), 1));
-    expect([...m.text].length).toBeLessThanOrEqual(CONV_TEXT_MAX + 40);
-  });
-});
-
-describe("ConversationStore.byFork", () => {
-  it("returns one fork's messages in time order", () => {
-    const e = env();
-    e.store.append(fork(1, "user", "1 问", 10));
-    e.store.append(fork(2, "user", "2 问", 11));
-    e.store.append(fork(1, "assistant", "1 答", 12));
-    e.store.append(fork(2, "assistant", "2 答", 13));
-    expect(e.store.byFork(1).map((m) => m.text)).toEqual(["1 问", "1 答"]);
-    expect(e.store.byFork(99)).toEqual([]);
   });
 });
 

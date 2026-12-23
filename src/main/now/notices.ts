@@ -1,7 +1,5 @@
-import type { IntakeNoticeInfo } from "../../shared/intake";
 import type { AvailabilityView } from "../../shared/availability";
-import type { CostBreakerView } from "../../shared/cost";
-import type { CiUndelivered, NowNotice, NowTarget } from "../../shared/types";
+import type { CiUndelivered, NowNotice } from "../../shared/types";
 import type { CommentsWaiting } from "../../shared/loop";
 import type { StackNoticeInfo } from "../../shared/stacks";
 
@@ -25,14 +23,6 @@ export function ciNotices(list: CiUndelivered[], title: (ticketKey: string) => s
   return list.map((ci) => ({ kind: "ci_undelivered" as const, ci, title: title(ci.ticketKey), target: { page: "ticket" as const, key: ci.ticketKey, sessionId: ci.sessionId } }));
 }
 
-/** 成本熔断（工作流 L）：暂停的排在前面，其次降档、提醒。target：「打开」去哪儿（找不到为 null）。 */
-export function costNotices(views: readonly CostBreakerView[], targetOf: (v: CostBreakerView) => NowTarget | null): NowNotice[] {
-  const order = { paused: 0, downgraded: 1, warned: 2 } as const;
-  return [...views]
-    .sort((a, b) => order[a.state] - order[b.state] || (a.trippedAt ?? 0) - (b.trippedAt ?? 0))
-    .map((breaker) => ({ kind: "cost" as const, breaker, target: targetOf(breaker) }));
-}
-
 /** 评论闭环（工作流 I）：等你看的、该送没送出去的评论，每个 PR 一条，点开去 ticket。 */
 export function commentNotices(list: CommentsWaiting[], title: (ticketKey: string) => string | null): NowNotice[] {
   return list.map((w) => ({ kind: "comments_waiting" as const, waiting: w, title: title(w.ticketKey), target: { page: "ticket" as const, key: w.ticketKey, sessionId: null } }));
@@ -43,11 +33,6 @@ export function stackNotices(list: StackNoticeInfo[]): NowNotice[] {
   return list.map((n) => ({ kind: "stack" as const, stack: n, target: n.ticketKey ? { page: "ticket" as const, key: n.ticketKey, sessionId: null } : null }));
 }
 
-/** 自动接活（工作流 N）：要你决定的 ticket，每个一条。 */
-export function intakeNotices(list: IntakeNoticeInfo[]): NowNotice[] {
-  return list.map((item) => ({ kind: "intake" as const, item }));
-}
-
 /**
  * 「现在」页和「谁该动」看板共用的那一份 Shipherd 提醒：每个来源一项、都是必填的（index.ts 里漏接一个来源是类型错误），
  * 按这个顺序排。
@@ -55,16 +40,14 @@ export function intakeNotices(list: IntakeNoticeInfo[]): NowNotice[] {
 export interface NoticeSources {
   built: NowNotice[];
   ci: NowNotice[];
-  cost: NowNotice[];
   comments: NowNotice[];
   stack: NowNotice[];
-  intake: NowNotice[];
   /** 总控替你答了的（BTL-269 A2）。 */
   behalf: NowNotice[];
   /** 信息流转（BTL-272）：要你点头的、已同步的、没处理完的、到了每天上限的。 */
   infoflow: NowNotice[];
 }
-const NOTICE_ORDER: readonly (keyof NoticeSources)[] = ["built", "ci", "cost", "comments", "stack", "intake", "behalf", "infoflow"];
+const NOTICE_ORDER: readonly (keyof NoticeSources)[] = ["built", "ci", "comments", "stack", "behalf", "infoflow"];
 export function collectNotices(s: NoticeSources): NowNotice[] {
   return NOTICE_ORDER.flatMap((k) => s[k]);
 }

@@ -1,9 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
-  AUTOMATION_PRESETS, automationDisplay, externalOverride, GOVERNED_SETTINGS, isAutomationLevel, overlayIntake, overlayLoop, overlayStack, presetLayer, stackLevel,
+  AUTOMATION_PRESETS, automationDisplay, externalOverride, GOVERNED_SETTINGS, isAutomationLevel, overlayLoop, overlayStack, presetLayer, stackLevel,
   type GovernedCurrent,
 } from "./automation";
-import { INTAKE_POLICY_DEFAULTS } from "./intake";
 import { LOOP_POLICY_DEFAULTS } from "./loop-policy";
 import { STACK_POLICY_DEFAULTS } from "./stacks";
 
@@ -23,7 +22,6 @@ describe("automation presets", () => {
     expect(Object.values(m.settings).every((v) => v === "0")).toBe(true);
     for (const [k, v] of Object.entries(m.loop)) expect(v).toEqual((LOOP_POLICY_DEFAULTS as unknown as Record<string, unknown>)[k]);
     expect(m.stacks.autoRebase).toBe(STACK_POLICY_DEFAULTS.autoRebase);
-    expect(m.intake).toEqual({ enabled: INTAKE_POLICY_DEFAULTS.enabled, autoStart: INTAKE_POLICY_DEFAULTS.autoStart });
     expect(automationDisplay("manual", blank())).toEqual({ display: "manual", differs: [] });
   });
 
@@ -39,7 +37,6 @@ describe("automation presets", () => {
     expect(s.settings.externalCiRerun).toBe("1");
     expect(s.stacks.autoRebase).toBe(true);
     expect([s.settings.externalBranchPush, s.settings.externalForcePush, s.settings.externalPrOpen]).toEqual(["1", "1", "1"]);
-    expect(s.intake).toEqual({ enabled: true, autoStart: true });
   });
 });
 
@@ -50,7 +47,6 @@ describe("presetLayer", () => {
     expect(presetLayer("loop", existing, "semi")).toEqual({
       "ci.flakyTests": ["a"], "comments.enabled": true, "comments.reply": false, "comments.resolve": false, "ci.enabled": true, "ci.maxReruns": 1,
     });
-    expect(presetLayer("intake", { autoStart: false, maxSize: "small" }, "semi")).toEqual({ enabled: true, maxSize: "small" });
   });
 });
 
@@ -60,7 +56,6 @@ describe("automationDisplay", () => {
     layers: [
       { family: "loop", scope: "global", label: "", values: presetLayer("loop", {}, "semi") },
       { family: "stacks", scope: "global", label: "", values: presetLayer("stacks", {}, "semi") },
-      { family: "intake", scope: "global", label: "", values: presetLayer("intake", {}, "semi") },
     ],
   });
 
@@ -106,14 +101,6 @@ describe("epic overlays", () => {
     expect(externalOverride("semi", "externalForcePush")).toBe("1");
     expect(externalOverride("semi", "externalCommentReply")).toBe("0");
     expect(externalOverride("semi", "externalIssuePost")).toBeUndefined();
-  });
-
-  it("maps an epic level onto intake: only whether it starts, never whether intake is on (BTL-246 §7)", () => {
-    const off = { ...INTAKE_POLICY_DEFAULTS, enabled: false, autoStart: false, maxSize: "small" as const };
-    expect(overlayIntake(off, null)).toBe(off);
-    expect(overlayIntake(off, "semi")).toEqual({ ...off, autoStart: true });
-    const on = { ...INTAKE_POLICY_DEFAULTS, enabled: true, autoStart: true, clarifyMode: "session" as const };
-    expect(overlayIntake(on, "manual")).toEqual({ ...on, autoStart: false, clarifyMode: "notify" });
   });
 
   it("decides a stack's level from all its layers", () => {

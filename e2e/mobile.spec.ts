@@ -3,11 +3,11 @@ import { IPC } from "../src/shared/ipc";
 import { startLoopbackRecorder } from "../src/main/testing/loopback-recorder";
 import { createMockRelay } from "../src/main/testing/mock-relay";
 import { fullTime } from "../src/renderer/src/time-text";
-import { completeWizard, expect, openSettingsTab, test } from "./fixtures";
+import { completeWizard, expect, openSettingsTab, test, auditKinds } from "./fixtures";
 
 // 手机桥（BTL-302）：设置 → 手机。真的 worker 线程（经 ?nodeWorker 打包的那个）连本机的假中转。
 test.describe("phone bridge", () => {
-  test("without the internal switch there is no phone tab or audit section, and the bridge cannot be turned on (BTL-307)", async ({ makeSandbox, launch }) => {
+  test("without the internal switch there is no phone tab, and the bridge cannot be turned on (BTL-307)", async ({ makeSandbox, launch }) => {
     const s = makeSandbox();
     const { page } = await launch(s);
     await completeWizard(page, s);
@@ -15,9 +15,6 @@ test.describe("phone bridge", () => {
     await expect(page.getByTestId("settings-tab-mobile")).toHaveCount(0);
     const r = await page.evaluate((channel) => (window as unknown as { shipherd: { invoke(c: string, on: boolean): Promise<unknown> } }).shipherd.invoke(channel, true), IPC.mobileSetEnabled);
     expect(r).toMatchObject({ ok: false });
-    await page.locator(".sidebar").getByRole("button", { name: S.audit, exact: true }).click();
-    await expect(page.getByTestId("external-audit")).toBeVisible();
-    await expect(page.getByTestId("mobile-audit")).toHaveCount(0);
   });
 
   test("off by default; turned on it pairs through a local relay, shows the QR code, audits what it sends, and turns off cleanly", async ({ makeSandbox, launch }) => {
@@ -63,10 +60,8 @@ test.describe("phone bridge", () => {
       await expect(page.getByTestId("mobile-pairing")).toBeHidden();
       await expect.poll(() => relay.rooms.size, { timeout: 10_000 }).toBe(0);
 
-      // 往中转发的每一次都在审计页：单独一栏，不混进对外动作那一栏（审查 3）。
-      await page.locator(".sidebar").getByRole("button", { name: S.audit, exact: true }).click();
-      await expect(page.getByTestId("mobile-audit").locator("tbody tr").filter({ hasText: S.mobile.auditKind }).first()).toBeVisible();
-      await expect(page.getByTestId("external-audit").locator("tbody tr").filter({ hasText: S.mobile.auditKind })).toHaveCount(0);
+      // 往中转发的每一次都记进 external_action_audit。
+      await expect.poll(() => auditKinds(s)).toContain("mobile_bridge");
 
       // 关掉：连接断开。
       await openSettingsTab(page, "mobile");

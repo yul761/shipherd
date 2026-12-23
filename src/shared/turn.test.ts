@@ -49,10 +49,7 @@ describe("mostUrgent", () => {
 });
 
 describe("noticeNeedsYou", () => {
-  const breaker = (state: "warned" | "downgraded" | "paused") => ({ kind: "cost", breaker: { state }, target: null }) as unknown as NowNotice;
   it("action notices count, info notices do not", () => {
-    expect(noticeNeedsYou(breaker("paused"))).toBe(true);
-    expect(noticeNeedsYou(breaker("warned"))).toBe(false);
     expect(noticeNeedsYou({ kind: "shared_mcp_failed", error: "x" })).toBe(false);
     expect(noticeNeedsYou({ kind: "routing", limited: [], fallbacks: 0 })).toBe(false);
     expect(noticeNeedsYou({ kind: "approval", target: { page: "shipherd", sessionId: null }, title: null })).toBe(true);
@@ -67,9 +64,6 @@ describe("noticeNeedsYou", () => {
     // 有层的 ticket 关掉了：整个栈停着，要你把它移出栈（BTL-278 复核）
     expect(noticeNeedsYou(stack("ticket_closed"))).toBe(true);
     expect(noticeNeedsYou(stack("held_below"))).toBe(false);
-    const intake = (state: string) => ({ kind: "intake", item: { state } }) as unknown as NowNotice;
-    expect(noticeNeedsYou(intake("needs_decision"))).toBe(true);
-    expect(noticeNeedsYou(intake("queued"))).toBe(false);
     // 总控已代答（BTL-269 A2）：只是告诉你一声，可以改，但不算等你。
     expect(noticeNeedsYou({ kind: "behalf_answered", askId: 1, question: "q", answer: "a", by: "c", at: 0, target: { page: "shipherd", sessionId: null }, title: null })).toBe(false);
     // 信息流转（BTL-272）：等确认的要你动手；已替你同步的只是提示。

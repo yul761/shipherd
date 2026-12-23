@@ -46,6 +46,13 @@ test("a new ticket without a PR opens on its overview and remembers the terminal
   await expect(page.getByRole("heading", { name: "E2E-1", exact: true })).toBeVisible();
   await expect(pageTab(page, S.lay.tabTerminal)).toHaveAttribute("aria-selected", "true");
   await expect(page.locator(".terminal-wrap")).toHaveCount(1);
+
+  // 页签总是开着：再点一下当前页签不会收起；重新加载后还是「终端」。
+  await pageTab(page, S.lay.tabTerminal).click();
+  await expect(page.locator(".ticket-page .page-tabs-panel")).toHaveCount(1);
+  await page.reload();
+  await sidebarTicket(page, "E2E-1").click();
+  await expect(pageTab(page, S.lay.tabTerminal)).toHaveAttribute("aria-selected", "true");
 });
 
 // 「CI 挂了的 ticket 从首页卡片进来落在 PR 页签」那条删了（BTL-281）：CI 挂了是哪种轮次在 src/shared/turn.test.ts，

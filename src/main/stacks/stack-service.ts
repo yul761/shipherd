@@ -86,8 +86,6 @@ export interface StackServiceDeps {
   deliver(to: StackMailTo, text: string, topic?: "verify"): Promise<boolean>;
   /** 撤回还排在信箱里没送的那条冲突（BTL-278：层收回来了、冲突没了，旧的 rebase 指令不能再送进去）。 */
   withdraw?(to: StackMailTo, topic?: "verify"): void;
-  /** 度量（契约 4.7）。 */
-  record?(kind: string, data: Record<string, string | number | boolean | null>, dedupeKey?: string): void;
   /** 栈或提醒变了（推给界面）。 */
   onChange?(): void;
   /** Shipherd 自己关掉了一个 draft（退回普通分支）：记下来，ticket 不因为它变成「待决定」（BTL-270）。 */
@@ -594,7 +592,6 @@ export class StackService {
       this.patchRun(run.id, { actor: by, ...(asked ? { confirms: asked.id } : {}) });
       run = this.d.repo.run(run.id);
     }
-    if (asked) this.d.record?.("stack.confirmed", { by, why: asked.detail.confirm?.why ?? null, outcome: run?.outcome ?? null });
     // 等着的强推：这次 run 刚读过 PR；推的时候按 lease 推（远端被别人推过就不盖）
     if (run && isSettledOutcome(run.outcome)) await this.pushPending(this.d.repo.get(stackId)!, true);
     // 认不出推到哪个 remote，手动也推迟了（改写了也推不出去）：不算成功，说清楚怎么指定
@@ -779,7 +776,6 @@ export class StackService {
         if (l) this.d.repo.updateLayer(l.id, { tipSha: t.oldTip });
       }
       this.d.repo.updateStack(stack.id, { trunkSha });
-      this.d.record?.("stack.rollback", { trigger, layers: changed.length });
       return this.d.repo.run(runId);
     }
     this.syncRecords(stack, open, res.tips, trunkSha, true, bottomOldParent !== null);
@@ -795,9 +791,6 @@ export class StackService {
     };
     const reason = applied.pushFailed.length ? applied.pushFailed.map((f) => `push ${f.branch}: ${f.error}`).join("; ") : null;
     this.d.repo.finishRun(runId, { outcome: "rebased", reason, detail });
-    this.d.record?.(o.autosquash ? "stack.autosquash" : "stack.rebase", {
-      trigger, mode, layers: changed.length, mergeMethod: detail.mergeMethod ?? null, pushed: applied.pushed.length, unpushed: applied.unpushed.length,
-    });
     this.d.log(`stacks: stack ${stack.id} ${trigger}: rebased ${changed.map((t) => `${t.branch} ${sha7(t.oldTip)}→${sha7(t.newTip)}`).join(", ")}`);
     const asked = await this.askToVerify(stack, open, changed, applied, applyLayers);
     if (asked.length > 0) this.patchRun(runId, { verifyAsked: asked });
@@ -846,7 +839,6 @@ export class StackService {
     const layers = this.d.repo.layers(stack.id);
     const push = branches.some((b) => this.d.external.allowed("force_push", { repoSlug: stack.repoSlug, ticketKey: layers.find((l) => l.branch === b)?.ticketKey ?? null }));
     this.d.repo.finishRun(runId, { outcome: "needs_confirm", reason, detail: { confirm: { why, branches, push, toSession: this.policyOf(stack).conflictToSession }, inputs, autosquash: o.autosquash || undefined } });
-    this.d.record?.("stack.needs_confirm", { why, layers: branches.length });
     this.d.log(`stacks: stack ${stack.id}: not rewriting ${branches.join(", ")} without a confirm (${why})`);
     return this.d.repo.run(runId);
   }
@@ -938,7 +930,6 @@ export class StackService {
     const fresh = this.d.repo.recordRepeatable(stack.id, trigger, outcome, reason, detail);
     if (fresh) {
       this.d.log(`stacks: stack ${stack.id} ${trigger} ${outcome}: ${reason}`);
-      if (outcome === "deferred") this.d.record?.("stack.deferred", { trigger, reason: reason.slice(0, 80) }, `${stack.id}:${reason}:${Math.floor(this.d.now() / 3600_000)}`);
     }
     return this.d.repo.lastRun(stack.id);
   }
@@ -1114,7 +1105,6 @@ export class StackService {
     };
     this.d.repo.finishRun(runId, { outcome: "conflict", reason: `${res.branch}: ${res.files.join(", ")}`, detail });
     if (!handed) {
-      this.d.record?.("stack.conflict", { files: res.files.length });
       // 上一次改写后的核对请求说的是旧顶端：不管冲突交不交给 session，都先撤掉（BTL-278）
       if (layer.ticketKey) this.d.withdraw?.(mailTo(stack, { ...layer, ticketKey: layer.ticketKey }), "verify");
       if (policy.conflictToSession) await this.deliverConflict(stack, runId);
@@ -1323,7 +1313,6 @@ export class StackService {
           // 流程要 draft、PR 留着 draft：记下标记，reconcilePrs 不把它改回 draft 层、也不再提升
           const workflowDraftAt = pr.isDraft && gate.mode === "draft" ? this.d.now() : null;
           this.d.repo.updateLayer(layer.id, { state: "ready", mode: "branch", draftSince: null, workflowDraftAt });
-          this.d.record?.("stack.pr_open", { kind: "ready" });
         }
         return;
       }
@@ -1362,7 +1351,6 @@ export class StackService {
       this.d.repo.updateLayer(layer.id, {
         state: "ready", mode: "branch", prNumber: r.value.number, prUrl: r.value.url, draftSince: null, workflowDraftAt: gate.mode === "draft" ? this.d.now() : null,
       });
-      this.d.record?.("stack.pr_open", { kind: gate.mode === "draft" ? "create_draft" : "create" });
     } catch (e) {
       this.d.log(`stacks: promoting ${layer.branch} failed`, e);
     }
@@ -1461,7 +1449,6 @@ export class StackService {
         gh.prCreate(repo, slug, { base: base0, head: layer.branch, title, body, draft: true, labels: lr.ran ? [label] : [] }));
       if (!r.ran) return { ok: false, message: t.switchOff("pr_open") };
       this.d.repo.updateLayer(layer.id, { mode: "draft", state: "draft", prNumber: r.value.number, prUrl: r.value.url, draftSince: this.d.now(), workflowDraftAt: null });
-      this.d.record?.("stack.pr_open", { kind: "draft" });
       this.changed();
       return { ok: true };
     } catch (e) {
@@ -2023,8 +2010,6 @@ export class StackService {
     const local = await get(["--local", "--get", "rerere.enabled"]);
     // git 出错：这次不算看过，下次再看
     if (local.code !== 0 && local.code !== 1) return void this.rerereChecked.delete(key);
-    let cleaned = false;
-    let failed = false;
     if (local.code === 0 && local.stdout.trim() === "true") {
       const others = [await get(["--local", "--get", "rerere.autoUpdate"]), await get(["--global", "--get", "rerere.enabled"]), await get(["--system", "--get", "rerere.enabled"])];
       if (others.some((r) => r.code !== 0 && r.code !== 1)) return void this.rerereChecked.delete(key);
@@ -2032,7 +2017,6 @@ export class StackService {
         const u = await get(["--local", "--unset", "rerere.enabled"]);
         if (u.code !== 0) {
           // 同一个键有多个值（退出码 5）之类：不是旧版那一行，记下来不再每轮重试
-          failed = true;
           this.d.log(`stacks: leaving rerere on in ${key}: git config --unset exited ${u.code} ${u.stderr.trim()}`);
         } else {
           const common = await runGit(key, ["rev-parse", "--git-common-dir"]).catch(() => null);
@@ -2042,13 +2026,11 @@ export class StackService {
           } catch (e) {
             this.d.log(`stacks: moving ${rr} aside failed`, e);
           }
-          cleaned = true;
           this.d.log(`stacks: turned off the rerere an older Shipherd enabled in ${key}`);
         }
       }
     }
     this.markRerereDone(key);
-    this.d.record?.("stack.rerere_cleanup", { cleaned, failed });
   }
 
   /** 第 3.6 节：每个仓库每 5 分钟 fetch 一次（force = 现在就要）；同一个仓库串行。返回这次真的 fetch 了。 */

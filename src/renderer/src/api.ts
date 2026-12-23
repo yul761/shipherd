@@ -3,10 +3,8 @@ import type { AutomationLevel, AutomationState } from "../../shared/automation";
 import type { TicketGlance } from "../../shared/ticket-glance";
 import type { CloseLeftoversResult, ClosePreview } from "./close-ticket-outcome";
 import { normTurnFilter, type TurnBoard, type TurnFilter, type TurnSendReason } from "../../shared/turn";
-import type { IntakeActResult, IntakeAction, IntakeClassifyEdit, IntakeEffect, IntakePolicyOverrides, IntakePolicySetResult, IntakePolicyView, IntakeView } from "../../shared/intake";
 import type { MemoryHistoryPoint } from "../../shared/mem-usage";
-import type { ConvListOpts, ConvMessage, ConvPage } from "../../shared/conversation";
-import type { DevSendResult, ForkView, RememberResult } from "../../shared/fork";
+import type { ConvListOpts, ConvMessage, ConvPage, DevSendResult } from "../../shared/conversation";
 import type { ActivityEvent } from "../../shared/activity";
 import type { Lang } from "../../shared/i18n";
 import type { AppMenuAction, UpdateCheckResult, UpdateView } from "../../shared/update";
@@ -25,9 +23,6 @@ import type { CommentAction, CommentItemView, FlakyAction, FlakyEntry, LoopEffec
 import type { MemoryView, WhyEntry } from "../../shared/memory";
 import type { RoutingAction, RoutingView, SessionLimitView, SwitchModelResult } from "../../shared/model-routing";
 import type { BackgroundAction, BackgroundStatusView } from "../../shared/background";
-import type { CostBreakerView, CostPolicyOverrides, CostResumeResult, CostSetResult, CostSubjectKind, CostView } from "../../shared/cost";
-import type { ExternalActionEntry } from "../../shared/external";
-import type { MetricsOverview } from "../../shared/metrics";
 import type { InterruptsAction, InterruptsActResult, InterruptsState, ProfileScan } from "../../shared/interrupts";
 import type { StackActionResult, StackLayerMode, StackPolicyLayer, StackPolicyOverrides, StackPolicySetResult, StackPolicyView, StacksFilter, StacksView } from "../../shared/stacks";
 import type { EditableSettingKey, EditableSettings } from "../../shared/settings";
@@ -130,7 +125,6 @@ export const api = {
   messages: (scope: MessageScope) => call<MessageView[]>(IPC.messagesList, scope),
   /** 「现在送进去」（BTL-269）。 */
   deliverNow: (id: string) => call<DeliverNowResult>(IPC.messagesDeliverNow, id),
-  metrics: (days?: number) => call<MetricsOverview>(IPC.metricsView, days),
   openShipherdSession: (req: OpenShipherdSessionRequest) => call<OpenSessionResult>(IPC.shipherdOpenSession, req),
   openFixSession: (req: OpenFixSessionRequest) => call<OpenSessionResult>(IPC.sessionOpenFix, req),
   scanRepos: (dir: string) => call<ScanResult>(IPC.reposScan, dir),
@@ -186,7 +180,7 @@ export const api = {
   stacksPolicyLayers: () => call<StackPolicyLayer[]>(IPC.stacksPolicyLayers),
   loopFlaky: () => call<FlakyEntry[]>(IPC.loopFlakyList),
   loopFlakyAct: (a: FlakyAction) => call<boolean>(IPC.loopFlakyAct, a),
-  /** 给「效果」页（工作流 H）：最近 days 天（1–365，默认 30）评论闭环和 CI 分类做了什么。 */
+  /** 给「评论与 CI」设置页：最近 days 天（1–365，默认 30）评论闭环和 CI 分类做了什么。 */
   loopEffect: (days?: number) => call<LoopEffect>(IPC.loopEffect, days ?? 30),
   interruptsState: () => call<InterruptsState>(IPC.interruptsState),
   interruptsAct: (a: InterruptsAction) => call<InterruptsActResult>(IPC.interruptsAct, a),
@@ -197,22 +191,10 @@ export const api = {
   prPolicySet: (scope: PrScope, overrides: PrPolicyOverrides) => call<void>(IPC.prPolicySet, { scope, overrides }),
   policyLayers: () => call<{ products: { id: number; name: string }[]; repos: { slug: string }[] }>(IPC.policyLayers),
   reviewQueue: () => call<ReviewQueueItem[]>(IPC.reviewQueue),
-  intakeView: () => call<IntakeView>(IPC.intakeView),
-  intakeEffect: (days?: number) => call<IntakeEffect>(IPC.intakeEffect, days ?? 30),
-  intakePolicyGet: (scope: PolicyScope) => call<IntakePolicyView>(IPC.intakePolicyGet, scope),
-  intakePolicySet: (scope: PolicyScope, overrides: IntakePolicyOverrides) => call<IntakePolicySetResult>(IPC.intakePolicySet, { scope, overrides }),
-  intakeClassify: (e: IntakeClassifyEdit) => call<IntakeActResult>(IPC.intakeClassify, e),
-  intakePoll: () => call<IntakeActResult>(IPC.intakePoll),
-  intakeAct: (a: IntakeAction) => call<IntakeActResult>(IPC.intakeAct, a),
   availability: () => call<AvailabilityView>(IPC.availabilityGet),
   /** 模型路由（3.0）：act 返回错误文字，成功为 null。 */
   routingView: () => call<RoutingView>(IPC.routingView),
   routingAct: (a: RoutingAction) => call<string | null>(IPC.routingAct, a),
-  /** 花费上限和成本熔断（工作流 L）。 */
-  costView: (scope: PolicyScope) => call<CostView>(IPC.costView, scope),
-  costSet: (scope: PolicyScope, overrides: CostPolicyOverrides) => call<CostSetResult>(IPC.costSet, { scope, overrides }),
-  costResume: (subjectKind: CostSubjectKind, subjectId: string) => call<CostResumeResult>(IPC.costResume, { subjectKind, subjectId }),
-  costBreakers: () => call<CostBreakerView[]>(IPC.costBreakers),
   /** 后台调度（工作流 L）。 */
   backgroundStatus: () => call<BackgroundStatusView>(IPC.backgroundStatus),
   backgroundAct: (a: BackgroundAction) => call<void>(IPC.backgroundAct, a),
@@ -248,7 +230,6 @@ export const api = {
   featurePolicy: () => call<FeaturePolicyState>(IPC.settingsFeaturePolicy),
   /** 改全局那一层的一个功能开关，同层其他覆盖保留。 */
   policyPatch: (p: { family: PolicyFamily; key: string; value: boolean }) => call<void>(IPC.settingsPolicyPatch, p),
-  externalAudit: () => call<ExternalActionEntry[]>(IPC.externalAuditList),
   memoryView: (ticketKey: string) => call<MemoryView>(IPC.memoryView, ticketKey),
   autostart: () => call<AutostartState>(IPC.appAutostartGet),
   language: () => call<Lang>(IPC.appLanguage),
@@ -268,7 +249,6 @@ export const api = {
   mobilePair: () => call<PairStartResult>(IPC.mobilePair),
   mobileCancelPair: () => call<void>(IPC.mobileCancelPair),
   mobileUnpair: () => call<MobileBridgeView>(IPC.mobileUnpair),
-  mobileAudit: () => call<ExternalActionEntry[]>(IPC.mobileAudit),
   /** 应用菜单点了要界面做的事（BTL-253 / 254）。 */
   onAppMenu: (cb: (action: AppMenuAction) => void) => window.shipherd.on(IPC.appMenu, cb),
   memoryWhy: (ticketKey: string, factId: string) => call<WhyEntry[] | null>(IPC.memoryWhy, ticketKey, factId),
@@ -291,16 +271,10 @@ export const api = {
   convList: (sessionId: string, opts: ConvListOpts) => call<ConvPage>(IPC.convList, sessionId, opts),
   convSearch: (sessionId: string | null, query: string) => call<ConvMessage[]>(IPC.convSearch, sessionId, query),
   onConvAppended: (cb: (rootSessionId: string) => void) => window.shipherd.on(IPC.convAppended, cb),
-  /** 对话 tab（UI 重做第 5 层）：forkId 为 null 开一个新的分叉讨论，数字接着问那个分叉。 */
-  forkAsk: (rootSessionId: string, forkId: number | null, question: string) => call<{ forkId: number }>(IPC.forkAsk, rootSessionId, forkId, question),
-  forkSendConclusion: (forkId: number) => call<DevSendResult>(IPC.forkSendConclusion, forkId),
-  forkReaskFull: (forkId: number) => call<{ forkId: number }>(IPC.forkReaskFull, forkId),
-  forkList: (anyId: string) => call<ForkView[]>(IPC.forkList, anyId),
-  forkRemember: (forkId: number) => call<{ result: RememberResult }>(IPC.forkRemember, forkId),
+  /** 对话 tab 的输入框：发给开发 session。 */
   convSend: (anyId: string, text: string) => call<DevSendResult>(IPC.convSend, anyId, text),
   /** 总控对话区的汇报分页：before 是上一页最早一条汇报的 id（不是时间），不给是最新一页。 */
   inboxReports: (scope: InboxScope, o: { before?: number; limit: number }) => call<{ reports: InboxItemView[]; hasMore: boolean }>(IPC.inboxReports, scope, o),
-  onForkChanged: (cb: (rootSessionId: string) => void) => window.shipherd.on(IPC.forkChanged, cb),
   /** 对话里说的状态变化（BTL-272）：照做 / 不用 / 撤销 / 知道了。 */
   infoflowAct: (actionId: number, what: "apply" | "reject" | "undo" | "dismiss" | "retry" | "accept") => call<boolean>(IPC.infoflowAct, actionId, what),
   /** 工作流程（BTL-273）：设置页的各层；改一层（null 清掉）；ticket 首页、epic 页的流程条。 */

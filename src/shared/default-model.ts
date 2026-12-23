@@ -24,14 +24,6 @@ export function capModel(requested: string | null | undefined, def: string): str
   return r === d && ALIAS.test(requested) && !ALIAS.test(def) ? def : requested;
 }
 
-/** 已经拼好的 claude 参数过一遍上限（分叉照抄开发 session 的参数时用）。 */
-export function capModelArgs(args: readonly string[], def: string): string[] {
-  const at = args.indexOf("--model");
-  const model = capModel(at >= 0 ? args[at + 1] : null, def);
-  if (!model) return [...args];
-  return at >= 0 ? args.map((a, i) => (i === at + 1 ? model : a)) : ["--model", model, ...args];
-}
-
 /** 撞限后自动换的下一个模型：跳过高于默认模型的；没有就是 null。 */
 export function nextUnderDefault(current: string | null, next: (m: string | null) => string | null, def: string): string | null {
   const from = capModel(current, def);

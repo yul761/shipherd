@@ -7,7 +7,6 @@ import type { LoopPolicy } from "../../shared/loop-policy";
 import { M } from "../strings";
 import { classifyCiByRule, failedStep, failedTests, failureSignature, type CiVerdict } from "./ci-rules";
 import type { CiModelInput } from "./ci-model";
-import { safeRecord, type RecordEvent } from "./metrics";
 
 /**
  * CI 失败分类和自动重跑（工作流 I，设计补充第 4 节）。CiDelivery 递一条失败的结论之前问 decide：
@@ -51,7 +50,6 @@ export interface CiTriageDeps {
   wake(item: CiItem): void;
   /** 刚触发了重跑：马上重读这个条目（PrWatcher.soon）。 */
   soon(item: CiItem): void;
-  recordEvent: RecordEvent;
   /** 过一会儿再叫一次（在等重跑结果时用）；默认 setTimeout + unref。 */
   later?(ms: number, f: () => void): void;
   now(): number;
@@ -282,10 +280,6 @@ export class CiTriage {
     } else {
       this.d.repo.update(row.id, { state: "rerunning", reruns: row.reruns + 1, rerunAttempt: row.attempt, rerunAt: now }, now);
       this.checkedAt.set(row.id, now);
-      safeRecord(this.d.recordEvent, "ci_rerun", {
-        ticketKey: w.ticketKey, prId: w.prId, repoSlug: w.slug, dedupeKey: `ci_rerun:${row.id}:${row.reruns + 1}`,
-        data: { category: row.category, source: row.source, attempt: row.attempt, reruns: row.reruns + 1 },
-      }, this.d.log);
       this.d.log(`ci triage ${itemKey(item)}: reran run ${row.runId} (${row.reruns + 1})`);
       this.d.soon(item);
     }
@@ -323,10 +317,6 @@ export class CiTriage {
         this.d.log(`ci triage: ${n.kind} ${n.name} in ${slug || "(unknown repo)"} is flaky; listed automatically`);
       }
     }
-    safeRecord(this.d.recordEvent, "ci_flaky", {
-      ticketKey: w.ticketKey, prId: w.prId, repoSlug: w.slug, dedupeKey: `ci_flaky:${row.id}`,
-      data: { checks: row.checks.join(", "), tests: row.tests.length, wastedMs: wasted, reruns: row.reruns },
-    }, this.d.log);
     this.d.log(`ci triage ${itemKey(item)}: run ${row.runId} passed after ${row.reruns} rerun(s); ${Math.round(wasted / 1000)}s lost to flakiness`);
   }
 

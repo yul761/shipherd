@@ -8,12 +8,12 @@ import type { EditableSettingKey, EditableSettings } from "./settings";
 import type { AdvancedGroupId } from "./settings-layout";
 
 export const FEATURE_IDS = [
-  "ci_triage", "review_comments", "stacks", "intake", "fewer_interrupts", "hibernate", "routing_switch", "mem_relief", "shared_mcp",
+  "ci_triage", "review_comments", "stacks", "fewer_interrupts", "hibernate", "routing_switch", "mem_relief", "shared_mcp",
 ] as const;
 export type FeatureId = (typeof FEATURE_IDS)[number];
 
-export type PolicyFamily = "loop" | "stacks" | "intake";
-export const POLICY_FAMILIES: readonly PolicyFamily[] = ["loop", "stacks", "intake"];
+export type PolicyFamily = "loop" | "stacks";
+export const POLICY_FAMILIES: readonly PolicyFamily[] = ["loop", "stacks"];
 
 export type FeatureSwitch = { kind: "setting"; key: EditableSettingKey } | { kind: "policy"; family: PolicyFamily; key: string };
 
@@ -24,7 +24,6 @@ export const FEATURES: Record<FeatureId, { switches: readonly FeatureSwitch[]; g
   ci_triage: { switches: [pol("loop", "ci.enabled")], group: "loop" },
   review_comments: { switches: [pol("loop", "comments.enabled")], group: "loop" },
   stacks: { switches: [pol("stacks", "autoRebase")], group: "stacks" },
-  intake: { switches: [pol("intake", "enabled")], group: "intake" },
   // interruptChoiceDefaults（按你设的默认答案替你答）不进这一行，留在高级。
   fewer_interrupts: { switches: [set("interruptChoiceRule"), set("interruptSelfServe")], group: "interrupts" },
   hibernate: { switches: [set("hibernateEnabled")], group: "sessions" },
@@ -37,7 +36,6 @@ export const FEATURES: Record<FeatureId, { switches: readonly FeatureSwitch[]; g
 export const FEATURE_POLICY_KEYS: Record<PolicyFamily, readonly string[]> = {
   loop: ["ci.enabled", "comments.enabled"],
   stacks: ["autoRebase"],
-  intake: ["enabled"],
 };
 
 export interface PolicyOverrideEntry {
@@ -65,7 +63,6 @@ export interface FeatureRow {
   total: number;
   /** differing：覆盖值和全局值不一样的层数。 */
   otherScopes: { repos: number; products: number; differing: number };
-  needsSetup: "intake_source" | null;
   /** 「点进高级」去哪个分组。 */
   group: AdvancedGroupId;
 }
@@ -116,8 +113,7 @@ export function featureRows(settings: EditableSettings, policy: FeaturePolicySta
     }
     const total = def.switches.length;
     const state = on === 0 ? "off" : on === total ? "on" : "partial";
-    const needsSetup = id === "intake" && state !== "off" && (settings.intakeSource ?? "none") === "none" ? "intake_source" : null;
-    return { id, state, on, total, otherScopes: { repos, products, differing }, needsSetup, group: def.group };
+    return { id, state, on, total, otherScopes: { repos, products, differing }, group: def.group };
   });
 }
 

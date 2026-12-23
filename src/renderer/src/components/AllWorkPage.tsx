@@ -1,5 +1,5 @@
 // 全部工作（UI 重做第 2 层，spec §5.3）：新建按钮、「已归档」「未认领 session」两个入口，下面一张表——名字、谁该动、现在怎么样、进度。
-// 「更多」里是原来进度页上的栈、自动接活和待 review（第 3 层补回）。
+// 「更多」里是原来进度页上的栈和待 review（第 3 层补回）。
 // 状态全部来自 turn:board 的 scopes，这里只排序和显示；没有统计的行写「—」。
 import { useState } from "react";
 import type { ScopeTurnRow, TurnBoard } from "../../../shared/turn";
@@ -8,7 +8,6 @@ import type { Route } from "../App";
 import { barSegments, scopeLine, scopeRoute, scopeWho, ticketNowText, ticketWhoTurn } from "../home-view";
 import { S } from "../strings";
 import { GroupToggle } from "./HomeMore";
-import { IntakeQueue } from "./IntakeQueue";
 import { ReviewQueue } from "./ReviewQueue";
 import { WhoTag } from "./ScopeParts";
 import { ManagedStacks } from "./StacksPanel";
@@ -26,7 +25,7 @@ export interface AllWorkBodyProps {
   showUnclaimed?: boolean;
   now: number;
   /** 从提醒跳来：「更多」默认展开。 */
-  focusMore?: "stacks" | "intake";
+  focusMore?: "stacks";
   onNewTicket: () => void;
   onNewFeature: () => void;
   onGo: (r: Route) => void;
@@ -112,7 +111,6 @@ export function AllWorkBody(p: AllWorkBodyProps) {
         {moreOpen && (
           <>
             <ManagedStacks filter={{ featureId: null }} onOpenTicket={p.onOpenTicket} />
-            <IntakeQueue onOpenTicket={p.onOpenTicket} />
             <ReviewQueue onOpenTicket={p.onOpenTicket} />
           </>
         )}
