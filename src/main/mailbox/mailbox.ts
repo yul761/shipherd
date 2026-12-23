@@ -43,11 +43,12 @@ export const PROBE_DENSE_MS = 10 * 60_000;
 export const PROBE_FIRST_GAP_MS = 20_000;
 export const PROBE_MAX_GAP_MS = 5 * 60_000;
 /**
- * 寄给「总控」这个角色、不是寄给某一段对话的消息（BTL-279、BTL-313）：收件的总控不是现任了（另一个接替了它），改投给现任。
- * 不跟着走的：user（用户在那段对话里说的话）、refresh（换新后接着做）、instruction、convention（广播，各收各的）、cost（那段对话的花费）。
- * answer 是某段对话问出来的：它还开着就照样给它，关了才交给现任。
+ * 寄给总控的消息默认寄给的是「总控」这个角色，不是某一段对话（BTL-279、BTL-313）：收件的总控不是现任了（另一个接替了它），改投给现任。
+ * 这里只列不跟着走的，新加的类型默认跟着走：user（用户在那段对话里说的话）、refresh（换新后接着做）、instruction、
+ * convention（广播，各收各的）、cost（那段对话的花费）。
+ * answer 虽然跟着走，但它是某段对话问出来的：那段对话还开着就照样给它（successorOf）。
  */
-const FOLLOWS_ROLE = new Set<string>(["reply", "report", "brain", "answer", "ci", "merge", "stack", "comments", "shipherd", "fact", "review", "patrol"]);
+const STAYS_PUT: ReadonlySet<string> = new Set<MessageKind>(["user", "refresh", "instruction", "convention", "cost"]);
 /**
  * 「在确认」（unsure：记录说在干活、屏幕上画着空输入框、没有转圈和确认框，只是还没安静够久）挡了这么久就送进去（BTL-279）：
  * 判断不准时倾向送达。安静够 45 秒的早就放行了，挡这么久的是输出一直有点动静（状态栏、后台日志）的。
@@ -324,7 +325,7 @@ export class Mailbox {
 
   /** 这条该改投给谁（head）；不用改投为 null。只交给开着或休眠着的，免得在两个关着的之间来回改投。 */
   private successorOf(kind: string, to: string, memo: Map<string, string | null> | null = null): string | null {
-    if (!FOLLOWS_ROLE.has(kind)) return null;
+    if (STAYS_PUT.has(kind)) return null;
     try {
       const head = this.headOf(to);
       // 回答留给提问的对话：它开着或休眠着（会被叫醒）就不挪。

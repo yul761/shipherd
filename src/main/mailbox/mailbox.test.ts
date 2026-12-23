@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { runMailbox } from "../../../hook/mailbox";
-import type { Session } from "../../shared/types";
+import type { MessageKind, Session } from "../../shared/types";
 import { SessionMessagesRepo } from "../db/session-messages-repo";
 import type { DeliveryCheck } from "../sessions/delivery-guard";
 import type { DeliverResult } from "../sessions/pty-manager";
@@ -1338,6 +1338,17 @@ describe("Mailbox: getting into an idle session (BTL-269)", () => {
     expect(out).toContain("done");
     expect(w.repo.get(id)).toMatchObject({ status: "queued", toSession: "old" });
     expect(w.delivered).toEqual([]);
+  });
+
+  it("a kind nobody listed follows the role by default; the ones that belong to a conversation stay (BTL-313)", () => {
+    const w = world();
+    w.add("old", false);
+    w.add("new", true);
+    w.successors.set("old", "new");
+    const to = (kind: string) => w.repo.get(w.mb.send({ kind: kind as MessageKind, from: "t1", to: "old", featureId: 1, body: kind }).id)!.toSession;
+    // limit 是 BTL-312 要加的类型。
+    expect(to("limit")).toBe("new");
+    expect(["user", "refresh", "instruction", "convention", "cost"].map(to)).toEqual(["old", "old", "old", "old", "old"]);
   });
 
   it("an answer stays with the conversation that asked while it is open, and follows the role once it is closed (BTL-313)", async () => {
