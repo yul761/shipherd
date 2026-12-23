@@ -59,6 +59,15 @@ describe("currentCoordinator (BTL-313)", () => {
     expect(w.current()).toBe("a");
   });
 
+  it("an open one stays current over a newer hibernated one", () => {
+    const w = setup();
+    w.add("a", 100);
+    w.add("b", 200);
+    w.open.add("a");
+    w.sleeping.add("b");
+    expect(w.current()).toBe("a");
+  });
+
   it("with none open: the most recently active one Shipherd started, not a claude run outside Shipherd", () => {
     const w = setup();
     w.add("a", 100);

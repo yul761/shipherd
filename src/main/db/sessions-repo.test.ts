@@ -197,6 +197,17 @@ describe("SessionsRepo.rootsOf memo (BTL-298)", () => {
   });
 });
 
+describe("SessionsRepo.setReplacedBy (BTL-313)", () => {
+  it("/resume of an earlier conversation in another terminal leaves the other terminal's chain alone", () => {
+    const { repo } = setup();
+    for (const [id, at] of [["a", 1], ["b", 2], ["c", 3]] as const) repo.insertIfAbsent({ id, ticketKey: null, cwd: "/w", origin: "shipherd", createdAt: at });
+    repo.setReplacedBy("a", "b", "clear");
+    // 另一个终端（c）里 /resume a：b 还在原来的终端里跑着，不能从链上拆下来。
+    repo.setReplacedBy("c", "a", "resume");
+    expect(repo.head("a")?.id).toBe("b");
+  });
+});
+
 describe("SessionsRepo.rootOf (workstream L)", () => {
   it("finds the oldest id of a chain from any id on it", () => {
     const { repo } = setup();

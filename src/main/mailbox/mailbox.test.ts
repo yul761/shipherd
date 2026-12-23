@@ -1334,6 +1334,18 @@ describe("Mailbox: getting into an idle session (BTL-269)", () => {
     expect(w.repo.get(open.id)).toMatchObject({ status: "delivered", toSession: "new" });
   });
 
+  it("an answer for a hibernated control that asked is not handed to another one: the asker is woken (BTL-313)", async () => {
+    const w = world();
+    w.add("old", false, false);
+    w.add("new", true);
+    w.hibernated.add("old");
+    w.successors.set("old", "new");
+    const { id } = w.mb.send({ kind: "answer", from: null, to: "old", featureId: 1, body: "yes" });
+    await flushPromises();
+    expect(w.repo.get(id)).toMatchObject({ status: "queued", toSession: "old" });
+    expect(w.woken).toContain("old");
+  });
+
   it("a reply to a closed control with no one taking over waits for it and asks to wake it (BTL-279)", async () => {
     const w = world();
     w.add("coord", false, false);

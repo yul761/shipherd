@@ -393,8 +393,15 @@ export class SessionsRepo {
       shipherd = CASE WHEN fixes_session IS NULL AND feature_id IS NULL THEN MAX(shipherd, ${old("shipherd")}) ELSE shipherd END,
       dismissed = CASE WHEN ${takes} THEN 0 ELSE dismissed END`;
     this.roots.clear();
+    // /resume 回到链上前面那一段：只有接上去会成环时才断开它原来的后继（别的终端的链不动）。
+    let cycle = false;
+    const seen = new Set<string>();
+    for (let cur: string | null = newId; cur !== null && !seen.has(cur); cur = this.get(cur)?.replacedBy ?? null) {
+      seen.add(cur);
+      if (cur === id) cycle = true;
+    }
     withTransaction(this.db, () => {
-      this.db.prepare(`UPDATE sessions SET replaced_by = NULL WHERE id = ?`).run(newId);
+      if (cycle) this.db.prepare(`UPDATE sessions SET replaced_by = NULL WHERE id = ?`).run(newId);
       this.db.prepare(`UPDATE sessions SET replaced_by = ?2 WHERE id = ?1`).run(id, newId);
       this.db
         .prepare(

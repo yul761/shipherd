@@ -293,6 +293,8 @@ export class Mailbox {
    * 都直接写 head 的 id（send、readdress），queuedFor 总会带上 head 自己，所以不会漏；消息本身照旧按收件人实时读。
    */
   private recipientsMemo: string[] | null = null;
+  /** 和 headMemo 一样只在 tick 的同步部分用：收件人 → 现任总控（null = 不改投）。 */
+  private successorMemo: Map<string, string | null> | null = null;
   private readonly fs: MailboxFs;
   /** 正在直接输入的终端：同一个终端不同时送两段。 */
   private readonly inputting = new Set<string>();
@@ -321,14 +323,19 @@ export class Mailbox {
   }
 
   /** 这条该改投给谁（head）；不用改投为 null。只交给开着或休眠着的，免得在两个关着的之间来回改投。 */
-  private successorOf(kind: string, to: string): string | null {
+  private successorOf(kind: string, to: string, memo: Map<string, string | null> | null = null): string | null {
     if (!FOLLOWS_ROLE.has(kind)) return null;
     try {
       const head = this.headOf(to);
-      if (kind === "answer" && this.d.termOf(head) !== null) return null;
+      // 回答留给提问的对话：它开着或休眠着（会被叫醒）就不挪。
+      if (kind === "answer" && (this.d.termOf(head) !== null || this.d.hibernated?.(head))) return null;
+      const known = memo?.get(to);
+      if (known !== undefined) return known;
       const found = this.d.successor?.(to) ?? null;
       const next = found === null ? null : this.headOf(found);
-      return next === null || next === head || (this.d.termOf(next) === null && !this.d.hibernated?.(next)) ? null : next;
+      const result = next === null || next === head || (this.d.termOf(next) === null && !this.d.hibernated?.(next)) ? null : next;
+      memo?.set(to, result);
+      return result;
     } catch (e) {
       this.d.log(`mailbox: successor of ${to} failed`, e);
       return null;
@@ -339,9 +346,14 @@ export class Mailbox {
   private handOver(head: string, queued: SessionMessage[]): { takers: string[]; kept: SessionMessage[] } {
     const moves = new Map<string, string[]>();
     const moved = new Set<string>();
+    // 找现任要查好几次库：一个收件人只找一次（tick 里所有 head 共用）。
+    const memo = this.successorMemo ?? new Map<string, string | null>();
+    const from = this.d.termOf(head);
+    // 旧终端的 hook 已经拿走的（不再是 .json）不改投，不然两边都会收到。
+    const claimed = new Set(from === null ? [] : this.list(this.dirOf(from)).filter((n) => !n.endsWith(MSG_SUFFIX)).map(messageIdOf));
     for (const m of queued) {
-      if (this.inFlight.has(m.id) || this.interrupting.has(m.id)) continue;
-      const next = this.successorOf(m.kind, m.toSession);
+      if (this.inFlight.has(m.id) || this.interrupting.has(m.id) || claimed.has(m.id)) continue;
+      const next = this.successorOf(m.kind, m.toSession, memo);
       if (next === null) continue;
       moved.add(m.id);
       const ids = moves.get(next);
@@ -1134,6 +1146,7 @@ export class Mailbox {
       let list: string[];
       let flushing: Promise<void>[];
       this.headMemo = new Map();
+      this.successorMemo = new Map();
       try {
         // 只读收件人（BTL-305）：不再为了找 head 把全部排着的正文读一遍。
         this.recipientsMemo = this.d.repo.queuedRecipients();
@@ -1144,6 +1157,7 @@ export class Mailbox {
         // 各个 flush 第一次 await 之后的部分可能在 hook 接替了链以后才跑：从那里起不用记住的。
         this.headMemo = null;
         this.recipientsMemo = null;
+        this.successorMemo = null;
       }
       const done = await Promise.allSettled(flushing);
       done.forEach((r, i) => {

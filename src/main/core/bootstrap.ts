@@ -3415,7 +3415,8 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
         return { ok: true };
       }
       // 总控没开：和用户点开一样接着最近那个，开之前按内存放行（工作流 W）。先排进接着的那个的信箱：开不了也不丢。
-      const resume = sessions.listFeatureCoordinators(featureId).find((x) => x.coordinator && x.replacedBy === null && !x.dismissed);
+      const current = sessionService.currentCoordinator(`epic:${featureId}`);
+      const resume = (current?.coordinator ? current : undefined) ?? sessions.listFeatureCoordinators(featureId).find((x) => x.coordinator && x.replacedBy === null && !x.dismissed);
       if (resume) send(resume.id, true);
       const room = await admitOrRefuse(admission, `intake epic ${epic.key}`);
       if (!room.ok) return resume ? { ok: true } : { ok: false, message: room.error };

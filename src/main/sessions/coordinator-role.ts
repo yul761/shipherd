@@ -24,14 +24,16 @@ export interface CoordinatorDeps {
 export function currentCoordinator(d: CoordinatorDeps, role: string): Session | null {
   const rows = role === "shipherd" ? d.sessions.listShipherd() : d.sessions.listFeatureCoordinators(Number(role.slice("epic:".length)));
   const all = rows.filter((s) => !s.replacedBy && !s.dismissed && roleOfSession(s) === role);
-  let best: { s: Session; score: number } | null = null;
+  let best: { s: Session; score: number; open: boolean } | null = null;
   for (const s of all) {
     const term = d.termOf(s.id);
     if (term === null && !d.hibernated(s.id)) continue;
     const root = d.sessions.rootOf(s.id);
     const born = (root === null ? null : d.sessions.get(root)?.createdAt) ?? s.createdAt;
+    const open = term !== null;
     const score = Math.max(term === null ? 0 : d.lastUserInputAt(term), born);
-    if (best === null || score > best.score) best = { s, score };
+    // 开着的一定排在休眠的前面。
+    if (best === null || (open === best.open ? score > best.score : open)) best = { s, score, open };
   }
   return best?.s ?? all.find((s) => s.origin === "shipherd") ?? all[0] ?? null;
 }
