@@ -126,7 +126,7 @@ export interface ResumerDeps {
   running(headId: string): boolean;
   /** 见 resumable（index.ts 带上 ticket、epic 的归档状态）。 */
   resumable(h: Session, insisted?: boolean): boolean;
-  /** 终端宿主崩了以后的恢复（why = hostCrash）用的判断：见 crashResumable（index.ts 再带上成本熔断）。不给时用 crashResumable。 */
+  /** 终端宿主崩了以后的恢复（why = hostCrash）用的判断：见 crashResumable。不给时用 crashResumable。 */
   crashResumable?(h: Session): boolean;
   /**
    * 排着等这个 head 的、它自己的总控（isControllerOf）发来的指示里最新一条的排队时间；没有为 null（BTL-279）。

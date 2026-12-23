@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { capModel, capModelArgs, nextUnderDefault, chosenModel } from "./default-model";
+import { capModel, nextUnderDefault, chosenModel } from "./default-model";
 
 describe("capModel", () => {
   it("keeps the request when there is no default", () => {
@@ -39,14 +39,7 @@ describe("chosenModel", () => {
   });
 });
 
-describe("default model: forks, limit switches and versions", () => {
-  it("caps the model in arguments copied from another launch", () => {
-    expect(capModelArgs(["--resume", "a"], "sonnet")).toEqual(["--model", "sonnet", "--resume", "a"]);
-    expect(capModelArgs(["--model", "opus", "-p"], "sonnet")).toEqual(["--model", "sonnet", "-p"]);
-    expect(capModelArgs(["--model", "opus"], "")).toEqual(["--model", "opus"]);
-    expect(capModelArgs(["-p"], "")).toEqual(["-p"]);
-  });
-
+describe("default model: limit switches and versions", () => {
   it("never switches above the default after a limit", () => {
     const chain: Record<string, string | null> = { sonnet: "opus", opus: "haiku", haiku: null };
     const next = (m: string | null) => chain[m ?? "sonnet"] ?? null;

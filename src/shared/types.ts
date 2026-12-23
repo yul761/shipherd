@@ -1,7 +1,5 @@
 import type { FlowLeftovers } from "./infoflow";
 import type { AutomationLevel } from "./automation";
-import type { IntakeNoticeInfo, IntakeRecentEntry } from "./intake";
-import type { CostBreakerView } from "./cost";
 import type { CommentsWaiting } from "./loop";
 import type { StackNoticeInfo } from "./stacks";
 import type { MemorySnapshot, SessionMemory } from "./mem-usage";
@@ -102,8 +100,6 @@ export interface Feature {
   archivedAt: number | null;
   /** 规划（null：没有）：以前 epic session 建 feature 时给的，和旧 epic 的规划（BTL-246 迁移并进来）。 */
   brief: string | null;
-  /** 从 Jira 按 epic 接进来时对应的 Jira epic（BTL-246 §7）；省略或 null：不是从 Jira epic 来的。 */
-  jiraEpicKey?: string | null;
   /** 自动化档位（BTL-247）：这个 epic 自己选的；null = 跟随全局。 */
   automationLevel: AutomationLevel | null;
 }
@@ -448,7 +444,7 @@ export interface HandoffRecord {
 /** 一次 handoff / 刷新的结果（“立即 handoff”按钮会显示它）。 */
 export type HandoffOutcome =
   | { ticketKey: string; status: "stored"; handoffId: number; degraded: boolean }
-  | { ticketKey: string; status: "skipped"; reason: "rate_limited" | "no_session" | "cost_paused" }
+  | { ticketKey: string; status: "skipped"; reason: "rate_limited" | "no_session" }
   | { ticketKey: string; status: "failed"; reason: string; message: string };
 
 export type FeatureHandoffTrigger = "nightly" | "manual" | "command";
@@ -717,14 +713,10 @@ export type NowNotice =
   | { kind: "routing"; limited: string[]; fallbacks: number }
   /** CI 结论超过半小时没递出去（工作流 W）：可以重发、打开 ticket。 */
   | { kind: "ci_undelivered"; ci: CiUndelivered; target: NowTarget; title: string | null }
-  /** 成本熔断（工作流 L）：某个 session / ticket 的花费到了提醒线、降了档或者被暂停了。暂停的可以「继续并提高上限」。 */
-  | { kind: "cost"; breaker: CostBreakerView; target: NowTarget | null }
   /** 评论闭环（工作流 I）：有评论等你看分类，或该送进 session 的评论超过 30 分钟没送出去。每个 PR 一条。 */
   | { kind: "comments_waiting"; waiting: CommentsWaiting; target: NowTarget; title: string | null }
   /** 栈式 PR（工作流 K）：冲突没交到 session、draft 太久、栈底落后 trunk 太多、rebase 卡住。每个栈每种原因一条。 */
   | { kind: "stack"; stack: StackNoticeInfo; target: NowTarget | null }
-  /** 自动接活（工作流 N）：拿不准、缺信息、没映射到仓库、开不成、同路径冲突在排队。每个 ticket 一条。 */
-  | { kind: "intake"; item: IntakeNoticeInfo }
   /**
    * 总控替你回答了一个 ask_user（BTL-269 A2）：问题、总控写的答案、是谁答的。可以改答案（当作更正送进那个 session）、打开、知道了。
    * 每个提问一条，点了知道了或者改过就不再出现。
@@ -755,14 +747,12 @@ export interface NowView {
   mem?: MemorySnapshot | null;
   /** 共享 MCP（WS-M H）开着没有：关着时内存卡片提示开了大约能省多少。 */
   sharedMcp?: boolean;
-  /** 自动接活（工作流 N）开着时：最近 24 小时自动做了什么（开工、排队、等着、搁着、拆栈）。关着为缺省。 */
-  intake?: IntakeRecentEntry[];
 }
 
 /** 信箱（BTL-245）：消息的种类。 */
 /**
- * ci：CI 结论；merge：合并占位放开了；stack：栈 rebase 冲突；patrol：每日巡检；cost：花费上限后的「接着做」；
- * refresh：换新后的「接着做」；user：用户在对话 tab 里发给开发 session 的话、分叉的结论（BTL-248）；fact：从对话里抽出来、别处要知道的要点（BTL-272）；
+ * ci：CI 结论；merge：合并占位放开了；stack：栈 rebase 冲突；patrol：每日巡检；cost：老版本花费上限留下的消息（已删的功能，只为读旧数据）；
+ * refresh：换新后的「接着做」；user：用户在对话 tab 里发给开发 session 的话（BTL-248）；fact：从对话里抽出来、别处要知道的要点（BTL-272）；
  * brain：大脑账本给总控的变化摘要（BTL-280）。
  */
 export type MessageKind = "instruction" | "report" | "answer" | "shipherd" | "reply" | "review" | "comments" | "convention"
@@ -805,10 +795,10 @@ export type MessageScope = { shipherd: true } | { featureId: number };
 /**
  * 排着的消息为什么还没送到（BTL-269）：turn 在干活；unsure 记录说在干活、屏幕看着停了，在确认；refreshing 在换新；
  * auto_input 别的自动输入正在往里送；screen 屏幕上有确认框；needs_you 在等用户回答；typing 用户刚打过字；draft 输入框里有没发出去的字；
- * closed / hibernated 终端关着、休眠着；cost_paused 成本熔断暂停了。
+ * closed / hibernated 终端关着、休眠着。
  */
 export type MailboxBlockReason =
-  | "turn" | "unsure" | "refreshing" | "auto_input" | "screen" | "needs_you" | "typing" | "draft" | "closed" | "hibernated" | "cost_paused"
+  | "turn" | "unsure" | "refreshing" | "auto_input" | "screen" | "needs_you" | "typing" | "draft" | "closed" | "hibernated"
   /** 刚停下，「需要你」还没判断完（BTL-269 A1）：不知道它是不是在问用户，先不送，也不当作在等用户。 */
   | "judging"
   /** guard 放行了，往里贴的时候没成（等输入框超时）。 */

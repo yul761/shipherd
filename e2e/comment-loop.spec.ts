@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { S } from "../src/renderer/src/strings";
-import { completeWizard, expect, FAKE_GH_ORIGIN, ghCalls, makeGitRepo, setLoopPolicy, terminalText, test, unsupportedGhCalls, type FakeGhFixture, type PrViewFixture, newButton, openTicketTab, openTab } from "./fixtures";
+import { completeWizard, expect, FAKE_GH_ORIGIN, ghCalls, makeGitRepo, setLoopPolicy, terminalText, test, unsupportedGhCalls, type FakeGhFixture, type PrViewFixture, newButton, openTicketTab } from "./fixtures";
 
 const url = "https://github.com/acme/app/pull/41";
 const view = (sha: string): PrViewFixture => ({
@@ -66,12 +66,5 @@ test("a Copilot comment reaches the session, and after the push it is replied to
   expect(reply.find((x) => x.startsWith("body="))).toContain("bbbb222");
   await expect(page.getByTestId("comment-row").getByTestId("comment-state")).toContainText(S.lp.state.addressed);
   await expect(page.getByTestId("comment-row").getByTestId("comment-state")).toContainText(S.lp.replied);
-  // 「效果」页的评论与 CI：自动处理 1 条（Copilot），回复 1 条、resolve 1 条。
-  await page.locator(".sidebar").getByRole("button", { name: S.effectNav, exact: true }).click();
-  // 评论与 CI、Review、intake 的效果在「自动化的效果」页签里。
-  await openTab(page, S.lay.effectTabs.automation);
-  const handled = page.getByTestId("effect-loop-handled");
-  await expect(handled).toContainText(S.effect.loopHandledSub(1, 0));
-  await expect(handled).toContainText(S.effect.loopReplied(1, 1));
   expect(unsupportedGhCalls(s)).toEqual([]);
 });

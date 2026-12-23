@@ -29,7 +29,6 @@ export interface ProfileServiceDeps {
   setting(key: "permissionProfiles"): string;
   now(): number;
   /** 有规则确认了：Effect 页前后对比的分界（只第一次生效）。 */
-  markEffective(at: number): void;
   log?(msg: string, err?: unknown): void;
 }
 
@@ -97,7 +96,6 @@ export class PermissionProfileService {
       const c = seen.get(rule);
       this.d.repo.set({ slug, rule, status: "dismissed", source: sourceOf(rule), runs: c?.runs ?? 0, sessions: c?.sessions ?? 0, at: now });
     }
-    if (confirm.length > 0) this.d.markEffective(now);
     return this.d.repo.bySlug(slug);
   }
 

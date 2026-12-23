@@ -76,21 +76,13 @@ describe("SessionModelSwitcher", () => {
     expect(sw.hitModel("s1", opusLimit.message, "claude-opus-5-6")).toBe("opus");
   });
 
-  it("a cost downgrade does not claim a usage limit or start work", async () => {
-    const { sw, calls } = setup();
-    expect(await sw.switch("s1", "M1", undefined, "cost")).toMatchObject({ ok: true });
-    expect(calls).toEqual(["kill s1", "set M1", "reopen s1 M1", "switched s1 H1 M1"]);
-    expect(sw.views()).toEqual([]);
-  });
-
   it("only a model the user named counts as the user's pick", async () => {
     const picks: boolean[] = [];
     const setModel = (_id: string, _m: string | null, byUser: boolean) => void picks.push(byUser);
     await setup({ setModel }).sw.switch("s1", "M1");
     await setup({ setModel }).sw.switch("s1");
-    await setup({ setModel }).sw.switch("s1", "M1", undefined, "cost");
     await setup({ setModel, autoSwitch: () => true }).sw.noteLimit("s1", opusLimit, 1_000);
-    expect(picks).toEqual([true, false, false, false]);
+    expect(picks).toEqual([true, false, false]);
   });
 
   it("marks the model named in the message, not the stored one", async () => {

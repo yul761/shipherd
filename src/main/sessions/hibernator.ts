@@ -49,7 +49,7 @@ export interface WakeOptions {
 }
 /**
  * 为消息叫醒这一次的去向（send_message 照实回话用，总控复核 3）：waking 已经在打开（或已经醒了）；queued 在排队等名额；
- * held 这次没叫醒（hold 是原因：内存、上限、压力线、刚因内存紧张休眠，或者 null：熔断、退出、用户点开了）；
+ * held 这次没叫醒（hold 是原因：内存、上限、压力线、刚因内存紧张休眠，或者 null：退出、用户点开了）；
  * failed 打不开或还在失败后的冷却里（error 是上次的原因）；not_hibernated 它没在休眠。
  */
 export type WakeStart =
@@ -100,7 +100,7 @@ export interface HibernatorDeps {
   open(head: Session, o: { admitted: boolean }): Promise<{ ok: true; termId: string; alreadyOpen?: boolean } | { ok: false; reason: string }>;
   /** 为消息叫醒的排队和内存准入（和后台恢复共用）；没有时照旧马上开。 */
   queue?: WakeQueue;
-  /** 排完队再看一次：现在还能为消息开它吗（熔断没压着、没在退出）。不给为能。 */
+  /** 排完队再看一次：现在还能为消息开它吗（没在退出）。不给为能。 */
   mayDeliver?(headId: string): boolean;
   notify(): void;
   now(): number;
@@ -416,7 +416,7 @@ export class Hibernator {
         grant?.release();
         return head?.hibernatedAt ? "failed" : "not_hibernated";
       }
-      // 等的时候熔断压住了它、或者 Shipherd 在退出：这次不开，消息留着。
+      // 等的时候 Shipherd 开始退出：这次不开，消息留着。
       if (why === "delivery" && !this.userWants.has(headId) && this.d.mayDeliver?.(headId) === false) {
         grant?.release();
         return "held";

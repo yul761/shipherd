@@ -47,10 +47,8 @@ describe("ruleQa", () => {
 describe("judgeConvQa", () => {
   it("asks with no tools under task conv_qa and maps the answer", async () => {
     const seen: HeadlessRequest[] = [];
-    const tasks: string[] = [];
-    const d = deps(ok({ qa: true }), seen, { costGate: (o) => (tasks.push(`${o.task}:${o.ticketKey}`), "ok") });
+    const d = deps(ok({ qa: true }), seen);
     expect(await judgeConvQa(d, { question: "这是什么", answer: "是个函数" }, "/repo", "PROJ-1")).toBe(true);
-    expect(tasks).toEqual(["conv_qa:PROJ-1"]);
     expect(seen[0].cwd).toBe("/repo");
     expect(seen[0].args).toContain("--json-schema");
     expect(seen[0].args).not.toContain("--allowedTools");
@@ -81,12 +79,6 @@ describe("judgeConvQa", () => {
 
   it("no claude command yet is also for later (PR #60 review 3)", async () => {
     expect(await judgeConvQa(deps(ok({ qa: true }), [], { claude: () => ({ path: null, pathValue: "" }) }), { question: "q", answer: "a" }, "/r")).toBe("paused");
-  });
-
-  it("returns paused when the cost breaker stops background work", async () => {
-    const seen: HeadlessRequest[] = [];
-    expect(await judgeConvQa(deps(ok({ qa: true }), seen, { costGate: () => "pause" }), { question: "q", answer: "a" }, "/r", "PROJ-1")).toBe("paused");
-    expect(seen).toEqual([]);
   });
 
   it("sends only the head of the question and the tail of the answer", async () => {

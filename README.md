@@ -10,7 +10,7 @@
 - **Answer in one place.** Whenever a session needs you, a card shows up on the **Your turn** page: a question, a permission prompt, a PR ready to merge. A session that has stopped moving gets a card too, with its likely cause.
 - **Sessions share memory.** A convention one session saves to the epic's memory, such as an API contract, is there for every session in the epic. Everything sessions learn also goes into one [shared brain](docs/how-it-works.md#shared-brain) that every session Shipherd opens can search. A long session is handed off, cleared and picks up from memory where it left off.
 
-**Local-first.** Shipherd has no model or API key of its own: its background work runs through your own `claude`, and it sends no telemetry. That background work (handoffs, summaries, stuck checks) counts against your own Claude usage, and **Settings → Advanced → Spend & background** can [cap the spend](docs/configuration.md#spend-caps) per session and per ticket, background calls included. Your data leaves your machine only through your own `claude`, `git` and `gh`, plus a notification webhook if you set one up. Even the once-a-day update check goes through `gh` and only tells you; it never downloads or installs anything.
+**Local-first.** Shipherd has no model or API key of its own: its background work runs through your own `claude`, and it sends no telemetry. That background work (handoffs, summaries, stuck checks) counts against your own Claude usage. Your data leaves your machine only through your own `claude`, `git` and `gh`, plus a notification webhook if you set one up. Even the once-a-day update check goes through `gh` and only tells you; it never downloads or installs anything.
 
 ## Quick start
 

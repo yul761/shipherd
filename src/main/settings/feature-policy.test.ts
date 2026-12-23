@@ -20,7 +20,7 @@ describe("readFeaturePolicy", () => {
   it("reads the global value from the global layer and falls back to the default", () => {
     const db = memDb();
     let s = readFeaturePolicy(db, noName);
-    expect(s.globals).toEqual({ "loop:ci.enabled": false, "loop:comments.enabled": false, "stacks:autoRebase": false, "intake:enabled": false });
+    expect(s.globals).toEqual({ "loop:ci.enabled": false, "loop:comments.enabled": false, "stacks:autoRebase": false });
     expect(s.overrides).toEqual([]);
     layer(db, "loop_policies", { kind: "global" }, { "ci.enabled": true });
     layer(db, "stack_policies", { kind: "global" }, { autoRebase: true });
@@ -34,17 +34,23 @@ describe("readFeaturePolicy", () => {
   it("lists non-global layers that set a feature key, with labels", () => {
     const db = memDb();
     layer(db, "loop_policies", { kind: "repo", slug: "acme/web" }, { "comments.enabled": true, "ci.maxReruns": 3 });
-    layer(db, "intake_policies", { kind: "product", id: 4 }, { enabled: true, maxSize: "s" });
     layer(db, "stack_policies", { kind: "product", id: 9 }, { autoRebase: false });
     const s = readFeaturePolicy(db, (id) => (id === 4 ? "Shop" : null));
     expect(s.overrides).toEqual(
       expect.arrayContaining([
         { family: "loop", key: "comments.enabled", scope: { kind: "repo", slug: "acme/web" }, label: "acme/web", value: true },
-        { family: "intake", key: "enabled", scope: { kind: "product", productId: 4 }, label: "Shop", value: true },
         { family: "stacks", key: "autoRebase", scope: { kind: "product", productId: 9 }, label: "#9", value: false },
       ]),
     );
-    expect(s.overrides).toHaveLength(3);
+    expect(s.overrides).toHaveLength(2);
+  });
+
+  it("ignores what the removed automatic intake left in intake_policies (BTL-315)", () => {
+    const db = memDb();
+    layer(db, "intake_policies", { kind: "global" }, { enabled: true, autoStart: true });
+    layer(db, "intake_policies", { kind: "product", id: 4 }, "{not json");
+    expect(readFeaturePolicy(db, noName).overrides).toEqual([]);
+    expect(readGovernedLayers(db, noName)).toEqual([]);
   });
 
   it("drops garbage in stored overrides instead of throwing", () => {
@@ -73,8 +79,8 @@ describe("readFeaturePolicy", () => {
     });
     const s = readFeaturePolicy(counting, noName);
     expect(s.overrides).toHaveLength(500);
-    expect(prepared).toHaveLength(3);
-    for (const t of ["loop_policies", "stack_policies", "intake_policies"]) expect(prepared.filter((q) => q.includes(t))).toHaveLength(1);
+    expect(prepared).toHaveLength(2);
+    for (const t of ["loop_policies", "stack_policies"]) expect(prepared.filter((q) => q.includes(t))).toHaveLength(1);
   });
 });
 
@@ -83,10 +89,8 @@ describe("readGovernedLayers", () => {
     const db = memDb();
     layer(db, "loop_policies", { kind: "global" }, { "ci.maxReruns": 1, "ci.flakyTests": ["a"] });
     layer(db, "loop_policies", { kind: "repo", slug: "acme/web" }, { "ci.useModel": false });
-    layer(db, "intake_policies", { kind: "product", id: 4 }, { autoStart: false });
     expect(readGovernedLayers(db, (id) => (id === 4 ? "Shop" : null))).toEqual([
       { family: "loop", scope: "global", label: "", values: { "ci.maxReruns": 1 } },
-      { family: "intake", scope: "product", label: "Shop", values: { autoStart: false } },
     ]);
   });
 });

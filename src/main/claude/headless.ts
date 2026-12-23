@@ -29,7 +29,7 @@ export const SETTING_SOURCES_ARGS = ["--setting-sources", "user"];
 /**
  * 后台运行关掉用户级和插件 hook（BTL-291）：主进程收到 headless 的 hook 信封本来就丢掉（isHeadlessEnvelope），
  * 而 Windows 上每个 hook 都要起一次 Git Bash，一次 claude -p 光 SessionStart 就有十几个。managed hook 关不掉，也不需要关。
- * 是 --settings 这一层（--setting-sources 管不到它），所以和 SETTING_SOURCES_ARGS 分开：分叉讨论也用后者，但分叉要留着只读 hook。
+ * 是 --settings 这一层（--setting-sources 管不到它），所以和 SETTING_SOURCES_ARGS 分开。
  * 写成 JSON 串而不是临时文件：--json-schema 本来就把 JSON 串经同一条启动路径传给 claude，Windows 上没有新的转义问题。
  */
 export const HOOKS_OFF_ARGS = ["--settings", JSON.stringify({ disableAllHooks: true })];

@@ -258,8 +258,6 @@ describe("parseControlRequest for the Shipherd 总控 (BTL-190 5)", () => {
     expect(parseControlRequest({ ...base, op: "list_features", epic: "checkout" })).toEqual({ v: 1, shipherd: true, from: null, op: "list_features", epic: "checkout" });
     expect(parseControlRequest({ ...base, op: "progress_overview" })).toEqual({ v: 1, shipherd: true, from: null, op: "progress_overview" });
     expect(parseControlRequest({ ...base, op: "progress_overview", epic: "Q4" })).toEqual({ v: 1, shipherd: true, from: null, op: "progress_overview", epic: "Q4" });
-    expect(parseControlRequest({ ...base, op: "metrics_overview" })).toEqual({ v: 1, shipherd: true, from: null, op: "metrics_overview" });
-    expect(parseControlRequest({ ...base, op: "metrics_overview", days: 365 })).toEqual({ v: 1, shipherd: true, from: null, op: "metrics_overview", days: 365 });
     expect(parseControlRequest({ ...base, from: "b", op: "refresh_epic_summary", epic: "3" }))
       .toEqual({ v: 1, shipherd: true, from: "b", op: "refresh_epic_summary", epic: "3" });
     expect(parseControlRequest({ ...base, op: "session_activity", session: "s1" })).toEqual({ v: 1, shipherd: true, from: null, op: "session_activity", session: "s1" });
@@ -284,7 +282,6 @@ describe("parseControlRequest for the Shipherd 总控 (BTL-190 5)", () => {
       { ...base, op: "send_message", feature: "checkout", text: "t" }, { ...base, op: "send_message", session: "s1", epic: "checkout", text: "t" },
       { ...base, op: "session_activity" }, { ...base, op: "list_tickets", epic: 3 }, { ...base, op: "list_features", epic: "" },
       { ...base, op: "refresh_feature_summary", feature: "3" }, { ...base, op: "refresh_epic_summary" }, { ...base, op: "refresh_epic_summary", epic: 3 }, { ...base, op: "progress_overview", epic: "" },
-      { ...base, op: "metrics_overview", days: 0 }, { ...base, op: "metrics_overview", days: 366 }, { ...base, op: "metrics_overview", days: 2.5 }, { ...base, op: "metrics_overview", days: "7" },
       { v: 1, shipherd: "yes", op: "list_epics" }, { v: 1, shipherd: false, op: "list_epics" },
       { ...base, epicId: 3, op: "list_epics" }, { ...base, featureId: 3, op: "list_epics" }, { ...base, ticketKey: "P-1", op: "list_epics" },
       { v: 1, ticketKey: "P-1", op: "list_prs" }, { v: 1, ticketKey: "P-1", op: "send_message", session: "s", text: "t" },

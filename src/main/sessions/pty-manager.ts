@@ -505,8 +505,8 @@ export class PtyManager {
   }
 
   /**
-   * Shipherd 自己按 Esc 打断正在跑的这一轮（成本熔断暂停，工作流 L）。不算用户输入：
-   * 不然熔断会把自己的 Esc 当成「用户接手了」，之后再也不结束还在花钱的终端。草稿也不动。
+   * Shipherd 自己按 Esc 打断正在跑的这一轮。不算用户输入：
+   * 不然自己的 Esc 会被当成「用户接手了」。草稿也不动。
    */
   interrupt(termId: string): void {
     const t = this.terms.get(termId);

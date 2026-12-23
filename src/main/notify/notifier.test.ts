@@ -7,7 +7,7 @@ import { fakeSecretBox } from "../testing/fake-secret-box";
 import type { WebhookRequest, WebhookResult } from "./webhook";
 import { setLang } from "../i18n";
 import { memDb } from "../test-utils";
-import { inQuietHours, Notifier, notifyFromMetric, type NotifySetting } from "./notifier";
+import { inQuietHours, Notifier, type NotifySetting } from "./notifier";
 import { WebhookStore } from "./webhook-store";
 
 afterEach(() => setLang("zh"));
@@ -21,7 +21,7 @@ function setup(o: { on?: boolean; settings?: Partial<Record<NotifySetting, strin
   if (o.url !== null) webhook.save(o.url ?? "https://ntfy.example/topic");
   const posted: Omit<WebhookRequest, "fetch">[] = [];
   const timers: (() => void)[] = [];
-  const settings: Record<NotifySetting, string> = { notifyFormat: "json", notifyEvents: "decision_needed,pr_high_risk,pr_ready,cost_breaker,review_comment", notifyDetails: "0", notifyQuietHours: "", ...o.settings };
+  const settings: Record<NotifySetting, string> = { notifyFormat: "json", notifyEvents: "decision_needed,pr_high_risk,pr_ready,review_comment", notifyDetails: "0", notifyQuietHours: "", ...o.settings };
   const clock = { minute: o.minute ?? 12 * 60 };
   const n = new Notifier({
     actions, log, webhook, post: async (r) => (posted.push(r), o.result ?? { ok: true, status: 200 }), setting: (k) => settings[k], now: () => 100,
@@ -84,9 +84,9 @@ describe("Notifier (ws-j)", () => {
     filtered.n.emit("decision_needed");
     expect(filtered.log.recent()[0]).toMatchObject({ status: "filtered", event: "decision_needed" });
     const quiet = setup({ settings: { notifyQuietHours: "22:00-08:00" }, minute: 23 * 60 });
-    quiet.n.emit("cost_breaker");
+    quiet.n.emit("review_comment");
     expect(quiet.timers).toEqual([]);
-    expect(quiet.log.recent()[0]).toMatchObject({ status: "quiet", event: "cost_breaker" });
+    expect(quiet.log.recent()[0]).toMatchObject({ status: "quiet", event: "review_comment" });
   });
 
   it("checks quiet hours and the chosen events again when the minute is up", async () => {
@@ -103,6 +103,15 @@ describe("Notifier (ws-j)", () => {
     await unticked.n.flush("pr_ready");
     expect(unticked.posted).toEqual([]);
     expect(unticked.log.recent()[0]).toMatchObject({ status: "filtered", event: "pr_ready" });
+  });
+
+  // BTL-315：自动接活删掉了，老设置里还存着 intake_decision、cost_breaker；只能忽略它，不能因此把用户取消勾选的事件全推出去。
+  it("ignores a retired event stored in the settings and keeps the user's choice", () => {
+    const old = setup({ settings: { notifyEvents: "pr_ready,intake_decision,cost_breaker" } });
+    old.n.emit("decision_needed");
+    expect(old.log.recent()[0]).toMatchObject({ status: "filtered", event: "decision_needed" });
+    old.n.emit("pr_ready");
+    expect(old.timers).toHaveLength(1);
   });
 
   it("logs a failure without the response body, and a missing address", async () => {
@@ -135,17 +144,5 @@ describe("WebhookStore", () => {
     expect(() => webhook.save("http://hooks.example/x")).toThrow();
     expect(webhook.clear().saved).toBe(false);
     expect(webhook.get()).toBeNull();
-  });
-});
-
-describe("notifyFromMetric", () => {
-  it("maps only the breaker and PR events, and keeps just the ticket key and PR number", () => {
-    expect(notifyFromMetric("cost.pause", { ticketKey: "T-1", data: { subject: "x", detail: "secret text" } })).toEqual({ event: "cost_breaker", ref: { ticketKey: "T-1", prNumber: null } });
-    expect(notifyFromMetric("cost.stop")?.event).toBe("cost_breaker");
-    expect(notifyFromMetric("pr_risk_high", { data: { prNumber: 12 } })).toEqual({ event: "pr_high_risk", ref: { ticketKey: null, prNumber: 12 } });
-    expect(notifyFromMetric("pr_ready", { data: { number: "7" } })?.ref.prNumber).toBeNull();
-    expect(notifyFromMetric("intake.decision", { ticketKey: "T-3", data: { state: "needs_decision" } })).toEqual({ event: "intake_decision", ref: { ticketKey: "T-3", prNumber: null } });
-    expect(notifyFromMetric("interrupt")).toBeNull();
-    expect(notifyFromMetric("pr_merged")).toBeNull();
   });
 });

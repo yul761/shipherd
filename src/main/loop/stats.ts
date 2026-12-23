@@ -2,7 +2,7 @@ import type { CiTriageRepo } from "../db/ci-triage-repo";
 import type { CommentItemsRepo } from "../db/comment-items-repo";
 import type { LoopEffect } from "../../shared/loop";
 
-/** 效果页最多列几个 flaky。 */
+/** 最多列几个 flaky。 */
 export const TOP_FLAKY = 10;
 export const EFFECT_DAYS_DEFAULT = 30;
 
@@ -11,7 +11,7 @@ export function effectDays(v: unknown): number {
   return typeof v === "number" && Number.isSafeInteger(v) && v >= 1 && v <= 365 ? v : EFFECT_DAYS_DEFAULT;
 }
 
-/** 给 H 的「效果」页（设计补充第 5 节）：评论闭环和 CI 分类在一段时间里做了什么。只读。 */
+/** 给「评论与 CI」设置页（设计补充第 5 节）：评论闭环和 CI 分类在一段时间里做了什么。只读。 */
 export class LoopStats {
   constructor(private readonly d: { comments: Pick<CommentItemsRepo, "stats">; triage: Pick<CiTriageRepo, "stats" | "flakyEntries"> }) {}
 

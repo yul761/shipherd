@@ -394,7 +394,7 @@ export class TicketPrsRepo {
     return Number(res.changes);
   }
 
-  /** 全部 PR（度量的每日 gh 任务用）。 */
+  /** 全部 PR。 */
   all(): TicketPr[] {
     return (this.db.prepare(`SELECT * FROM ticket_prs ORDER BY id`).all() as unknown as Row[]).map(toPr);
   }

@@ -1,5 +1,12 @@
 // 打断与通知（工作流 J，设计文档 2026-11-17 ws-j）：权限档案、自动选择、默认答案、外部通知。主进程和渲染进程共用的类型。
 
+/** 打断原因：权限确认、选择题、缺信息、真问题、卡住。「需要你」判断给出，看板和首页显示。 */
+export const INTERRUPT_CATEGORIES = ["permission", "choice", "missing_info", "question", "stuck"] as const;
+export type InterruptCategory = (typeof INTERRUPT_CATEGORIES)[number];
+
+export const isInterruptCategory = (v: unknown): v is InterruptCategory =>
+  typeof v === "string" && (INTERRUPT_CATEGORIES as readonly string[]).includes(v);
+
 export const PROFILE_STATUSES = ["confirmed", "dismissed", "pending"] as const;
 export type ProfileStatus = (typeof PROFILE_STATUSES)[number];
 export const PROFILE_SOURCES = ["history", "import", "manual"] as const;
@@ -58,7 +65,7 @@ export interface ChoiceDefault {
   createdAt: number;
 }
 
-export const NOTIFY_EVENTS = ["decision_needed", "pr_high_risk", "pr_ready", "cost_breaker", "review_comment", "intake_decision"] as const;
+export const NOTIFY_EVENTS = ["decision_needed", "pr_high_risk", "pr_ready", "review_comment"] as const;
 export type NotifyEvent = (typeof NOTIFY_EVENTS)[number];
 export const NOTIFY_FORMATS = ["json", "ntfy"] as const;
 export type NotifyFormat = (typeof NOTIFY_FORMATS)[number];

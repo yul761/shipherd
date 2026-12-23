@@ -1,7 +1,6 @@
 import { inboxDir, main, readStdin, writeEnvelope } from "./shipherd-hook";
 import { realGateDeps, runGate } from "./gate";
 import { writeSync } from "node:fs";
-import { runReadonly } from "./readonly";
 import { mailboxEnvelope, runMailbox } from "./mailbox";
 import { mergeHookOutputs, outsOnCrash, parseCombo, runCombo } from "./combo";
 import { GATE_WAIT_MS } from "../src/shared/gate";
@@ -26,7 +25,6 @@ const flushCombo = () => {
 };
 
 // 设计文档 4.3：任何异常都以退出码 0 静默结束，绝不阻塞 Claude Code。
-// 例外：readonly 模式出错必须拒绝（见 readonlyAnswer），所以这里同步写出 deny 再退出。
 // 组合模式里各步同时跑（BTL-292 后续）：别的步骤出了异常时闸门可能还在等结果，先等它（最多比它自己的等待多 1 秒），
 // 再写出去，见 outsOnCrash。
 let bailing = false;
@@ -35,13 +33,6 @@ const bail = () => {
   bailing = true;
   const finish = () => {
     flushCombo();
-    if (mode === "readonly") {
-      try {
-        writeSync(1, runReadonly("", process.argv[3]));
-      } catch {
-        // stdout 已不可写：无能为力。
-      }
-    }
     process.exit(0);
   };
   if (!combo || comboWritten || comboPending.length === 0) return finish();
@@ -66,20 +57,6 @@ async function answer(run: (stdin: string) => Promise<string>): Promise<void> {
     out = await run(await readStdin());
   } catch {
     out = "";
-  }
-  if (out) await new Promise<void>((resolve) => process.stdout.write(out, () => resolve()));
-}
-
-/**
- * readonly：分叉讨论的只读保证。
- * 与其他模式「出错就放行」正好相反：分叉是用户要求的只读讨论，宁可错拒，也不能错放，所以读 stdin 失败也写 deny。
- */
-async function readonlyAnswer(): Promise<void> {
-  let out: string;
-  try {
-    out = runReadonly(await readStdin(), process.argv[3]);
-  } catch {
-    out = runReadonly("", process.argv[3]);
   }
   if (out) await new Promise<void>((resolve) => process.stdout.write(out, () => resolve()));
 }
@@ -121,9 +98,7 @@ const job = combo
   ? comboAnswer(combo)
   : mode === "gate"
     ? answer((s) => runGate(s, process.env, realGateDeps))
-    : mode === "readonly"
-      ? readonlyAnswer()
-      : mode === "mailbox"
+    : mode === "mailbox"
         ? mailboxAnswer()
         : RETIRED_MODES.has(mode ?? "")
           ? Promise.resolve()

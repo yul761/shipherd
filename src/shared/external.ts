@@ -13,9 +13,6 @@ export const EXTERNAL_ACTIONS = [
   "ci_rerun",
   "issue_post",
   "push_notification",
-  // 工作流 N：自动接活在 tracker 上的动作（经用户的 tracker MCP，由 session 或总控去做）。
-  "intake_tracker_comment",
-  "intake_tracker_status",
   // BTL-273：工作流程里 Shipherd 替 session 请 Copilot / Codex review（Codex 是在 PR 上评论 @codex review）。
   "pr_review_request",
 ] as const;
@@ -34,8 +31,6 @@ export const EXTERNAL_ACTION_SETTINGS = {
   ci_rerun: "externalCiRerun",
   issue_post: "externalIssuePost",
   push_notification: "externalPushNotification",
-  intake_tracker_comment: "externalIntakeTrackerComment",
-  intake_tracker_status: "externalIntakeTrackerStatus",
   pr_review_request: "externalPrReviewRequest",
 } as const satisfies Record<ExternalActionKind, string>;
 export type ExternalActionSetting = (typeof EXTERNAL_ACTION_SETTINGS)[ExternalActionKind];
@@ -47,16 +42,10 @@ export type ExternalActionSetting = (typeof EXTERNAL_ACTION_SETTINGS)[ExternalAc
  */
 export const AUDIT_KINDS = [...EXTERNAL_ACTIONS, "update_check", "mobile_bridge"] as const;
 export type AuditKind = (typeof AUDIT_KINDS)[number];
-/**
- * 在审计页上单独成一栏、不混进「对外动作」前 200 行的种类（BTL-302 审查 3）：手机桥每次连接、每个请求都记一行，
- * 混在一起会把开 PR、webhook 这些挤出去。写入也是安静的（QUIET_WRITE），审计页不靠推送实时刷新它。
- */
-export const SEPARATE_AUDIT_KINDS: readonly AuditKind[] = ["mobile_bridge"];
-
 export const EXTERNAL_OUTCOMES = ["done", "failed", "skipped"] as const;
 export type ExternalOutcome = (typeof EXTERNAL_OUTCOMES)[number];
 
-/** 审计页"对外动作"里的一行。 */
+/** 一条对外动作记录。 */
 export interface ExternalActionEntry {
   id: number;
   ts: number;

@@ -17,8 +17,8 @@ export interface BgQuota {
   until(): number | null;
 }
 
-/** 该让路了：这些种类（时段 / 额度变了），或者这个 ticket 的后台任务（熔断暂停了它）。 */
-export type BgYieldSignal = { kinds: BgKind[] } | { ticketKey: string };
+/** 该让路了：这些种类（时段 / 额度变了）。 */
+export type BgYieldSignal = { kinds: BgKind[] };
 
 export type BgEventKind = "yield" | "resume";
 
@@ -29,12 +29,10 @@ export interface BackgroundSchedulerDeps {
   idle: IdleSignal;
   /** 没配模型路由时为 null（额度永远 ok）。 */
   quota: () => BgQuota | null;
-  /** 这个 ticket 的后台任务被成本熔断停了。 */
-  costBlocked: (ticketKey: string) => boolean;
   now: () => number;
   setInterval?: (fn: () => void, ms: number) => unknown;
   clearInterval?: (h: unknown) => void;
-  /** 让路和恢复（index.ts 接到 H 的 recordEvent，契约 4.7）。 */
+  /** 让路和恢复（记日志）。 */
   onEvent?: (kind: BgEventKind, refs: { kind: BgKind; reason?: string }) => void;
   log?: (msg: string, err?: unknown) => void;
 }
@@ -45,7 +43,7 @@ export type BgCounts = Partial<Record<BgKind, { queued: number; running: number 
 const rank = (l: SpendLevel) => (l === "hard" ? 2 : l === "soft" ? 1 : 0);
 
 /**
- * 后台调度（工作流 L，设计 addendum 第 3 节）：交互 session 优先，后台任务按优先级和时段跑，额度紧张、被熔断时让路。
+ * 后台调度（工作流 L，设计 addendum 第 3 节）：交互 session 优先，后台任务按优先级和时段跑，额度紧张时让路。
  * 本身不跑任务，只回答「现在能不能跑」，状态一变就通知；自己有队列的和通用队列（BackgroundQueue）都问它。
  */
 export class BackgroundScheduler {
@@ -86,18 +84,17 @@ export class BackgroundScheduler {
     return this.override(kind, s).window ?? s.window;
   }
 
-  /** 这种任务（这个 ticket 的）现在能不能跑；不能时说为什么、大概什么时候能（知道的话）。 */
-  gate(kind: BgKind, ctx: { ticketKey?: string | null } = {}): BgGate {
+  /** 这种任务现在能不能跑；不能时说为什么、大概什么时候能（知道的话）。 */
+  gate(kind: BgKind): BgGate {
     const s = this.d.settings();
     const def = BACKGROUND_KINDS[kind];
     const ov = this.override(kind, s);
     if (ov.paused) return { run: false, reason: "manual", until: null };
-    if (ctx.ticketKey && this.d.costBlocked(ctx.ticketKey)) return { run: false, reason: "cost", until: null };
     const priority = this.priorityOf(kind, s);
     const quota = this.d.quota();
     if (quota) {
       const level = rank(quota.level(def.task));
-      // pause_first：soft 停 low，hard 停 low 和 normal；downgrade_first：soft 交给路由器降档，hard 才停 low。high 只在熔断时停。
+      // pause_first：soft 停 low，hard 停 low 和 normal；downgrade_first：soft 交给路由器降档，hard 才停 low。high 不受额度限制。
       const stopAt: Record<BgPriority, number> = s.quotaOrder === "pause_first" ? { low: 1, normal: 2, high: 3 } : { low: 2, normal: 3, high: 3 };
       if (level >= stopAt[priority]) return { run: false, reason: "quota", until: quota.until() };
     }
@@ -169,17 +166,6 @@ export class BackgroundScheduler {
     const s = this.d.settings();
     const interrupt = stopped.filter((k) => BACKGROUND_KINDS[k].interruptible);
     if (s.yieldMode === "interrupt" && interrupt.length > 0) this.emitYield({ kinds: interrupt });
-    this.emit();
-  }
-
-  /** 成本熔断停了这个 ticket 的后台任务：不管让路方式，可打断的都马上停。 */
-  yieldTicket(ticketKey: string): void {
-    this.emitYield({ ticketKey });
-    this.emit();
-  }
-
-  /** 外面的状态变了（熔断解除了某个 ticket）：队列重新取。 */
-  changed(): void {
     this.emit();
   }
 

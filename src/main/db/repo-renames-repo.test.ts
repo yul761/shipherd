@@ -149,15 +149,12 @@ describe("RepoRenamesRepo.apply", () => {
     expect(all(db, `PRAGMA foreign_key_check`)).toEqual([]);
   });
 
-  it("renames plain slug columns, keeps the new row on a unique clash, sums daily rollups, and rewrites JSON text and stage keys", () => {
+  it("renames plain slug columns, keeps the new row on a unique clash, and rewrites JSON text and stage keys", () => {
     const { db, repo } = setup();
     db.exec(`
       INSERT INTO checks (key, scope_kind, repo_slug, type, severity, mode, created_at, updated_at) VALUES
         ('k', 'repo', '${OLD}', 'forbidden_pattern', 'block', 'enforce', 1, 1), ('k', 'repo', '${NEW}', 'forbidden_pattern', 'warn', 'enforce', 1, 1),
         ('j', 'repo', '${OLD}', 'forbidden_pattern', 'block', 'enforce', 1, 1);
-      INSERT INTO metrics_daily (day, group_kind, group_key, shipherd, metric, n, total) VALUES
-        ('2026-11-01', 'repo', '${OLD}', 1, 'merged', 2, 2), ('2026-11-01', 'repo', '${NEW}', 1, 'merged', 1, 1), ('2026-11-02', 'repo', '${OLD}', 1, 'merged', 1, 1),
-        ('2026-11-01', 'all', '', 1, 'merged', 3, 3);
       INSERT INTO handoffs (ticket_key, trigger, created_at, payload) VALUES
         ('T-1', 'manual', 1, '{"prs":[{"url":"https://github.com/o/old/pull/3"},{"url":"https://github.com/o/old-web/pull/1"}]}');
       INSERT INTO pr_stage_events (dedupe_key, ticket_key, kind, at, data) VALUES
@@ -168,10 +165,6 @@ describe("RepoRenamesRepo.apply", () => {
     repo.applyAll(10);
     expect(all(db, `SELECT key, repo_slug, severity FROM checks WHERE repo_slug IS NOT NULL ORDER BY key`)).toEqual([
       { key: "j", repo_slug: NEW, severity: "block" }, { key: "k", repo_slug: NEW, severity: "warn" },
-    ]);
-    expect(all(db, `SELECT day, group_kind, group_key, n FROM metrics_daily ORDER BY day, group_kind`)).toEqual([
-      { day: "2026-11-01", group_kind: "all", group_key: "", n: 3 }, { day: "2026-11-01", group_kind: "repo", group_key: NEW, n: 3 },
-      { day: "2026-11-02", group_kind: "repo", group_key: NEW, n: 1 },
     ]);
     expect(JSON.parse(String(one(db, `SELECT payload FROM handoffs`)?.payload)).prs.map((p: { url: string }) => p.url)).toEqual([
       "https://github.com/o/new/pull/3", "https://github.com/o/old-web/pull/1",

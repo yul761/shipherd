@@ -13,9 +13,6 @@ import type { PolicyScope } from "../../shared/policy-scope";
 import { parseLoopOverrides, type LoopPolicyOverrides, type LoopScope } from "../../shared/loop-policy";
 import { COMMENT_CATEGORIES, type CommentAction, type CommentCategory, type FlakyAction } from "../../shared/loop";
 import type { StackLayerMode, StacksFilter } from "../../shared/stacks";
-import { INTAKE_RISKS, INTAKE_SIZES, type IntakeAction, type IntakeClassifyEdit } from "../../shared/intake";
-import { isAbsolutePath } from "../intake/repo-map";
-import { FORK_QUESTION_MAX } from "../../shared/fork";
 import { DESCRIPTION_MAX, isFeedbackKind, TITLE_MAX } from "../../shared/feedback";
 import type { FeedbackOpenRequest } from "../feedback/feedback-service";
 import { EXTERNAL_LINK_MAX } from "../util/external-link";
@@ -204,20 +201,6 @@ export function reportsPageArg(v: unknown): { before?: number; limit: number } {
   if (!posInt(o.limit) || o.limit > 100) throw new Error("invalid reports page size");
   if (o.before !== undefined && !posInt(o.before)) throw new Error("invalid reports cursor");
   return { limit: o.limit, ...(o.before !== undefined && { before: o.before }) };
-}
-
-/** 分叉讨论的 id：正整数。 */
-export function forkIdArg(v: unknown): number {
-  if (typeof v !== "number" || !Number.isSafeInteger(v) || v <= 0) throw new Error("invalid fork id");
-  return v;
-}
-
-/** 问分叉的问题：trim 后非空，最多 FORK_QUESTION_MAX 字（按字算，和 ForkService 一样）。返回 trim 过的。 */
-export function forkQuestionArg(v: unknown): string {
-  if (typeof v !== "string" || v.length > FORK_QUESTION_MAX * 2) throw new Error("invalid fork question");
-  const q = v.trim();
-  if (!q || [...q].length > FORK_QUESTION_MAX) throw new Error("invalid fork question");
-  return q;
 }
 
 /** 对话 tab 输入框发给开发 session 的话：非空白，最多 TASK_LIMIT 字（送进去时还会按 sanitizeTask 清理），原样返回。 */
@@ -497,25 +480,6 @@ export function switchModelArg(v: unknown): string | undefined {
   if (v === undefined || v === null) return undefined;
   return isModelName(v) ? v : bad();
 }
-const objOf = (v: unknown, what: string): Record<string, unknown> => {
-  if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error(`invalid ${what}`);
-  return v as Record<string, unknown>;
-};
-
-/** 改花费上限的一层（工作流 L）：覆盖整个换掉，值在 CostPolicyService 里按键校验（不合法的回 CostSetResult）。 */
-export function costSetArg(v: unknown): { scope: PolicyScope; overrides: unknown } {
-  const o = objArg(v, "cost change", ["scope", "overrides"]);
-  if (!o.overrides || typeof o.overrides !== "object" || Array.isArray(o.overrides)) throw new Error("invalid cost change");
-  return { scope: policyScopeArg(o.scope), overrides: o.overrides };
-}
-
-/** 「继续并提高上限」的对象：session（链的根 id）或 ticket。 */
-export function costSubjectArg(v: unknown): { subjectKind: "session" | "ticket"; subjectId: string } {
-  const o = objArg(v, "cost subject", ["subjectKind", "subjectId"]);
-  if (o.subjectKind === "session") return { subjectKind: "session", subjectId: sessionIdArg(o.subjectId) };
-  if (o.subjectKind === "ticket") return { subjectKind: "ticket", subjectId: ticketKeyArg(o.subjectId) };
-  throw new Error("invalid cost subject");
-}
 
 export function backgroundActionArg(v: unknown): BackgroundAction {
   const o = objArg(v, "background action", ["op", "kind"]);
@@ -557,56 +521,6 @@ export function stackPolicySetArg(v: unknown): { scope: PolicyScope; overrides: 
 export function prPolicySetArg(v: unknown): { scope: PolicyScope; overrides: Record<string, unknown> } {
   const o = objArg(v, "pr policy change", ["scope", "overrides"]);
   if (!o.overrides || typeof o.overrides !== "object" || Array.isArray(o.overrides)) throw new Error("invalid pr policy change");
-  return { scope: policyScopeArg(o.scope), overrides: o.overrides as Record<string, unknown> };
-}
-
-// ---- 自动接活（工作流 N）
-
-const intakeKey = (v: unknown): string => {
-  if (typeof v !== "string" || v.length === 0 || v.length > 64) throw new Error("invalid intake key");
-  return v;
-};
-
-export function intakeActionArg(v: unknown): IntakeAction {
-  const o = objOf(v, "intake action");
-  const key = intakeKey(o.key);
-  switch (o.op) {
-    case "start":
-    case "skip":
-    case "allowParallel":
-    case "clarified":
-    case "retry":
-      return { op: o.op, key };
-    case "setRepo":
-      if (typeof o.repoPath !== "string" || o.repoPath.length > 1000 || !isAbsolutePath(o.repoPath)) throw new Error("invalid intake repo");
-      return { op: "setRepo", key, repoPath: o.repoPath };
-  }
-  throw new Error("invalid intake action");
-}
-
-export function intakeClassifyArg(v: unknown): IntakeClassifyEdit {
-  const o = objArg(v, "intake classification", ["key", "size", "risk", "clarify"]);
-  const out: IntakeClassifyEdit = { key: intakeKey(o.key) };
-  if (o.size !== undefined) {
-    if (!(INTAKE_SIZES as readonly unknown[]).includes(o.size)) throw new Error("invalid intake size");
-    out.size = o.size as IntakeClassifyEdit["size"];
-  }
-  if (o.risk !== undefined) {
-    if (!(INTAKE_RISKS as readonly unknown[]).includes(o.risk)) throw new Error("invalid intake risk");
-    out.risk = o.risk as IntakeClassifyEdit["risk"];
-  }
-  if (o.clarify !== undefined) {
-    if (typeof o.clarify !== "boolean") throw new Error("invalid intake clarify");
-    out.clarify = o.clarify;
-  }
-  if (out.size === undefined && out.risk === undefined && out.clarify === undefined) throw new Error("invalid intake classification");
-  return out;
-}
-
-/** 改一层自动接活的策略：值在 IntakePolicyService.setLayer 里再校验。 */
-export function intakePolicySetArg(v: unknown): { scope: PolicyScope; overrides: Record<string, unknown> } {
-  const o = objArg(v, "intake policy change", ["scope", "overrides"]);
-  if (typeof o.overrides !== "object" || o.overrides === null || Array.isArray(o.overrides)) throw new Error("invalid intake policy overrides");
   return { scope: policyScopeArg(o.scope), overrides: o.overrides as Record<string, unknown> };
 }
 

@@ -69,7 +69,7 @@ export interface ControlHandlerDeps {
   mailbox?: Pick<Mailbox, "send" | "opened" | "views" | "outcome" | "pendingView">;
   /**
    * 后台恢复关着的 session（BTL-256）：send_message 的目标终端关着时等这一次准入和打开的结果，返回值里写清楚。
-   * 熔断压着、没接时为 null（不写 wake）。
+   * 没接时为 null（不写 wake）。
    */
   resume?: (sessionId: string) => Promise<ResumeStart | null>;
   /** list_sessions 每行的 wake：关着的收到消息时会怎样。 */

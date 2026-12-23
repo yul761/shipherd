@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { S } from "../src/renderer/src/strings";
-import { completeWizard, expect, openTab, pageTab, terminalText, test, type Sandbox } from "./fixtures";
+import { completeWizard, expect, terminalText, test, type Sandbox } from "./fixtures";
 
 const fakeLog = (s: Sandbox) => (existsSync(s.fakeLog) ? readFileSync(s.fakeLog, "utf8") : "");
 
@@ -44,30 +44,6 @@ test("the Shipherd 总控 page: terminal on the left, conversation on the right,
   expect(fakeLog(s).match(/ interactive new /g)).toHaveLength(1);
 });
 
-test("page tabs are always open and the last tab survives leaving and a reload", async ({ makeSandbox, launch }) => {
-  const s = makeSandbox();
-  const { page } = await launch(s);
-  await completeWizard(page, s);
-  // 效果页的页签：总有一个选中、内容总在（没有收起），默认是「概况」。
-  const openEffect = () => page.locator(".sidebar").getByRole("button", { name: S.effectNav, exact: true }).click();
-  await openEffect();
-  await expect(page.locator(".page-tabs-toggle")).toHaveCount(0);
-  await expect(page.locator(".page-tabs-panel")).toHaveCount(1);
-  await expect(pageTab(page, S.lay.effectTabs.overview)).toHaveAttribute("aria-selected", "true");
-  await openTab(page, S.lay.effectTabs.rework);
-  // 再点一下当前页签不会收起。
-  await pageTab(page, S.lay.effectTabs.rework).click();
-  await expect(pageTab(page, S.lay.effectTabs.rework)).toHaveAttribute("aria-selected", "true");
-  await expect(page.locator(".page-tabs-panel")).toHaveCount(1);
-  // 离开再回来、重新加载：都还是「返工」。
-  await page.locator(".sidebar").getByRole("button", { name: S.shipherdNav, exact: true }).click();
-  await openEffect();
-  await expect(pageTab(page, S.lay.effectTabs.rework)).toHaveAttribute("aria-selected", "true");
-  await page.reload();
-  await openEffect();
-  await expect(pageTab(page, S.lay.effectTabs.rework)).toHaveAttribute("aria-selected", "true");
-});
-
 test("the Shipherd 总控 page fills the window and its right column folds, per page kind (BTL-241)", async ({ makeSandbox, launch }) => {
   const s = makeSandbox();
   const { page } = await launch(s);
@@ -96,15 +72,4 @@ test("the Shipherd 总控 page fills the window and its right column folds, per 
   await expect(shipherd.locator(".control-right")).toBeHidden();
   await shipherd.getByRole("button", { name: S.lay.ctlExpand, exact: true }).click();
   await expect(shipherd.locator(".control-right")).toBeVisible();
-});
-
-test("the audit page lists outward actions only, with no model-call tab (BTL-243)", async ({ makeSandbox, launch }) => {
-  const s = makeSandbox();
-  const { page } = await launch(s);
-  await completeWizard(page, s);
-  await page.locator(".sidebar").getByRole("button", { name: S.audit, exact: true }).click();
-  await expect(page.getByTestId("external-audit")).toBeVisible();
-  await expect(page.getByTestId("audit-empty-note")).toBeVisible();
-  await expect(page.locator(".page-tabs")).toHaveCount(0);
-  await expect(page.getByRole("tab")).toHaveCount(0);
 });

@@ -7,7 +7,7 @@ import type { DeliverOptions, DeliverResult, PtySnapshot } from "../sessions/pty
 export const STATE_PUSH_MS = 250;
 /** 宿主粘贴前回问后端复查，等这么久没回复算不行（后端卡住、断了；设计 §4.4）：信箱下一轮再试。 */
 export const RECHECK_TIMEOUT_MS = 2000;
-/** 用户按键的通知（给后端恢复优先级、记度量）每个终端最多这么久一条；对话框键（回车、数字、y/n、Esc）每次都发。 */
+/** 用户按键的通知（给后端恢复优先级）每个终端最多这么久一条。 */
 export const INPUT_NOTIFY_MS = 250;
 
 /** 宿主算好的一个终端的状态：后端照原来 PtyManager 的同步接口读它（PtyHostClient）。 */
@@ -84,9 +84,7 @@ export interface BackendEvents {
    * 平时推的只更新后端已经知道开着的。
    */
   state: { terms: TermState[]; adopt?: boolean };
-  /** 用户在终端里按了键（渲染进程直接写给宿主的）：at 是时间，key 只在是对话框键时带上（度量用）。 */
-  input: { id: string; at: number; key?: string };
+  /** 用户在终端里按了键（渲染进程直接写给宿主的）：at 是时间。 */
+  input: { id: string; at: number };
   log: { msg: string; err?: string };
 }
-
-export { isDialogKey } from "../metrics/dialog-key";

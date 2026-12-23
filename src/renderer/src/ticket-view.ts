@@ -83,7 +83,7 @@ export function prUrlOf(pr: { repo: string; number: number; url: string } | null
 export function conversationSessions(sessions: SessionView[], S: UiStrings): { id: string; label: string }[] {
   return sessions.map((s) => {
     const label = sessionLabel(s, S.newSession);
-    // id 用链根：换新以后 head 变了，这一项还是同一项（对话、分叉、发话都按链上任意 id 解析）。
+    // id 用链根：换新以后 head 变了，这一项还是同一项（对话、发话都按链上任意 id 解析）。
     return { id: s.rootId, label: s.fixesSession === null ? label : `${S.lay.fixPrefix}${label}` };
   });
 }

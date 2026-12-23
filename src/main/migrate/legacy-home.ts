@@ -90,7 +90,7 @@ const noteText = (to: string): string =>
  * - 迁移标记先写进旧目录，再整个搬：标记和数据一起到新目录，搬到一半崩了也不会有「数据到了、标记没到」。
  * - 同一个卷上直接 rename；失败（跨卷、文件被占用）就复制到临时目录再改名成 ~/.shipherd，旧目录保留、里面留说明文件。
  * - rename 成功后在旧位置留一个指向新目录的链接（macOS / Linux 是符号链接，Windows 是不要权限的目录联接 junction）：
- *   改名前起的 claude、hook、存下来的分叉参数还按旧的绝对路径找得到。建不了链接就留一个只有说明文件的目录。
+ *   改名前起的 claude、hook 还按旧的绝对路径找得到。建不了链接就留一个只有说明文件的目录。
  * - ~/.butler 本身是符号链接（用户把数据放在别的盘上）：不动数据，~/.shipherd 也建成指向同一个地方的符号链接。
  * 出错不抛：返回 failed（复制了一半的临时目录、写进旧目录的标记都清掉），调用方这次就用旧目录启动，下次启动再试。
  */
@@ -481,7 +481,7 @@ export async function copyClaudeJsonProjects(claudeJson: string, m: Pick<Migrati
   return added;
 }
 
-/** 数据库里记着旧数据目录下绝对路径的列：sessions.cwd（总控 session 的工作区），分叉讨论的 cwd 和启动参数。 */
+/** 数据库里记着旧数据目录下绝对路径的列：sessions.cwd（总控 session 的工作区）。 */
 export interface PathColumnDb {
   prepare(sql: string): { all(...args: unknown[]): unknown[]; run(...args: unknown[]): unknown };
 }
@@ -495,32 +495,6 @@ export function rewriteSessionCwds(db: PathColumnDb, m: Pick<MigrationMarker, "f
     const next = mapLegacyPath(r.cwd, m);
     if (next === null || next === r.cwd) continue;
     update.run(next, r.id);
-    n++;
-  }
-  return n;
-}
-
-/**
- * 分叉讨论（fork_discussions）每一轮都用行里存的 cwd 和启动参数（--settings、--mcp-config 都是数据目录下的文件）续上，
- * 里面旧目录下的路径也换成新路径。参数里只换整个参数就是旧目录下路径的那些。幂等，返回改了的行数。
- */
-export function rewriteForkPaths(db: PathColumnDb, m: Pick<MigrationMarker, "from" | "to" | "alias">): number {
-  const rows = db.prepare(`SELECT id, cwd, launch_args FROM fork_discussions`).all() as { id: number; cwd: string; launch_args: string }[];
-  const update = db.prepare(`UPDATE fork_discussions SET cwd = ?, launch_args = ? WHERE id = ?`);
-  let n = 0;
-  for (const r of rows) {
-    let args: unknown;
-    try {
-      args = JSON.parse(r.launch_args);
-    } catch {
-      continue;
-    }
-    if (!Array.isArray(args)) continue;
-    const nextArgs = args.map((a) => (typeof a === "string" ? (mapLegacyPath(a, m) ?? a) : a));
-    const nextCwd = mapLegacyPath(r.cwd, m) ?? r.cwd;
-    const argsText = JSON.stringify(nextArgs);
-    if (nextCwd === r.cwd && argsText === JSON.stringify(args)) continue;
-    update.run(nextCwd, argsText, r.id);
     n++;
   }
   return n;

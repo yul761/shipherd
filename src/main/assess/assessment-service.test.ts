@@ -26,7 +26,7 @@ function setup() {
   const service = new AssessmentService({
     prs, repo: assess, evidence, policy: () => defaultPrPolicy(),
     openCommentItems: () => null, waitingOnGate: () => false, files: async () => files,
-    recordEvent: (kind, refs) => (events.push({ kind, key: refs?.dedupeKey }), true), lang: () => "en", changed: () => undefined, now: () => 10, log: () => undefined,
+    signal: (n) => void events.push({ kind: n.kind, key: `${n.pr.id}:${n.pr.headSha}` }), lang: () => "en", changed: () => undefined, now: () => 10, log: () => undefined,
   });
   const status = { headSha: SHA, body: DESC, author: "me", reviews: [] } as unknown as PrStatus;
   return { db, prs, pr, assess, evidence, service, events, files, status };
@@ -40,7 +40,7 @@ describe("AssessmentService", () => {
     expect(r.missing).toEqual([]);
     expect(r.ready).toBe(true);
     expect(s.assess.risk(s.pr.id)!.level).toBe("low");
-    expect(s.events).toEqual([{ kind: "pr_ready", key: `ready:${s.pr.id}:${SHA}` }]);
+    expect(s.events).toEqual([{ kind: "pr_ready", key: `${s.pr.id}:${SHA}` }]);
     const at = s.assess.readiness(s.pr.id)!.computedAt;
     await s.service.assess(s.pr.id);
     expect(s.events).toHaveLength(1);
@@ -91,7 +91,7 @@ describe("AssessmentService", () => {
     await s.service.observe([s.pr], s.status);
     await s.service.assess(s.pr.id);
     expect(s.assess.risk(s.pr.id)!.level).toBe("high");
-    expect(s.events.filter((e) => e.kind === "pr_risk_high")).toEqual([{ kind: "pr_risk_high", key: `risk_high:${s.pr.id}:${SHA}` }]);
+    expect(s.events.filter((e) => e.kind === "pr_risk_high")).toEqual([{ kind: "pr_risk_high", key: `${s.pr.id}:${SHA}` }]);
   });
   it("closed PRs keep their last result", async () => {
     const s = setup();

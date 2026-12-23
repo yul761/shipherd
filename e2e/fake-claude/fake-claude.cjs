@@ -46,12 +46,6 @@
 //     需要你的判断（schema 里有 needs_user）：回复是 /fake-ask 的问话就说需要你（理由是那句问话），别的都失败退出（Shipherd 当作不需要你）；
 //     FAKE_CLAUDE_JUDGE_DELAY_MS 设了就等这么久才失败（像真的 Haiku 要判断几秒）。
 //     FAKE_CLAUDE_SUMMARY_GATE 指向的文件存在时，feature 汇总等到文件被删掉才回答：e2e 用它控制归档前要等多久。
-//   -p 不带 --json-schema：分叉讨论（UI 重做第 5 层）。运行记录写 fork-run <参数 JSON> 和 fork-session <回的 id>；
-//     回「分叉回答：<prompt 的最后一行>」，最后一行提到「结论」（conclusionAsk）时回「结论：把 X 改成 Y」；
-//     --fork-session 或者没有 --resume 时 session_id 是新的，只有 --resume X 时就是 X；usage 读了缓存，每一轮花 0.02；
-//     total_cost_usd 和真的 CLI 一样是累计的：续 X 时是 X 的累计加 0.02，--fork-session 还带着被分叉 session 以前的花费（开发 session 当它花过 1.00）；
-//     modelUsage 也是累计的，和 total 对得上（每 0.02 一轮 FORK_USAGE 的 token），按份额拆出来每一轮正好 0.02；
-//     FAKE_CLAUDE_FORK=limit[:<秒级时间戳>] 时照 CLI 撞额度的格式回“Claude AI usage limit reached|<时间戳>”（没给时间就是一小时后），退出 1。
 "use strict";
 const fs = require("node:fs");
 const os = require("node:os");
@@ -195,68 +189,6 @@ function denyReason(outputs) {
   return null;
 }
 
-/** 分叉讨论的用量：一轮读了开发 session 的缓存。 */
-const FORK_USAGE = { input_tokens: 100, cache_read_input_tokens: 9000, cache_creation_input_tokens: 0, output_tokens: 50 };
-/** 分叉讨论每一轮自己的花费；开发 session（fake claude 没记过它的累计）当它以前花过 FORK_PARENT_SPEND。 */
-const FORK_RUN_COST = 0.02;
-const FORK_PARENT_SPEND = 1;
-/** 每个 session 的累计 total_cost_usd，记在运行记录旁边（每次分叉讨论是一个新进程）。 */
-const forkTotalsFile = () => (process.env.FAKE_CLAUDE_LOG ? `${process.env.FAKE_CLAUDE_LOG}.fork-totals.json` : null);
-/** 累计 total 对应的累计 modelUsage：每 FORK_RUN_COST 算一轮 FORK_USAGE 的 token（开发 session 以前的 1.00 就是 50 轮）。 */
-function forkModelUsage(total) {
-  const n = Math.round(total / FORK_RUN_COST);
-  return {
-    "claude-fake-fork": {
-      inputTokens: FORK_USAGE.input_tokens * n,
-      outputTokens: FORK_USAGE.output_tokens * n,
-      cacheReadInputTokens: FORK_USAGE.cache_read_input_tokens * n,
-      cacheCreationInputTokens: 0,
-      cacheCreationEphemeral5mInputTokens: 0,
-      cacheCreationEphemeral1hInputTokens: 0,
-      costUSD: total,
-    },
-  };
-}
-function forkTotals() {
-  const f = forkTotalsFile();
-  try {
-    return f && fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, "utf8")) : {};
-  } catch {
-    return {};
-  }
-}
-/** 分叉讨论里要结论（prompt 的最后一行提到「结论」，即 conclusionAsk）时的回答。 */
-const FORK_CONCLUSION = "结论：把 X 改成 Y";
-
-/**
- * 分叉讨论（-p 不带 --json-schema）：运行记录写 fork-run <参数 JSON> 和 fork-session <回的 id>。
- * --fork-session 或者没有 --resume：一个新 id；只有 --resume X：接着 X（和真的 CLI 一样）。
- * total_cost_usd 也和真的 CLI 一样是累计的：没有 --resume 从 0 起；--resume X（带不带 --fork-session）从 X 的累计起，再加这一轮的 FORK_RUN_COST。
- * FAKE_CLAUDE_FORK=limit[:<秒级时间戳>]：照 CLI 撞额度的格式回“Claude AI usage limit reached|<时间戳>”（没给时间就是一小时后），退出 1。
- */
-function forkRun(input) {
-  log(`fork-run ${JSON.stringify(args)}`);
-  const mode = process.env.FAKE_CLAUDE_FORK || "";
-  const limit = /^limit(?::(\d+))?$/.exec(mode);
-  if (limit) {
-    const at = limit[1] || String(Math.floor(Date.now() / 1000) + 3600);
-    log(`fork-limit ${at}`);
-    process.stdout.write(`${JSON.stringify({ type: "result", subtype: "success", is_error: true, result: `Claude AI usage limit reached|${at}`, session_id: "fork-limit" })}\n`);
-    process.exitCode = 1;
-    return;
-  }
-  const sessionId = has("--fork-session") || !has("--resume") ? randomUUID() : flag("--resume");
-  log(`fork-session ${sessionId}`);
-  const totals = forkTotals();
-  const from = has("--resume") ? (totals[flag("--resume")] ?? FORK_PARENT_SPEND) : 0;
-  const total = Math.round((from + FORK_RUN_COST) * 1e6) / 1e6;
-  totals[sessionId] = total;
-  if (forkTotalsFile()) fs.writeFileSync(forkTotalsFile(), JSON.stringify(totals));
-  const last = input.trimEnd().split("\n").pop().trim();
-  const result = /结论|conclusion/i.test(last) ? FORK_CONCLUSION : `分叉回答：${last}`;
-  process.stdout.write(`${JSON.stringify({ type: "result", subtype: "success", is_error: false, session_id: sessionId, result, usage: FORK_USAGE, total_cost_usd: total, modelUsage: forkModelUsage(total), permission_denials: [] })}\n`);
-}
-
 function headless() {
   let input = "";
   process.stdin.setEncoding("utf8");
@@ -265,10 +197,6 @@ function headless() {
     log(`headless ${args.filter((a) => !a.startsWith("{")).join(" ")} prompt=${input.length} cwd=${process.cwd()}`);
     if (flag("--output-format") === "stream-json") {
       process.stdout.write(`${JSON.stringify({ type: "system", subtype: "init", session_id: "probe", mcp_servers: [], tools: [] })}\n`);
-      return;
-    }
-    if (flag("--json-schema") === undefined) {
-      forkRun(input);
       return;
     }
     let schema = {};

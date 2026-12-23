@@ -83,8 +83,8 @@ describe("planTask", () => {
 
   it("spend: soft drops non-critical fallback tasks a tier; hard makes wait tasks wait; critical ignores both (acceptance 4)", () => {
     const level = (lv: SpendLevel) => (x: string) => (x.startsWith("H") ? lv : "ok");
-    const highFallback = { ...STD, overrides: [{ task: "intake_fetch" as const, tier: "high" as const }] };
-    expect(models(planTask(input({ task: "intake_fetch", config: highFallback, spendLevel: level("soft") })))).toEqual(["M1", "L1"]);
+    const highFallback = { ...STD, overrides: [{ task: "ci_classify" as const, tier: "high" as const }] };
+    expect(models(planTask(input({ task: "ci_classify", config: highFallback, spendLevel: level("soft") })))).toEqual(["M1", "L1"]);
     // A wait task at the soft level still uses the high tier.
     expect(models(planTask(input({ task: "comment_classify", config: WAIT_STD, spendLevel: level("soft") })))).toEqual(["H1", "H2"]);
     // At the hard level it waits until the period ends instead of degrading.

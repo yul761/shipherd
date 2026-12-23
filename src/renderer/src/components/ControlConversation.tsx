@@ -2,13 +2,13 @@
 // 还没有总控 session 时只有汇报，照旧按时间排开，不丢。两种情况都用 conversation-view 的同一种排法。
 import type { ReactNode } from "react";
 import type { InboxItemView, InboxScope } from "../../../shared/types";
-import { buildTimeline, canRememberIn } from "../conversation-view";
+import { buildTimeline } from "../conversation-view";
 import { S } from "../strings";
 import { ConversationTab } from "./ConversationTab";
 import { ReportFeed, useInbox } from "./InboxPanes";
 
 export function ControlFeed({ reports, footer }: { reports: InboxItemView[]; footer?: ReactNode }) {
-  const sorted = buildTimeline({ messages: [], refreshMarks: [], convHasMore: false, forks: [], reports, reportsHasMore: false, filter: "all" })
+  const sorted = buildTimeline({ messages: [], refreshMarks: [], convHasMore: false, reports, reportsHasMore: false })
     .flatMap((i) => (i.kind === "report" ? [i.report] : []));
   return (
     <div className="control-feed">
@@ -30,7 +30,7 @@ export function ControlConversation(p: { scope: InboxScope; rootSessionId: strin
   // footer（ShipherdReplies）放进对话 tab，在输入框上面。
   return (
     <div className="control-feed">
-      <ConversationTab rootSessionId={root} sessions={p.sessions} reportScope={p.scope} footer={p.footer} canRemember={canRememberIn(p.scope)} />
+      <ConversationTab rootSessionId={root} sessions={p.sessions} reportScope={p.scope} footer={p.footer} />
     </div>
   );
 }

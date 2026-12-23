@@ -47,11 +47,11 @@ export class ExternalAuditRepo {
     return Number(r.lastInsertRowid);
   }
 
-  /** 新的在前；kind 给了只看那一种；except 给了不看这几种（在 SQL 里筛，LIMIT 才准）。 */
-  list(opts: { limit?: number; kind?: AuditKind; except?: readonly AuditKind[] } = {}): ExternalActionEntry[] {
+  /** 新的在前；kind 给了只看那一种。 */
+  list(opts: { limit?: number; kind?: AuditKind } = {}): ExternalActionEntry[] {
     const limit = Math.max(1, Math.min(opts.limit ?? 200, 1000));
     // 以后的版本加了新种类、又退回老版本时，不认识的种类不显示（在 SQL 里筛，LIMIT 才准）。
-    const kinds = opts.kind ? [opts.kind] : AUDIT_KINDS.filter((k) => !opts.except?.includes(k));
+    const kinds = opts.kind ? [opts.kind] : [...AUDIT_KINDS];
     const rows = this.db
       .prepare(`SELECT * FROM external_action_audit WHERE kind IN (${kinds.map(() => "?").join(", ")}) ORDER BY ts DESC, id DESC LIMIT ?`)
       .all(...kinds, limit) as unknown as Row[];

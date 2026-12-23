@@ -212,8 +212,6 @@ export type ShipherdControlRequest =
   | { v: 1; shipherd: true; from: string | null; op: "progress_overview"; epic?: string }
   /** 每日简报（BTL-319）：和全局总控页同一份 DailyBrief；day 不给是今天。只读。 */
   | { v: 1; shipherd: true; from: string | null; op: "daily_brief"; day?: string }
-  /** 效果总览（ws-h）：和「效果」页同一份 MetricsOverview。只读。 */
-  | { v: 1; shipherd: true; from: string | null; op: "metrics_overview"; days?: number }
   /** 一个 PR 的就绪条件、风险理由（ws-g）。pr 是 ticket_prs 的 id 或 PR 链接。只读。 */
   | { v: 1; shipherd: true; from: string | null; op: "pr_assessment"; pr: string };
 
@@ -469,11 +467,6 @@ function parseShipherdRequest(o: Record<string, unknown>, from: string | null): 
   if (o.op === "list_features" || o.op === "list_tickets" || o.op === "progress_overview") {
     if (o.epic !== undefined && !okName(o.epic, 500)) return null;
     return { ...base, op: o.op, ...(o.epic !== undefined && { epic: o.epic as string }) };
-  }
-  if (o.op === "metrics_overview") {
-    if (o.days === undefined) return { ...base, op: "metrics_overview" };
-    if (typeof o.days !== "number" || !Number.isInteger(o.days) || o.days < 1 || o.days > 365) return null;
-    return { ...base, op: "metrics_overview", days: o.days };
   }
   if (o.op === "pr_assessment") {
     if (!okName(o.pr, 500)) return null;

@@ -4,7 +4,7 @@ import { headlessArgs } from "../claude/headless";
 import { execHeadlessJson, type HeadlessExecDeps } from "../handoff/headless-exec";
 import { toCliJsonSchema, validate } from "../handoff/schema";
 import { currentLang } from "../i18n";
-import { INTERRUPT_CATEGORIES, isInterruptCategory, type InterruptCategory } from "../../shared/metrics";
+import { INTERRUPT_CATEGORIES, isInterruptCategory, type InterruptCategory } from "../../shared/interrupts";
 import { sanitizeJudgeReason } from "../util/judge-text";
 
 /** 给判断看的最后一条回复最多多少个字符（取结尾）。 */
@@ -14,7 +14,7 @@ const REASON_FALLBACK_CHARS = 80;
 /** 同时最多几个判断。 */
 const MAX_JUDGES = 2;
 
-// category（ws-h，7.4 的打断原因）和判断同一次调用给出，不多调一次模型；不认识或没给的记成 question。
+// category（打断原因）和判断同一次调用给出，不多调一次模型；不认识或没给的记成 question。
 const AnswerSchema = z.object({ needs_user: z.boolean(), reason: z.string(), category: z.string().optional() });
 const NEEDS_YOU_JSON_SCHEMA = toCliJsonSchema(AnswerSchema);
 
@@ -111,8 +111,6 @@ export interface NeedsYouDeps {
   sessions: () => NeedsYouHead[];
   notify: () => void;
   log?: (msg: string, err?: unknown) => void;
-  /** 度量（ws-h）：一条回复被判断成需要你（还没被回答）时调一次，记打断原因。 */
-  onNeedsYou?: (sessionId: string, replyId: string, category: InterruptCategory) => void;
 }
 
 interface Entry {
@@ -242,15 +240,7 @@ export class NeedsYouTracker {
     // 判断期间有了新回复或者终端关了：这个结论已经无关。
     if (e?.replyId === job.replyId) {
       e.verdict = verdict ?? NOT_NEEDED;
-      if (e.verdict.needsYou && !e.answered) {
-        this.d.notify();
-        // 度量出错不能让排着的判断停下（下面的 pump）。
-        try {
-          this.d.onNeedsYou?.(job.sessionId, job.replyId, e.verdict.category ?? "question");
-        } catch (err) {
-          this.d.log?.(`needs-you: onNeedsYou for session ${job.sessionId} failed`, err);
-        }
-      }
+      if (e.verdict.needsYou && !e.answered) this.d.notify();
     }
     this.pump();
   }

@@ -8,7 +8,7 @@ export function outsideSessionsOn(settings: { get(key: "showOutsideSessions"): s
 
 /**
  * Shipherd 自己的 session 缺分支时，从它的目录读一次当前分支（BTL-244）。
- * 以前分支只靠扫描 transcript 补；扫描默认关掉以后，CI 结论按分支挑接收者、PR 阶段事件、度量都要靠这里。
+ * 以前分支只靠扫描 transcript 补；扫描默认关掉以后，CI 结论按分支挑接收者、PR 阶段事件都要靠这里。
  * 每个 session 每次运行最多读一次；游离 HEAD、不是仓库的目录（总控的工作区）不记。
  */
 export async function fillBranchFromCwd(

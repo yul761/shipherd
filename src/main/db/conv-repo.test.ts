@@ -100,7 +100,7 @@ describe("ConvRepo messages", () => {
     const { repo, db } = setup();
     const t = repo.openTurn({ rootSessionId: "r", sessionId: "s", sourceKey: "u", forkId: null, kind: "user", at: 1, asked: false });
     const m = repo.addMessage({ turnId: t, rootSessionId: "r", sessionId: "s", role: "user", text: "hi", at: 1, forkId: null, sourceKey: "k" });
-    expect(m).toMatchObject({ rootSessionId: "r", sessionId: "s", role: "user", text: "hi", at: 1, forkId: null, qa: false, turnId: t });
+    expect(m).toMatchObject({ rootSessionId: "r", sessionId: "s", role: "user", text: "hi", at: 1, qa: false, turnId: t });
     expect(repo.addMessage({ turnId: t, rootSessionId: "r", sessionId: "s", role: "user", text: "hi", at: 1, forkId: null, sourceKey: "k" })).toBeNull();
     expect((db.prepare(`SELECT COUNT(*) AS n FROM conv_messages`).get() as { n: number }).n).toBe(1);
     expect(repo.turnMessages(t).map((x) => x.id)).toEqual([m!.id]);
@@ -123,17 +123,28 @@ describe("ConvRepo messages", () => {
     expect(repo.page("other", { limit: 10 })).toEqual({ messages: [], hasMore: false });
   });
 
-  it("qaOnly keeps question turns and fork messages; qa reflects the turn", () => {
+  it("qaOnly keeps question turns; qa reflects the turn", () => {
     const { repo } = setup();
     const yes = say(repo, "r", "a", "问？", 1);
     say(repo, "r", "a2", "答", 2, "assistant", yes);
     repo.setQa(yes, "yes", "rule");
     say(repo, "r", "b", "改按钮", 3);
-    const fork = repo.openTurn({ rootSessionId: "r", sessionId: "r", sourceKey: null, forkId: 7, kind: "fork", at: 4, asked: false });
-    repo.addMessage({ turnId: fork, rootSessionId: "r", sessionId: "r", role: "user", text: "分叉问", at: 4, forkId: 7, sourceKey: null });
     const all = repo.page("r", { limit: 10 });
-    expect(all.messages.map((m) => [m.text, m.qa])).toEqual([["问？", true], ["答", true], ["改按钮", false], ["分叉问", false]]);
-    expect(repo.page("r", { limit: 10, qaOnly: true }).messages.map((m) => m.text)).toEqual(["问？", "答", "分叉问"]);
+    expect(all.messages.map((m) => [m.text, m.qa])).toEqual([["问？", true], ["答", true], ["改按钮", false]]);
+    expect(repo.page("r", { limit: 10, qaOnly: true }).messages.map((m) => m.text)).toEqual(["问？", "答"]);
+  });
+
+  it("keeps the rows old side discussions wrote, without showing them in the conversation or in search", () => {
+    const { repo, db } = setup();
+    say(repo, "r", "a", "主线里的缓存问题", 1);
+    const old = repo.openTurn({ rootSessionId: "r", sessionId: "r", sourceKey: null, forkId: 7, kind: "fork", at: 2, asked: false });
+    repo.addMessage({ turnId: old, rootSessionId: "r", sessionId: "r", role: "user", text: "旧分叉里的缓存问题", at: 2, forkId: 7, sourceKey: null });
+    repo.setQa(old, "yes", "fork");
+    expect(repo.page("r", { limit: 10 }).messages.map((m) => m.text)).toEqual(["主线里的缓存问题"]);
+    expect(repo.page("r", { limit: 10, qaOnly: true }).messages).toEqual([]);
+    expect(repo.search("r", "缓存问题").map((m) => m.text)).toEqual(["主线里的缓存问题"]);
+    expect(repo.search(null, "缓存").map((m) => m.text)).toEqual(["主线里的缓存问题"]);
+    expect((db.prepare(`SELECT COUNT(*) AS n FROM conv_messages`).get() as { n: number }).n).toBe(2);
   });
 });
 
@@ -166,8 +177,8 @@ describe.each([{ fts: undefined }, { fts: false }])("ConvRepo.search (fts: $fts)
   });
 });
 
-describe("ConvRepo qa turns and forks", () => {
-  it("qaTurns lists non-fork yes turns newest first", () => {
+describe("ConvRepo qa turns", () => {
+  it("qaTurns lists yes turns newest first, leaving out old side discussion turns", () => {
     const { repo } = setup();
     const a = say(repo, "r", "a", "a?", 1);
     const b = say(repo, "r", "b", "b?", 2);
@@ -178,20 +189,6 @@ describe("ConvRepo qa turns and forks", () => {
     expect(repo.qaTurns("r", { limit: 10 }).map((t) => t.id)).toEqual([b, a]);
     expect(repo.qaTurns("r", { limit: 10, beforeStartedAt: 2 }).map((t) => t.id)).toEqual([a]);
     expect(repo.qaTurns("r", { limit: 1 }).map((t) => t.id)).toEqual([b]);
-  });
-
-  it("latestForkTurn and forkMessages", () => {
-    const { repo } = setup();
-    expect(repo.latestForkTurn("r", 1)).toBeNull();
-    const t1 = repo.openTurn({ rootSessionId: "r", sessionId: "r", sourceKey: null, forkId: 1, kind: "fork", at: 1, asked: false });
-    const t2 = repo.openTurn({ rootSessionId: "r", sessionId: "r", sourceKey: null, forkId: 1, kind: "fork", at: 3, asked: false });
-    const o = repo.openTurn({ rootSessionId: "r", sessionId: "r", sourceKey: null, forkId: 2, kind: "fork", at: 5, asked: false });
-    expect(repo.latestForkTurn("r", 1)?.id).toBe(t2);
-    repo.addMessage({ turnId: t1, rootSessionId: "r", sessionId: "r", role: "user", text: "1a", at: 1, forkId: 1, sourceKey: null });
-    repo.addMessage({ turnId: o, rootSessionId: "r", sessionId: "r", role: "user", text: "2a", at: 2, forkId: 2, sourceKey: null });
-    repo.addMessage({ turnId: t2, rootSessionId: "r", sessionId: "r", role: "user", text: "1b", at: 3, forkId: 1, sourceKey: null });
-    expect(repo.forkMessages(1).map((m) => m.text)).toEqual(["1a", "1b"]);
-    expect(repo.forkMessages(9)).toEqual([]);
   });
 });
 

@@ -9,8 +9,7 @@ import { currentLang } from "../i18n";
  *
  * 先跑规则（ruleQa），判不了的交给 judgeConvQa（任务 conv_qa，低档模型，没配路由时是 Haiku）。
  * judgeConvQa 是本机 claude 的后台调用（和 needs_you 判断一样），数据只经过用户自己的 claude。
- * 只拿截断后的问答：问句开头 1500 字、回答结尾 1500 字。用量由 execHeadlessJson 的 onUsage 记进 session_usage，
- * 花费熔断照常生效（conv_qa 不在 EXEMPT_TASKS 里）。
+ * 只拿截断后的问答：问句开头 1500 字、回答结尾 1500 字。用量由 execHeadlessJson 的 onUsage 记进 session_usage。
  */
 
 export const CONV_QA_QUESTION_CHARS = 1500;
@@ -50,8 +49,8 @@ export function ruleQa(t: { asked: boolean; mutated: boolean; otherTools: boolea
  */
 export type ConvQaVerdict = boolean | "paused" | null;
 
-/** 一时的失败：花费熔断、限流、超时、还没装 claude、退出时中断。 */
-const LATER: ReadonlySet<string> = new Set(["cost_paused", "rate_limited", "timeout", "claude_missing", "aborted"]);
+/** 一时的失败：限流、超时、还没装 claude、退出时中断。 */
+const LATER: ReadonlySet<string> = new Set(["rate_limited", "timeout", "claude_missing", "aborted"]);
 
 const AnswerSchema = z.object({ qa: z.boolean() });
 const QA_JSON_SCHEMA = toCliJsonSchema(AnswerSchema);

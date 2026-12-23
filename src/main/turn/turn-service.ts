@@ -2,7 +2,7 @@
 // 再加上首页「发给 agent」一键递送。这里只做数据转换，判断规则全在 shared/turn.ts 和 turn-board.ts。
 import { isWorking, type SessionActivity } from "../../shared/activity";
 import type { ReportKind } from "../../shared/control";
-import type { InterruptCategory } from "../../shared/metrics";
+import type { InterruptCategory } from "../../shared/interrupts";
 import {
   noticeNeedsYou, prTurn, sessionTurn,
   type CiSendSkip, type PrTurnInput, type TimedTurn, type Turn, type TurnBoard, type TurnFilter, type TurnItem, type TurnSendReason,

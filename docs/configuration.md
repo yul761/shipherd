@@ -11,13 +11,13 @@ The Settings page has six tabs:
 1. **Basics**: [General](#general) and [Memory (StateCore)](#memory-statecore), which includes the switches for picking decisions out of conversations.
 2. **Automation**: see [Automation level](#automation-level).
 3. **Workflow**: see [Workflow](#workflow).
-4. **Advanced**: ten groups, each collapsed until you open it: **Schedule & status**, **Sessions & memory**, **Model routing**, **Spend & background**, **Comments & CI**, **Readiness & risk**, **Stacks**, **Automatic intake**, **Interruptions & notifications** and **Outward actions**. The sections below describe their settings.
+4. **Advanced**: ten groups, each collapsed until you open it: **Schedule & status**, **Sessions & memory**, **Model routing**, **Background work**, **Comments & CI**, **Readiness & risk**, **Stacks**, **Interruptions & notifications** and **Outward actions**. The sections below describe their settings.
 5. **Health check**: see [Health check](#health-check); you also install or uninstall the hooks there.
 6. **About**: the version, the update check and sending feedback.
 
 The merge coordinator and the `end_session` tool for epic coordinators are described under [Merge coordinator](#merge-coordinator) and in [How Shipherd works](how-it-works.md#merge-coordinator); neither has a setting.
 
-The audit log has its own page, **Audit**, in the sidebar. The **Effect and cost** page has no setting either; see [Effect and cost page](#effect-and-cost-page).
+Outward actions are still recorded in the local database (`external_action_audit`); no page in the app lists them.
 
 ## Automation level
 
@@ -27,13 +27,13 @@ The **Automation** tab at the top of the Settings page chooses how much Shipherd
 |---------|-----|---------|---------------------------|
 | Automation level | `automationLevel` | `manual` | `manual` or `semi`. **Fully automatic (later)** is shown but can't be picked yet. Picking a level writes its preset into the switches it manages, listed below; nothing else changes. Picking the same level again puts those switches back to the preset. |
 
-- **Manual.** Every managed switch is off: comments, CI, stacks and intake wait for you.
-- **Semi-automatic.** PR comments go to the session, without replies and without resolving threads (`comments.enabled` on, `comments.reply` and `comments.resolve` off). A CI failure that looks flaky is rerun once (`ci.enabled` on, `ci.maxReruns` 1, `externalCiRerun` on). Stacks rebase on their own, and Shipherd pushes, force-pushes and opens their PRs (`autoRebase` on, `externalBranchPush`, `externalForcePush` and `externalPrOpen` on). Automatic intake starts work on its own once a source is set (`enabled` and `autoStart` on; with `intakeSource` still `none`, the tab says so and that part does nothing).
+- **Manual.** Every managed switch is off: comments, CI and stacks wait for you.
+- **Semi-automatic.** PR comments go to the session, without replies and without resolving threads (`comments.enabled` on, `comments.reply` and `comments.resolve` off). A CI failure that looks flaky is rerun once (`ci.enabled` on, `ci.maxReruns` 1, `externalCiRerun` on). Stacks rebase on their own, and Shipherd pushes, force-pushes and opens their PRs (`autoRebase` on, `externalBranchPush`, `externalForcePush` and `externalPrOpen` on).
 - **Shipherd itself never merges**, at any level: a merge is run by you or by a session, and a [workflow](#workflow) can say who may merge. Every outward action is still recorded in the [audit](#outward-actions).
 
-The individual switches sit under **Advanced: switch by switch**, collapsed by default; they are the same settings as on the **Advanced** tab. When any managed switch no longer matches the saved level, in the global layer or in a repo layer of [Comments and CI](#comments-and-ci), [Stacks](#stacks) or [Automatic intake](#automatic-intake), the level shows **Custom** with how many switches differ. Picking a level rewrites only the global layer, so the tab lists the repos whose own settings differ; those are still edited on the **Advanced** tab, as before.
+The individual switches sit under **Advanced: switch by switch**, collapsed by default; they are the same settings as on the **Advanced** tab. When any managed switch no longer matches the saved level, in the global layer or in a repo layer of [Comments and CI](#comments-and-ci) or [Stacks](#stacks), the level shows **Custom** with how many switches differ. Picking a level rewrites only the global layer, so the tab lists the repos whose own settings differ; those are still edited on the **Advanced** tab, as before.
 
-**Epic level.** The header of an epic's page has an **Epic level** menu: **Follow global** (the default), **Manual** or **Semi-automatic**. An epic's own level applies only to its tickets and overrides the global and repo settings of the managed switches for them. It is stored with the epic, not as a setting. A stack follows an epic level only when every ticket in it is in an epic with that same level of its own; a stack that mixes levels keeps the normal switches. For tickets that intake brings in from Jira, the epic's own level also decides whether they start once that epic exists in Shipherd; whether intake runs for their repo at all still follows the intake settings. **Semi-automatic** starts them even if the repo's intake doesn't start work on its own, and tells the epic coordinator about them. **Manual** only creates them in the epic without starting them, a ticket that needs clarifying only gets a notice (no session is opened), and a queued ticket goes back to held when its epic is switched to manual. Held tickets are decided again right after you change an epic's level. The intake source and its schedule stay global.
+**Epic level.** The header of an epic's page has an **Epic level** menu: **Follow global** (the default), **Manual** or **Semi-automatic**. An epic's own level applies only to its tickets and overrides the global and repo settings of the managed switches for them. It is stored with the epic, not as a setting. A stack follows an epic level only when every ticket in it is in an epic with that same level of its own; a stack that mixes levels keeps the normal switches.
 
 ## Workflow
 
@@ -93,7 +93,7 @@ In the first-run wizard, when a step can't get through (no working `claude`, the
 | 语言 / Language | `language` | `auto` | `auto`, `zh` or `en`. `auto` follows the system's preferred language: Chinese for any `zh` locale, English for everything else. The interface, Shipherd's messages and the default prompts sent to `claude` (handoffs, refreshes, memory notes) all switch; prompts you edited yourself are kept as they are. Content generated earlier is not translated. Installs upgraded from 1.2.0 or earlier start on `zh`. After a switch, **Health check** shows the `/handoff` command as needing an update; click **Install / repair** so `/handoff` in your sessions uses the new language too. The environment variable `SHIPHERD_LANG=zh` or `SHIPHERD_LANG=en` overrides the setting. |
 | Review requests / 请你 review | `reviewRequestScope` | `all` | Which pull requests asking for your review show up on the home page. `all`: every repository your `gh` account can see. `registered`: only repositories Shipherd knows (a ticket repository, or a repository that has a ticket PR). Shipherd runs one `gh search prs --review-requested=@me --state=open` every 5 minutes (every 15 minutes while the computer is idle or locked, and again when you bring the window forward or open the home page if the last query is over a minute old). The search only covers `gh`'s default host, so review requests on a GitHub Enterprise host are not found. |
 | Start Shipherd at login | — | off | Only available in an installed Shipherd, not in development mode. |
-| Check for updates | `updateCheckEnabled` | `1` (on) | `1` or `0`. Once a day, Shipherd uses your own `gh` to ask GitHub for Shipherd's latest release (the same as `gh api repos/<Shipherd's repo>/releases/latest`); Shipherd itself sends no HTTP requests. When a newer version is out, a bar at the top shows "X.Y.Z is available" with the release notes (collapsed), **Download** (opens the release page in your browser), **Skip this version** and a close button. Shipherd only tells you; it never downloads or installs anything. Drafts and pre-releases are never offered. The first check runs shortly after startup, then at most once every 24 hours, including after a failed check. Without `gh`, or when `gh` is not logged in, offline or rate-limited, Shipherd skips quietly; nothing pops up. Every check that ran is recorded as **Update check** under **Outward actions** on the **Audit** page. **Skip this version** hides that version until a newer one comes out; the close button hides it until Shipherd restarts. When off, Shipherd doesn't check on its own and hides the bar. **Help → Check for Updates…** in the menu bar and the button under **Settings → About** always check right away, whether this is on or off, and say what came out: up to date, a new version, or why the check didn't work. This is the one switch that is on by default: it only reads, and leaves nothing on GitHub. |
+| Check for updates | `updateCheckEnabled` | `1` (on) | `1` or `0`. Once a day, Shipherd uses your own `gh` to ask GitHub for Shipherd's latest release (the same as `gh api repos/<Shipherd's repo>/releases/latest`); Shipherd itself sends no HTTP requests. When a newer version is out, a bar at the top shows "X.Y.Z is available" with the release notes (collapsed), **Download** (opens the release page in your browser), **Skip this version** and a close button. Shipherd only tells you; it never downloads or installs anything. Drafts and pre-releases are never offered. The first check runs shortly after startup, then at most once every 24 hours, including after a failed check. Without `gh`, or when `gh` is not logged in, offline or rate-limited, Shipherd skips quietly; nothing pops up. Every check that ran is recorded in the local audit table as an update check. **Skip this version** hides that version until a newer one comes out; the close button hides it until Shipherd restarts. When off, Shipherd doesn't check on its own and hides the bar. **Help → Check for Updates…** in the menu bar and the button under **Settings → About** always check right away, whether this is on or off, and say what came out: up to date, a new version, or why the check didn't work. This is the one switch that is on by default: it only reads, and leaves nothing on GitHub. |
 | Show sessions started outside Shipherd | `showOutsideSessions` | `0` | `1` or `0`. When on, Shipherd looks through `~/.claude/projects` at startup and every 5 minutes, and lists the Claude Code sessions you started outside Shipherd in the last 7 days under **All work → Unclaimed sessions**, where you can claim one for a ticket. When off (the default), Shipherd doesn't scan `~/.claude/projects` to find them and the entry is hidden. Sessions Shipherd opens itself are not affected. Turning it on scans once right away. |
 | Resume the sessions that were working after a restart | `autoResumeAfterRestart` | `0` | `1` or `0`. When on, Shipherd resumes, at startup, the coordinator-managed sessions whose terminals were still open when it last quit or crashed (working or waiting for a reply), each on its own conversation in the background: ones with unread mailbox messages first, then ones whose ticket has a PR waiting, then the most recently active. Each goes through the same memory check as `start_session`; at the first refusal Shipherd stops and leaves the rest closed. Sessions you ended with × are never resumed. Whatever this says, when a coordinator sends a message to a closed session it started, Shipherd resumes that session in the background (unless you ended it) and delivers the message; the coordinator is told whether it was resumed, is waiting for memory, or was ended by you. |
 | Run the first-run wizard again | `onboardingDone` | `0` for new installs | A button, not a field. The wizard sets this to `1` when you finish or skip it, and the button sets it back to `0`. Existing installs that already have tickets were migrated to `1`. |
@@ -123,7 +123,7 @@ Shipherd also checks the pattern and the branch template together. Changing eith
 
 ## Parallel sessions
 
-How many sessions can run at once depends on this computer's memory, not on a fixed number. Before Shipherd opens a new terminal for `start_session`, a message from the global control to a closed epic coordinator, or new Jira tickets that intake hands to a closed epic coordinator, it takes the memory available now, subtracts what a new session is expected to use, and opens it only if at least the reserve below is left. Sessions it opened in the last two minutes have not grown yet, so each of them is subtracted at the expected size too. While macOS reports memory pressure as critical, nothing new opens. When a session is refused, the coordinator is told how much is available, how much another one needs and how much stays free; the result of `start_session` and `list_sessions` adds a line saying how many more can start now. If memory cannot be read, Shipherd opens the session anyway (only the optional cap applies) and logs it.
+How many sessions can run at once depends on this computer's memory, not on a fixed number. Before Shipherd opens a new terminal for `start_session` or for a message from the global control to a closed epic coordinator, it takes the memory available now, subtracts what a new session is expected to use, and opens it only if at least the reserve below is left. Sessions it opened in the last two minutes have not grown yet, so each of them is subtracted at the expected size too. While macOS reports memory pressure as critical, nothing new opens. When a session is refused, the coordinator is told how much is available, how much another one needs and how much stays free; the result of `start_session` and `list_sessions` adds a line saying how many more can start now. If memory cannot be read, Shipherd opens the session anyway (only the optional cap applies) and logs it.
 
 Available memory on macOS is worked out from `vm_stat` the way Activity Monitor does: total minus wired, compressed and anonymous (minus purgeable) memory, so file cache counts as available. `os.freemem()` is not used there, because it counts only free pages and is often a few GB on a machine with tens of GB to spare. If `vm_stat` fails, Shipherd uses the free percentage from `memory_pressure -Q`, then `os.freemem()`. On Windows `os.freemem()` is the available physical memory (free plus standby), and on Linux it is `MemAvailable`, so it is used as is.
 
@@ -220,7 +220,7 @@ Handoffs and refreshes start `claude` with these flags:
 - `--disallowedTools Edit Write NotebookEdit`: these are always denied.
 - `--setting-sources user`: your user-level Claude Code settings apply, and so do managed (policy) settings, which Claude Code always loads. Allow rules and hooks in the repository's own settings do not.
 - `--settings '{"disableAllHooks":true}'`: your user-level and plugin hooks don't run. Shipherd ignores what they report from these runs anyway, and on Windows each hook starts Git Bash. Managed (policy) hooks still run. This also means a user-level PreToolUse hook you use as a guard (say, one that blocks `npm publish`) does not protect these runs: only your allow rules and managed settings decide what they can do.
-- `--strict-mcp-config`, when the run has no tracker MCP tools: only the MCP servers Shipherd passes with `--mcp-config` start, not your user-level ones. With tracker tools set, handoffs, refreshes, epic summaries and the tracker intake load your MCP servers as before. Every other background run (needs-you and stuck checks, interrupt sorting, and so on) always uses `--strict-mcp-config`.
+- `--strict-mcp-config`, when the run has no tracker MCP tools: only the MCP servers Shipherd passes with `--mcp-config` start, not your user-level ones. With tracker tools set, handoffs, refreshes, epic summaries load your MCP servers as before. Every other background run (needs-you and stuck checks, interrupt sorting, and so on) always uses `--strict-mcp-config`.
 
 The allowed tools are the list above plus the allow rules in your user-level `settings.json` and in any managed settings. These runs are not strictly read-only. If those settings allow, say, `Bash(npm:*)`, or a write-capable MCP tool of a server the run loads, unattended runs can use it too. Only `Edit`, `Write` and `NotebookEdit` are always blocked.
 
@@ -327,47 +327,11 @@ When a session hits a limit on one model (Fable, Opus, Sonnet or Haiku named in 
 
 Spend by model and by task, health per model and the fallback event log are on the same page. The **Your turn** page shows a model limit or a fallback while it lasts.
 
-## Effect and cost page
+## Background work
 
-The **Effect and cost** page (in the **Shipherd itself** group of the sidebar) shows what Shipherd's PRs cost you and how they compare with before. The global control's `metrics_overview` returns the same data, for 1 to 365 days (30 by default). There is nothing to set.
+**Settings → Advanced → Background work** says when background work may run. With nothing changed, it runs at any time.
 
-- **Four cards**: per merged Shipherd PR, the average cycle time (PR opened → merged, and ticket started → merged), comments (human and Copilot), human interventions (and how long sessions waited on you) and cost in weighted tokens (and in dollars, from what Claude Code reports or estimated from the model's registered prices). Cycle time and comments are compared with a baseline; the other two show "before —" because there is nothing to compare them with.
-- **Baseline**: once a day Shipherd reads from GitHub the PRs you opened yourself and that were merged in the 180 days before your first Shipherd session (up to 100 per repo, skipping PRs linked to a ticket), and stores their cycle time and comment counts. Comments from bots are left out, the same way as for Shipherd's PRs. "Ticket started" for these PRs is approximated by the first commit. The cutoff is fixed when the first Shipherd session appears and does not move afterwards. Until a read finds such PRs (for example while gh is not available), the page says there is no baseline yet.
-- **Why sessions stopped for you**: how often each kind of stop happened (permission, choice, missing info, real question, stuck), how long each kept you waiting, and how many were resolved automatically. Idle time while a session is stopped but not waiting on you is counted separately.
-- **Comments and CI**: what the [comment loop and CI triage](#comments-and-ci) did in the chosen range: comments handled automatically (Copilot and people, replied, resolved, still waiting for you), how often a CI failure passed after an automatic rerun (flaky), the time those flaky runs cost from the first failure, and the checks and tests that were flaky most often.
-- **Trend** by week or by month (the last 12), **human interventions** by kind, **groups** (Shipherd PRs against other PRs linked to a ticket; by repo and risk level, where PRs without a level are "Unrated"), **where the cost goes** by model and by task, and **rework**: CI failures, reopened PRs and PRs reverted after merging. The same daily GitHub read finds reopens and reverts (a merged PR whose title is `Revert "<title>"` or whose body says `Reverts #N`).
-
-Numbers are rolled up from local events once an hour; opening the page rolls up again if the last run is more than 10 minutes old. Time a session spent while the computer slept is not counted as waiting.
-
-Three internal keys hold the dates these comparisons start from; none is edited directly. `metricsSince` is when Shipherd started recording metrics, `metricsBaselineCutoff` is the fixed baseline cutoff (your first Shipherd session), and `skillTrackingSince` is when the hook started recording review and design skill use, so PRs from before then are not counted as skipping them.
-
-## Spend caps and background work
-
-**Settings → Advanced → Spend & background** has two parts: spend caps for sessions and tickets, and when background work may run. With nothing changed, Shipherd behaves as 2.1.0 did: no caps, and background work runs at any time.
-
-### Spend caps
-
-A cap limits how much one **session** may spend (the whole chain, including the sessions `/clear` continues) or one **ticket** (all its sessions plus the background calls charged to it, such as its needs-you and stuck checks). Spending comes from the same usage Shipherd already meters. In dollars it uses the cost Claude Code reports, or tokens × the registered prices. In tokens it uses the same weights as the quotas under [Spending](#spending).
-
-Caps are set in layers: **global**, then **repo**. A repo's value beats the global one. Leave a field empty to inherit; type `none` in a cap to make that layer explicitly unlimited. A ticket or session that spans several repos uses the strictest cap among them.
-
-| Field | Key | Default | Accepted values and notes |
-|-------|-----|---------|---------------------------|
-| Cap per session | `sessionCap` | none | A positive number in the unit below, or `none`. |
-| Cap per ticket | `ticketCap` | none | A positive number in the unit below, or `none`. |
-| Unit | `unit` | `usd` | `usd` or `tokens`. |
-| At the cap | `action` | `downgrade_then_pause` | `downgrade_then_pause`: switch to the next lower model through model routing, and pause if spending still passes the cap by the overshoot below. `pause`: pause right away. With no lower model, Shipherd pauses. |
-| What to pause | `pauseScope` | `session` | `session`: Shipherd interrupts the turn the session is running (as if you pressed Esc), sends it no more messages, and stops its background calls. `background`: only its background calls stop; the terminal keeps going. |
-| Overshoot after downgrading before pausing (%) | `graceAfterDowngradePercent` | `20` | 0 to 1000. |
-| How much "Continue and raise the cap" adds (%) | `raisePercent` | `50` | 1 to 1000. The new cap is what was already spent plus this share of the cap. |
-
-**What you see.** Past the first soft threshold of `routingThresholds` (70% by default) **Other notes from Shipherd** (under **How it is running** on the **Your turn** page) warns. At the cap, the **Your turn** page, the session's row and the tray tooltip say what happened. **Continue and raise the cap** clears the pause and raises the cap for that session or ticket only; changing the cap in settings resets that raise. A paused session that is still running 90 seconds after the pause, and has spent more since, has its terminal ended unless you typed in it; if you type in it yourself, Shipherd leaves it to you. A paused session is never woken from hibernation. Every warning, downgrade, pause, stop and resume is listed under **Recent events** on the same page.
-
-The spend caps don't replace the stuck judge: the stuck check and the needs-you check still run while a session or ticket is over its cap, and a stuck session is still reported even when it is within budget.
-
-### Background work
-
-Background work (for now, [automatic intake](#automatic-intake)) comes after the sessions you are using. Each kind has a priority (`high`, `normal`, `low`) and may be limited to certain times. When it has to yield, nothing is lost: an interrupted item goes back to the queue and runs again later (kinds that save a checkpoint continue from it), also after a restart. Background work never wakes a hibernated session.
+No feature queues background work at present. Background work comes after the sessions you are using. Each kind has a priority (`high`, `normal`, `low`) and may be limited to certain times. When it has to yield, nothing is lost: an interrupted item goes back to the queue and runs again later (kinds that save a checkpoint continue from it), also after a restart. Background work never wakes a hibernated session.
 
 | Setting | Key | Default | Accepted values and notes |
 |---------|-----|---------|---------------------------|
@@ -379,7 +343,7 @@ Background work (for now, [automatic intake](#automatic-intake)) comes after the
 | Plentiful quota (%) | `bgPlentifulPercent` | empty | 1 to 99. While every quota is below this share, background work runs outside its hours and while you are active too. Empty turns it off. |
 | Per-kind changes | `bgKinds` | empty | A JSON object from a kind to `{"priority": ..., "window": ..., "paused": true}`. The table on the page writes it for you. |
 
-The table on the page shows each kind, whether it may run now and why not (paused by you, spend breaker, quota, yielding to you, outside the hours), and how many items are queued and running. A kind that opens a session also asks the memory admission check first and waits while it refuses. **Pause** stops one kind until you resume it.
+The table on the page shows each kind, whether it may run now and why not (paused by you, quota, yielding to you, outside the hours), and how many items are queued and running. A kind that opens a session also asks the memory admission check first and waits while it refuses. **Pause** stops one kind until you resume it.
 
 ## Readiness and risk
 
@@ -391,7 +355,7 @@ Readiness conditions and risk rules are a policy with a global and a repository 
 
 ## Outward actions
 
-Some features let Shipherd leave something outside your machine on your behalf, such as a reply under a PR comment. Today [Comments and CI](#comments-and-ci) uses **Reply to review comments**, **Resolve comments** and **Rerun CI**, and [Stacks](#stacks) use **Force push**, **Push branches**, **Open PRs**, **Edit PR titles**, **Edit PR descriptions**, **Add or remove PR labels** and **Post issues**; the other switches take effect as later features start using them. Each kind of action has its own switch under **Settings → Advanced → Outward actions**, and all of them are off by default. While a switch is off Shipherd doesn't take that action; it only records a skipped entry. Every action taken, failed or skipped is listed under **Outward actions** on the **Audit** page (along with the read-only [update checks](#general)), with the repo, ticket, target and what was sent, and is kept as long as **Keep audit records (days)** (`auditRetentionDays`, below). **Push notifications** is used by [notifications](#notifications).
+Some features let Shipherd leave something outside your machine on your behalf, such as a reply under a PR comment. Today [Comments and CI](#comments-and-ci) uses **Reply to review comments**, **Resolve comments** and **Rerun CI**, and [Stacks](#stacks) use **Force push**, **Push branches**, **Open PRs**, **Edit PR titles**, **Edit PR descriptions**, **Add or remove PR labels** and **Post issues**; the other switches take effect as later features start using them. Each kind of action has its own switch under **Settings → Advanced → Outward actions**, and all of them are off by default. While a switch is off Shipherd doesn't take that action; it only records a skipped entry. Every action taken, failed or skipped is recorded in the local audit table (along with the read-only [update checks](#general)), with the repo, ticket, target and what was sent, and is kept as long as **Keep audit records (days)** (`auditRetentionDays`, below). **Push notifications** is used by [notifications](#notifications).
 
 | Setting | Key | Default | What it allows |
 |---------|-----|---------|----------------|
@@ -406,15 +370,13 @@ Some features let Shipherd leave something outside your machine on your behalf, 
 | Rerun CI | `externalCiRerun` | `0` (off) | Starting failed CI runs again. |
 | Post issues | `externalIssuePost` | `0` (off) | Creating issues or comments in your tracker or on GitHub. |
 | Push notifications | `externalPushNotification` | `0` (off) | Sending notifications to an outside service, such as phone push or chat. |
-| Intake: ask on the tracker | `externalIntakeTrackerComment` | `0` (off) | Letting a session or the global control ask for missing information on the tracker ticket when [automatic intake](#automatic-intake) finds it incomplete. |
-| Intake: change ticket status | `externalIntakeTrackerStatus` | `0` (off) | Telling a session that automatic intake started to move its tracker ticket to In Progress first. |
 | Ask a bot to review | `externalPrReviewRequest` | `0` (off) | When a workflow reaches bot review, Shipherd asks Copilot to review or comments `@codex review` on the PR. When off, the session is reminded to ask itself. |
 
 Each switch is `1` or `0`.
 
 | Setting | Key | Default | Accepted values and notes |
 |---------|-----|---------|---------------------------|
-| Keep audit records (days) | `auditRetentionDays` | `90` | 1 to 3650. How long the outward-action records on the Audit page and the [notification log](#notifications) are kept. Older records are cleared at startup and as new records come in. |
+| Keep audit records (days) | `auditRetentionDays` | `90` | 1 to 3650. How long the outward-action records and the [notification log](#notifications) are kept. Older records are cleared at startup and as new records come in. |
 
 ## Comments and CI
 
@@ -433,7 +395,7 @@ Rules run first: resolved threads, your own comments and other bots are skipped,
 
 Copilot and people have separate policies (`comments.copilot`, `comments.human`). With `auto`, fixes (and questions when `comments.questions` is `session`) are sent to the session that owns the PR's branch, the same session CI results go to. They go into that session's mailbox and never interrupt it: a working session reads them at its next tool call, a stopped one has them typed in. Each delivery carries at most `comments.maxPerDelivery` comments, with file, line and text. With `review` (the default for people) the comment waits for you on the ticket's **Comments** tab, and the **Your turn** page shows a card. A comment that should have been sent but has waited 30 minutes also shows a card. With `off` the comments are left alone.
 
-After a push Shipherd checks each sent comment at the new head: an inline comment counts as addressed when its thread was resolved elsewhere, its position is outdated or gone, or the pushed diff touches its lines (within three lines); a review body or PR comment counts as addressed after any new commit. A comment that is still unchanged after two pushes goes back to you. For an addressed comment, Shipherd replies "Addressed in <commit>." (marked as an automated reply from Shipherd) when `comments.reply` is on, and resolves the thread when `comments.resolve` is on. Each of these also needs its switch under [Outward actions](#outward-actions) (`externalCommentReply`, `externalCommentResolve`), and every attempt is listed on the Audit page.
+After a push Shipherd checks each sent comment at the new head: an inline comment counts as addressed when its thread was resolved elsewhere, its position is outdated or gone, or the pushed diff touches its lines (within three lines); a review body or PR comment counts as addressed after any new commit. A comment that is still unchanged after two pushes goes back to you. For an addressed comment, Shipherd replies "Addressed in <commit>." (marked as an automated reply from Shipherd) when `comments.reply` is on, and resolves the thread when `comments.resolve` is on. Each of these also needs its switch under [Outward actions](#outward-actions) (`externalCommentReply`, `externalCommentResolve`), and every attempt is recorded.
 
 On the ticket's **Comments** tab you can send a comment to the session, change its category, dismiss it, or reply again.
 
@@ -504,7 +466,7 @@ A command you rejected once in a repository is never offered there. **Explain** 
 | Default answers | `interruptChoiceDefaults` | `0` (off) | A question with options that contains one of your keywords is answered right away with your answer, or with the option the session recommended. The session is told the answer came from your default. |
 | Look before asking | `interruptSelfServe` | `0` (off) | Before asking you for a fact, sessions check the ticket through the tracker, the code and docs, memory, and (ticket sessions in an epic) the epic coordinator. |
 
-Every choice made this way is listed under **Choices made for you**, newest first, until you mark it as reviewed. It does not count as a human intervention on the **Effect and cost** page; it counts as an automatically resolved stop.
+Every choice made this way is listed under **Choices made for you**, newest first, until you mark it as reviewed.
 
 ### Notifications
 
@@ -517,17 +479,13 @@ Shipherd can push to one HTTPS webhook when something needs you: `ntfy`-style to
 | Setting | Key | Default | What it does |
 |---------|-----|---------|--------------|
 | Format | `notifyFormat` | `json` | `json` posts `{"text", "content", "title", "event", "count"}`, which chat webhooks accept. `ntfy` posts plain text with a `Title` header. |
-| Events | `notifyEvents` | all six | Comma-separated: `decision_needed` (a session asked you something), `pr_high_risk` (a high-risk PR waits for your review), `pr_ready` (a PR is ready to submit), `cost_breaker` (the cost breaker paused or stopped work), `review_comment` (a colleague commented on a PR), `intake_decision` ([automatic intake](#automatic-intake) needs you to decide about a ticket). |
+| Events | `notifyEvents` | all four | Comma-separated: `decision_needed` (a session asked you something), `pr_high_risk` (a high-risk PR waits for your review), `pr_ready` (a PR is ready to submit), `review_comment` (a colleague commented on a PR). |
 | Include references | `notifyDetails` | `0` (off) | Add the ticket key and PR number to the message. |
 | Quiet hours | `notifyQuietHours` | empty | `HH:MM-HH:MM` in local time, may cross midnight, for example `22:00-08:00`. Events in this window are not pushed. |
 
 **Send a test** sends one message to the saved address. While the switch is off it sends nothing, says so, and the outward-action audit records it as skipped.
 
-Where the events come from: `decision_needed` is a new question that wasn't answered by a default; `pr_high_risk` and `pr_ready` come from the PR risk and stage checks; `cost_breaker` from the cost breaker pausing or stopping work; `review_comment` from the PR watcher seeing a new comment or review from someone other than the PR's author or a bot. Comments already on a PR when Shipherd first reads it are not pushed.
-
-### Before and after on the Effect and cost page
-
-The **Effect and cost** page compares equal windows of full days (up to 30 days each) before and after the first time one of these features took effect, leaving out that day itself because it is partly before and partly after: a permission rule confirmed, or the choice rule, default answers or "look before asking" switched on. Each side shows Shipherd PRs merged, human interventions and waiting time per PR, interrupts per day by kind, stops resolved automatically, and fix sessions opened for stuck sessions. Until one of them is on, the panel says the comparison starts then. That first time is stored once in `interruptReductionSince` (not edited directly). Stops resolved by a permission profile are counted from the session's transcript when it stops, so the number is an upper bound: Claude Code might not have asked for every one of them.
+Where the events come from: `decision_needed` is a new question that wasn't answered by a default; `pr_high_risk` and `pr_ready` come from the PR risk and stage checks; `review_comment` from the PR watcher seeing a new comment or review from someone other than the PR's author or a bot. Comments already on a PR when Shipherd first reads it are not pushed.
 
 ## Stacks
 
@@ -539,7 +497,7 @@ When the bottom PR merges, or trunk moves, Shipherd rebases the whole stack onto
 
 After the bottom merges, the next layer becomes the bottom: Shipherd retargets it to trunk and, when `autoOpenBottomPr` is on, opens it as a ready PR. Draft layers carry the `draftLabel` label and a title that says not to review them.
 
-The **Stacks and auto-intake** fold at the bottom of the **All work** page shows the managed stacks: every layer from top to bottom with its state, PR, commits behind trunk and whether it was rewritten but not pushed, plus the latest rebase and buttons to rebase now, restore, open or close drafts, and stop managing the stack (branches and PRs stay as they are, and automatic detection does not bring it back).
+The **Stacks and review queue** fold at the bottom of the **All work** page shows the managed stacks: every layer from top to bottom with its state, PR, commits behind trunk and whether it was rewritten but not pushed, plus the latest rebase and buttons to rebase now, restore, open or close drafts, and stop managing the stack (branches and PRs stay as they are, and automatic detection does not bring it back).
 
 **Settings → Advanced → Stacks** holds the policy, on the same global and repository layers as [Comments and CI](#comments-and-ci). `autoRebase` is the master switch and is off by default; with it off Shipherd only watches. Pushing rebased branches (with `--force-with-lease`) needs `externalForcePush`, pushing a layer for the first time needs `externalBranchPush`, opening PRs and drafts needs `externalPrOpen`, writing the stack position into PR titles and the depends line into descriptions needs `externalPrTitleEdit` and `externalPrDescriptionEdit`, the draft label needs `externalPrLabel`, and the overview issue needs `externalIssuePost`, all under [Outward actions](#outward-actions). With those off Shipherd changes only the local branches and marks the layers it did not push.
 
@@ -558,78 +516,10 @@ The **Stacks and auto-intake** fold at the bottom of the **All work** page shows
 | `overview` | `off` | `off` / `issue` | Keep an overview of an epic's stacks in one GitHub issue |
 | `draftLabel` | `stacked` | 1–50 characters, no commas | Label put on draft layers |
 
-## Automatic intake
-
-Automatic intake pulls new tickets from your tracker or a JSON file, sorts each one by size, risk and whether it has enough information, picks a model tier, and opens a session for it when the conditions below are met. It only calls you when it can't decide for you. It is off by default: nothing is pulled, stored or started until a source is set **and** a policy layer turns `enabled` on.
-
 Anyone who can write a ticket in the source can shape what an automatic session is asked to do. Shipherd hands the ticket text to the session fenced off as a description, not as instructions, but turn intake on only for sources whose authors you trust, and keep `maxRisk` low where that is not certain.
-
-### Source
-
-**Settings → Advanced → Automatic intake** holds the source settings. They are global.
-
-| Setting | Key | Default | What it does |
-|---------|-----|---------|--------------|
-| Pull from | `intakeSource` | `none` | `none`, `tracker` or `file`. |
-| Tracker query | `intakeTrackerQuery` | empty | With `tracker`, required (nothing is pulled while it is empty): what to list, in your words or the tracker's query language, for example "tickets assigned to me in To Do". Shipherd runs a background `claude -p` that may only use the read-only tools in `trackerTools`; Shipherd itself never talks to the tracker. |
-| Repository to query from | `intakeTrackerDir` | empty | With `tracker`: the absolute path the query runs in, so your project-level tracker MCP is found. Empty uses the first path in the repo map. |
-| JSON file | `intakeFilePath` | empty | With `file`: an absolute path to `{"tickets": [...]}` or a bare array. Each ticket needs `key` and `title`, and may have `description`, `type`, `labels`, `priority`, `url`, `storyPoints`, `components`, `subtasks` (`[{key, title}]`), `repo` (an absolute path) and `epic`, the parent Jira epic (`{key, title}`, or just the key). Useful for your own export scripts. |
-| Pull every | `intakePollMinutes` | `15` | Minutes between pulls, 5–1440. **Pull now** on the queue pulls at once. Pulls wait while background work is paused. |
-| Repo map | `intakeRepoMap` | empty | One rule per line, `match => /absolute/path`, first match wins: `PROJ` (key prefix), `label:frontend`, `component:Docs`, or `*`. A ticket's own `repo` wins over the map. A ticket that maps nowhere waits for you to pick a repository. |
-
-Keys that don't fit `ticketPattern` are skipped. Keys that are already Shipherd tickets, archived ones included, are left alone. A ticket pulled again is only sorted again when its content changed and it hasn't started; the dimensions you changed keep your value.
-
-### Sorting
-
-Rules come first; the model (routing task `intake_classify`) is asked only for what the rules can't decide.
-
-- **Missing information.** A description under 40 characters, a bug with no steps to reproduce, or a feature with no acceptance criteria.
-- **Size.** Story points (≤2 small, ≤5 medium, more large), three or more subtasks (large), labels such as `small`, `typo` or `epic`, docs and chore types (small).
 - **Risk.** Paths mentioned in the ticket are matched against the repository's [risk paths](#readiness-and-risk); keywords such as migration, auth or payment and the ticket type floors raise it; docs and chore types, or paths that are all low-risk, lower it.
-- **Uncertain.** The model failed, or its confidence is below `uncertainBelow`.
-
-Every decision lists its reasons in the queue. You can change size, risk and missing information there; each change is recorded with the rules version and counted on the Effect page, so the rules can be tuned.
-
-### Starting and queueing
-
 A ticket that is complete and within the limits is queued as background work of kind `intake`. When it comes up, Shipherd checks in order: the cost breaker, the parallel limit (only tickets intake started and whose session is still open count; your own sessions never do), paths shared with work in progress in the same repository, and memory. When all pass it creates the ticket in a worktree, opens a session with the model the tier maps to through [model routing](#model-routing), and sends the task. When a session ends, waiting tickets are tried again at once. Held tickets are decided again when you change the policy, or the intake settings.
-
-A large ticket with two or more subtasks becomes a [stack](#stacks) when `stackSubtasks` is on: one layer per subtask, each started on the branch of the one below once that one has a PR or its session ended. A ticket is split only when every subtask key is valid and new to Shipherd. If a lower layer is skipped or can't start, the layer above asks you; starting it by hand starts it from the default branch.
-
-**Grouping by Jira epic.** With `tracker`, Shipherd also asks for each ticket's parent epic (its key and title); with `file`, it reads the ticket's `epic`. A ticket with a parent epic goes into the Shipherd epic linked to that Jira epic. If no unarchived epic has it, Shipherd creates one named after the Jira epic's key and title, with its workspace in the default place (`-2`, `-3` and so on when the folder is taken) and the ticket's repository added; an archived epic is never reused. A repository the epic doesn't have yet is added to it. Tickets without a parent epic stay standalone. Layers of a stack go into the epic of the ticket they were split from. What happens next depends on `autoStart`:
-
-- **Off.** Each ticket with an epic is created in that epic right away, with no session, and stays held in the queue. Nothing is sent to the epic coordinator: ask it to sort the tickets into features when you are ready. Tickets that are already in Shipherd, stack layers and tickets with no repository are not created.
-- **On.** The tickets start as usual, inside their epic. After each pull Shipherd sends each epic's coordinator one message listing the new tickets that are queued, waiting or started, and asks it to group them into features with `create_feature` and `set_ticket_feature`, order them with `reorder_features` and push them forward. The message goes into the coordinator's mailbox: a running coordinator reads it at its next tool call, or has it typed in when it is stopped. If it isn't running, Shipherd opens it (resuming its latest conversation) once memory allows and hands the message over as the first input; if memory is short, the message stays in the mailbox for the next time it opens. If the epic never had a coordinator and memory is short, it is skipped and logged, and the next pull that adds tickets to the epic tries again.
-
-### When it calls you
-
-Only for these, once each time a ticket reaches the state: the classification is uncertain, information is missing, no repository is known, the ticket could not be created, or it waits because it touches the same paths as other work. They show as a card on the **Your turn** page and, when notifications are on, as the `intake_decision` event. Everything else, started, queued, waiting for a slot or memory, held or split, is listed quietly under **Automatic intake** in **How it is running** on the **Your turn** page for 24 hours and in the queue under **Stacks and auto-intake** on the **All work** page.
-
-With `clarifyMode` set to `session` or `coordinator`, Shipherd asks for the missing information on the tracker through a small session or the running global control, which needs **Intake: ask on the tracker** under [Outward actions](#outward-actions); with that off it only tells you.
-
-### Policy
-
 The policy has global and repository layers, like the other policies.
-
-| Key | Default | Values | What it does |
-|-----|---------|--------|--------------|
-| `enabled` | `false` | `true` / `false` | Master switch for tickets that map to this layer |
-| `autoStart` | `true` | `true` / `false` | Start automatically; off, tickets are sorted and held for you (tickets in a Jira epic are created in their Shipherd epic first, see **Grouping by Jira epic**) |
-| `maxSize` | `large` | `small` / `medium` / `large` | Largest size started automatically |
-| `maxRisk` | `high` | `low` / `medium` / `high` | Highest risk started automatically |
-| `maxParallel` | `2` | whole number 1–50 | Tickets intake started with a session still open |
-| `conflictAction` | `serialize` | `serialize` / `parallel` | Same repository and paths: queue one after another, or run in parallel and only note it |
-| `clarifyMode` | `notify` | `notify` / `session` / `coordinator` | Who asks for missing information |
-| `uncertainBelow` | `0.6` | 0–1 | Model confidence under this is uncertain |
-| `stackSubtasks` | `true` | `true` / `false` | Split large tickets with subtasks into a stack |
-| `tierSmall` | `mid` | `high` / `mid` / `low` | Tier for small tickets |
-| `tierMedium` | `mid` | `high` / `mid` / `low` | Tier for medium tickets |
-| `tierLarge` | `high` | `high` / `mid` / `low` | Tier for large tickets |
-| `tierMediumRisk` | `mid` | `high` / `mid` / `low` | Lowest tier for medium risk |
-| `tierHighRisk` | `high` | `high` / `mid` / `low` | Lowest tier for high risk |
-
-The tier used is the higher of the size tier and the risk tier. The **Effect and cost** page has an **Automatic intake** card: tickets sorted, started automatically and by you, how often you were called, and the share of tickets whose classification you changed.
-
 ## Several companies or profiles
 
 Start Shipherd with a different `SHIPHERD_HOME`. If each company has its own Claude Code login, also set a different `CLAUDE_CONFIG_DIR`. Each `SHIPHERD_HOME` is a separate Shipherd with its own database, memory, hook binary, logs and settings, and its own Electron profile (`$SHIPHERD_HOME/electron`). Shipherd passes both variables on to the `claude` sessions it starts, so their hooks report to the right inbox.

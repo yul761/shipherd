@@ -4,10 +4,10 @@ import { withTransaction, type Db } from "./database";
 // UI 重做第 4 层（BTL-234）：对话另存的三张表（conv_turns、conv_messages、conv_cursors）和可选的 FTS5 索引。
 // 对话原文只留在本机：和 transcript、handoffs.raw_text 同一个信任级别，Shipherd 从不把它发到别处。
 
-/** 一轮是怎么开的：user 用户说话；silent 斜杠命令 / Shipherd 通知 / 转达的回答；handoff 写 handoff；fork 分叉讨论；orphan 找不到开头的 agent 话。 */
+/** 一轮是怎么开的：user 用户说话；silent 斜杠命令 / Shipherd 通知 / 转达的回答；handoff 写 handoff；fork 已删掉的分叉讨论留下的旧轮（不再产生）；orphan 找不到开头的 agent 话。 */
 export type TurnKind = "user" | "silent" | "handoff" | "fork" | "orphan";
 export type QaState = "pending" | "yes" | "no";
-/** 问答结论是谁定的：rule 规则；judge 模型；fork 分叉讨论；judge_failed 模型失败；old 补读出来的旧轮，不判。 */
+/** 问答结论是谁定的：rule 规则；judge 模型；fork 旧的分叉讨论轮；judge_failed 模型失败；old 补读出来的旧轮，不判。 */
 export type QaBy = "rule" | "judge" | "fork" | "judge_failed" | "old";
 
 export interface ConvTurn {
@@ -54,7 +54,6 @@ interface MessageRow {
   role: "user" | "assistant";
   text: string;
   at: number;
-  fork_id: number | null;
   turn_qa: QaState;
 }
 
@@ -84,13 +83,14 @@ const toMessage = (r: MessageRow): ConvMessage => ({
   role: r.role,
   text: r.text,
   at: r.at,
-  forkId: r.fork_id,
   qa: r.turn_qa === "yes",
   turnId: r.turn_id,
 });
 
-const MESSAGE_COLS = `m.id, m.turn_id, m.root_session_id, m.session_id, m.role, m.text, m.at, m.fork_id, t.qa AS turn_qa`;
+const MESSAGE_COLS = `m.id, m.turn_id, m.root_session_id, m.session_id, m.role, m.text, m.at, t.qa AS turn_qa`;
 const FROM_MESSAGES = `FROM conv_messages m JOIN conv_turns t ON t.id = m.turn_id`;
+/** 分叉讨论已经删掉，它写过的消息（fork_id 非空）留在表里，但不进对话和搜索。 */
+const MAIN_ONLY = `m.fork_id IS NULL`;
 
 /** trigram 至少要 3 个字符；更短的词走 LIKE。 */
 const FTS_MIN_CHARS = 3;
@@ -225,9 +225,9 @@ export class ConvRepo {
     return rows.map(toMessage);
   }
 
-  /** 一页：before（消息 id）之前最新的 limit 条，按时间升序。qaOnly：问答轮的消息和分叉讨论的消息。 */
+  /** 一页：before（消息 id）之前最新的 limit 条，按时间升序。qaOnly：只要问答轮的消息。 */
   page(rootSessionId: string, opts: ConvListOpts): { messages: ConvMessage[]; hasMore: boolean } {
-    const where = [`m.root_session_id = ?`];
+    const where = [`m.root_session_id = ?`, MAIN_ONLY];
     const args: (string | number)[] = [rootSessionId];
     if (opts.before !== undefined) {
       // 别的对话里的 id 跟不认识的一样当没给（不能拿它的时间截这个对话）。
@@ -237,7 +237,7 @@ export class ConvRepo {
         args.push(b.at, b.at, b.id);
       }
     }
-    if (opts.qaOnly) where.push(`(t.qa = 'yes' OR m.fork_id IS NOT NULL)`);
+    if (opts.qaOnly) where.push(`t.qa = 'yes'`);
     const rows = this.db
       .prepare(`SELECT ${MESSAGE_COLS} ${FROM_MESSAGES} WHERE ${where.join(" AND ")} ORDER BY m.at DESC, m.id DESC LIMIT ?`)
       .all(...args, opts.limit + 1) as unknown as MessageRow[];
@@ -249,7 +249,7 @@ export class ConvRepo {
   search(rootSessionId: string | null, query: string, limit = CONV_SEARCH_LIMIT): ConvMessage[] {
     const terms = [...query].slice(0, CONV_QUERY_MAX).join("").split(/\s+/).filter(Boolean);
     if (terms.length === 0) return [];
-    const where: string[] = [];
+    const where: string[] = [MAIN_ONLY];
     const args: (string | number)[] = [];
     const fts = this.searchMode === "fts" ? terms.filter((w) => [...w].length >= FTS_MIN_CHARS) : [];
     if (fts.length > 0) {
@@ -271,7 +271,7 @@ export class ConvRepo {
     return rows.map(toMessage);
   }
 
-  /** qa='yes' 且不是分叉的轮，最新的在前，每次最多 limit 轮（recentQa 往前取够字数为止）。 */
+  /** qa='yes' 且不是旧分叉讨论的轮，最新的在前，每次最多 limit 轮（recentQa 往前取够字数为止）。 */
   qaTurns(rootSessionId: string, o: { beforeStartedAt?: number; limit: number }): ConvTurn[] {
     const rows = this.db
       .prepare(
@@ -280,20 +280,6 @@ export class ConvRepo {
       )
       .all(rootSessionId, o.beforeStartedAt ?? Number.MAX_SAFE_INTEGER, o.limit) as unknown as TurnRow[];
     return rows.map(toTurn);
-  }
-
-  /** 这个链根下这个分叉最新的一轮（append 写 assistant 时挂在它上面）。 */
-  latestForkTurn(rootSessionId: string, forkId: number): ConvTurn | null {
-    const r = this.db
-      .prepare(`SELECT * FROM conv_turns WHERE root_session_id = ? AND fork_id = ? ORDER BY started_at DESC, id DESC LIMIT 1`)
-      .get(rootSessionId, forkId) as TurnRow | undefined;
-    return r ? toTurn(r) : null;
-  }
-
-  /** 这个分叉的全部消息，按 (at, id) 升序。 */
-  forkMessages(forkId: number): ConvMessage[] {
-    const rows = this.db.prepare(`SELECT ${MESSAGE_COLS} ${FROM_MESSAGES} WHERE m.fork_id = ? ORDER BY m.at, m.id`).all(forkId) as unknown as MessageRow[];
-    return rows.map(toMessage);
   }
 
   // ---- 游标 ----

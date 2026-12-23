@@ -1,11 +1,10 @@
 import type { BrainService } from "../brain/brain-service";
-import { plainNoteBody, sameBody, stripVariant, truncateUnits } from "../../shared/memory";
+import { plainNoteBody, sameBody, stripVariant, truncateUnits, type RememberWriteResult } from "../../shared/memory";
 import {
   FLOW_DAILY_ASKS, FLOW_DAY_MS, FLOW_MIN_CONFIDENCE, FLOW_SOURCE_NAME_LIMIT, type FlowActionState, type FlowChange, type FlowLeftovers, type FlowMemoryState, type FlowTarget,
 } from "../../shared/infoflow";
 import { isTaskMessage } from "../../shared/control";
 import { retryRequest } from "../../shared/close-ticket-outcome";
-import type { RememberWriteResult } from "../../shared/fork";
 import type { NowNotice, Session } from "../../shared/types";
 import type { ConvRepo, ConvTurn, TurnKind } from "../db/conv-repo";
 import type { FlowActionRow, FlowItemRow, InfoflowRepo } from "../db/infoflow-repo";
@@ -64,7 +63,7 @@ function parseLeftovers(json: string | null): FlowLeftovers | null {
 }
 /** 一遍最多问模型这么多次。 */
 const BATCH = 4;
-/** 每页取这么多轮；熔断压着的跳过，往后翻，最多翻这么多页。 */
+/** 每页取这么多轮，最多翻这么多页。 */
 const PAGE = 16;
 const MAX_PAGES = 8;
 /** 一遍最多接着跟进这么多条没做完的。 */
@@ -93,8 +92,6 @@ export interface InfoflowDeps {
   known(src: SourceInfo): string[];
   extract(ctx: ExtractContext, turn: { userText: string; agentText: string }, o: { cwd: string; ticketKey: string | null }): Promise<ExtractOutcome>;
   cwdOf(s: Session): string;
-  /** 熔断压着这个 session 的后台活：先不处理，等放开。 */
-  paused(headId: string): boolean;
   remember(scope: string, text: string, findDup: (existing: readonly string[]) => string | null): Promise<{ result: RememberWriteResult | "dup"; dupOf: string | null }>;
   /** 忘掉这个范围里 match 认出来的笔记（撤销同步时）；返回忘了几条，记忆用不了为 null。 */
   forget(scope: string, match: (text: string) => boolean): Promise<number | null>;
@@ -132,8 +129,8 @@ export interface InfoflowDeps {
   log(msg: string, e?: unknown): void;
 }
 
-/** 处理一轮的结果：asked 问过模型了（一遍最多 BATCH 次）；skipped 不用问；paused 熔断压着，先跳过；later 模型这会儿忙，这一遍到此为止。 */
-export type TurnResult = "asked" | "skipped" | "paused" | "later" | "capped";
+/** 处理一轮的结果：asked 问过模型了（一遍最多 BATCH 次）；skipped 不用问；later 模型这会儿忙，这一遍到此为止。 */
+export type TurnResult = "asked" | "skipped" | "later" | "capped";
 
 /** 状态变化处理到哪了：go 接着记、发；hold 等你确认；drop 不记不发；repeat 别处已经提过同一个变化。 */
 type Gate = "go" | "hold" | "drop" | "repeat";
@@ -261,7 +258,7 @@ export class InfoflowService {
         if (asked >= BATCH || !d.enabled()) return;
         const r = await this.processTurn(t);
         if (r === "asked") asked++;
-        // 模型这会儿忙（熔断、限流、超时）：后面的轮问了也一样，等下一遍。
+        // 模型这会儿忙（限流、超时）：后面的轮问了也一样，等下一遍。
         else if (r === "later") return;
         // 今天问够了：不再问模型，但接着往后看（不花钱），把要等的轮都记成等着，等太久老化了才数得出丢了几轮。
         else if (r === "capped" && !this.wasCapped) {
@@ -298,7 +295,6 @@ export class InfoflowService {
       mark("skipped", "session");
       return "skipped";
     }
-    if (d.paused(head.id)) return "paused";
     // 已经在等上限、现在还是到上限：不用再看一遍。
     if (d.repo.turnCapped(turn.id) && this.capped()) return "capped";
     const sp = this.speech(turn.id, turn.kind);
@@ -316,7 +312,7 @@ export class InfoflowService {
     const sourceName = d.nameOf(head.id);
     const ctx = { ...d.context(src, sourceName, `${pre.userText}\n${pre.agentText}`), known: d.known(src) };
     const out = await d.extract(ctx, { userText: pre.userText, agentText: pre.agentText }, { cwd: d.cwdOf(head), ticketKey: src.ticketKey });
-    // 模型这会儿忙（熔断、限流，没真的跑）不算一次；超时、被中止的真跑了，算一次（花了钱，计进每天的上限）。
+    // 模型这会儿忙（限流，没真的跑）不算一次；超时、被中止的真跑了，算一次（花了钱，计进每天的上限）。
     const ran = out.ok || !out.later || RAN_LATER.has(out.error);
     if (ran) d.repo.recordAsk(d.now());
     // 等模型的时候：别处已经处理了这一轮就不管；这一轮又多了话（agent 停下来又接着说了）就丢掉这次结果，下一遍按新的话重抽。
@@ -326,7 +322,7 @@ export class InfoflowService {
     if (!out.ok) {
       const error = out.error.slice(0, 300);
       if ((turn.endedAt ?? 0) < d.now() - FLOW_MAX_AGE_MS) mark("skipped", `old: ${error}`);
-      // 没真的跑（熔断、限流）、或者是退出时被中止的（不怪这一轮）：不算一次尝试，下一遍再来。超时算。
+      // 没真的跑（限流）、或者是退出时被中止的（不怪这一轮）：不算一次尝试，下一遍再来。超时算。
       else if (out.later && (!ran || out.error === "aborted")) d.log(`infoflow: turn ${turn.id} later (${error})`);
       else {
         // 执行出错、模型这次给的东西不对、超时：多半是偶然的，过一会儿再试；试够次数才算失败（次数记在库里，重启不清零），

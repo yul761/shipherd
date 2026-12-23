@@ -4,9 +4,7 @@ import type { NowNotice, NowTarget } from "../../../shared/types";
 import { CONTEXT_LIMIT } from "../../../shared/control";
 import { api } from "../api";
 import { ciReasonText, noticeText, openCommentsNotice, type NoticeAction } from "../availability-view";
-import { costAmount } from "../cost-view";
 import { reportError } from "../errors";
-import { intakeActError } from "../intake-view";
 import { saveTab } from "../local-prefs";
 import { S } from "../strings";
 import type { Route } from "../App";
@@ -18,8 +16,7 @@ export { noticeKey };
 export function Notice({ notice: n, now, onOpen, onGo }: { notice: NowNotice; now: number; onOpen: (t: NowTarget) => void; onGo: (r: Route) => void }) {
   const { text, actions } = noticeText(n, S, now);
   // 权限确认（第 1 层补的 approval）的按钮叫「去看看」，落到那个 session 的终端。
-  const label: Record<NoticeAction, string> = { correct: S.noticeBehalfCorrect, health: S.noticeHealth, open: n.kind === "approval" ? S.hm.act.look : S.noticeOpen, routing: S.rt.nowOpen, resend: S.noticeResend, raise: S.cs.raise, comments: S.lp.noticeOpen, stacks: S.sk.noticeOpen, undo: S.noticeUndo, dismiss: S.noticeDismiss,
-    intake: S.ik.noticeOpen, intakeStart: S.ik.actions.start, intakeSkip: S.ik.actions.skip, intakeParallel: S.ik.actions.allowParallel,
+  const label: Record<NoticeAction, string> = { correct: S.noticeBehalfCorrect, health: S.noticeHealth, open: n.kind === "approval" ? S.hm.act.look : S.noticeOpen, routing: S.rt.nowOpen, resend: S.noticeResend, comments: S.lp.noticeOpen, stacks: S.sk.noticeOpen, undo: S.noticeUndo, dismiss: S.noticeDismiss,
     flowApply: S.infoflow.apply, flowReject: S.infoflow.reject, flowRetry: S.infoflow.retry, flowAccept: S.infoflow.accept,
   };
   // 重发的结果（CI 结果未能送达）：送到了提醒会在下一次刷新时消失，没送到写上为什么。
@@ -51,10 +48,7 @@ export function Notice({ notice: n, now, onOpen, onGo }: { notice: NowNotice; no
     }
     if (a === "health") onGo({ page: "settings", section: "health" });
     else if (a === "routing") onGo({ page: "settings", section: "routing" });
-    else if (a === "raise" && n.kind === "cost") {
-      setResult(null);
-      void api.costResume(n.breaker.subjectKind, n.breaker.subjectId).then((r) => setResult(r.ok ? S.cs.raised(costAmount(r.cap, n.breaker.unit, S)) : S.cs.raiseGone), reportError);
-    } else if (a === "resend" && n.kind === "ci_undelivered") {
+    else if (a === "resend" && n.kind === "ci_undelivered") {
       setResult(null);
       void api.ciResend(n.ci.item).then((r) => setResult(r === "sent" || r === "delivered" ? S.ciResendSent : S.ciResendNot(ciReasonText(r, S))), reportError);
     } else if (a === "comments" && n.kind === "comments_waiting") {
@@ -65,15 +59,9 @@ export function Notice({ notice: n, now, onOpen, onGo }: { notice: NowNotice; no
       setResult(null);
       const what = a === "flowApply" ? "apply" : a === "flowReject" ? "reject" : a === "flowRetry" ? "retry" : a === "flowAccept" ? "accept" : a === "undo" ? "undo" : "dismiss";
       void api.infoflowAct(n.actionId, what).then((ok) => ok || setResult(S.infoflow.actFailed), reportError);
-    } else if (n.kind === "intake" && a !== "intake") {
-      setResult(null);
-      const op = a === "intakeStart" ? "start" : a === "intakeSkip" ? "skip" : "allowParallel";
-      void api.intakeAct({ op, key: n.item.key }).then((r) => r.ok || setResult(intakeActError(r.message, S)), reportError);
     } else if (a === "stacks") onGo({ page: "all", section: "stacks" });
-    else if (a === "intake") onGo({ page: "all", section: "intake" });
     else if (n.kind === "session_limited" || n.kind === "ci_undelivered" || n.kind === "approval") onOpen(n.target);
     else if (n.kind === "stack" && n.target) onOpen(n.target);
-    else if (n.kind === "cost" && n.target) onOpen(n.target);
   };
   return (
     <div className="notice" data-testid={`now-notice-${n.kind}`}>
@@ -87,7 +75,7 @@ export function Notice({ notice: n, now, onOpen, onGo }: { notice: NowNotice; no
         </div>
       )}
       <div className="actions">
-        {actions.map((a) => <button key={a} data-testid={`now-notice-${n.kind}-${a}`} className={a === "raise" ? "primary" : undefined} onClick={() => run(a)}>{label[a]}</button>)}
+        {actions.map((a) => <button key={a} data-testid={`now-notice-${n.kind}-${a}`} onClick={() => run(a)}>{label[a]}</button>)}
       </div>
     </div>
   );

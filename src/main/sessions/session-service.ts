@@ -1,6 +1,5 @@
 import { capModel } from "../../shared/default-model";
 import { existsSync, mkdirSync } from "node:fs";
-import type { RecordEvent } from "../metrics/events";
 import type { SessionActivity } from "../../shared/activity";
 import { sanitizePrefill } from "../../shared/text";
 import type { Pr } from "../../shared/handoff";
@@ -28,7 +27,6 @@ import {
 import { launchEnv, type LaunchDeps, resolveLaunch, withArgs } from "../claude/launch";
 import type { GuideKind } from "../claude/session-guide";
 import { claudeArgs, cmdShimSafe, sessionEnv, storedModel, type SessionModel, SUBAGENT_MODEL_DEFAULT } from "../claude/spawn";
-import type { DevLaunch } from "../fork/fork-args";
 import type { FeatureHandoffsRepo } from "../db/feature-handoffs-repo";
 import type { BlocksRepo } from "../db/blocks-repo";
 import type { FeaturesRepo } from "../db/features-repo";
@@ -125,8 +123,6 @@ export interface SessionServiceDeps {
   hidden?: (headId: string) => void;
   /** 休眠着的为什么还没为消息叫醒（Hibernator.holdOf，BTL-290）：放进 SessionView.wakeHold 给界面。 */
   wakeHold?: (headId: string) => WakeHold | null;
-  /** 度量（契约 4.7）：开了修复 session 记一条 stuck_fix_opened（ws-j 设计 5）。 */
-  recordEvent?: RecordEvent;
 }
 
 type OpenFailure = Extract<OpenSessionResult, { ok: false }>;
@@ -176,8 +172,8 @@ function mostUrgent(activities: SessionActivity[]): SessionActivity | undefined 
 }
 
 export class SessionService {
-  /** 每个开着的终端这次启动时的 claude 参数（分叉讨论照抄它们）；key 是终端 id，退出时删。 */
-  private readonly launches = new Map<string, DevLaunch>();
+  /** 每个开着的终端这次启动时传的 --model（没传为 null）；key 是终端 id，退出时删。 */
+  private readonly launchModels = new Map<string, SessionModel | null>();
 
   constructor(private readonly d: SessionServiceDeps) {}
 
@@ -268,7 +264,7 @@ export class SessionService {
       if (insertedRow) this.d.sessions.delete(termId);
       throw e;
     }
-    this.launches.set(termId, { sessionId: termId, cwd, claudeArgs: args, mcpConfigPath: mcpConfigPath ?? null, settingsPath: settingsPath ?? null, addDirs, model: model ?? null });
+    this.launchModels.set(termId, model ?? null);
     this.d.opened?.(termId);
     if (prefill) this.prefill(termId, prefill);
     return { ok: true, termId, alreadyOpen: false };
@@ -507,7 +503,6 @@ export class SessionService {
     if (opened) return { ok: true, termId: opened, alreadyOpen: true };
 
     const termId = this.startInFeature(feature, { path: claude.path, pathValue: claude.pathValue }, { fixes: stuck.id });
-    this.d.recordEvent?.("stuck_fix_opened", { sessionId: stuck.id, ticketKey: ticket.key, dedupeKey: `fix:${termId}`, data: { kind: activity.kind } });
     const message = fixTaskMessage({
       ticket: ticket.title ? `${ticket.key} ${ticket.title}` : ticket.key, sessionId: stuck.id, sessionName, coordinatorName,
       coordinatorDir: coordinator ? feature.workspaceDir : null, cwd: stuck.cwd,
@@ -587,8 +582,7 @@ export class SessionService {
     const head = this.d.sessions.head(sessionId);
     const termId = head ? this.openHeads().get(head.id) : undefined;
     if (!def || !head || !termId || head.modelByUser) return false;
-    const launch = this.launches.get(termId);
-    if (launch) return launch.model !== this.modelFor(head);
+    if (this.launchModels.has(termId)) return this.launchModels.get(termId) !== this.modelFor(head);
     return !!actual && capModel(actual, def) !== actual;
   }
 
@@ -624,17 +618,9 @@ export class SessionService {
       if (insertedRow) this.d.sessions.delete(termId);
       throw e;
     }
-    this.launches.set(termId, { sessionId: termId, cwd, claudeArgs: args, mcpConfigPath: mcpConfigPath ?? null, settingsPath: settingsPath ?? null, addDirs, model: model ?? null });
+    this.launchModels.set(termId, model ?? null);
     this.d.opened?.(termId);
     return termId;
-  }
-
-  /** 开发 session 这次启动时的 claude 参数；只有这个 Shipherd 进程里开过、终端还开着的 head 才有（/clear 之后的新 head 不认，参数指向旧对话）。 */
-  devLaunchOf(sessionId: string): DevLaunch | null {
-    const termId = this.openHeads().get(sessionId);
-    const l = termId ? this.launches.get(termId) : undefined;
-    // /clear 之后终端 id 不变、head 换了：启动参数里的 --session-id 指向清掉之前的对话，不能拿来分叉。
-    return l && l.sessionId === sessionId ? l : null;
   }
 
   /** 工作区之外要另外加的目录（同样的存在、cmd.exe 检查）。 */
@@ -653,7 +639,7 @@ export class SessionService {
    * Shipherd 新建、但用户一句话都没说就退出的 session 没有 transcript，也不能 --resume；留着只会多出一个空的“新对话”按钮，删掉。
    */
   handleExit(termId: string, o: { hostLost?: boolean } = {}): void {
-    this.launches.delete(termId);
+    this.launchModels.delete(termId);
     const head = this.d.sessions.head(termId);
     // 休眠（WS-M B）：进程是 Shipherd 结束的，session 还在等（等你、等 CI……），等待标记留着；它有 transcript，也不删。
     if (head?.hibernatedAt) return;
@@ -772,7 +758,7 @@ export class SessionService {
   /** session 行 → 界面上的：加上终端、链根，休眠着的加上为什么还没叫醒。 */
   view(s: Session, heads: Map<string, string>, roots: Map<string, string>): SessionView {
     const termId = heads.get(s.id) ?? null;
-    const runningModel = (termId ? (this.d.actualModel?.(s.id) ?? this.launches.get(termId)?.model) : null) ?? s.model;
+    const runningModel = (termId ? (this.d.actualModel?.(s.id) ?? this.launchModels.get(termId)) : null) ?? s.model;
     return { ...s, termId, ...(runningModel && { runningModel }), rootId: roots.get(s.id) ?? s.id, wakeHold: termId === null && s.hibernatedAt ? (this.d.wakeHold?.(s.id) ?? null) : null };
   }
 

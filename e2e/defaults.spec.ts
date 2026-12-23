@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { M } from "../src/main/strings";
 import { S } from "../src/renderer/src/strings";
-import { completeWizard, expect, FAKE_GH_ORIGIN, ghCalls, makeGitRepo, terminalText, test, unsupportedGhCalls, type FakeGhFixture, newButton, openTicketTab } from "./fixtures";
+import { completeWizard, expect, FAKE_GH_ORIGIN, ghCalls, makeGitRepo, terminalText, test, unsupportedGhCalls, type FakeGhFixture, newButton, openTicketTab, auditKinds } from "./fixtures";
 
 const url = "https://github.com/acme/app/pull/43";
 const SHA = "dddd4444dddd";
@@ -50,7 +50,7 @@ function writes(calls: string[][]): string[][] {
 /**
  * 工作流 R（总设计第 8 节）：全新安装、什么设置都不改，行为和 2.1.0 一样。一个开着的 PR，CI 因为网络超时挂了，
  * 上面还有一条 Copilot 的行内评论：CI 失败照 2.1.0 送进 session；不重跑 CI，评论不送进 session、不回复、不 resolve，
- * 不改 PR、不贴任何东西，审计页的「对外动作」一节是空的。
+ * 不改 PR、不贴任何东西，对外动作记录是空的。
  * Windows 上跳过：假 gh 是 sh 包装，resolveGh 只认 gh.exe（Windows 上「对外动作默认全关」由 progress.spec.ts 覆盖）。
  */
 test("a fresh install that changes no settings behaves like 2.1.0 and leaves nothing on GitHub", async ({ makeSandbox, launch }) => {
@@ -87,9 +87,6 @@ test("a fresh install that changes no settings behaves like 2.1.0 and leaves not
   expect(writes(ghCalls(s))).toEqual([]);
   expect(unsupportedGhCalls(s)).toEqual([]);
 
-  await page.locator(".sidebar").getByRole("button", { name: S.audit, exact: true }).click();
   // 审计里只有只读的检查更新（BTL-253，唯一默认开的；假 gh 没有 release，记一条没查成），没有任何对外动作。
-  const kinds = page.getByTestId("external-audit").locator("tbody tr td:nth-child(2)");
-  await expect(kinds.first()).toHaveText(S.update.auditKind);
-  expect(new Set(await kinds.allTextContents())).toEqual(new Set([S.update.auditKind]));
+  await expect.poll(() => new Set(auditKinds(s))).toEqual(new Set(["update_check"]));
 });

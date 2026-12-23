@@ -46,7 +46,6 @@ function FeatureRowView({ row, busy, onToggle, onOpenAdvanced }: { row: FeatureR
           {others.join(" · ")} · {S.set.openAdvanced}
         </button>
       )}
-      {row.needsSetup === "intake_source" && <p className="error" data-testid={`feature-setup-${row.id}`}>{S.set.needsIntakeSource}</p>}
     </div>
   );
 }
@@ -102,7 +101,6 @@ export function AutomationLevelView({ state, busy, onPick }: { state: Automation
           </label>
         )}
       </div>
-      {state.level === "semi" && !state.intakeSourceSet && <p className="feature-elsewhere" data-testid="automation-no-source">{t.semiNoSource}</p>}
     </div>
   );
 }

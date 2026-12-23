@@ -1,6 +1,5 @@
 import type { AutoChoice, ChoiceDefault } from "../../shared/interrupts";
 import type { AutoChoicesRepo, ChoiceDefaultsRepo } from "../db/interrupts-repo";
-import type { RecordEvent } from "../metrics/events";
 import { SettingError } from "../settings/settings-values";
 import { M } from "../strings";
 
@@ -11,10 +10,8 @@ export interface ChoiceServiceDeps {
   choices: AutoChoicesRepo;
   defaults: ChoiceDefaultsRepo;
   setting(key: "interruptChoiceDefaults"): string;
-  recordEvent?: RecordEvent;
   now(): number;
   /** 默认答案开关、规则开关打开时调：Effect 页前后对比的分界（只第一次生效）。 */
-  markEffective(at: number): void;
   notify?(): void;
 }
 
@@ -42,7 +39,6 @@ export class ChoiceService {
   recordRule(s: { sessionId: string; ticketKey: string | null }, text: string): number {
     const at = this.d.now();
     const id = this.d.choices.add({ source: "rule", sessionId: s.sessionId, ticketKey: s.ticketKey, text, at });
-    this.d.recordEvent?.("interrupt_auto_resolved", { sessionId: s.sessionId, ticketKey: s.ticketKey, at, dedupeKey: `choice:${id}`, data: { category: "choice", via: "rule" } });
     this.d.notify?.();
     return id;
   }
@@ -65,7 +61,6 @@ export class ChoiceService {
   recordDefault(s: { sessionId: string; ticketKey: string | null }, decisionId: number, defaultId: number, question: string, answer: string): number {
     const at = this.d.now();
     const id = this.d.choices.add({ source: "default", sessionId: s.sessionId, ticketKey: s.ticketKey, decisionId, defaultId, text: M().interrupts.autoChoiceDefault(question, answer), at });
-    this.d.recordEvent?.("interrupt_auto_resolved", { sessionId: s.sessionId, ticketKey: s.ticketKey, at, dedupeKey: `choice-default:${decisionId}`, data: { category: "choice", via: "default" } });
     this.d.notify?.();
     return id;
   }

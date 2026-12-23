@@ -58,7 +58,7 @@ describe("headlessArgs", () => {
       expect(args.filter((a) => a === "--settings")).toHaveLength(1);
       expect(i).toBeLessThan(args.indexOf("--disallowedTools"));
     }
-    // 不改 SETTING_SOURCES_ARGS：分叉也用它，分叉要留着只读 hook。
+    // 不改 SETTING_SOURCES_ARGS。
     expect(SETTING_SOURCES_ARGS).toEqual(["--setting-sources", "user"]);
   });
 

@@ -1,4 +1,4 @@
-import type { DevSendResult } from "../../shared/fork";
+import type { DevSendResult } from "../../shared/conversation";
 import type { Session } from "../../shared/types";
 import type { Mailbox } from "../mailbox/mailbox";
 
@@ -11,7 +11,7 @@ export interface DevSendDeps {
 }
 
 /**
- * 对话 tab 里用户发给开发 session 的话、分叉的结论：排进它的信箱（kind user，BTL-248）。
+ * 对话 tab（和手机）里用户发给开发 session 的话：排进它的信箱（kind user，BTL-248）。
  * 不再等它停下：在忙的下一次调用工具时读到，停着的马上原样输入，关着的下次打开时读到。永不 reject。
  */
 export class DevSender {
@@ -26,7 +26,7 @@ export class DevSender {
       const { state } = this.d.mailbox.send({ kind: "user", from: null, to: head.id, featureId: head.featureId ?? null, body: this.d.sanitize(text) });
       return { ok: true, at: this.d.now(), state };
     } catch (e) {
-      this.d.log(`fork: queueing for the dev session ${head.id} failed`, e);
+      this.d.log(`dev send: queueing for the dev session ${head.id} failed`, e);
       return { ok: false, reason: "failed" };
     }
   }

@@ -149,8 +149,6 @@ describe.each(["zh", "en"] as const)("Shipherd's own messages (%s)", (lang) => {
     expect(openOf(`${m.shipherdMessagePrefix}\n帮我看看 PR #60 为什么红了？`)).toBe("silent");
     expect(openOf(m.shipherdReplyLine("BTL-1", ["m1"], "要不要先合？"))).toBe("silent");
     expect(openOf(m.shipherdPatrolMessage)).toBe("silent");
-    expect(openOf(m.cost.continueAfterDowngrade("haiku"))).toBe("silent");
-    expect(openOf(m.cost.continueAfterRaise("$5"))).toBe("silent");
     // 删掉了的预审（BTL-314）以前打进终端的结果：老 transcript 里仍按静默认。
     for (const old of lang === "zh"
       ? ["Shipherd 预审通过（abc1234）。", "Shipherd 对 abc1234 的预审没做完（boom）。没有要你改的，可以继续。", "Shipherd 预审（abc1234）：有违规。\n\n必须改（1 条）：\n- a.ts:1: x"]
@@ -181,16 +179,6 @@ describe.each(["zh", "en"] as const)("Shipherd's own messages (%s)", (lang) => {
     expect(openOf("[Reply] to amy")).toBe("user");
     expect(openOf("ticket BTL-1 为什么还没开工？")).toBe("user");
     expect(openOf("Ticket BTL-1 is blocked, why?")).toBe("user");
-  });
-
-  it("intake asking the coordinator to clarify a ticket is silent (PR #60 re-review M2)", () => {
-    setLang(lang);
-    const m = M();
-    expect(openOf(m.intakeClarify("BTL-1 (https://x/BTL-1)", JSON.stringify("加个按钮"), "- 放在哪？", false))).toBe("silent");
-    expect(openOf(m.intakeClarify("BTL-1", JSON.stringify("Add a button"), "- where?", true))).toBe("silent");
-    // 半自动档拉完交给 epic 总控的名单（BTL-246）。
-    expect(openOf(m.intakeEpicTickets("SHOP-1", JSON.stringify("Checkout"), "- BTL-1 \"a\"\n- BTL-2 \"b\""))).toBe("silent");
-    expect(openOf(m.intakeEpicTickets("SHOP-1", null, "- BTL-1 \"a\""))).toBe("silent");
   });
 
   it("plain speech is user", () => {

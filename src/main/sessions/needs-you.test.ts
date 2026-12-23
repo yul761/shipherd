@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import type { ActivityKind } from "../../shared/activity";
 import type { HeadlessOutcome, HeadlessRequest } from "../claude/headless";
 import { jobOf, type HeadlessExecDeps } from "../handoff/headless-exec";
@@ -113,9 +113,7 @@ function deferred<T>() {
 function harness(heads: Head[]) {
   const calls: { reply: string; cwd: string; done: (v: NeedsYouVerdict | null) => void }[] = [];
   let notified = 0;
-  const flagged: [string, string, string][] = [];
   const tracker = new NeedsYouTracker({
-    onNeedsYou: (id, replyId, category) => flagged.push([id, replyId, category]),
     judge: (reply, cwd) => {
       const d = deferred<NeedsYouVerdict | null>();
       calls.push({ reply, cwd, done: d.resolve });
@@ -125,38 +123,12 @@ function harness(heads: Head[]) {
     notify: () => notified++,
   });
   const settle = () => new Promise((r) => setTimeout(r, 0));
-  return { tracker, calls, heads, notified: () => notified, settle, flagged };
+  return { tracker, calls, heads, notified: () => notified, settle };
 }
 
 const stopped = (id: string, replyId: string, text: string): Head => ({ id, cwd: `/repo/${id}`, waiting: true, kind: "waiting", reply: { id: replyId, text } });
 
 describe("NeedsYouTracker", () => {
-  it("keeps judging queued replies when onNeedsYou throws", async () => {
-    const heads = [stopped("s1", "m1", "a?"), stopped("s2", "m2", "b?"), stopped("s3", "m3", "c?")];
-    const calls: ((v: NeedsYouVerdict | null) => void)[] = [];
-    const log = vi.fn();
-    const tracker = new NeedsYouTracker({
-      onNeedsYou: () => {
-        throw new Error("metrics db closed");
-      },
-      judge: () => {
-        const d = deferred<NeedsYouVerdict | null>();
-        calls.push(d.resolve);
-        return d.promise;
-      },
-      sessions: () => heads,
-      notify: () => {},
-      log,
-    });
-    tracker.update();
-    const settle = () => new Promise((r) => setTimeout(r, 0));
-    const started = calls.length;
-    for (const done of [...calls]) done({ needsYou: true, reason: "r", category: "question" });
-    await settle();
-    expect(calls.length).toBeGreaterThan(started);
-    expect(log).toHaveBeenCalled();
-  });
-
   it("judges each reply id once", async () => {
     const h = harness([stopped("s1", "m1", "要拆成两个 PR 吗？")]);
     h.tracker.update();
@@ -376,13 +348,12 @@ describe("needs-you interrupt category (ws-h)", () => {
     expect(await judgeNeedsYou(deps(ok({ needs_user: true, reason: "r" })), "？", "/r")).toMatchObject({ category: "question" });
   });
 
-  it("reports each needs-you reply once with its category, and exposes categories()", async () => {
+  it("exposes each needs-you reply's category as categories()", async () => {
     const h = harness([stopped("s1", "m1", "A 还是 B？")]);
     h.tracker.update();
     h.calls[0].done({ needsYou: true, reason: "选方案", category: "choice" });
     await h.settle();
     h.tracker.update();
-    expect(h.flagged).toEqual([["s1", "m1", "choice"]]);
     expect(h.tracker.categories().get("s1")).toBe("choice");
     expect(h.tracker.categories().has("nope")).toBe(false);
   });
@@ -392,7 +363,6 @@ describe("needs-you interrupt category (ws-h)", () => {
     h.tracker.update();
     h.calls[0].done({ needsYou: false, reason: "" });
     await h.settle();
-    expect(h.flagged).toEqual([]);
     expect(h.tracker.categories().has("s1")).toBe(false);
   });
 });

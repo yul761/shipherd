@@ -14,6 +14,14 @@ describe("SessionMessagesRepo", () => {
     expect(repo.get("m1")).toMatchObject({ status: "delivered", blockedReason: null, blockedSince: null });
   });
 
+  it("reads a retired block reason in an old row as none (BTL-315)", () => {
+    const db = memDb();
+    const repo = new SessionMessagesRepo(db);
+    repo.enqueue({ ...base, id: "m1", expectsReply: false, interrupt: false, meta: null });
+    db.prepare("UPDATE session_messages SET blocked_reason = 'cost_paused', blocked_since = 15, last_attempt = 'cost_paused' WHERE id = 'm1'").run();
+    expect(repo.get("m1")).toMatchObject({ blockedReason: null, lastAttempt: null });
+  });
+
   it("reads queued messages by recipient and by ref prefix in queue order, the same as filtering the full list (BTL-305)", () => {
     const repo = new SessionMessagesRepo(memDb());
     const q = (id: string, to: string, at: number, ref: string | null = null) =>

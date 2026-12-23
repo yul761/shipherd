@@ -259,19 +259,7 @@ describe("RoutingService", () => {
   });
 });
 
-describe("RoutingService.plan minLevel (workstream L)", () => {
-  it("treats only the requested tier as soft, so fallback tasks step down one tier", () => {
-    const { s } = setup([reg("H1", "high"), reg("M1", "mid"), reg("L1", "low")]);
-    expect(s.plan("comment_classify")).toMatchObject({ mode: "routed", candidates: [{ model: "M1" }, { model: "L1" }] });
-    const p = s.plan("comment_classify", { minLevel: "soft" });
-    expect(p).toMatchObject({ mode: "routed", requestedTier: "mid" });
-    expect(p.mode === "routed" && p.candidates.map((c) => c.model)).toEqual(["L1"]);
-  });
-
-  it("keeps the plain plan when stepping down would leave nothing to run", () => {
-    const { s } = setup([reg("L1", "low")]);
-    expect(s.plan("needs_you", { minLevel: "soft" })).toMatchObject({ mode: "routed", candidates: [{ model: "L1" }] });
-  });
+describe("RoutingService.nextModel (BTL-312)", () => {
   it("without a registry: full model names step down the ladder, skipping limited ones (BTL-312)", () => {
     const { s } = setup();
     expect(s.nextModel("claude-opus-5-6")).toBe("sonnet");

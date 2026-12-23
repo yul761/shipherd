@@ -17,10 +17,6 @@ export const SETTING_DEFAULTS = {
   headlessProjectMcp: "0",
   /** 开始记 skill 事件的时间（毫秒，字符串）；空表示还没开始。PR 进度据此区分「没记」和「没做」。 */
   skillTrackingSince: "",
-  /** 开始记度量（ws-h）的时间（毫秒，字符串）；空表示还没开始。基线截止点和「从什么时候起有人介入数据」看它。 */
-  metricsSince: "",
-  /** 「效果」页基线的截止点（ws-h）：第一个 Shipherd session 的创建时间，第一次看到时存下，之后不变；空表示还没有。 */
-  metricsBaselineCutoff: "",
   handoffPrompt: DEFAULT_HANDOFF_PROMPT,
   refreshPrompt: DEFAULT_REFRESH_PROMPT,
   /** 对外动作审计的保留天数（默认 90）。 */
@@ -109,9 +105,6 @@ export const SETTING_DEFAULTS = {
   externalCiRerun: "0",
   externalIssuePost: "0",
   externalPushNotification: "0",
-  /** 工作流 N：自动接活缺信息时到 tracker 上提问；开工时把 ticket 改成进行中。 */
-  externalIntakeTrackerComment: "0",
-  externalIntakeTrackerStatus: "0",
   /** BTL-273：工作流程里 Shipherd 替 session 请 Copilot / Codex review。关着时提醒 session 自己请。 */
   externalPrReviewRequest: "0",
   /** 后台任务（工作流 L）什么时候跑：anytime（随时，默认）、idle（只在空闲时）、hours（只在 bgHours 里）、idle_or_hours。 */
@@ -139,25 +132,11 @@ export const SETTING_DEFAULTS = {
   /** 工作流 J：外部通知的格式：json（聊天工具的 webhook）或 ntfy。开关是 externalPushNotification。 */
   notifyFormat: "json",
   /** 工作流 J：推哪些事件，逗号分隔。 */
-  notifyEvents: "decision_needed,pr_high_risk,pr_ready,cost_breaker,review_comment,intake_decision",
+  notifyEvents: "decision_needed,pr_high_risk,pr_ready,review_comment",
   /** 工作流 J：通知里带上 ticket 号和 PR 号：1 开 0 关（默认只有事件种类和数量）。 */
   notifyDetails: "0",
   /** 工作流 J：安静时段 HH:MM-HH:MM（本地时间，可以跨午夜）；空 = 没有。这段时间里的事件不推。 */
   notifyQuietHours: "",
-  /** 工作流 J：第一次有减少打断的功能生效的时间（毫秒）；Effect 页前后对比的分界。不在设置页上。 */
-  interruptReductionSince: "",
-  /** 工作流 N：自动接活从哪拉 ticket：none（不拉，默认）、tracker（经 intake_fetch 用 trackerTools）、file（读 intakeFilePath 的 JSON）。 */
-  intakeSource: "none",
-  /** 工作流 N：tracker 来源的查询（自然语言或 tracker 自己的查询语法），比如「分配给我、待办的」。 */
-  intakeTrackerQuery: "",
-  /** 工作流 N：拉 tracker 时在哪个目录跑（tracker MCP 配在那里）；空 = 仓库映射里的第一个仓库。 */
-  intakeTrackerDir: "",
-  /** 工作流 N：file 来源的 JSON 文件（绝对路径）。 */
-  intakeFilePath: "",
-  /** 工作流 N：多少分钟拉一次（5–1440）。 */
-  intakePollMinutes: "15",
-  /** 工作流 N：ticket → 仓库，一行一条 `匹配 => 绝对路径`（见 src/main/intake/sources.ts 的 parseRepoMap）。 */
-  intakeRepoMap: "",
   /** 4.0（BTL-244）：显示 Shipherd 之外开的 session（未认领）。默认关：关着时完全不扫描 ~/.claude/projects 去发现它们。 */
   showOutsideSessions: "0",
   /** 4.0（BTL-247）：全局自动化档位，manual | semi。默认手动 = 4.0 以前的默认；每个 epic 可以另选（features.automation_level）。 */

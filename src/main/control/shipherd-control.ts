@@ -8,7 +8,6 @@ import { effectiveStatus, type Block, type Feature, type FeatureStatusRow, type 
 import { roleOf, type InboxService } from "../inbox/inbox-service";
 import { progressOverview } from "../progress/progress-view";
 import { briefForTool } from "../brief/brief-tool";
-import type { MetricsOverview } from "../../shared/metrics";
 import type { PrAssessmentView, Readiness, RiskLevel } from "../../shared/assess";
 import { M } from "../strings";
 import { admitOrRefuse } from "./admission";
@@ -29,8 +28,6 @@ export interface ShipherdControlDeps {
   inbox: Pick<InboxService, "view">;
   /** 进度聚合（buildProgress，ws-b）。 */
   progress?: (filter: ProgressFilter) => ProgressView;
-  /** 效果总览（ws-h，和「效果」页同一份）。 */
-  metrics?: (days: number | undefined) => Promise<MetricsOverview>;
   /** feature 汇总的新鲜度和后台重新生成（ws-b）。 */
   summaries?: {
     running(featureId: number): boolean;
@@ -278,7 +275,7 @@ export function shipherdControl(d: ControlHandlerDeps, h: ShipherdControlHelpers
     switch (req.op) {
       case "list_epics":
         return ok(b.featureRows().map((r) => ({
-          id: r.id, name: r.name, status: r.status, jiraEpic: featureById.get(r.id)?.jiraEpicKey ?? null,
+          id: r.id, name: r.name, status: r.status,
           // epic 里的 feature 和各自合了几个（BTL-246），顺序就是推进的顺序。
           features: blockProgress(r.id).map((x) => ({ id: x.id, name: x.name, position: x.position, merged: x.merged, closed: x.closed, total: x.total })),
           coordinatorRunning: !!d.sessionService.runningCoordinator?.(r.id), coordinatorSession: d.sessionService.runningCoordinator?.(r.id)?.id ?? null,
@@ -376,10 +373,6 @@ export function shipherdControl(d: ControlHandlerDeps, h: ShipherdControlHelpers
           featureId = f.id;
         }
         return ok(progressOverview(b.progress({ featureId })));
-      }
-      case "metrics_overview": {
-        if (!b.metrics) return fail(M().ctlMetricsUnavailable);
-        return ok(await b.metrics(req.days));
       }
       case "list_stacks":
         return d.stacks ? d.stacks.handle({ kind: "shipherd" }, req) : fail(M().ctlStacksOff);

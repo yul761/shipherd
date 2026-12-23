@@ -1,11 +1,8 @@
 import type { TicketGlance } from "../../shared/ticket-glance";
 import type { DailyBriefView } from "../../shared/daily-brief";
 import type { TurnBoard, TurnFilter, TurnSendReason } from "../../shared/turn";
-import type { MetricsOverview } from "../../shared/metrics";
-import type { IntakeActResult, IntakeAction, IntakeClassifyEdit, IntakeEffect, IntakePolicySetResult, IntakePolicyView, IntakeView } from "../../shared/intake";
 import type { PolicyScope } from "../../shared/policy-scope";
 import type { BackgroundAction, BackgroundStatusView } from "../../shared/background";
-import type { CostBreakerView, CostResumeResult, CostSetResult, CostSubjectKind, CostView } from "../../shared/cost";
 import type { LoopPolicyOverrides, LoopPolicyView, LoopScope } from "../../shared/loop-policy";
 import type { PrPolicyView, PrScope } from "../../shared/pr-policy";
 import type { ReviewQueueItem, TicketAssessmentView } from "../../shared/assess";
@@ -16,8 +13,6 @@ import { IPC } from "../../shared/ipc";
 import {
   FOLLOWUP_STATUSES, type AutostartState, type CiItemRef, type FollowupStatus, type InboxView, type JobStateView, type McpProbe, type MergeEvent, type DeliverNowResult, type MessageScope, type MessageView, type NowView, type OpenSessionRequest, type RefreshSessionResult, type TicketStatus, type ManualTicketStatus, type WatchedPr, type TicketView, type FeatureView,
 } from "../../shared/types";
-import { SEPARATE_AUDIT_KINDS, type ExternalActionEntry } from "../../shared/external";
-import type { ExternalAuditRepo } from "../db/external-audit-repo";
 import type { MemoryService } from "../memory/memory-service";
 import { JOB_NIGHTLY, type JobsRepo } from "../db/jobs-repo";
 import type { FollowupsRepo } from "../db/followups-repo";
@@ -51,17 +46,15 @@ import { currentLang } from "../i18n";
 import type { ConversationStore } from "../conversation/conversation-store";
 import { memoryHandlers } from "./memory-handlers";
 import { convHandlers } from "./conv-handlers";
-import { forkHandlers } from "./fork-handlers";
 import type { workflowHandlers } from "../workflow/workflow-ipc";
-import type { ForkService } from "../fork/fork-service";
-import type { DevSender } from "../fork/dev-send";
+import type { DevSender } from "../conversation/dev-send";
 import { settingsHandlers } from "./settings-handlers";
 import { featurePolicyHandlers, featurePolicyLayers } from "./feature-policy-handlers";
 import { isAutomationLevel, type AutomationLevel, type AutomationState } from "../../shared/automation";
 import type { FeaturePolicyState } from "../../shared/feature-rows";
 import { interruptsActionArg, type InterruptsFacade } from "../interrupts/facade";
 import type { InterruptsActResult, InterruptsState, ProfileScan } from "../../shared/interrupts";
-import { addRepoArg, automationLevelArg, closeRetryArg, closeTicketArg, backgroundActionArg, costSetArg, costSubjectArg, commentActionArg, flakyActionArg, loopSetArg, routingActionArg, switchModelArg, boolArg, ciItemArg, turnFilterArg, turnSendArg, createFeatureArg, createTicketArg, dirArg, featureIdArg, featureNameArg, inboxAnswerArg, inboxBehalfArg, inboxIdArg, inboxScopeArg, messageScopeArg, prStagesScopeArg, prUrlArg, openShipherdArg, openFeatureArg, openFixArg, repoIdArg, sessionIdArg, sessionIdsArg, ticketKeyArg, updateRepoArg, updateTicketArg, policyScopeArg, versionArg, relayUrlArg, stacksFilterArg, stackIdArg, stackLayerModeArg, stackPolicySetArg, prPolicySetArg, intakeActionArg, intakeClassifyArg, intakePolicySetArg, reportsPageArg, feedbackOpenArg, linkUrlArg, messageIdArg, flowIdArg, flowActArg } from "./validate";
+import { addRepoArg, automationLevelArg, closeRetryArg, closeTicketArg, backgroundActionArg, commentActionArg, flakyActionArg, loopSetArg, routingActionArg, switchModelArg, boolArg, ciItemArg, turnFilterArg, turnSendArg, createFeatureArg, createTicketArg, dirArg, featureIdArg, featureNameArg, inboxAnswerArg, inboxBehalfArg, inboxIdArg, inboxScopeArg, messageScopeArg, prStagesScopeArg, prUrlArg, openShipherdArg, openFeatureArg, openFixArg, repoIdArg, sessionIdArg, sessionIdsArg, ticketKeyArg, updateRepoArg, updateTicketArg, policyScopeArg, versionArg, relayUrlArg, stacksFilterArg, stackIdArg, stackLayerModeArg, stackPolicySetArg, prPolicySetArg, reportsPageArg, feedbackOpenArg, linkUrlArg, messageIdArg, flowIdArg, flowActArg } from "./validate";
 import { M } from "../strings";
 import type { ClaudeAvailability } from "../claude/availability";
 import type { AvailabilityView } from "../../shared/availability";
@@ -131,28 +124,14 @@ export interface IpcDeps {
     queue(): ReviewQueueItem[];
     policyLayers(): Promise<{ products: { id: number; name: string }[]; repos: { slug: string }[] }>;
   };
-  /** 自动接活（工作流 N）。 */
-  intake: {
-    view(): IntakeView;
-    effect(days: number): IntakeEffect;
-    policyView(scope: PolicyScope): IntakePolicyView;
-    policySet(scope: PolicyScope, overrides: Record<string, unknown>): IntakePolicySetResult;
-    classify(e: IntakeClassifyEdit): Promise<IntakeActResult>;
-    poll(): Promise<IntakeActResult>;
-    act(a: IntakeAction): Promise<IntakeActResult>;
-  };
   /** Claude 可用状态。 */
   availability: Pick<ClaudeAvailability, "view">;
   /** 模型路由（3.0）：设置页的整份数据和操作；act 返回错误文字，成功为 null。 */
   routing: { view(): RoutingView; act(a: RoutingAction): Promise<string | null> };
-  /** 花费上限和成本熔断（工作流 L）。set 不合法时回错误文字（不抛）。 */
-  cost: { breakers(): CostBreakerView[]; view(scope: PolicyScope): CostView; set(scope: PolicyScope, overrides: unknown): CostSetResult; resume(kind: CostSubjectKind, id: string): Promise<CostResumeResult> };
   /** 后台调度（工作流 L）。 */
   background: { status(): BackgroundStatusView; act(a: BackgroundAction): void };
   /** session 撞限后换模型（SessionModelSwitcher）。 */
   switcher: { switch(sessionId: string, model?: string): Promise<SwitchResult>; dismiss(sessionId: string): void; views(): SessionLimitView[] };
-  /** 度量（ws-h）：一次成功的 invoke 和它的返回值（手动触发在这里记）。 */
-  onInvoked?: (channel: string, args: readonly unknown[], result: unknown) => void;
   /** 性能诊断（BTL-242）。 */
   diag?: Pick<DiagService, "report" | "snapshot" | "export" | "invoke">;
   /** 「发送反馈」（BTL-254）。 */
@@ -202,9 +181,6 @@ export interface IpcDeps {
   scheduler: Scheduler;
   jobs: JobsRepo;
   /** 对外动作的审计（契约 4.8，ws-b）。 */
-  externalAudit: Pick<ExternalAuditRepo, "list">;
-  /** 「效果」页（ws-h）：和总控 metrics_overview 同一份。 */
-  metrics: (days: number | undefined) => Promise<MetricsOverview>;
   /** Shipherd 页"回复"tab（ws-b）。 */
   /** 信箱（BTL-245）的消息：Shipherd 总控的或一个 feature 的。 */
   messages: (scope: MessageScope) => MessageView[];
@@ -213,12 +189,8 @@ export interface IpcDeps {
   memory: Pick<MemoryService, "view" | "why">;
   /** 对话另存（UI 重做第 4 层）：只读。 */
   conv: Pick<ConversationStore, "list" | "search">;
-  /** 对话 tab 的分叉讨论（UI 重做第 5 层）。 */
-  fork: Pick<ForkService, "ask" | "reaskFull" | "list" | "sendConclusion" | "remember">;
-  /** 对话 tab 的输入框选「开发 session」时发进去（和送结论同一个 DevSender）。 */
+  /** 对话 tab 的输入框发给开发 session。 */
   devSend: Pick<DevSender, "send">;
-  /** 启动健康检查（healthReady）：分叉要用的 claude 路径和 shipherd-hook 在它之后才知道。 */
-  forkReady: () => Promise<void>;
   autostart: { get(): Promise<AutostartState>; set(on: boolean): Promise<AutostartState> };
   /** 防休眠开关（只在内存里，启动时是关的）。 */
   keepAwake: { isOn(): boolean; set(on: boolean): void };
@@ -459,7 +431,6 @@ export function registerIpc(d: IpcDeps): void {
     d.notify();
     return r;
   });
-  handle(IPC.metricsView, (raw: unknown): Promise<MetricsOverview> => d.metrics(typeof raw === "number" ? raw : undefined));
   handle(IPC.shipherdOpenSession, async (raw: unknown) => {
     const r = await d.sessionService.openShipherd(openShipherdArg(raw));
     d.notify();
@@ -629,48 +600,10 @@ export function registerIpc(d: IpcDeps): void {
   });
   handle(IPC.policyLayers, () => d.review.policyLayers());
   handle(IPC.reviewQueue, (): ReviewQueueItem[] => d.review.queue());
-  handle(IPC.intakeView, (): IntakeView => d.intake.view());
-  handle(IPC.intakeEffect, (raw: unknown): IntakeEffect => d.intake.effect(typeof raw === "number" && Number.isInteger(raw) && raw >= 1 && raw <= 365 ? raw : 30));
-  handle(IPC.intakePolicyGet, (raw: unknown): IntakePolicyView => d.intake.policyView(policyScopeArg(raw)));
-  handle(IPC.intakePolicySet, (raw: unknown): IntakePolicySetResult => {
-    const { scope, overrides } = intakePolicySetArg(raw);
-    const r = d.intake.policySet(scope, overrides);
-    if (r.ok) d.notify();
-    return r;
-  });
-  handle(IPC.intakeClassify, async (raw: unknown): Promise<IntakeActResult> => {
-    const r = await d.intake.classify(intakeClassifyArg(raw));
-    d.notify();
-    return r;
-  });
-  handle(IPC.intakePoll, async (): Promise<IntakeActResult> => {
-    const r = await d.intake.poll();
-    d.notify();
-    return r;
-  });
-  handle(IPC.intakeAct, async (raw: unknown): Promise<IntakeActResult> => {
-    const r = await d.intake.act(intakeActionArg(raw));
-    d.notify();
-    return r;
-  });
   handle(IPC.availabilityGet, (): AvailabilityView => d.availability.view());
   handle(IPC.routingView, (): RoutingView => d.routing.view());
   handle(IPC.routingAct, async (raw: unknown): Promise<string | null> => {
     const r = await d.routing.act(routingActionArg(raw));
-    d.notify();
-    return r;
-  });
-  handle(IPC.costBreakers, (): CostBreakerView[] => d.cost.breakers());
-  handle(IPC.costView, (raw: unknown): CostView => d.cost.view(policyScopeArg(raw)));
-  handle(IPC.costSet, (raw: unknown): CostSetResult => {
-    const { scope, overrides } = costSetArg(raw);
-    const r = d.cost.set(scope, overrides);
-    d.notify();
-    return r;
-  });
-  handle(IPC.costResume, async (raw: unknown): Promise<CostResumeResult> => {
-    const { subjectKind, subjectId } = costSubjectArg(raw);
-    const r = await d.cost.resume(subjectKind, subjectId);
     d.notify();
     return r;
   });
@@ -750,25 +683,16 @@ export function registerIpc(d: IpcDeps): void {
   handle(IPC.settingsPolicyPatch, (raw: unknown): void => featureIpc.patch(raw));
 
   // 手机桥的审计单独一栏（BTL-302 审查 3）：一天能有上千行，混在一起会把开 PR、webhook 挤出前 200 行。
-  handle(IPC.externalAuditList, (): ExternalActionEntry[] => d.externalAudit.list({ limit: 200, except: SEPARATE_AUDIT_KINDS }));
-  handle(IPC.mobileAudit, (): ExternalActionEntry[] => d.externalAudit.list({ limit: 200, kind: "mobile_bridge" }));
 
   // StateCore 记忆（设计文档 8.4）：只读。
   const mem = memoryHandlers({ tickets: d.tickets, memory: d.memory, enabled: () => memoryOn(d.settings) });
   handle(IPC.memoryView, mem.view);
   handle(IPC.memoryWhy, mem.why);
-  // 对话另存（UI 重做第 4 层）：只读。
-  const cv = convHandlers({ conv: d.conv });
+  // 对话另存（UI 重做第 4 层）和发给开发 session（第 5 层）。
+  const cv = convHandlers({ conv: d.conv, devSend: d.devSend });
   handle(IPC.convList, cv.list);
   handle(IPC.convSearch, cv.search);
-  // 对话 tab（UI 重做第 5 层）：分叉讨论、送结论、发给开发 session。
-  const fk = forkHandlers({ fork: d.fork, devSend: d.devSend, ready: d.forkReady });
-  handle(IPC.forkAsk, fk.ask);
-  handle(IPC.forkSendConclusion, fk.sendConclusion);
-  handle(IPC.forkReaskFull, fk.reaskFull);
-  handle(IPC.forkList, fk.list);
-  handle(IPC.forkRemember, fk.remember);
-  handle(IPC.convSend, fk.convSend);
+  handle(IPC.convSend, cv.send);
   // 内存历史（WS-M A）：最近 hours 小时（1 到 336），默认 24。
   handle(IPC.memUsageHistory, (hours: unknown): MemoryHistoryPoint[] => {
     const h = typeof hours === "number" && Number.isFinite(hours) ? Math.min(336, Math.max(1, hours)) : 24;

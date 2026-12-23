@@ -12,7 +12,6 @@ import type { AttributionMode, LoopPolicy } from "../../shared/loop-policy";
 import { M } from "../strings";
 import { candidates, classifyCommentByRule, type Candidate } from "./comment-rules";
 import { COMMENT_MODEL_BATCH, type CommentModelItem, type CommentVerdicts } from "./comment-model";
-import { safeRecord, type RecordEvent } from "./metrics";
 import { commentView } from "../db/comment-items-repo";
 
 /**
@@ -54,7 +53,6 @@ export interface CommentLoopDeps {
   recipient(ticketKey: string, repoId: number, branch: string): Recipient;
   /** 信箱（BTL-245）：每个 PR 一条（ref comments:<prId>），评论多了就替换还在排队的那条；送到后在 on("comments") 里把评论项标成 delivered。 */
   mailbox: Pick<Mailbox, "send" | "on" | "queuedByRef" | "withdraw" | "queuedRefs">;
-  recordEvent: RecordEvent;
   /** 评论项变了（界面刷新）。 */
   changed(): void;
   /** 一个 session 现在的 head（沿 replaced_by 走到底）；不认识为 null。比较「递给了谁」用。 */
@@ -277,10 +275,6 @@ export class CommentLoop {
         continue;
       }
       this.d.items.update(item.id, { state: "addressed", verified, addressedAt: now, addressedSha: pr.headSha, checkedSha: pr.headSha }, now);
-      safeRecord(this.d.recordEvent, "comment_auto_handled", {
-        prId: row.id, ticketKey: row.ticketKey, repoSlug: where.slug, sessionId: item.deliveredSession, dedupeKey: `comment:${row.id}:${item.key}`,
-        data: { who: item.who, category: item.category, source: item.source, verified },
-      }, this.d.log);
       await this.reply(this.d.items.get(item.id)!, row, pr.headSha, policy, where);
     }
     return changed;

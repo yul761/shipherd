@@ -109,12 +109,6 @@ export const IPC = {
   /** 设置页「模型路由」（3.0）。 */
   routingView: "routing:view",
   routingAct: "routing:act",
-  /** 设置页「花费与后台」（工作流 L）：花费上限的一层、熔断状态和记录；改一层；「继续并提高上限」。 */
-  costView: "cost:view",
-  costSet: "cost:set",
-  costResume: "cost:resume",
-  /** session 行的熔断提示：现在不是 ok 的熔断状态。 */
-  costBreakers: "cost:breakers",
   /** 后台调度的现状（空闲、时段、额度、每种任务）；手动停 / 恢复一种任务。 */
   backgroundStatus: "background:status",
   backgroundAct: "background:act",
@@ -137,7 +131,6 @@ export const IPC = {
   settingsDetectTrackerTools: "settings:detectTrackerTools",
   settingsFeaturePolicy: "settings:featurePolicy",
   settingsPolicyPatch: "settings:policyPatch",
-  externalAuditList: "externalAudit:list",
   /** 评论闭环和 CI 分类（工作流 I）。 */
   loopPolicyGet: "loop:policy:get",
   loopPolicySet: "loop:policy:set",
@@ -167,16 +160,6 @@ export const IPC = {
   stacksPolicyGet: "stacks:policyGet",
   stacksPolicySet: "stacks:policySet",
   stacksPolicyLayers: "stacks:policyLayers",
-  /** 自动接活（工作流 N）。 */
-  intakeView: "intake:view",
-  intakeEffect: "intake:effect",
-  intakePolicyGet: "intake:policyGet",
-  intakePolicySet: "intake:policySet",
-  intakeClassify: "intake:classify",
-  intakePoll: "intake:poll",
-  intakeAct: "intake:act",
-  /** 「效果」页（ws-h）：和总控 metrics_overview 同一份。 */
-  metricsView: "metrics:view",
   /** 信箱（BTL-245）：Shipherd 总控的或一个 feature 的消息（MessageScope），状态已排队 / 已送达 / 已回复。 */
   messagesList: "messages:list",
   memoryView: "memory:view",
@@ -186,15 +169,8 @@ export const IPC = {
   convList: "conv:list",
   convSearch: "conv:search",
   convAppended: "conv:appended",
-  /** 对话 tab（UI 重做第 5 层）：分叉讨论、发给开发 session、总控对话区的汇报分页；fork:changed 推的是链根。 */
-  forkAsk: "fork:ask",
-  forkSendConclusion: "fork:send-conclusion",
-  forkReaskFull: "fork:reask-full",
-  forkList: "fork:list",
-  forkRemember: "fork:remember",
   convSend: "conv:send",
   inboxReports: "inbox:reports",
-  forkChanged: "fork:changed",
   appAutostartGet: "app:autostartGet",
   appLanguage: "app:language",
   appAutostartSet: "app:autostartSet",
@@ -230,8 +206,6 @@ export const IPC = {
   mobilePair: "mobile:pair",
   mobileCancelPair: "mobile:cancelPair",
   mobileUnpair: "mobile:unpair",
-  /** 审计页上手机桥那一栏（BTL-302 审查 3）：不混进「对外动作」的前 200 行。 */
-  mobileAudit: "mobileAudit:list",
 } as const;
 
 /** 渲染进程 → 主进程，有返回值（ipcRenderer.invoke）。 */
@@ -240,24 +214,22 @@ export const INVOKE_CHANNELS: readonly string[] = [
   IPC.ticketsUpdate, IPC.ticketsArchived, IPC.ticketsUnarchive, IPC.ticketsAddRepo, IPC.ticketsUpdateRepo, IPC.ticketsRemoveRepo,
   IPC.featuresList, IPC.featuresCreate, IPC.featuresRename, IPC.featuresAddRepo, IPC.featuresRemoveRepo, IPC.featuresArchive,
   IPC.featuresSummaryRun, IPC.featuresArchived, IPC.featuresUnarchive, IPC.featuresOpenSession, IPC.reposScan, IPC.ticketsRecheckCleanup,
-  IPC.shipherdView, IPC.dailyBrief, IPC.shipherdOpenSession, IPC.messagesList, IPC.metricsView,
+  IPC.shipherdView, IPC.dailyBrief, IPC.shipherdOpenSession, IPC.messagesList,
   IPC.sessionsOpen, IPC.sessionsUnclaimed, IPC.sessionsUnclaimedCount, IPC.sessionsClaim, IPC.sessionsDismiss, IPC.sessionsHide, IPC.sessionsUnhide, IPC.sessionsRefresh, IPC.sessionsCloseIdle, IPC.sessionsDeleteHidden, IPC.sessionsPin, IPC.sessionsWake, IPC.sessionOpenFix, IPC.activityDismiss, IPC.usageSummary,
   IPC.ptyKill, IPC.healthGet, IPC.healthInstallHooks, IPC.healthUninstallHooks, IPC.dialogPickDir,
   IPC.mergeEvents, IPC.prWatchList, IPC.prStages, IPC.prOpen, IPC.linkOpen,
 
 
-  IPC.availabilityGet, IPC.ciResend, IPC.routingView, IPC.routingAct, IPC.costView, IPC.costSet, IPC.costResume, IPC.costBreakers, IPC.backgroundStatus, IPC.backgroundAct, IPC.sessionsSwitchModel, IPC.sessionsDismissLimit, IPC.sessionsLimits, IPC.nowView, IPC.turnBoard, IPC.turnSendToAgent, IPC.turnHomeOpened, IPC.viewsRefresh, IPC.inboxList, IPC.inboxAnswer, IPC.inboxBehalf,
+  IPC.availabilityGet, IPC.ciResend, IPC.routingView, IPC.routingAct, IPC.backgroundStatus, IPC.backgroundAct, IPC.sessionsSwitchModel, IPC.sessionsDismissLimit, IPC.sessionsLimits, IPC.nowView, IPC.turnBoard, IPC.turnSendToAgent, IPC.turnHomeOpened, IPC.viewsRefresh, IPC.inboxList, IPC.inboxAnswer, IPC.inboxBehalf,
   IPC.followupsList, IPC.followupsSetStatus, IPC.handoffsList, IPC.handoffsRun, IPC.jobsRunNightly,
   IPC.settingsGet, IPC.settingsSet, IPC.settingsReset, IPC.settingsDetectTrackerTools, IPC.settingsFeaturePolicy, IPC.settingsPolicyPatch,
-  IPC.externalAuditList,
   IPC.loopPolicyGet, IPC.loopPolicySet, IPC.loopCommentsList, IPC.loopCommentsAct, IPC.loopFlakyList, IPC.loopFlakyAct, IPC.loopEffect,
   IPC.interruptsState, IPC.interruptsAct, IPC.profilesGet, IPC.profilesScan,
   IPC.stacksList, IPC.stacksRebase, IPC.stacksLayerMode, IPC.stacksRestore, IPC.stacksRemove, IPC.stacksPolicyGet, IPC.stacksPolicySet, IPC.stacksPolicyLayers,
-  IPC.intakeView, IPC.intakeEffect, IPC.intakePolicyGet, IPC.intakePolicySet, IPC.intakeClassify, IPC.intakePoll, IPC.intakeAct,
   IPC.prAssessment, IPC.prPolicyGet, IPC.prPolicySet, IPC.policyLayers, IPC.reviewQueue,
 
   IPC.memoryView, IPC.memoryWhy, IPC.memUsageHistory, IPC.convList, IPC.convSearch,
-  IPC.forkAsk, IPC.forkSendConclusion, IPC.forkReaskFull, IPC.forkList, IPC.forkRemember, IPC.convSend, IPC.inboxReports,
+  IPC.convSend, IPC.inboxReports,
   IPC.appAutostartGet, IPC.appAutostartSet, IPC.appKeepAwakeGet, IPC.appKeepAwakeSet, IPC.appLanguage, IPC.clipboardRead, IPC.clipboardWrite,
   IPC.automationState, IPC.featuresSetAutomationLevel,
   IPC.updateState, IPC.updateCheck, IPC.updateSkip, IPC.updateDismiss, IPC.updateOpenRelease,
@@ -266,7 +238,7 @@ export const INVOKE_CHANNELS: readonly string[] = [
   IPC.messagesDeliverNow,
   IPC.infoflowAct,
   IPC.workflowState, IPC.workflowSet, IPC.workflowTicket, IPC.workflowFeature,
-  IPC.mobileView, IPC.mobileSetEnabled, IPC.mobileSetRelay, IPC.mobilePair, IPC.mobileCancelPair, IPC.mobileUnpair, IPC.mobileAudit,
+  IPC.mobileView, IPC.mobileSetEnabled, IPC.mobileSetRelay, IPC.mobilePair, IPC.mobileCancelPair, IPC.mobileUnpair,
 ];
 /** 渲染进程 → 主进程，单向高频（键盘输入、尺寸变化）。 */
 /**
@@ -282,6 +254,6 @@ export const SEND_CHANNELS: readonly string[] = [IPC.ptyVisible, IPC.termPortReq
 /** 只有主进程收的 send（BTL-310）：终端宿主由主进程管，要宿主的 port 得问主进程，不能走核心的 port。 */
 export const MAIN_ONLY_SEND: readonly string[] = [IPC.termPortRequest];
 /** 主进程 → 渲染进程。 */
-export const EVENT_CHANNELS: readonly string[] = [IPC.ptyExit, IPC.stateChanged, IPC.activityEvent, IPC.memoryChanged, IPC.appKeepAwakeChanged, IPC.convAppended, IPC.turnChanged, IPC.forkChanged, IPC.appMenu];
+export const EVENT_CHANNELS: readonly string[] = [IPC.ptyExit, IPC.stateChanged, IPC.activityEvent, IPC.memoryChanged, IPC.appKeepAwakeChanged, IPC.convAppended, IPC.turnChanged, IPC.appMenu];
 
 export type IpcResult<T> = { ok: true; value: T } | { ok: false; code: string; message: string };

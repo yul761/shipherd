@@ -65,7 +65,7 @@ const localMinute = (at: number): number => {
 };
 
 /**
- * 外部通知（ws-j 设计 7）：只推那五种事件；开关（对外动作 push_notification）关着时什么都不做、什么都不记。
+ * 外部通知（ws-j 设计 7）：只推那四种事件；开关（对外动作 push_notification）关着时什么都不做、什么都不记。
  * 默认只说是哪类事、几件；notifyDetails 打开才带 ticket 号、PR 号。同一类事件攒一分钟发一条；安静时段里的直接丢掉（记 quiet）。
  */
 export class Notifier {
@@ -129,7 +129,7 @@ export class Notifier {
     await this.send(event, b.count, text);
   }
 
-  /** 设置页上的「发一条测试」：开关关着也记一笔 skipped（审计页），返回结果。 */
+  /** 设置页上的「发一条测试」：开关关着也记一笔 skipped，返回结果。 */
   async test(): Promise<{ ok: boolean; error: string | null }> {
     return this.send("decision_needed", 0, M().interrupts.notifyTest);
   }
@@ -184,16 +184,4 @@ export class Notifier {
     for (const b of this.batches.values()) (this.d.clearTimer ?? clearTimeout)(b.timer as ReturnType<typeof setTimeout>);
     this.batches.clear();
   }
-}
-
-/**
- * 度量事件 → 要推的事件（设计 7 的表）：cost.pause / cost.stop（L）、pr_risk_high / pr_ready（G，契约 4.6）、intake.decision（N：自动接活要你决定）。别的都不推。
- * data 里只看 PR 号（prNumber 或 number），不看别的字段。
- */
-export function notifyFromMetric(kind: string, refs: { ticketKey?: string | null; data?: Record<string, unknown> } = {}): { event: NotifyEvent; ref: NotifyRef } | null {
-  const event: NotifyEvent | null =
-    kind === "cost.pause" || kind === "cost.stop" ? "cost_breaker" : kind === "pr_risk_high" ? "pr_high_risk" : kind === "pr_ready" ? "pr_ready" : kind === "intake.decision" ? "intake_decision" : null;
-  if (!event) return null;
-  const n = refs.data?.prNumber ?? refs.data?.number;
-  return { event, ref: { ticketKey: refs.ticketKey ?? null, prNumber: typeof n === "number" && Number.isInteger(n) && n > 0 ? n : null } };
 }

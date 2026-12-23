@@ -4,7 +4,6 @@ import type { ReportKind } from "../../shared/control";
 import type { InboxItemView, InboxRole, InboxScope, InboxView, NowNotice, NowTarget, Session, Ticket } from "../../shared/types";
 import type { InboxArchiveScope, InboxFilter, InboxItem, InboxOwner, InboxRepo } from "../db/inbox-repo";
 import type { ChoiceService } from "../interrupts/choices";
-import type { RecordEvent } from "../metrics/events";
 import { MAILBOX_BODY_LIMIT, type Mailbox } from "../mailbox/mailbox";
 import { M } from "../strings";
 
@@ -36,12 +35,8 @@ export interface InboxServiceDeps {
   notify(): void;
   now(): number;
   log(msg: string, err?: unknown): void;
-  /** 度量（ws-h）：卡片上回答记一条 needs_you_answer。 */
-  recordEvent?: RecordEvent;
-  /** 度量（ws-h）：记下一条「待你决定」之后调（打断原因的分类）。按默认答案自动答了的不调（不算打断，也不通知）。 */
+  /** 记下一条「待你决定」之后调（通知用）。按默认答案自动答了的不调。 */
   onAsked?(q: AskedQuestion): void;
-  /** 默认答案答掉的问题顶掉了旧条目（ws-j）：不算打断，但旧条目的等待要结束。 */
-  onSuperseded?(ids: number[]): void;
   /** 选择（ws-j）：report kind choice 存进「替你做的选择」；ask_user 先看有没有匹配的默认答案。 */
   choices?: Pick<ChoiceService, "recordRule" | "match" | "recordDefault">;
   /** 大脑账本（BTL-280）：汇报记成它所在范围的 status。 */
@@ -56,8 +51,6 @@ export interface AskedQuestion {
   question: string;
   options: string[];
   context: string | null;
-  /** 被这条顶掉的、同一个问题的旧条目（又问了一遍，不算新的打断）。 */
-  supersedes: number[];
 }
 
 /** 提问 / 汇报的是哪种 session。 */
@@ -133,19 +126,18 @@ export class InboxService {
       if (old.text === q.question && this.headId(old.sessionId) === s.id && this.d.repo.resolve(old.id, "superseded", now)) supersedes.push(old.id);
     }
     const id = this.d.repo.addDecision({ ...this.owner(s), question: q.question, options: q.options ?? [], context: q.context ?? null, createdAt: now });
-    // 默认答案（ws-j）：匹配上就马上记下答案、等 session 停下来送进去；不算打断、不通知，记进「替你做的选择」。
+    // 默认答案（ws-j）：匹配上就马上记下答案、等 session 停下来送进去；不通知，记进「替你做的选择」。
     const auto = this.d.choices?.match({ question: q.question, options: q.options ?? [], recommended: q.recommended }) ?? null;
     if (auto && this.d.repo.setAnswer(id, M().interrupts.autoAnswered(auto.answer))) {
       this.d.choices?.recordDefault({ sessionId: s.id, ticketKey: s.ticketKey }, id, auto.defaultId, q.question, auto.answer);
       this.d.notify();
       this.queueAnswer(id);
-      if (supersedes.length > 0) this.d.onSuperseded?.(supersedes);
       this.withdrawSettled();
       return id;
     }
     this.d.notify();
     if (supersedes.length > 0) this.withdrawSettled();
-    this.d.onAsked?.({ id, sessionId: s.id, ticketKey: s.ticketKey, question: q.question, options: q.options ?? [], context: q.context ?? null, supersedes });
+    this.d.onAsked?.({ id, sessionId: s.id, ticketKey: s.ticketKey, question: q.question, options: q.options ?? [], context: q.context ?? null });
     return id;
   }
 
@@ -211,18 +203,9 @@ export class InboxService {
       const now = this.d.repo.get(id);
       return now && (now.status === "answered" || (now.status === "pending" && now.answer !== null)) ? "already_answered" : "not_found";
     }
-    this.recordAnswer(item, via);
     this.d.notify();
     this.queueAnswer(id);
     return "ok";
-  }
-
-  /** 人介入（ws-h）：卡片上、手机上回答（提问只能回答，没有「不用了」）。同一条只记一次（改答案不算又一次）。 */
-  private recordAnswer(item: InboxItem, via: "card" | "phone"): void {
-    this.d.recordEvent?.("needs_you_answer", {
-      sessionId: this.headId(item.sessionId), ticketKey: item.ticketKey, dedupeKey: `answer:${item.id}`,
-      data: { via, options: item.options.length },
-    });
   }
 
   /**
@@ -307,7 +290,6 @@ export class InboxService {
       this.d.repo.unseeBehalf(id, at);
       return false;
     }
-    this.recordAnswer(x, "card");
     this.d.notify();
     return true;
   }
@@ -323,20 +305,6 @@ export class InboxService {
   hasPendingDecision(sessionId: string): boolean {
     const head = this.headId(sessionId);
     return this.d.repo.pendingDecisions().some((item) => this.headId(item.sessionId) === head);
-  }
-
-  /** 还没回答的 ask_user 条目 id，按 session（head）分好，旧的在前（度量的等人时间用；一次 sync 查一次库）。 */
-  unansweredAsksByHead(): Map<string, number[]> {
-    const out = new Map<string, number[]>();
-    for (const item of this.d.repo.pendingDecisions()) {
-      if (item.answer !== null) continue;
-      const head = this.headId(item.sessionId);
-      const list = out.get(head);
-      if (list) list.push(item.id);
-      else out.set(head, [item.id]);
-    }
-    for (const list of out.values()) list.sort((a, b) => a - b);
-    return out;
   }
 
   /**

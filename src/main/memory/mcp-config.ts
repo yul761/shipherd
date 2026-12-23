@@ -1,5 +1,5 @@
-import { createHash, randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { mkdirSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { FEATURE_SERVER, featureScope, MEMORY_SERVER, ticketScope, WORKSPACE_SCOPE, WORKSPACE_SERVER } from "../../shared/memory";
 import { currentLang } from "../i18n";
@@ -18,13 +18,13 @@ export const SESSIONS_SERVER = "shipherd-sessions";
  * 交互 session 不用确认就能调用的 sessions 工具：
  * - ask_user 和 report（BTL-190 第 2+3 点）只是把问题、汇报交给 Shipherd，第一次用就弹权限确认的话 session 会卡在那里等人；
  * - 只读的查询工具（BTL-190 第 5 点，Shipherd 总控巡检时一路调用；同名的工具在总控里也只是读）。
- * - epic 里 feature 的整理（BTL-246）：排顺序、把 ticket 放进 feature，只改 Shipherd 里的分组，随时能改回来；从 Jira 导入一批 ticket 后要一个个归，每次都确认太烦。
+ * - epic 里 feature 的整理（BTL-246）：排顺序、把 ticket 放进 feature，只改 Shipherd 里的分组，随时能改回来；一批 ticket 要一个个归，每次都确认太烦。
  * 会动别的终端、建东西或花额度的（start_session、end_session、send_message、refresh_session、refresh_epic_summary、create_*、stack_define、stack_rebase、stack_layer_mode）
  * 和改工作流程的 set_workflow 照样要确认。
  */
 export const SESSIONS_AUTO_ALLOW: readonly string[] = [
   "ask_user", "report",
-  "list_epics", "list_features", "list_tickets", "list_prs", "list_sessions", "session_activity", "list_inbox", "progress_overview", "metrics_overview", "list_stacks",
+  "list_epics", "list_features", "list_tickets", "list_prs", "list_sessions", "session_activity", "list_inbox", "progress_overview", "list_stacks",
   // BTL-319：每日简报（只读）。
   "daily_brief",
   "reorder_features", "set_ticket_feature",
@@ -226,19 +226,6 @@ export function removeTerminalMcpConfig(mcpDir: string, termId: string): void {
   } catch {
     // 本来就没有（这个终端用的是 stdio）。
   }
-}
-
-/**
- * 完整分叉自己的 --mcp-config（UI 重做第 5 层，Task 8 review I1）：分叉不走共享 MCP 的 hub（没有终端、没人撤路由），
- * 总是 stdio，跟开发 session 同一组 server。放在 mcp/forks/ 下、按内容起名：同一组 server 共用一个文件，
- * 换了 server 组写新文件，之前分叉接着问用的那份不动；启动时 pruneTerminalMcpConfigs 只清 mcp/terms，这里留着，重启后接着问照样能用。
- */
-export const FORK_MCP_SUBDIR = "forks";
-
-export function writeForkMcpConfig(o: { mcpDir: string; servers: Record<string, McpServerSpec> }): string {
-  const hash = createHash("sha1").update(JSON.stringify(o.servers)).digest("hex").slice(0, 16);
-  const file = join(o.mcpDir, FORK_MCP_SUBDIR, `${hash}.json`);
-  return existsSync(file) ? file : writeConfig(file, o.servers);
 }
 
 /** 启动时：上次留下的终端配置都没用了（hub 是新的，token 全失效）。返回删掉的个数。 */

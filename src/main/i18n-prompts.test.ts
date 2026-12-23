@@ -8,7 +8,6 @@ import { buildPrompt, retryPrompt } from "./handoff/prompt";
 import { DEFAULT_HANDOFF_PROMPT, defaultHandoffPrompt, defaultRefreshPrompt, handoffCommandBody } from "./handoff/templates";
 import { setLang } from "./i18n";
 import { followupNote, handoffSummaryFor } from "./memory/notes";
-import { M } from "./strings";
 import { memDb, tempDir } from "./test-utils";
 
 // 汉字，加上全角标点（「」、：；，。 等）：英文提示里混进一个全角冒号也算漏翻（BTL-289）。
@@ -102,14 +101,4 @@ describe("prompts follow the language (design 2026-10-26 i18n)", () => {
     expect(handoffSummaryFor({ status: "done", done_today: ["a", "b"] })).toBe("Status: done. Done: a; b");
   });
 
-  it("writes the fork discussion prompts in English", () => {
-    setLang("en");
-    const f = M().fork;
-    expect(hasChinese(f.lightPrompt({ recall: "Notes: x", qa: "# Recent", question: "why?" }))).toBe(false);
-    expect(hasChinese(f.lightPrompt({ recall: "", qa: "", question: "why?" }))).toBe(false);
-    expect(hasChinese(f.conclusionAsk)).toBe(false);
-    expect(hasChinese(f.fullPrompt("why?"))).toBe(false);
-    expect(hasChinese(f.reaskPrompt(["a?", "b?"]))).toBe(false);
-    expect(hasChinese(f.conclusionForDev("do x"))).toBe(false);
-  });
 });

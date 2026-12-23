@@ -5,11 +5,8 @@
 //   - repo 每次请求现建，不跨请求留缓存：线程看不到主线程那边的作废（SessionsRepo 的链根、按表代数戳的缓存都是按实例的）。
 //   - 不 import electron（BTL-310 要把它搬进核心进程；workpool-graph.test.ts 查）。
 import type { Db } from "../db/database";
-import { MergeGateRepo } from "../db/merge-gate-repo";
-import { MetricsRepo } from "../db/metrics-repo";
 import { SessionsRepo } from "../db/sessions-repo";
 import { UsageRepo } from "../db/usage-repo";
-import { computeRollup, type RollupComputed, type RollupInput } from "../metrics/rollup";
 import { summarizeUsage } from "../usage/usage-summary";
 import type { UsageSummary } from "../../shared/types";
 
@@ -24,9 +21,6 @@ export function usageSummaryOf(db: Db, sinceMs: number): UsageSummary {
 }
 
 export const QUERIES = {
-  /** 度量汇总（每小时一次，整窗 400 天重算；主线程上一次约 230 ms）。 */
-  "metrics.rollup": (c: QueryCtx, input: RollupInput): RollupComputed =>
-    computeRollup({ db: c.db, repo: new MetricsRepo(c.db), holds: new MergeGateRepo(c.db) }, input),
   /** 用量页（一次约 50–90 ms：七天的用量逐行读）。 */
   "usage.summary": (c: QueryCtx, a: { since: number }): UsageSummary => usageSummaryOf(c.db, a.since),
 } satisfies Record<string, (c: QueryCtx, args: never) => unknown>;

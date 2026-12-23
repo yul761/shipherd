@@ -1,7 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { COST_POLICY_DEFAULTS } from "../../shared/cost";
 import { EXTERNAL_ACTION_SETTINGS } from "../../shared/external";
-import { INTAKE_POLICY_DEFAULTS } from "../../shared/intake";
 import { LOOP_POLICY_DEFAULTS } from "../../shared/loop-policy";
 import { STACK_POLICY_DEFAULTS } from "../../shared/stacks";
 import { SETTING_DEFAULTS } from "./settings-repo";
@@ -24,7 +22,6 @@ describe("3.0.0 defaults: nothing new acts on its own", () => {
       "sessionMaxRunning", "showOutsideSessions", "autoResumeAfterRestart",
     ] as const) expect(SETTING_DEFAULTS[key], key).toBe("0");
     expect(SETTING_DEFAULTS.routingQuotas).toBe("");
-    expect(SETTING_DEFAULTS.intakeSource).toBe("none");
     expect(SETTING_DEFAULTS.bgWindow).toBe("anytime");
     // 4.0（BTL-247）：全局档位默认手动。
     expect(SETTING_DEFAULTS.automationLevel).toBe("manual");
@@ -42,8 +39,5 @@ describe("3.0.0 defaults: nothing new acts on its own", () => {
     expect(LOOP_POLICY_DEFAULTS["comments.enabled"]).toBe(false);
     expect(LOOP_POLICY_DEFAULTS["ci.enabled"]).toBe(false);
     expect(STACK_POLICY_DEFAULTS.autoRebase).toBe(false);
-    expect(INTAKE_POLICY_DEFAULTS.enabled).toBe(false);
-    expect(COST_POLICY_DEFAULTS.sessionCap).toBeNull();
-    expect(COST_POLICY_DEFAULTS.ticketCap).toBeNull();
   });
 });

@@ -1,33 +1,31 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { BackgroundRepo } from "../db/background-repo";
 import type { Db } from "../db/database";
 import { memDb } from "../test-utils";
 import { readBgSettings } from "./bg-settings";
 import { fakeIdleSignal } from "./idle";
-import { BackgroundQueue, type BgHandler, type SessionAdmission } from "./queue";
+import { BackgroundQueue, type BgHandler } from "./queue";
 import { BackgroundScheduler } from "./scheduler";
 import { HIGH, LOW, NORMAL } from "./test-kinds.testkit";
-import { MemoryAdmission } from "../sessions/memory-admission";
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
-function setup(o: { db?: Db; settings?: Record<string, string>; idleSeconds?: number; hibernated?: Set<string>; admission?: SessionAdmission; cost?: Set<string>; concurrency?: (kind: string) => number | null } = {}) {
+function setup(o: { db?: Db; settings?: Record<string, string>; idleSeconds?: number; hibernated?: Set<string>; concurrency?: (kind: string) => number | null } = {}) {
   const db = o.db ?? memDb();
   const settings: Record<string, string> = { bgWindow: "idle", bgYield: "interrupt", ...o.settings };
   const idle = fakeIdleSignal({ idleSeconds: o.idleSeconds ?? 0 });
   const now = 1_000_000;
-  const cost = o.cost ?? new Set<string>();
   const scheduler = new BackgroundScheduler({
     settings: () => readBgSettings({ get: (k) => settings[k] ?? "" }), setSetting: (k, v) => { settings[k] = v; },
-    idle, quota: () => null, costBlocked: (k) => cost.has(k), now: () => now, setInterval: () => 1, clearInterval: () => undefined,
+    idle, quota: () => null, now: () => now, setInterval: () => 1, clearInterval: () => undefined,
   });
   scheduler.start();
   const repo = new BackgroundRepo(db);
   const queue = new BackgroundQueue({
     repo, scheduler, now: () => now, isHibernated: (id) => o.hibernated?.has(id) ?? false,
-    admission: () => o.admission ?? null, setTimer: () => 1, clearTimer: () => undefined, concurrency: o.concurrency,
+    setTimer: () => 1, clearTimer: () => undefined, concurrency: o.concurrency,
   });
-  return { db, repo, queue, scheduler, idle, settings, cost };
+  return { db, repo, queue, scheduler, idle, settings };
 }
 
 /** 分几步做的任务：每步存检查点，被叫停就停。 */
@@ -127,176 +125,25 @@ describe("background queue", () => {
     expect(t.repo.get(id)?.notBefore).toBeGreaterThan(1_000_000);
   });
 
-  it("defers jobs of a cost-paused ticket and stops them when the breaker trips", async () => {
-    const t = setup({ settings: { bgWindow: "anytime", bgYield: "finish" } });
-    const ran: string[] = [];
-    let block!: () => void;
-    t.queue.register(HIGH, async (ctx) => {
-      ran.push(ctx.ticketKey ?? "-");
-      await new Promise<void>((r) => { block = r; ctx.signal.addEventListener("abort", () => r()); });
-      return ctx.signal.aborted ? { defer: true } : { done: true };
-    });
+  it("leaves a job of a retired kind alone and keeps running the others (BTL-315)", async () => {
+    const db = memDb();
+    const old = new BackgroundRepo(db).enqueue({ kind: "intake", now: 1 });
+    const t = setup({ db, idleSeconds: 3600 });
+    t.queue.register(HIGH, async () => ({ done: true }));
     t.queue.start();
-    const a = t.queue.enqueue(HIGH, {}, { ticketKey: "T-1" });
-    await flush();
-    expect(ran).toEqual(["T-1"]);
-    t.cost.add("T-1");
-    t.scheduler.yieldTicket("T-1");
+    const id = t.queue.enqueue(HIGH, {});
     await flush();
     await flush();
-    expect(t.repo.get(a)?.state).toBe("queued");
-    const b = t.queue.enqueue(HIGH, {}, { ticketKey: "T-2" });
-    await flush();
-    expect(ran).toEqual(["T-1", "T-2"]);
-    block();
-    await flush();
-    await flush();
-    expect(t.repo.get(b)?.state).toBe("done");
-    expect(t.repo.get(a)?.state).toBe("queued");
+    expect(t.repo.get(id)?.state).toBe("done");
+    expect(t.repo.get(old)?.state).toBe("queued");
   });
 
-  it("wake brings deferred jobs of one kind forward (workstream N)", async () => {
-    const t = setup({ idleSeconds: 3600 });
-    let n = 0;
-    t.queue.register("intake", async () => (++n === 1 ? { defer: true, reason: "parallel" } : { done: true }));
-    t.queue.start();
-    const id = t.queue.enqueue("intake", {});
-    await flush();
-    expect(t.repo.get(id)).toMatchObject({ state: "queued", error: "parallel" });
-    expect(t.repo.get(id)!.notBefore).not.toBeNull();
-    t.queue.wake("intake");
-    await flush();
-    expect(t.repo.get(id)).toMatchObject({ state: "done" });
-  });
-
-  describe("session admission (workstream W)", () => {
-    /** 和 W 的 MemoryAdmission 同样的记账：放行一个记一个，release 只还自己的。 */
-    function fakeAdmission(capacity: number) {
-      let pending = 0;
-      const admit = vi.fn(async () => {
-        if (pending >= capacity) return { ok: false as const, reason: "memory" };
-        pending++;
-        let back = false;
-        return { ok: true as const, release: () => { if (!back) { back = true; pending--; } } };
-      });
-      return { admission: { admit }, pending: () => pending, admit };
-    }
-
-    it("defers when admission refuses", async () => {
-      const f = fakeAdmission(0);
-      const t = setup({ idleSeconds: 3600, admission: f.admission });
-      t.queue.register("intake", async (ctx) => {
-        const a = await ctx.admitSession("intake T-1");
-        if (!a.ok) return { defer: true, reason: a.reason };
-        a.opened();
-        return { done: true };
-      });
-      t.queue.start();
-      const id = t.queue.enqueue("intake", {});
-      await flush();
-      await flush();
-      expect(f.admit).toHaveBeenCalledWith("intake T-1");
-      expect(t.repo.get(id)).toMatchObject({ state: "queued", error: "memory" });
-    });
-
-    it("counts a session it just opened against the next admit, and gives the slot back when opening fails", async () => {
-      const f = fakeAdmission(1);
-      const t = setup({ idleSeconds: 3600, admission: f.admission });
-      const outcomes: string[] = [];
-      t.queue.register("intake", async (ctx) => {
-        const a = await ctx.admitSession(`intake ${String((ctx.payload as { n: number }).n)}`);
-        if (!a.ok) {
-          outcomes.push("refused");
-          return { defer: true, reason: a.reason };
-        }
-        if ((ctx.payload as { fail?: boolean }).fail) throw new Error("could not open the terminal");
-        a.opened();
-        outcomes.push("opened");
-        return { done: true };
-      });
-      t.queue.start();
-      t.queue.enqueue("intake", { n: 1 });
-      await flush();
-      await flush();
-      expect(outcomes).toEqual(["opened"]);
-      expect(f.pending()).toBe(1);
-      // 第二个：刚开的那个还算着，不放行
-      t.queue.enqueue("intake", { n: 2 });
-      await flush();
-      await flush();
-      expect(outcomes).toEqual(["opened", "refused"]);
-      // 失败的那条路径一定还回去
-      const g = fakeAdmission(1);
-      const u = setup({ idleSeconds: 3600, admission: g.admission });
-      u.queue.register("intake", async (ctx) => {
-        const a = await ctx.admitSession("intake x");
-        if (!a.ok) return { defer: true };
-        throw new Error("could not open the terminal");
-      });
-      u.queue.start();
-      const id = u.queue.enqueue("intake", {});
-      await flush();
-      await flush();
-      expect(g.pending()).toBe(0);
-      expect(u.repo.get(id)).toMatchObject({ state: "failed", error: "could not open the terminal" });
-    });
-
-    it("defers on W's real MemoryAdmission when memory is short, and runs once there is room", async () => {
-      let availableMb = 1024;
-      const memory = new MemoryAdmission({
-        read: async () => ({ totalKb: 16 * 1024 * 1024, availableKb: availableMb * 1024, source: "fixed", pressure: "normal" }),
-        settings: () => ({ reserveMb: 2048, sessionMb: 1024, maxRunning: 0 }),
-        running: () => 0,
-        now: () => 1_000_000,
-        log: () => undefined,
-      });
-      const t = setup({ idleSeconds: 3600, admission: memory });
-      const opened: string[] = [];
-      t.queue.register("intake", async (ctx) => {
-        const a = await ctx.admitSession("intake T-1");
-        if (!a.ok) return { defer: true, reason: a.reason };
-        a.opened();
-        opened.push("T-1");
-        return { done: true };
-      });
-      t.queue.start();
-      const refused = t.queue.enqueue("intake", {});
-      await flush();
-      await flush();
-      expect(opened).toEqual([]);
-      expect(t.repo.get(refused)).toMatchObject({ state: "queued", error: "memory" });
-      expect((await memory.capacity()).pending).toBe(0);
-      // 内存够了：新排的一条放行、开成，记成刚开的（之后 PENDING_MS 内按预估扣掉）
-      availableMb = 8192;
-      const ok = t.queue.enqueue("intake", {});
-      await flush();
-      await flush();
-      expect(opened).toEqual(["T-1"]);
-      expect(t.repo.get(ok)?.state).toBe("done");
-      expect((await memory.capacity()).pending).toBe(1);
-    });
-
-    it("lets everything through before W is wired", async () => {
-      const t = setup({ idleSeconds: 3600 });
-      t.queue.register("intake", async (ctx) => {
-        const a = await ctx.admitSession("intake");
-        return a.ok ? { done: true } : { failed: "refused" };
-      });
-      t.queue.start();
-      const id = t.queue.enqueue("intake", {});
-      await flush();
-      await flush();
-      expect(t.repo.get(id)?.state).toBe("done");
-    });
-  });
-
-  it("take finds a runnable job behind any number of blocked ones, asking once per ticket", () => {
+  it("take finds a runnable job behind any number of blocked ones", () => {
     const repo = new BackgroundRepo(memDb());
-    for (let i = 0; i < 250; i++) repo.enqueue({ kind: LOW, ticketKey: "T-PAUSED", now: 1 });
+    for (let i = 0; i < 250; i++) repo.enqueue({ kind: LOW, ticketKey: "T-BLOCKED", now: 1 });
     const ok = repo.enqueue({ kind: LOW, ticketKey: "T-OK", now: 1 });
-    const allow = vi.fn((k: string) => k !== "T-PAUSED");
+    const allow = (j: { ticketKey: string | null }) => j.ticketKey !== "T-BLOCKED";
     expect(repo.take(LOW, 2, allow)?.id).toBe(ok);
-    expect(allow).toHaveBeenCalledTimes(2);
     expect(repo.take(LOW, 2, allow)).toBeNull();
   });
 

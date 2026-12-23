@@ -424,7 +424,7 @@ describe("ConvIngester scheduling", () => {
       expect(e.judge).toHaveBeenCalledTimes(1);
     });
 
-    it("keeps a turn pending while the cost breaker is paused, and tries again later", async () => {
+    it("keeps a turn pending while the judge says paused, and tries again later", async () => {
       const e = env();
       e.judge.mockResolvedValue("paused");
       e.file("s1", turn("讲讲换新的流程", "先写 handoff，再开新会话"));
@@ -433,7 +433,7 @@ describe("ConvIngester scheduling", () => {
       await ing.runJudges();
       expect(e.turns()[0]).toMatchObject({ qa: "pending" });
       const calls = e.judge.mock.calls.length;
-      // 暂停期间不是每次 ingest 都去碰一次熔断（final review 1）。
+      // 暂停期间不是每次 ingest 都去问一次（final review 1）。
       await ing.runJudges();
       expect(e.judge.mock.calls.length).toBe(calls);
       e.clock.now += CONV_PAUSE_RETRY_MS;

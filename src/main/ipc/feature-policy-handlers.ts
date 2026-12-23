@@ -1,6 +1,5 @@
 import type { PolicyScope } from "../../shared/policy-scope";
 import { FEATURE_POLICY_KEYS, type FeaturePolicyState, type PolicyFamily } from "../../shared/feature-rows";
-import type { IntakePolicySetResult, IntakePolicyView } from "../../shared/intake";
 import type { LoopPolicyOverrides, LoopPolicyView, LoopScope } from "../../shared/loop-policy";
 import type { StackPolicySetResult, StackPolicyView } from "../../shared/stacks";
 import { SettingError } from "../settings/settings-values";
@@ -18,13 +17,12 @@ export interface FeaturePolicyDeps {
 export interface FeaturePolicyServices {
   loop: { policyView(scope: LoopScope): LoopPolicyView; policySet(scope: LoopScope, overrides: LoopPolicyOverrides): void };
   stacks: { policyView(scope: PolicyScope): StackPolicyView; policySet(scope: PolicyScope, overrides: Record<string, unknown>): StackPolicySetResult };
-  intake: { policyView(scope: PolicyScope): IntakePolicyView; policySet(scope: PolicyScope, overrides: Record<string, unknown>): IntakePolicySetResult };
 }
 
 const GLOBAL = { kind: "global" } as const;
 
 /**
- * 全局层的读和整层写。loop 的视图里没覆盖的键 override 是 null；stacks 和 intake 用 set 标出本层设过的键。
+ * 全局层的读和整层写。loop 的视图里没覆盖的键 override 是 null；stacks 用 set 标出本层设过的键。
  * 读错了一种，写回时就会把同层的其他覆盖（ci.maxReruns 等）冲掉，所以单独导出来测。
  */
 export function featurePolicyLayers(s: FeaturePolicyServices): Pick<FeaturePolicyDeps, "globalLayer" | "writeLayer"> {
@@ -34,13 +32,13 @@ export function featurePolicyLayers(s: FeaturePolicyServices): Pick<FeaturePolic
     globalLayer: (family) =>
       family === "loop"
         ? own(s.loop.policyView(GLOBAL).keys, false)
-        : own((family === "stacks" ? s.stacks.policyView(GLOBAL) : s.intake.policyView(GLOBAL)).keys, true),
+        : own(s.stacks.policyView(GLOBAL).keys, true),
     writeLayer: (family, layer) => {
       if (family === "loop") {
         s.loop.policySet(GLOBAL, layer as LoopPolicyOverrides);
         return;
       }
-      const r = family === "stacks" ? s.stacks.policySet(GLOBAL, layer) : s.intake.policySet(GLOBAL, layer);
+      const r = s.stacks.policySet(GLOBAL, layer);
       if (!r.ok) throw new SettingError(`${family}.${r.key}: ${r.message}`);
     },
   };

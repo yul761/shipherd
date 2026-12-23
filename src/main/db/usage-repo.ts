@@ -14,7 +14,7 @@ export interface UsageRow extends UsageTurn {
   requestedTier?: string | null;
   fallbackFrom?: string | null;
   costUsd?: number | null;
-  /** headless 调用归到哪个 ticket（成本熔断，工作流 L）；session 的行按 session 归，这里为空。 */
+  /** headless 调用归到哪个 ticket；session 的行按 session 归，这里为空。 */
   ticketKey?: string | null;
 }
 
@@ -61,11 +61,6 @@ const toRow = (r: UsageDbRow): UsageRow => ({
   ticketKey: r.ticket_key,
 });
 
-/** 成本熔断用的汇总行：SpendRow 加上按 USAGE_WEIGHTS 加权的 token 数。 */
-export interface CostRow extends SpendRow {
-  weighted: number;
-}
-
 /** 每轮 token 用量和 transcript 的增量读取位置。 */
 export class UsageRepo {
   constructor(private readonly db: Db) {}
@@ -105,12 +100,6 @@ export class UsageRepo {
     return r ? Number(r.context) : null;
   }
 
-  /** 这个 session 自己最后一轮的时间（按 at 取最大）；只看 source='session'，没有记录时为 null。 */
-  lastSessionTurnAt(sessionId: string): number | null {
-    const r = this.db.prepare(`SELECT MAX(at) AS at FROM session_usage WHERE session_id = ? AND source = 'session'`).get(sessionId) as { at: number | null };
-    return r.at === null ? null : Number(r.at);
-  }
-
   /** at >= sinceMs 的所有行。 */
   since(sinceMs: number): UsageRow[] {
     return (this.db.prepare(`SELECT * FROM session_usage WHERE at >= ? ORDER BY at`).all(sinceMs) as unknown as UsageDbRow[]).map(toRow);
@@ -143,41 +132,6 @@ export class UsageRepo {
     return rows.map((r) => ({
       model: r.model, task: r.task, rows: Number(r.rows), input: Number(r.input), output: Number(r.output), tokens: Number(r.input) + Number(r.output),
       costUsd: Number(r.cost), unpricedInput: Number(r.u_in), unpricedOutput: Number(r.u_out), unpricedRows: Number(r.u_rows),
-    }));
-  }
-
-  /**
-   * 成本熔断（工作流 L）：这些 session（含子代理）加上归到这个 ticket 的 headless 行，按模型汇总，不限时间。
-   * 两边都空返回空数组。
-   */
-  totalsFor(o: { sessionIds?: readonly string[]; ticketKey?: string | null }): CostRow[] {
-    const ids = [...new Set(o.sessionIds ?? [])];
-    const where: string[] = [];
-    const args: (string | number)[] = [];
-    if (ids.length > 0) {
-      where.push(`session_id IN (${ids.map(() => "?").join(",")})`);
-      args.push(...ids);
-    }
-    if (o.ticketKey) {
-      where.push(`ticket_key = ?`);
-      args.push(o.ticketKey);
-    }
-    if (where.length === 0) return [];
-    const rows = this.db
-      .prepare(
-        `SELECT model, COUNT(*) AS rows,
-           SUM(input + cache_write_5m + cache_write_1h) AS input, SUM(output) AS output,
-           SUM(COALESCE(cost_usd, 0)) AS cost,
-           SUM(CASE WHEN cost_usd IS NULL THEN input + ${W.cacheWrite5m} * cache_write_5m + ${W.cacheWrite1h} * cache_write_1h + ${W.cacheRead} * cache_read ELSE 0 END) AS u_in,
-           SUM(CASE WHEN cost_usd IS NULL THEN output ELSE 0 END) AS u_out,
-           SUM(CASE WHEN cost_usd IS NULL THEN 1 ELSE 0 END) AS u_rows,
-           SUM(${W.input} * input + ${W.cacheWrite5m} * cache_write_5m + ${W.cacheWrite1h} * cache_write_1h + ${W.cacheRead} * cache_read + ${W.output} * output) AS weighted
-         FROM session_usage WHERE ${where.join(" OR ")} GROUP BY model`,
-      )
-      .all(...args) as unknown as { model: string | null; rows: number; input: number; output: number; cost: number; u_in: number; u_out: number; u_rows: number; weighted: number }[];
-    return rows.map((r) => ({
-      model: r.model, task: null, rows: Number(r.rows), input: Number(r.input), output: Number(r.output), tokens: Number(r.input) + Number(r.output),
-      costUsd: Number(r.cost), unpricedInput: Number(r.u_in), unpricedOutput: Number(r.u_out), unpricedRows: Number(r.u_rows), weighted: Number(r.weighted),
     }));
   }
 }

@@ -10,7 +10,6 @@ import {
   type FeatureRow,
   type PolicyOverrideEntry,
 } from "./feature-rows";
-import { INTAKE_POLICY_DEFAULTS, INTAKE_POLICY_KEYS } from "./intake";
 import { LOOP_POLICY_DEFAULTS, LOOP_POLICY_KEYS } from "./loop-policy";
 import { EDITABLE_SETTINGS, type EditableSettings } from "./settings";
 import { STACK_POLICY_DEFAULTS, STACK_POLICY_KEYS } from "./stacks";
@@ -30,7 +29,7 @@ const repo = (slug: string, family: PolicyOverrideEntry["family"], key: string, 
 describe("feature rows", () => {
   it("has a row for every feature and every key is real", () => {
     expect([...FEATURE_IDS].sort()).toEqual(Object.keys(FEATURES).sort());
-    const policyKeys: Record<string, Set<string>> = { loop: new Set(), stacks: new Set(), intake: new Set() };
+    const policyKeys: Record<string, Set<string>> = { loop: new Set(), stacks: new Set() };
     for (const id of FEATURE_IDS) {
       for (const sw of FEATURES[id].switches) {
         if (sw.kind === "setting") {
@@ -41,16 +40,13 @@ describe("feature rows", () => {
         if (sw.family === "loop") {
           expect(LOOP_POLICY_KEYS.map((d) => d.key) as string[]).toContain(sw.key);
           expect((LOOP_POLICY_DEFAULTS as unknown as Record<string, unknown>)[sw.key]).toBe(false);
-        } else if (sw.family === "stacks") {
+        } else {
           expect(STACK_POLICY_KEYS as readonly string[]).toContain(sw.key);
           expect((STACK_POLICY_DEFAULTS as unknown as Record<string, unknown>)[sw.key]).toBe(false);
-        } else {
-          expect(INTAKE_POLICY_KEYS as readonly string[]).toContain(sw.key);
-          expect((INTAKE_POLICY_DEFAULTS as unknown as Record<string, unknown>)[sw.key]).toBe(false);
         }
       }
     }
-    for (const fam of ["loop", "stacks", "intake"] as const) {
+    for (const fam of ["loop", "stacks"] as const) {
       expect([...FEATURE_POLICY_KEYS[fam]].sort()).toEqual([...policyKeys[fam]].sort());
     }
   });
@@ -63,7 +59,6 @@ describe("feature rows", () => {
       expect(r.state, r.id).toBe(byDefault ? "on" : "off");
       expect(r.on, r.id).toBe(byDefault ? 1 : 0);
       expect(r.otherScopes, r.id).toEqual({ repos: 0, products: 0, differing: 0 });
-      expect(r.needsSetup, r.id).toBeNull();
     }
   });
 
@@ -118,13 +113,6 @@ describe("feature rows", () => {
     const r = row(featureRows(defaults(), { globals: {}, overrides }), "stacks");
     expect(r.otherScopes.repos).toBe(500);
     expect(r.otherScopes.differing).toBe(250);
-  });
-
-  it("flags intake that is on but has no source", () => {
-    const on: FeaturePolicyState = { globals: { "intake:enabled": true }, overrides: [] };
-    expect(row(featureRows({ ...defaults(), intakeSource: "none" }, on), "intake").needsSetup).toBe("intake_source");
-    expect(row(featureRows({ ...defaults(), intakeSource: "file" }, on), "intake").needsSetup).toBeNull();
-    expect(row(featureRows({ ...defaults(), intakeSource: "none" }, empty), "intake").needsSetup).toBeNull();
   });
 
   it("treats a policy global as off when the state has no entry for it", () => {

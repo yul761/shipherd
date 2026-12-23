@@ -8,7 +8,7 @@ describe("task registry", () => {
       handoff: ["session", "wait"], feature_summary: ["session", "wait"],
       handoff_refresh: ["mid", "fallback"],
       comment_classify: ["mid", "fallback"], ci_classify: ["low", "fallback"],
-      permission_profile: ["low", "fallback"], intake_classify: ["mid", "fallback"], intake_fetch: ["low", "fallback"], model_probe: ["low", "fallback"],
+      permission_profile: ["low", "fallback"], model_probe: ["low", "fallback"],
     };
     expect([...TASK_IDS].sort()).toEqual(Object.keys(table).sort());
     // 旧 epic 层的整理任务（BTL-246 去掉了）。
@@ -32,7 +32,7 @@ describe("task registry", () => {
 
   it("fallback tasks may degrade down to the low tier by default", () => {
     expect(TASKS.comment_classify.minTier).toBe("low");
-    expect(TASKS.intake_classify.minTier).toBe("low");
+    expect(TASKS.ci_classify.minTier).toBe("low");
   });
 
   it("overlays overrides; session tier stays; min tier never above tier", () => {

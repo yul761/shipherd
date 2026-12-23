@@ -30,18 +30,18 @@ describe("settings › features", () => {
     const rows = patch("ci_triage", { state: "partial", on: 1, total: 2 });
     const html = renderToStaticMarkup(createElement(FeatureList, { rows, busyId: "fewer_interrupts", onToggle: () => undefined, onOpenAdvanced: () => undefined }));
     const controls = html.match(/<(input|button)[^>]*data-testid="feature-(toggle|all-on|all-off)-[^"]*"[^>]*>/g) ?? [];
-    expect(controls.length).toBeGreaterThanOrEqual(10);
+    expect(controls.length).toBeGreaterThanOrEqual(9);
     for (const c of controls) expect(c).toContain('disabled=""');
   });
 
-  it("renders 9 rows, all switches off but switching on a usage limit, each with the 3.0 mark", () => {
+  it("renders 8 rows, all switches off but switching on a usage limit, each with the 3.0 mark", () => {
     const html = render(defaults());
     for (const id of FEATURE_IDS) {
       const row = rowHtml(html, id);
       expect(row, id).toContain(id === "routing_switch" ? 'data-state="on"' : 'data-state="off"');
       expect(row, id).toContain(S.set.new3);
     }
-    expect(html.match(/data-testid="feature-row-/g)).toHaveLength(9);
+    expect(html.match(/data-testid="feature-row-/g)).toHaveLength(8);
     expect(html.match(/checked=""/g)).toHaveLength(1);
     expect(html).toContain('data-testid="feature-toggle-ci_triage"');
     expect(html).toContain('data-testid="feature-toggle-fewer_interrupts"');
@@ -73,13 +73,6 @@ describe("settings › features", () => {
     expect(row).toContain(S.set.otherRepos(1));
     expect(row).toContain(S.set.otherProducts(1));
     expect(row).not.toContain(S.set.offButElsewhere(0));
-  });
-
-  it("warns that intake is on but has no source", () => {
-    const html = render(patch("intake", { state: "on", on: 1, needsSetup: "intake_source" }));
-    expect(rowHtml(html, "intake")).toContain('data-testid="feature-setup-intake"');
-    expect(rowHtml(html, "intake")).toContain(S.set.needsIntakeSource);
-    expect(render(defaults())).not.toContain("feature-setup-");
   });
 
   it("leaves every row enabled when nothing is being written", () => {

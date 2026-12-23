@@ -1,5 +1,5 @@
 import { S } from "../src/renderer/src/strings";
-import { completeWizard, expect, ghCalls, openSettingsTab, test, unsupportedGhCalls, type FakeGhFixture } from "./fixtures";
+import { completeWizard, expect, ghCalls, openSettingsTab, test, unsupportedGhCalls, type FakeGhFixture, auditKinds } from "./fixtures";
 
 // 更新提示（BTL-253）：假 gh 给 releases/latest 的结果。Shipherd 只经 gh 查，不自己发 HTTP 请求，只提示不下载。
 const release = (tag: string, body = "## Fixes\n- Faster startup") => ({
@@ -30,8 +30,7 @@ test.describe("update notice", () => {
     await expect(banner).toBeHidden();
 
     // 审计里记着这次查询。
-    await page.locator(".sidebar").getByRole("button", { name: S.audit, exact: true }).click();
-    await expect(page.getByTestId("external-audit").locator("tbody tr").first()).toContainText(S.update.auditKind);
+    await expect.poll(() => auditKinds(s)).toContain("update_check");
 
     // 重启：24 小时内不再查，跳过的版本也不再提示。
     // 更新检查和「请你 review」的轮询都在健康检查之后才开始：等到这次启动的 review 查询出现（说明已经过了 healthReady），

@@ -44,7 +44,7 @@ const COLUMNS: Record<keyof CommentPatch, string> = {
   verified: "verified", repliedAt: "replied_at", resolvedAt: "resolved_at", replyError: "reply_error", threadId: "thread_id",
 };
 
-/** 原文最多存这么长（只在本机库里，不进导出和度量）。 */
+/** 原文最多存这么长（只在本机库里，不进导出）。 */
 export const COMMENT_BODY_MAX = 20_000;
 
 type Row = Record<string, unknown>;
@@ -126,7 +126,7 @@ export class CommentItemsRepo {
     );
   }
 
-  /** 统计（效果页）：时间窗口内各种状态变化的数目。 */
+  /** 统计：时间窗口内各种状态变化的数目。 */
   stats(since: number, until: number): { addressed: number; addressedCopilot: number; addressedHuman: number; delivered: number; replied: number; resolved: number; waiting: number } {
     const one = (sql: string, ...args: (number | string)[]): number => Number((this.db.prepare(sql).get(...args) as { c: number }).c);
     const range = `BETWEEN ? AND ?`;

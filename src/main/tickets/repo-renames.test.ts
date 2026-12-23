@@ -14,14 +14,13 @@ function setup(github: Record<string, string | typeof GH_NOT_FOUND | null>, orig
   const prs = new TicketPrsRepo(db);
   const repo = new RepoRenamesRepo(db);
   const currentSlug = vi.fn<RepoRenamesDeps["currentSlug"]>(async (s) => (s in github ? github[s] : s));
-  const onApplied = vi.fn<() => void>();
   const log = vi.fn<(m: string, e?: unknown) => void>();
   const r = new RepoRenames({
-    repo, currentSlug, candidates: () => repo.candidates(0), slugOf: (p) => origins[p] ?? null, now: () => 100, log, onApplied,
+    repo, currentSlug, candidates: () => repo.candidates(0), slugOf: (p) => origins[p] ?? null, now: () => 100, log,
   });
   const link = (slug: string, n: number) =>
     prs.link({ ticketKey: "T-1", url: `https://github.com/${slug}/pull/${n}`, slug, repoId, number: n, headBranch: null, state: "open", source: "branch", linkedAt: 1 }).pr;
-  return { db, prs, repo, r, currentSlug, onApplied, log, link };
+  return { db, prs, repo, r, currentSlug, log, link };
 }
 
 describe("RepoRenames", () => {
@@ -33,7 +32,6 @@ describe("RepoRenames", () => {
     expect(s.currentSlug.mock.calls.map((c) => c[0]).sort()).toEqual(["o/old", "o/same"]);
     expect(s.repo.canonical("o/old")).toBe("o/new");
     expect(s.prs.get(a.id)).toMatchObject({ slug: "o/new", url: "https://github.com/o/new/pull/1" });
-    expect(s.onApplied).toHaveBeenCalledTimes(1);
     // 查过的不再查。
     await s.r.scan();
     expect(s.currentSlug).toHaveBeenCalledTimes(2); // o/new 是 GitHub 刚给的名字，也不用再查
@@ -45,7 +43,6 @@ describe("RepoRenames", () => {
     s.link("o/flaky", 2);
     await s.r.scan();
     expect(s.repo.all()).toEqual([]);
-    expect(s.onApplied).not.toHaveBeenCalled();
     await s.r.scan();
     expect(s.currentSlug.mock.calls.map((c) => c[0]).filter((x) => x === "o/flaky")).toHaveLength(2);
     expect(s.currentSlug.mock.calls.map((c) => c[0]).filter((x) => x === "o/gone")).toHaveLength(1);
@@ -89,7 +86,6 @@ describe("RepoRenames", () => {
     await s.r.verifyRecorded();
     expect(s.r.canonical("O/Old")).toBe("o/new");
     expect(s.prs.get(late.id)).toMatchObject({ slug: "o/new" });
-    expect(s.onApplied).toHaveBeenCalledTimes(1);
     // 刚复查过：不再查。
     await s.r.verifyRecorded();
     expect(s.currentSlug).toHaveBeenCalledTimes(1);
@@ -148,7 +144,6 @@ describe("RepoRenames", () => {
     expect(s.repo.all()).toEqual([]);
     expect(s.r.canonical("o/app")).toBe("o/app");
     expect(s.prs.get(p.id)).toMatchObject({ slug: "o/app", url: "https://github.com/o/app/pull/7" });
-    expect(s.onApplied).not.toHaveBeenCalled();
     expect(s.log.mock.calls.some((c) => c[0].includes("o/app is a repository of its own again"))).toBe(true);
   });
 

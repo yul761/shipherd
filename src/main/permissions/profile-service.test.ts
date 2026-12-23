@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { HeadlessOutcome, HeadlessRequest } from "../claude/headless";
 import { PermissionProfileRepo } from "../db/interrupts-repo";
 import type { HeadlessExecDeps } from "../handoff/headless-exec";
@@ -47,23 +47,21 @@ function exec(out: HeadlessOutcome, seen: HeadlessRequest[]): HeadlessExecDeps {
 
 function setup(o: { exec?: HeadlessExecDeps; enabled?: string } = {}) {
   const repo = new PermissionProfileRepo(memDb());
-  const markEffective = vi.fn();
   const svc = new PermissionProfileService({
     repo, projectsDir: dir, slugOf: (p) => (p.startsWith("/w/app") ? "acme/app" : p.startsWith("/w/lib") ? "acme/lib" : null), exec: o.exec,
-    workDir: () => dir, setting: () => o.enabled ?? "1", now: () => NOW, markEffective, log: () => {},
+    workDir: () => dir, setting: () => o.enabled ?? "1", now: () => NOW, log: () => {},
   });
-  return { repo, svc, markEffective };
+  return { repo, svc };
 }
 
 describe("PermissionProfileService", () => {
   it("offers candidates from history, and confirmed rules reach sessions of that repository only", async () => {
     history("s1", ["gh pr view 1", "gh pr view 2", "gh run list"]);
     history("s2", ["gh pr view 3", "gh run list", "gh run list", "git push"]);
-    const { svc, markEffective } = setup();
+    const { svc } = setup();
     const got = await svc.scan();
     expect(got.candidates.map((c) => c.rule)).toEqual(["Bash(gh pr view:*)", "Bash(gh run list:*)"]);
     svc.decide("acme/app", ["Bash(gh pr view:*)"], ["Bash(gh run list:*)"]);
-    expect(markEffective).toHaveBeenCalledWith(NOW);
     expect(svc.state().candidates).toEqual([]);
     expect(svc.rulesForDirs(["/w/app-wt", "/w/lib"])).toEqual(["Bash(gh pr view:*)"]);
     expect(svc.rulesForDirs(["/w/lib", "/elsewhere"])).toEqual([]);

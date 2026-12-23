@@ -131,25 +131,18 @@ export class BackgroundRepo {
    * 这一种里下一个可以跑的（allowTicket 说这个 ticket 的能不能跑，allowJob 说这一个能不能跑：比如同一个 worktree 已经有一个在跑），
    * 标成 running、次数加一。
    */
-  take(kind: BgKind, now: number, allowTicket: (ticketKey: string) => boolean, allowJob?: (job: BgJob) => boolean): BgJob | null {
+  take(kind: BgKind, now: number, allowJob?: (job: BgJob) => boolean): BgJob | null {
     return withTransaction(this.db, () => {
-      // 一行一行看，找到第一个能跑的就停：不截前 N 行，不然前面一大串被熔断停住的 ticket 会把后面能跑的饿死。
-      // 每个 ticket 只问一次。
-      const asked = new Map<string, boolean>();
-      const allowed = (key: string) => {
-        let v = asked.get(key);
-        if (v === undefined) asked.set(key, (v = allowTicket(key)));
-        return v;
-      };
+      // 一行一行看，找到第一个能跑的就停：不截前 N 行，不然前面一大串拿不了的会把后面能跑的饿死。
       let r: Row | undefined;
-      // 循环里会调 allowTicket（外面的回调）：不用缓存的语句，回调里再查同一条也不会把这里重置（BTL-265）。
+      // 循环里会调 allowJob（外面的回调）：不用缓存的语句，回调里再查同一条也不会把这里重置（BTL-265）。
       const rows = prepareUncached(
         this.db,
         `SELECT * FROM background_jobs WHERE state = 'queued' AND kind = ? AND (not_before IS NULL OR not_before <= ?)
          ${TAKE_ORDER}`,
       ).iterate(kind, now) as Iterable<Row>;
       for (const x of rows) {
-        if ((x.ticket_key === null || allowed(x.ticket_key)) && (!allowJob || allowJob(toJob(x)))) {
+        if (!allowJob || allowJob(toJob(x))) {
           r = x;
           break;
         }
@@ -171,11 +164,6 @@ export class BackgroundRepo {
   /** 放回队列（让路、延后、退出时中断），检查点留着。 */
   requeue(id: number, notBefore: number | null, error?: string | null): void {
     this.db.prepare(`UPDATE background_jobs SET state = 'queued', not_before = ?, error = COALESCE(?, error) WHERE id = ?`).run(notBefore, error ?? null, id);
-  }
-
-  /** 这一种里延后着的都提前到现在（工作流 N：名额空出来了，不用等到点）。返回改了几条。 */
-  wake(kind: BgKind): number {
-    return Number(this.db.prepare(`UPDATE background_jobs SET not_before = NULL WHERE kind = ? AND state = 'queued' AND not_before IS NOT NULL`).run(kind).changes);
   }
 
   cancel(id: number, now: number): boolean {

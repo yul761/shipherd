@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { afterEach, describe, expect, it } from "vitest";
 import { setUiLang } from "./strings";
-import { dateText, fullTime, fullTimeSec, monthDay, numberText, shortTime } from "./time-text";
+import { fullTime, fullTimeSec, numberText, shortTime } from "./time-text";
 
 // BTL-289：界面上给人看的字只从 strings.ts / strings-en.ts 来，日期时间只经 time-text.ts 按界面语言排。
 // 组件和 view 里写死一句中文或英文，换了语言那一句就不跟着变；这里扫一遍源码，挡住新写进来的。
@@ -17,7 +17,6 @@ const TEXT_ATTRS = /^(title|placeholder|aria-label|alt|label)$/;
 /** 故意不走 strings 的，写明原因。键是「相对路径:文字」。 */
 const ALLOWED = new Map<string, string>([
   ["components/LiveWindow.tsx:Shipherd", "产品名，两种语言都一样"],
-  ["cost-view.ts:不限", "解析输入时认的同义词（中英两种写法都认），不显示"],
 ]);
 
 function sourceFiles(dir: string): string[] {
@@ -94,7 +93,7 @@ describe("dates and numbers follow the UI language, not the system's (BTL-289)",
 
   it("has no AM/PM or English month in the Chinese UI", () => {
     setUiLang("zh");
-    for (const s of [shortTime(afternoon), fullTime(afternoon), fullTimeSec(afternoon), dateText(afternoon), monthDay(new Date(afternoon))]) {
+    for (const s of [shortTime(afternoon), fullTime(afternoon), fullTimeSec(afternoon)]) {
       expect(s).not.toMatch(/AM|PM|Nov/);
     }
     expect(shortTime(afternoon)).toContain("15:04");
@@ -104,7 +103,6 @@ describe("dates and numbers follow the UI language, not the system's (BTL-289)",
     setUiLang("en");
     expect(shortTime(afternoon)).toMatch(/03:04\sPM/);
     expect(fullTimeSec(afternoon)).toMatch(/03:04:05\sPM/);
-    expect(dateText(afternoon)).toBe("11/30/2026");
     expect(numberText(12345)).toBe("12,345");
   });
 

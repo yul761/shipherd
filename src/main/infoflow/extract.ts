@@ -176,8 +176,8 @@ export function extractPrompt(ctx: ExtractContext, turn: { userText: string; age
   ].join("\n");
 }
 
-/** 一时的失败：花费熔断、限流、超时、还没装 claude、退出时中断。这一轮留着，过一会儿再抽。 */
-const LATER: ReadonlySet<string> = new Set(["cost_paused", "rate_limited", "timeout", "claude_missing", "aborted"]);
+/** 一时的失败：限流、超时、还没装 claude、退出时中断。这一轮留着，过一会儿再抽。 */
+const LATER: ReadonlySet<string> = new Set(["rate_limited", "timeout", "claude_missing", "aborted"]);
 
 export type ExtractOutcome = { ok: true; items: ExtractedItem[]; dropped: number } | { ok: false; later: boolean; error: string };
 

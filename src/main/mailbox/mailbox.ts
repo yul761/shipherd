@@ -943,7 +943,7 @@ export class Mailbox {
 
   /**
    * 用户在界面上点了「现在送进去」（BTL-269）：不等它停下、不看「需要你」和刚打过字，这一条排在最前、连同其他排着的一起贴进去。
-   * 确认框、草稿、换新、熔断、终端关着照样挡：返回挡住的原因。
+   * 确认框、草稿、换新、终端关着照样挡：返回挡住的原因。
    */
   async deliverNow(id: string): Promise<{ delivered: boolean; reason: MailboxBlockReason | "delivering" | "gone" | null }> {
     const m = this.d.repo.get(id);

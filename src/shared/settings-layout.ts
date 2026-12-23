@@ -12,7 +12,7 @@ export const SETTINGS_TABS = ["basic", "features", "workflow", "advanced", "mobi
 export type SettingsTabId = (typeof SETTINGS_TABS)[number];
 
 export const ADVANCED_GROUPS = [
-  "schedule", "sessions", "routing", "cost", "loop", "review", "stacks", "intake", "interrupts", "external",
+  "schedule", "sessions", "routing", "cost", "loop", "review", "stacks", "interrupts", "external",
 ] as const;
 export type AdvancedGroupId = (typeof ADVANCED_GROUPS)[number];
 
@@ -99,7 +99,7 @@ export const SETTING_PLACEMENT: Record<EditableSettingKey, Placement> = {
   routingEffort: adv("routing"),
   routingMaxConcurrent: adv("routing"),
   routingAutoSwitch: adv("routing"),
-  // 高级 › 花费与后台
+  // 高级 › 后台任务
   bgWindow: adv("cost"),
   bgHours: adv("cost"),
   bgIdleMinutes: adv("cost"),
@@ -110,13 +110,6 @@ export const SETTING_PLACEMENT: Record<EditableSettingKey, Placement> = {
   // 高级 › 就绪和风险
   // UI 重做第 1 层：首页「请你 review」只看登记过的仓库还是全部
   reviewRequestScope: adv("review"),
-  // 高级 › 自动接活
-  intakeSource: adv("intake"),
-  intakeTrackerQuery: adv("intake"),
-  intakeTrackerDir: adv("intake"),
-  intakeFilePath: adv("intake"),
-  intakePollMinutes: adv("intake"),
-  intakeRepoMap: adv("intake"),
   // 高级 › 打断与通知
   permissionProfiles: adv("interrupts"),
   interruptChoiceRule: adv("interrupts"),
@@ -139,7 +132,5 @@ export const SETTING_PLACEMENT: Record<EditableSettingKey, Placement> = {
   externalCiRerun: adv("external"),
   externalIssuePost: adv("external"),
   externalPushNotification: adv("external"),
-  externalIntakeTrackerComment: adv("external"),
-  externalIntakeTrackerStatus: adv("external"),
   externalPrReviewRequest: adv("external"),
 };

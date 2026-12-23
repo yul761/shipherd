@@ -1,10 +1,8 @@
 import type { AvailabilityView, LimitHit } from "../../shared/availability";
 import type { NowNotice, NowTarget } from "../../shared/types";
 import type { FlowLeftovers } from "../../shared/infoflow";
-import { costBreakerText } from "./cost-view";
 import { retryRequest } from "./close-ticket-outcome";
 import { stackNoticeText } from "./stack-view";
-import { intakeNoticeActions, intakeNoticeText } from "./intake-view";
 import type { UiStrings } from "./strings";
 import type { TicketTab } from "./ticket-tabs";
 
@@ -25,7 +23,7 @@ export function limitLine(l: LimitHit, S: UiStrings, now: number): string {
   return l.resetsAt === null ? S.limitNoReset(kind) : S.limitUntil(kind, resetClock(l.resetsAt, now));
 }
 
-export type NoticeAction = "correct" | "health" | "open" | "routing" | "resend" | "raise" | "comments" | "stacks" | "undo" | "dismiss" | "intake" | "intakeStart" | "intakeSkip" | "intakeParallel" | "flowApply" | "flowReject" | "flowRetry" | "flowAccept";
+export type NoticeAction = "correct" | "health" | "open" | "routing" | "resend" | "comments" | "stacks" | "undo" | "dismiss" | "flowApply" | "flowReject" | "flowRetry" | "flowAccept";
 
 /** CI 结论为什么没递出去，一句人话（工作流 W）。认不得的原样带上。 */
 export function ciReasonText(reason: string, S: UiStrings): string {
@@ -56,12 +54,6 @@ export function noticeText(n: NowNotice, S: UiStrings, now: number): { text: str
       const what = c.number === null ? S.ciWhatBranch(c.ticketKey, c.branch) : S.ciWhatPr(c.ticketKey, c.number, c.branch);
       return { text: S.noticeCiUndelivered(what, Math.max(1, Math.floor((now - c.since) / 60_000)), ciReasonText(c.reason, S)), actions: ["resend", "open"] };
     }
-    // 成本熔断（工作流 L）：快到上限只提醒；降档、暂停了可以一键继续并提高上限。
-    case "cost": {
-      const actions: NoticeAction[] = n.breaker.state === "warned" ? [] : ["raise"];
-      if (n.target) actions.push("open");
-      return { text: costBreakerText(n.breaker, S), actions };
-    }
     case "comments_waiting": {
       const w = n.waiting;
       const pr = S.lp.noticePr(w.ticketKey, w.number);
@@ -69,8 +61,6 @@ export function noticeText(n: NowNotice, S: UiStrings, now: number): { text: str
       return { text, actions: ["comments"] };
     }
     case "stack": return { text: stackNoticeText(n.stack, S), actions: n.target ? ["stacks", "open"] : ["stacks"] };
-    // 自动接活（工作流 N）：拿不准、缺信息的可以直接开工或不做；同路径排着的可以照样并行。
-    case "intake": return { text: intakeNoticeText(n.item, S), actions: intakeNoticeActions(n.item) };
     // 总控替你答了（BTL-269 A2）：显示答案；可以改、打开那个 session、知道了。
     case "behalf_answered": return { text: S.noticeBehalf(n.by, n.question, n.answer, n.title), actions: ["correct", "open", "dismiss"] };
     // 对话里的状态变化（BTL-272）：等确认的照做 / 不用；替你同步了的撤销 / 知道了。
