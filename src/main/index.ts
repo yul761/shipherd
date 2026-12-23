@@ -34,6 +34,7 @@ import { readProcTable } from "./procs/proc-table";
 import { createQuitState } from "./quit-state";
 import { CoreSupervisor, type CoreChild } from "./shell/core-supervisor";
 import { DATA_KEY_FILE, loadDataKey } from "./shell/data-key";
+import { concealWindow, isBackgroundRun, muteDesktop, prepareBackgroundApp } from "./shell/background-window";
 import { registerHostServices, type ElectronLike } from "./shell/host-service";
 import { M } from "./strings";
 import { TermHostSupervisor } from "./term-host/supervisor";
@@ -50,8 +51,12 @@ let win: BrowserWindow | null = null;
 let tray: Tray | null = null;
 /** 启动时的第一个窗口建好以后为 true：之后窗口被关掉（崩溃对话框里选了关掉），showWindow 可以再建一个。 */
 let windowReopenable = false;
-/** e2e 设 SHIPHERD_BACKGROUND_WINDOWS=1：窗口不激活、macOS 上不进 Dock，测试跑起来不把焦点从别的程序抢过来。 */
-const BACKGROUND_WINDOWS = process.env.SHIPHERD_BACKGROUND_WINDOWS === "1";
+/** e2e 的后台运行（shell/background-window.ts）：窗口不上屏幕、不激活，macOS 上不进 Dock。 */
+const BACKGROUND_WINDOWS = isBackgroundRun(process.env, app.isPackaged);
+if (BACKGROUND_WINDOWS) {
+  prepareBackgroundApp(app, process.platform);
+  muteDesktop(dialog, shell, (line) => logger(line));
+}
 const quitState = createQuitState(() => app.quit());
 /** 托盘上显示的状态：核心进程推过来（tray.state）。 */
 let trayState = { keepAwake: false, costPaused: 0 };
@@ -190,7 +195,7 @@ function createWindow(): BrowserWindow {
     },
   });
   const contentsId = w.webContents.id;
-  // 自动化测试（e2e）在后台开窗口：不抢焦点。
+  if (BACKGROUND_WINDOWS) concealWindow(w, process.platform);
   w.on("ready-to-show", () => (BACKGROUND_WINDOWS ? w.showInactive() : w.show()));
   w.on("closed", () => {
     supervisor.forgetRenderer(contentsId);
@@ -673,7 +678,6 @@ if (process.argv.includes("--smoke")) {
   void app
     .whenReady()
     .then(async () => {
-      if (BACKGROUND_WINDOWS && process.platform === "darwin") app.setActivationPolicy("accessory");
       // 核心进程打开数据库之前先按设置（读得到的话）定语言：菜单、托盘和启动失败的对话框要用。
       try {
         applyLangSetting(peekSetting(resolvePaths().db, "language"));

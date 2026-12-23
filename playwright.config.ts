@@ -13,6 +13,8 @@ export default defineConfig({
   expect: { timeout: 30_000 },
   fullyParallel: true,
   workers: 1,
+  // 整个运行期间盯着桌面：测试的 Electron 上了屏幕、进了 Dock、成了前台就失败（BTL-321）。
+  globalSetup: "./e2e/desktop/guard.ts",
   retries: process.env.CI ? 1 : 0,
   reporter: [["list"]],
   outputDir: "test-results/e2e",

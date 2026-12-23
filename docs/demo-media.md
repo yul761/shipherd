@@ -30,7 +30,7 @@ Recording is not part of CI. Look at the new files before you commit them.
 
 ## How it works
 
-The recorder is `e2e/demo/record.demo.ts`, run by `playwright.demo.config.ts`. It is not a test.
+The recorder is `e2e/demo/record.demo.ts`, run by `playwright.demo.config.ts`. It is not a test. Like the tests, it runs without putting a window on the screen or taking focus (see [CONTRIBUTING](../CONTRIBUTING.md#running-e2e-and-taking-screenshots-without-disturbing-anyone)).
 
 - **Sandbox.** It starts Shipherd in the same sandbox as the e2e tests: a fake `claude`, a fake `gh`, and a temporary home and data folder. Your real `~/.shipherd` and `~/.claude` are never touched. The repos live under the sandbox's home, so headers show `~/code/fernleaf-notes-features/...`.
 - **Demo data.** `e2e/demo/demo-data.ts` holds a made-up note-taking app, Fernleaf, building an "Offline mode" epic: two repos (`web`, `sync-api`), three features, five tickets `FERN-101` to `FERN-105`, and PR #42. Every name is fictional. Edit this file to change the story or its wording, in both languages.

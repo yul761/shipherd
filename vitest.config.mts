@@ -28,7 +28,7 @@ export default defineConfig({
         test: {
           ...base,
           name: "unit",
-          include: ["src/**/*.test.ts", "hook/**/*.test.ts", "memory-mcp/**/*.test.ts", "e2e/demo/*.test.ts"],
+          include: ["src/**/*.test.ts", "hook/**/*.test.ts", "memory-mcp/**/*.test.ts", "e2e/demo/*.test.ts", "e2e/desktop/*.test.ts"],
           exclude: [...configDefaults.exclude, "**/*.timing.test.ts", ...extraExclude],
         },
       },
