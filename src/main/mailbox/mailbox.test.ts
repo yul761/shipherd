@@ -1321,6 +1321,25 @@ describe("Mailbox: getting into an idle session (BTL-269)", () => {
     expect(w.repo.get(later.id)!.toSession).toBe("new");
   });
 
+  it("a message the old control's hook takes while the successor is being looked up is not readdressed (BTL-313 review)", async () => {
+    const w = world();
+    w.add("old", false);
+    w.add("new", true);
+    const { id } = w.mb.send({ kind: "report", from: "t1", to: "old", featureId: 1, body: "done" });
+    await flushPromises();
+    let out = "";
+    w.successors.set("old", "new");
+    const get = w.successors.get.bind(w.successors);
+    w.successors.get = (h) => {
+      out ||= w.hook("old").out;
+      return get(h);
+    };
+    await w.mb.flush("old");
+    expect(out).toContain("done");
+    expect(w.repo.get(id)).toMatchObject({ status: "queued", toSession: "old" });
+    expect(w.delivered).toEqual([]);
+  });
+
   it("an answer stays with the conversation that asked while it is open, and follows the role once it is closed (BTL-313)", async () => {
     const w = world();
     w.add("old", false);

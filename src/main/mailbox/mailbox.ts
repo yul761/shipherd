@@ -344,27 +344,35 @@ export class Mailbox {
 
   /** head 排着的（queued）里面该交给现任总控的改投过去；返回接手的 head 和留下的。 */
   private handOver(head: string, queued: SessionMessage[]): { takers: string[]; kept: SessionMessage[] } {
-    const moves = new Map<string, string[]>();
+    const moves = new Map<string, SessionMessage[]>();
     const moved = new Set<string>();
     // 找现任要查好几次库：一个收件人只找一次（tick 里所有 head 共用）。
     const memo = this.successorMemo ?? new Map<string, string | null>();
-    const from = this.d.termOf(head);
-    // 旧终端的 hook 已经拿走的（不再是 .json）不改投，不然两边都会收到。
-    const claimed = new Set(from === null ? [] : this.list(this.dirOf(from)).filter((n) => !n.endsWith(MSG_SUFFIX)).map(messageIdOf));
     for (const m of queued) {
-      if (this.inFlight.has(m.id) || this.interrupting.has(m.id) || claimed.has(m.id)) continue;
+      if (this.inFlight.has(m.id) || this.interrupting.has(m.id)) continue;
       const next = this.successorOf(m.kind, m.toSession, memo);
       if (next === null) continue;
-      moved.add(m.id);
-      const ids = moves.get(next);
-      if (ids) ids.push(m.id);
-      else moves.set(next, [m.id]);
+      const list = moves.get(next);
+      if (list) list.push(m);
+      else moves.set(next, [m]);
     }
-    for (const [next, ids] of moves) {
-      // 磁盘上给旧的那个投影的先删掉，不然它的 hook 还会拿走。
-      const term = this.d.termOf(head);
-      if (term !== null) for (const id of ids) this.dropFile(term, id);
-      this.d.repo.readdress(ids, next);
+    const term = moves.size > 0 ? this.d.termOf(head) : null;
+    for (const [next, list] of moves) {
+      // 旧终端的 hook 随时会拿走投影：先逐个改名认领（原子的），只改投认领到的，不然两边都会收到。
+      const { mine, files } = term === null ? { mine: list, files: new Map<string, string>() } : this.claim(term, list);
+      if (mine.length === 0) {
+        moves.delete(next);
+        continue;
+      }
+      const ids = mine.map((m) => m.id);
+      try {
+        this.d.repo.readdress(ids, next);
+      } catch (e) {
+        if (term !== null) this.release(term, files, new Set());
+        throw e;
+      }
+      if (term !== null) this.release(term, files, new Set(ids));
+      for (const id of ids) moved.add(id);
       this.d.log(`mailbox: ${next} took over the role of ${head}; readdressing ${ids.length} message(s)`);
     }
     if (moves.size > 0) this.d.notify();
