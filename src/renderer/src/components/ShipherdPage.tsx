@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
-import type { NowTarget, ShipherdView, OpenSessionResult } from "../../../shared/types";
+import type { NowTarget, ShipherdView } from "../../../shared/types";
 import { api, ShipherdError } from "../api";
 import { reportError } from "../errors";
 import { S } from "../strings";
