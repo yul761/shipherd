@@ -134,6 +134,10 @@ export interface ActivityDeps {
   onRecovered?: (headId: string) => void;
   /** 卡住判断的后台调用失败时（额度、网络、超时），不靠模型的结论；没给时照旧下一轮再试。 */
   unconfirmedStuck?: (quietMinutes: number) => StuckVerdict;
+  /** 用户在终端里 /model 换了模型（null = 选回默认）。 */
+  onModelChosen?: (headId: string, model: string | null) => void;
+  /** 这个 session 实际在用的模型读到了或换了：session 列表要重取（活动事件不带它重取）。 */
+  onModelSeen?: () => void;
   /** 盯 transcript 的 fs.watch；测试注入假的，null 不盯（只靠 tick）。默认用真的 fs.watch。 */
   watch?: WatchFn | null;
   /** 默认 300ms。 */
@@ -251,6 +255,7 @@ interface Tracked {
   /** 认不出的 API 报错记过日志的时间；终端里的限额对话框已经报过、还开着。 */
   unknownLoggedAt: number | null;
   limitDialogOpen: boolean;
+  modelReportedAt: number | null;
   /** UserPromptSubmit 到的时间：transcript 动之前先当它在想；没有为 null。 */
   promptAt: number | null;
   /** 那时读到的 transcript 大小。 */
@@ -484,6 +489,7 @@ export class ActivityMonitor {
     this.watchTranscript(t);
     const recentChanged = this.takeEvents(t, full, now);
     this.reportLimit(t, full, now);
+    this.reportModel(t, full, now);
     const hookless = t.hooklessEndAt;
     const probe = this.probe(t, now);
     const state = await this.liveBackground(t, full, now, probe);
@@ -504,10 +510,19 @@ export class ActivityMonitor {
     t.turnOpen = full.turnOpen;
     if (grew) t.lastOutputAt = now;
     await this.sample(t, grew, now, probe);
-    const next: SessionActivity = { sessionId: t.id, ...derived, lastOutputAt: t.lastOutputAt, ...this.verdict(t), lastOutput: output.lines, limit: state.apiError ? state.apiLimit : null };
+    const next: SessionActivity = { sessionId: t.id, ...derived, lastOutputAt: t.lastOutputAt, ...this.verdict(t), lastOutput: output.lines, limit: state.apiError ? state.apiLimit : null, ...(state.model && { model: state.model }) };
     const prev = t.activity;
     t.activity = next;
+    if (next.model !== prev?.model && !this.stopped) this.d.onModelSeen?.();
     return fresh ? "visible" : activityChange(prev, next, recentChanged);
+  }
+
+  /** 用户刚在终端里 /model 换了模型：同一条只报一次，重放的旧记录不报。 */
+  private reportModel(t: Tracked, state: TranscriptState, now: number): void {
+    const c = state.modelChosen;
+    if (!c || c.at === t.modelReportedAt) return;
+    t.modelReportedAt = c.at;
+    if (now - c.at <= LIVE_LIMIT_WINDOW_MS && c.at >= t.eventsSince && !this.stopped) this.d.onModelChosen?.(t.id, c.model);
   }
 
   /**
@@ -613,7 +628,7 @@ export class ActivityMonitor {
       id, termId, cwd: "", scope: null, file: null, tail: null, transcriptSize: 0, outputSize: 0, fileSizes: new Map(), outputText: "", lastOutputAt: null, turnSize: 0, turnOutputAt: null,
       eligible: false, lastSampleAt: Number.NEGATIVE_INFINITY, childCpuMs: null, childCpuQuiet: null, activity: null, lastReply: null, lastReplyId: null, lastReplyAt: null,
       shellKey: "", shellCommands: [], shellAlive: null, shellCheckedAt: Number.NEGATIVE_INFINITY,
-      watch: null, recent: [], eventsSince: this.d.now() - EVENT_SLACK_MS, restarts: 0, limitReportedAt: null, unknownLoggedAt: null, limitDialogOpen: false, promptAt: null, promptSize: 0, turnStartAt: null, hooklessEndAt: null, turnOpen: null,
+      watch: null, recent: [], eventsSince: this.d.now() - EVENT_SLACK_MS, restarts: 0, limitReportedAt: null, modelReportedAt: null, unknownLoggedAt: null, limitDialogOpen: false, promptAt: null, promptSize: 0, turnStartAt: null, hooklessEndAt: null, turnOpen: null,
     };
     this.tracked.set(id, t);
     return t;

@@ -1,3 +1,4 @@
+import { capModel } from "../../shared/default-model";
 import { describe, expect, it, vi } from "vitest";
 import type { ClaudeResult, HeadlessOutcome } from "../claude/headless";
 import { SessionsRepo } from "../db/sessions-repo";
@@ -350,5 +351,22 @@ describe("execHeadlessJson routing", () => {
   it("withModel puts the flags after -p and drops stale ones", () => {
     expect(withModel(["-p", "--model", "old", "--x"], "new", "low")).toEqual(["-p", "--model", "new", "--effort", "low", "--x"]);
     expect(withModel(["-p", "--x"], null, null)).toEqual(["-p", "--x"]);
+  });
+});
+
+describe("execHeadlessJson and the default model (BTL-311)", () => {
+  const modelOf = async (def: string, task: "handoff" | "needs_you", sessionModel?: string) => {
+    const { d } = setup({ ok: true, result: result() });
+    const run = vi.fn(d.run);
+    await execHeadlessJson({ ...d, run, capModel: (m) => capModel(m, def) }, { ...o, task, sessionModel, args: ["-p"] });
+    const args = (run.mock.calls[0]![0] as { args: string[] }).args;
+    return args.includes("--model") ? args[args.indexOf("--model") + 1] : null;
+  };
+
+  it("keeps each call's own tier but never goes above the default", async () => {
+    expect(await modelOf("sonnet", "needs_you")).toBe("haiku");
+    expect(await modelOf("sonnet", "handoff", "opus")).toBe("sonnet");
+    expect(await modelOf("sonnet", "handoff")).toBe("sonnet");
+    expect(await modelOf("", "handoff")).toBeNull();
   });
 });

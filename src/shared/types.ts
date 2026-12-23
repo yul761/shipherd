@@ -186,6 +186,8 @@ export interface Session {
   fixesSession: string | null;
   /** 开出来时用的模型（别名或模型路由里的名字；换模型后是新的那个）；null：没指定，恢复时也不传 --model。 */
   model: string | null;
+  /** model 是用户自己选的（/model、换模型）：默认模型的上限不压它（BTL-311）。缺省 false。 */
+  modelByUser?: boolean;
   /** Shipherd 总控（BTL-190 第 5 点）：全局只有一个，ticket、feature 都是 null。 */
   shipherd: boolean;
   /** 复盘分析 session：为了看哪一次复盘运行开的（null：不是）。没有 Shipherd 的工具，不判断卡住、不换新。 */
@@ -221,6 +223,8 @@ export type WakeHold = "queued" | "memory" | "max_running" | "pressure" | "press
 /** termId 非空表示这个 session 当前有一个打开的终端（termId 是该终端启动时用的 session id）。 */
 export interface SessionView extends Session {
   termId: string | null;
+  /** 实际在用的模型（开着的终端按 transcript 和启动参数，关着的按记下的）；不知道就不带（BTL-311）。 */
+  runningModel?: string;
   /** 休眠着、为什么还没为消息叫醒（BTL-290）；没有为 null 或不带。 */
   wakeHold?: WakeHold | null;
   /** replaced_by 链的根 session id（第 4 层对话按它存）；换新、/clear 以后不变。没有更早的段时等于 id。 */

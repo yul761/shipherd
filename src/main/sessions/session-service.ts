@@ -1,3 +1,4 @@
+import { capModel } from "../../shared/default-model";
 import { existsSync, mkdirSync } from "node:fs";
 import type { RecordEvent } from "../metrics/events";
 import type { SessionActivity } from "../../shared/activity";
@@ -27,7 +28,7 @@ import {
 } from "../../shared/types";
 import { launchEnv, type LaunchDeps, resolveLaunch, withArgs } from "../claude/launch";
 import type { GuideKind } from "../claude/session-guide";
-import { claudeArgs, cmdShimSafe, sessionEnv, storedModel, type SessionModel } from "../claude/spawn";
+import { claudeArgs, cmdShimSafe, sessionEnv, storedModel, type SessionModel, SUBAGENT_MODEL_DEFAULT } from "../claude/spawn";
 import type { DevLaunch } from "../fork/fork-args";
 import type { FeatureHandoffsRepo } from "../db/feature-handoffs-repo";
 import type { BlocksRepo } from "../db/blocks-repo";
@@ -52,6 +53,8 @@ import { M } from "../strings";
 import { perfParts } from "../diag/perf-stats";
 
 export interface SessionServiceDeps {
+  /** transcript 里这个 session 实际在用的模型；没读到为 null。session 行上显示它。 */
+  actualModel?: (sessionId: string) => string | null;
   /** 模型路由里登记了这个名字：恢复 session 时才把记下的非别名模型传给 --model。 */
   knownModel?: (model: string) => boolean;
   tickets: TicketsRepo;
@@ -260,10 +263,10 @@ export class SessionService {
     let insertedRow = false;
     if (head) {
       // claude --resume 只能在 session 当初的项目目录里找到它；没发过消息的 session 没有记录，用同一个 id 重新开
-      model = storedModel(head, this.d.knownModel);
+      model = this.modelFor(head);
       args = claudeArgs({ mode: this.d.transcriptExists(head.id) ? "resume" : "new", sessionId: head.id, mcpConfigPath, settingsPath, addDirs, guidePath, model });
     } else {
-      model = extra.model;
+      model = capModel(extra.model, this.defaultModel());
       args = claudeArgs({ mode: "new", sessionId: termId, mcpConfigPath, settingsPath, addDirs, guidePath, model });
       const now = this.d.now();
       insertedRow = this.d.sessions.insertIfAbsent({
@@ -276,7 +279,7 @@ export class SessionService {
       const full = withArgs(launch, args);
       this.d.pty.open(termId, { file: full.file, args: full.args }, {
         cwd,
-        env: launchEnv(full, sessionEnv(this.d.baseEnv, { pathValue, ticketKey: ticket.key, sessionId: termId })),
+        env: launchEnv(full, sessionEnv(this.d.baseEnv, { pathValue, ticketKey: ticket.key, sessionId: termId, subagentModel: this.subagentModel() })),
       });
     } catch (e) {
       // claude 没能启动：刚插入的那一行只是空壳，不能留在列表里。
@@ -625,6 +628,34 @@ export class SessionService {
     }, claude, from.head ?? null);
   }
 
+  private defaultModel(): string {
+    return this.d.settings.get("defaultModel");
+  }
+
+  private subagentModel(): string | null {
+    return capModel(SUBAGENT_MODEL_DEFAULT, this.defaultModel());
+  }
+
+  /** --resume 带哪个模型（BTL-311）：用户自己选的照旧；别的不超过设置里的默认模型。 */
+  modelFor(head: Session): SessionModel | null {
+    if (head.modelByUser && head.model) return head.model;
+    return capModel(storedModel(head, this.d.knownModel), this.defaultModel());
+  }
+
+  /**
+   * 开着的终端跑的模型和现在设置要求的不一样（换新时要先重开，/clear 换不了模型）。没设默认、用户自己 /model 选的不算。
+   * actual 是 transcript 里实际用的模型：这次 Shipherd 启动之前就开着的终端没有启动参数，只能看它。
+   */
+  modelStale(sessionId: string, actual?: string | null): boolean {
+    const def = this.defaultModel();
+    const head = this.d.sessions.head(sessionId);
+    const termId = head ? this.openHeads().get(head.id) : undefined;
+    if (!def || !head || !termId || head.modelByUser) return false;
+    const launch = this.launches.get(termId);
+    if (launch) return launch.model !== this.modelFor(head);
+    return !!actual && capModel(actual, def) !== actual;
+  }
+
   /** 在工作区里启动 claude，返回终端 id：恢复 head；没有 head 时按 target.row 新建一行。 */
   private startInWorkspace(target: WorkspaceTarget, claude: Claude, head: Session | null): string {
     const { path: claudePath, pathValue } = claude;
@@ -640,10 +671,10 @@ export class SessionService {
     let model: SessionModel | null | undefined;
     let insertedRow = false;
     if (head) {
-      model = storedModel(head, this.d.knownModel);
+      model = this.modelFor(head);
       args = claudeArgs({ mode: this.d.transcriptExists(head.id) ? "resume" : "new", sessionId: head.id, mcpConfigPath, settingsPath, addDirs, guidePath, model });
     } else {
-      model = target.row.model;
+      model = capModel(target.row.model, this.defaultModel());
       args = claudeArgs({ mode: "new", sessionId: termId, mcpConfigPath, settingsPath, addDirs, guidePath, model });
       const now = this.d.now();
       insertedRow = this.d.sessions.insertIfAbsent({
@@ -652,7 +683,7 @@ export class SessionService {
     }
     try {
       const full = withArgs(launch, args);
-      this.d.pty.open(termId, { file: full.file, args: full.args }, { cwd, env: launchEnv(full, sessionEnv(this.d.baseEnv, { pathValue, sessionId: termId })) });
+      this.d.pty.open(termId, { file: full.file, args: full.args }, { cwd, env: launchEnv(full, sessionEnv(this.d.baseEnv, { pathValue, sessionId: termId, subagentModel: this.subagentModel() })) });
     } catch (e) {
       if (insertedRow) this.d.sessions.delete(termId);
       throw e;
@@ -818,7 +849,8 @@ export class SessionService {
   /** session 行 → 界面上的：加上终端、链根，休眠着的加上为什么还没叫醒。 */
   view(s: Session, heads: Map<string, string>, roots: Map<string, string>): SessionView {
     const termId = heads.get(s.id) ?? null;
-    return { ...s, termId, rootId: roots.get(s.id) ?? s.id, wakeHold: termId === null && s.hibernatedAt ? (this.d.wakeHold?.(s.id) ?? null) : null };
+    const runningModel = (termId ? (this.d.actualModel?.(s.id) ?? this.launches.get(termId)?.model) : null) ?? s.model;
+    return { ...s, termId, ...(runningModel && { runningModel }), rootId: roots.get(s.id) ?? s.id, wakeHold: termId === null && s.hibernatedAt ? (this.d.wakeHold?.(s.id) ?? null) : null };
   }
 
   /** session 行加上它的终端；分成显示的和隐藏的（正在运行的终端永远显示，隐藏只对没在跑的 session 起作用）。 */

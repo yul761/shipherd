@@ -208,3 +208,48 @@ test("with the setting on, a restart resumes the managed sessions that were open
   await second.page.waitForTimeout(1000);
   expect(resumes(s, child)).toBe(1);
 });
+
+test("the default model is on every way Shipherd starts a session (BTL-311)", { tag: "@smoke" }, async ({ makeSandbox, launch }) => {
+  test.setTimeout(240_000);
+  const s = makeSandbox();
+  s.env = { SHIPHERD_ACTIVITY_TICK_MS: "200", SHIPHERD_GATE_TYPING_QUIET_MS: "1000" };
+  const first = await launch(s);
+  await completeWizard(first.page, s);
+  await openSettingsTab(first.page, "basic");
+  await first.page.getByTestId("setting-autoResumeAfterRestart").click();
+  await expect(first.page.getByTestId("setting-autoResumeAfterRestart")).toBeChecked();
+  const input = first.page.getByTestId("setting-defaultModel");
+  await input.fill("sonnet");
+  await input.blur();
+  const models = (id: string) => [...fakeLog(s).matchAll(new RegExp(`interactive-model ${escapeRe(id)} (\\S+)`, "g"))].map((m) => m[1]);
+
+  // 新建 epic 总控。
+  const { boss, coordinator, worktree } = await epicWithCoordinator(first.page, s);
+  expect(models(coordinator)).toEqual(["sonnet"]);
+  await first.page.locator(".terminal-wrap:visible .xterm").click();
+  await first.page.keyboard.type("plan-the-epic");
+  await first.page.keyboard.press("Enter");
+  await expect.poll(() => terminalText(first.page)).toContain("plan-the-epic");
+  let child: string;
+  try {
+    // start_session 不传 model、传 opus：都用默认的，返回值里写明。
+    child = await startChild(boss, s, worktree, "build-the-form");
+    expect(models(child)).toEqual(["sonnet"]);
+    const asked = json<{ sessionId: string; model: string; requestedModel: string }>(await boss.call("start_session", { ticket: "PAY-1", task: "review-it", model: "opus" }));
+    expect(asked).toMatchObject({ model: "sonnet", requestedModel: "opus" });
+    await expect.poll(() => models(asked.sessionId)).toEqual(["sonnet"]);
+    // 关掉再打开。
+    json(await boss.call("end_session", { session: child, reason: "done for now" }));
+    await expect.poll(() => wakeOf(boss, child)).toBe("resumes");
+    json(await boss.call("send_message", { session: child, text: "接着做" }));
+    await expect.poll(() => models(child), { timeout: 60_000 }).toEqual(["sonnet", "sonnet"]);
+    await expect.poll(() => (messagesIn(s, worktree)[child] ?? []).join("\n"), { timeout: 60_000 }).toContain("接着做");
+  } finally {
+    boss.close();
+  }
+  // Shipherd 重启后恢复。
+  await first.app.close();
+  await launch(s);
+  await expect.poll(() => models(coordinator), { timeout: 60_000 }).toEqual(["sonnet", "sonnet"]);
+  await expect.poll(() => models(child), { timeout: 60_000 }).toEqual(["sonnet", "sonnet", "sonnet"]);
+});

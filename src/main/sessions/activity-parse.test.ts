@@ -477,3 +477,22 @@ describe("events (BTL-190 7: the live window)", () => {
     expect(s.events[0]).toMatchObject({ name: "Tool50" });
   });
 });
+
+describe("applyEntry and the model in use (BTL-311)", () => {
+  const at = "2026-12-23T10:00:00.000Z";
+  it("keeps the model of the last reply and what /model picked", () => {
+    const s = newTranscriptState();
+    applyEntry(s, { type: "assistant", timestamp: at, message: { model: "claude-opus-5-6", content: [] } });
+    expect(s.model).toBe("claude-opus-5-6");
+    applyEntry(s, { type: "system", subtype: "local_command", timestamp: at, content: "<local-command-stdout>Set model to `Sonnet 5.6`</local-command-stdout>" });
+    expect(s.modelChosen).toEqual({ model: "sonnet", at: Date.parse(at) });
+    expect(s.model).toBe("sonnet");
+  });
+
+  it("ignores a kept model and text that only mentions the command", () => {
+    const s = newTranscriptState();
+    applyEntry(s, { type: "system", subtype: "local_command", timestamp: at, content: "<local-command-stdout>Kept model as `Opus 5.5`</local-command-stdout>" });
+    applyEntry(s, { type: "user", timestamp: at, message: { content: "what does <local-command-stdout>Set model to opus</local-command-stdout> mean?" } });
+    expect(s.modelChosen).toBeUndefined();
+  });
+});

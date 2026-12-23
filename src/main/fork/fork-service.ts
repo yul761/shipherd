@@ -28,6 +28,11 @@ export interface ForkDeps {
   recentQa: (rootSessionId: string, maxChars: number) => string;
   sessions: { rootOf(id: string): string | null; head(id: string): Session | null };
   devLaunchOf: (sessionId: string) => DevLaunch | null;
+  /** 带 --resume 时用哪个模型（默认模型的上限，BTL-311）；不给就用记在 session 上的。 */
+  modelFor?: (head: Session) => string | null;
+  /** 照抄来的启动参数过一遍默认模型的上限。 */
+  capArgs?: (head: Session | null, args: readonly string[]) => string[];
+  subagentModel?: () => string | null;
   transcriptExists: (sessionId: string) => boolean;
   /**
    * 这个 session 存下的累计花费（transcript 里它最后一条 cost-state，readCostBase）；读不到为 null。
@@ -70,9 +75,9 @@ export interface ForkDeps {
  * 完整分叉要读到开发 session 的缓存，CLAUDE_EFFORT 之类的 CLAUDE_* 必须跟它一样：都从同一个 baseEnv 原样带过来。
  * 共享 MCP 的地址是本机回环，设了代理时同样要绕开（开发 session 那份 MCP 配置照样用）。
  */
-export function forkEnv(base: NodeJS.ProcessEnv, x: { pathValue: string; runId: string }): Record<string, string> {
+export function forkEnv(base: NodeJS.ProcessEnv, x: { pathValue: string; runId: string; subagentModel?: string | null }): Record<string, string> {
   const env = headlessEnv(base, x);
-  env.CLAUDE_CODE_SUBAGENT_MODEL ??= SUBAGENT_MODEL_DEFAULT;
+  env.CLAUDE_CODE_SUBAGENT_MODEL ??= x.subagentModel || SUBAGENT_MODEL_DEFAULT;
   env.CLAUDE_CODE_AUTO_COMPACT_WINDOW ??= AUTO_COMPACT_WINDOW_DEFAULT;
   bypassProxyForLoopback(env);
   return env;
@@ -327,7 +332,8 @@ export class ForkService {
     this.appendUser(row, sessionId, q);
     this.hook("changed", () => this.d.changed(row.rootSessionId));
     const fresh = row.forkSessionId === null;
-    const args = fresh ? row.launchArgs : continueArgs(row.launchArgs, row.forkSessionId!);
+    const first = fresh ? row.launchArgs : continueArgs(row.launchArgs, row.forkSessionId!);
+    const args = this.d.capArgs ? this.d.capArgs(this.d.sessions.head(row.rootSessionId), first) : first;
     // 第一轮（第一轮失败后重跑）才带开头那段说明：精简的带上下文，完整的带只读说明；续上的分叉里已经有了，要结论那句也不加。
     const prompt = !fresh || conclude ? () => q : row.mode === "light" ? () => this.lightPrompt(row, q) : () => M().fork.fullPrompt(q);
     return this.track(row.id, { row, sessionId, args, prompt, runId: this.d.newRunId(), claudePath, pathValue, conclude });
@@ -343,7 +349,8 @@ export class ForkService {
     const settingsPath = this.d.files.settings(launch?.settingsPath ?? null);
     if (!settingsPath) throw new ForkError("no_claude");
     const runId = this.d.newRunId();
-    const args = mode === "full" ? this.fullArgs(head, launch, settingsPath, runId) : strictForkArgs({ model: head.model, addDirs: launch?.addDirs ?? [], forkSettingsPath: settingsPath });
+    const built = mode === "full" ? this.fullArgs(head, launch, settingsPath, runId) : strictForkArgs({ model: this.d.modelFor ? this.d.modelFor(head) : head.model, addDirs: launch?.addDirs ?? [], forkSettingsPath: settingsPath });
+    const args = this.d.capArgs ? this.d.capArgs(head, built) : built;
     const at = this.d.now();
     const row = this.d.repo.create({ rootSessionId: root, mode, ticketKey: head.ticketKey, featureId: head.featureId, cwd: launch?.cwd ?? head.cwd, launchArgs: args, at, reaskOf });
     this.appendUser(row, head.id, userText);
@@ -358,7 +365,7 @@ export class ForkService {
     if (plan.cacheOk && launch) {
       return devForkArgs(launch, { forkSettingsPath, forkMcpConfigPath: plan.ownMcpConfig ? this.d.files.mcp(launch, runId) : null, plan });
     }
-    return strictForkArgs({ resumeSessionId: head.id, model: head.model, addDirs: launch?.addDirs ?? [], forkSettingsPath });
+    return strictForkArgs({ resumeSessionId: head.id, model: this.d.modelFor ? this.d.modelFor(head) : head.model, addDirs: launch?.addDirs ?? [], forkSettingsPath });
   }
 
   private async lightPrompt(row: ForkRow, question: string): Promise<string> {
@@ -411,7 +418,7 @@ export class ForkService {
     try {
       const prompt = await o.prompt();
       out = await this.d.run({
-        claudePath: o.claudePath, args: o.args, prompt, cwd: row.cwd, env: forkEnv(this.d.baseEnv, { pathValue: o.pathValue, runId: o.runId }),
+        claudePath: o.claudePath, args: o.args, prompt, cwd: row.cwd, env: forkEnv(this.d.baseEnv, { pathValue: o.pathValue, runId: o.runId, subagentModel: this.d.subagentModel?.() }),
         timeoutMs: HEADLESS_TIMEOUT_MS, signal: this.d.signal,
       });
     } catch (e) {

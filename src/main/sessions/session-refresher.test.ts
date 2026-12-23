@@ -38,7 +38,7 @@ interface Term {
   recheckFails: boolean;
 }
 
-function setup(o: { threshold?: number; commandReady?: boolean; noEndTerminal?: boolean; linkCleared?: SessionRefresherDeps["linkCleared"] } = {}) {
+function setup(o: { threshold?: number; commandReady?: boolean; noEndTerminal?: boolean; relaunch?: SessionRefresherDeps["relaunch"]; linkCleared?: SessionRefresherDeps["linkCleared"] } = {}) {
   const state = {
     now: 1_000_000,
     threshold: o.threshold ?? 150_000,
@@ -166,6 +166,7 @@ function setup(o: { threshold?: number; commandReady?: boolean; noEndTerminal?: 
       const t = termOf(id);
       return state.pendingDecision.has(t ? t.chain[t.chain.length - 1] : id);
     },
+    ...(o.relaunch && { relaunch: o.relaunch }),
     endTerminal: o.noEndTerminal ? undefined : (termId, headId) => void ended.push({ termId, headId, at: state.now }),
   };
   const r = new SessionRefresher({ ...deps, linkCleared: o.linkCleared });
@@ -1026,5 +1027,56 @@ describe("how a refresh wakes a hibernated session", () => {
     t.r.precheck("s1", "auto");
     t.r.precheckClose("s1", "manual");
     expect(t.wakeAsks).toEqual([{ byUser: true }, { urgent: true }, {}, {}]);
+  });
+});
+
+describe("SessionRefresher and the default model (BTL-311)", () => {
+  it("reopens before /clear when the terminal runs on another model", async () => {
+    const calls: Array<{ headId: string; typed: number }> = [];
+    let typedCount = () => 0;
+    const t = setup({ relaunch: async (headId) => (calls.push({ headId, typed: typedCount() }), null) });
+    typedCount = () => t.typed.length;
+    t.addTerm("s1");
+    expect(await t.r.refresh("s1", "manual")).toBe("done");
+    expect(calls).toEqual([{ headId: "s1", typed: 1 }]);
+  });
+
+  it("stops without /clear when the reopen failed", async () => {
+    const t = setup({ relaunch: async () => false });
+    t.addTerm("s1");
+    expect(await t.r.refresh("s1", "manual")).toBe("failed");
+    expect(t.texts()).not.toContain("/clear");
+  });
+});
+
+describe("SessionRefresher never reopens a terminal in use (BTL-311)", () => {
+  it("leaves the terminal alone when the user typed after /handoff", async () => {
+    let calls = 0;
+    const t = setup({ relaunch: async () => (calls++, null) });
+    const term = t.addTerm("s1");
+    const stored = term.reactions["/handoff"]!;
+    term.reactions["/handoff"] = { ms: stored.ms, run: () => { term.typedAt = t.state.now; stored.run(); } };
+    expect(await t.r.refresh("s1", "manual")).toBe("failed");
+    expect(calls).toBe(0);
+  });
+
+  it("does not reopen while background tasks run", async () => {
+    let calls = 0;
+    const t = setup({ relaunch: async () => (calls++, null) });
+    const term = t.addTerm("s1");
+    const stored = term.reactions["/handoff"]!;
+    term.reactions["/handoff"] = { ms: stored.ms, run: () => { term.background = true; stored.run(); } };
+    await t.r.refresh("s1", "manual");
+    expect(calls).toBe(0);
+  });
+
+  it("does not reopen when re-reading the activity finds a background task", async () => {
+    let calls = 0;
+    const t = setup({ relaunch: async () => (calls++, null) });
+    const term = t.addTerm("s1");
+    const stored = term.reactions["/handoff"]!;
+    term.reactions["/handoff"] = { ms: stored.ms, run: () => { t.state.onRefreshActivity = () => (term.background = true); stored.run(); } };
+    expect(await t.r.refresh("s1", "manual")).toBe("done");
+    expect(calls).toBe(0);
   });
 });

@@ -22,14 +22,15 @@ export type SwitchResult = SwitchModelResult;
 
 export interface SessionSwitchDeps {
   head: (sessionId: string) => Session | null;
-  setModel: (sessionId: string, model: string | null) => void;
+  /** byUser：换模型是用户（或用户开的自动切换）定的，默认模型的上限不压它。 */
+  setModel: (sessionId: string, model: string | null, byUser: boolean) => void;
   /** 这个 session 现在的终端 id；没开着为 null。 */
   termIdOf: (sessionId: string) => string | null;
   kill: (termId: string) => void;
   /** 终端还开着吗。 */
   running: (termId: string) => boolean;
   /** 按 session 的种类（ticket / feature / Shipherd）用 --resume 重新打开。 */
-  reopen: (head: Session) => Promise<OpenSessionResult>;
+  reopen: (head: Session, o?: { force?: boolean }) => Promise<OpenSessionResult>;
   /** 这个模型之后用哪个（RoutingService.nextModel）；没有为 null。 */
   nextModel: (current: string | null) => string | null;
   /** 设置里的「撞限自动换下一档」（默认开，BTL-312）。 */
@@ -112,7 +113,7 @@ export class SessionModelSwitcher {
     if (scope === "model" && hit.kind === "usage_limit" && limitedFamily(hit.message) === null && this.switches().some((r) => r.sessionId === head.id)) return blocked;
     const target = this.d.nextModel(model);
     if (target === null) return blocked;
-    const r = await this.switch(head.id, target, model);
+    const r = await this.switch(head.id, target, model, "limit", false);
     if (r.ok) return { kind: "switched", from: model, to: r.model };
     if (r.reason === "busy") return { kind: "ignored" };
     this.d.log?.(`routing: auto-switching ${head.id} failed (${r.reason})`);
@@ -152,8 +153,37 @@ export class SessionModelSwitcher {
     if (this.limited.delete(id) || had) this.d.onChange?.();
   }
 
+  private async stop(sessionId: string): Promise<boolean> {
+    const term = this.d.termIdOf(sessionId);
+    if (!term) return true;
+    this.d.kill(term);
+    const deadline = this.d.now() + SWITCH_EXIT_WAIT_MS;
+    while (this.d.running(term)) {
+      if (this.d.now() >= deadline) return false;
+      await this.sleep(100);
+    }
+    return true;
+  }
+
+  /** 原样结束再 --resume（换新时默认模型变了：启动参数按现在的设置重新算）。返回新终端 id；没开起来给 false。 */
+  async restart(sessionId: string): Promise<string | false> {
+    const head = this.d.head(sessionId);
+    if (!head || this.switching.has(head.id)) return false;
+    this.switching.add(head.id);
+    try {
+      if (!(await this.stop(head.id))) return false;
+      // 终端本来就开在那个目录里：不再因为分支对不上拒绝重开。
+      const r = await this.d.reopen(head, { force: true });
+      if (r.ok) return r.termId;
+      this.d.log?.(`routing: reopening ${head.id} failed (${r.reason})`);
+      return false;
+    } finally {
+      this.switching.delete(head.id);
+    }
+  }
+
   /** 换成 model（省略时用下一档），用 --resume 接着。 */
-  async switch(sessionId: string, model?: string, current?: string | null, reason: SwitchReason = "limit"): Promise<SwitchResult> {
+  async switch(sessionId: string, model?: string, current?: string | null, reason: SwitchReason = "limit", byUser = model !== undefined && reason === "limit"): Promise<SwitchResult> {
     const head = this.d.head(sessionId);
     if (!head) return { ok: false, reason: "no_session" };
     const from = current ?? this.limited.get(head.id)?.model ?? head.model;
@@ -164,20 +194,13 @@ export class SessionModelSwitcher {
     this.switchedAt.set(head.id, this.d.now());
     this.d.onChange?.();
     try {
-      const term = this.d.termIdOf(head.id);
-      if (term) {
-        this.d.kill(term);
-        const deadline = this.d.now() + SWITCH_EXIT_WAIT_MS;
-        while (this.d.running(term)) {
-          if (this.d.now() >= deadline) return { ok: false, reason: "still_running" };
-          await this.sleep(100);
-        }
-      }
-      this.d.setModel(head.id, target);
+      if (!(await this.stop(head.id))) return { ok: false, reason: "still_running" };
+      // 只有用户点名换的算「自己选的」；自动挑的下一档照样受默认模型限制。
+      this.d.setModel(head.id, target, byUser);
       const r = await this.d.reopen({ ...head, model: target });
       if (!r.ok) {
         // 没开起来：记下的模型改回原来的，下次手动重开还是原模型。
-        this.d.setModel(head.id, head.model);
+        this.d.setModel(head.id, head.model, head.modelByUser === true);
         this.d.log?.(`routing: reopening ${head.id} on ${target} failed (${r.reason})`);
         return { ok: false, reason: "open_failed", detail: r.reason };
       }

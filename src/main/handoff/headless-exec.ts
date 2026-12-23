@@ -58,6 +58,8 @@ export type CostVerdict = "ok" | "downgrade" | "pause";
 
 /** 跑一次 headless claude 要的依赖（ticket handoff 和 feature 汇总共用）。 */
 export interface HeadlessExecDeps {
+  /** 默认模型的上限（BTL-311，capModel）：挑出来的模型过一遍再用。不给就照挑的。 */
+  capModel?: (model: string | null) => string | null;
   run: HeadlessRun;
   /** 首次 health 探测完成后 resolve。 */
   ready: () => Promise<void>;
@@ -255,8 +257,9 @@ export async function execHeadlessJson(d: HeadlessExecDeps, o: ExecOptions): Pro
     : { mode: "legacy", model: def.legacy === "session" ? (o.sessionModel ?? null) : def.legacy, route: { ...def, overridden: false }, why: "unconfigured" };
 
   // ---- 不走路由：2.1.0 的做法 ----
+  const cap = d.capModel ?? ((m: string | null) => m);
   if (plan.mode === "legacy") {
-    const model = plan.model;
+    const model = cap(plan.model);
     const { out, startedAt } = await runOnce(model, null, { requestedTier: null, fallbackFrom: null });
     const route = { ...baseRoute, requestedTier: null, actualModel: model };
     if (out.ok) {
@@ -286,16 +289,19 @@ export async function execHeadlessJson(d: HeadlessExecDeps, o: ExecOptions): Pro
 
   // ---- 走路由：按顺序试，撞限换下一个 ----
   const routing = r!;
+  // 压到默认模型以后，几个候选可能变成同一个：只试一次。
+  const candidates = plan.candidates.map((c) => ({ ...c, model: cap(c.model)! })).filter((c, i, all) => all.findIndex((x) => x.model === c.model) === i);
+  const preferred = cap(plan.preferred);
   // 「降级」相对这次本来能用的最高档：要求的档没有模型、只能从更低一档开始时，那一档就是满分，不算降级（否则升级重跑永远等不到）。
-  const preferredTier = [...plan.candidates, ...plan.skipped].find((c) => c.model === plan.preferred)?.tier ?? plan.requestedTier;
+  const preferredTier = [...candidates, ...plan.skipped].find((c) => c.model === preferred)?.tier ?? plan.requestedTier;
   const baseline = tierRank(preferredTier) < tierRank(plan.requestedTier) ? preferredTier : plan.requestedTier;
   const routeFor = (cand: Candidate): RouteInfo => ({
-    task: o.task, requestedTier: plan.requestedTier, actualModel: cand.model, fallbackFrom: cand.model === plan.preferred ? null : plan.preferred,
+    task: o.task, requestedTier: plan.requestedTier, actualModel: cand.model, fallbackFrom: cand.model === preferred ? null : preferred,
     degraded: tierRank(cand.tier) < tierRank(baseline), sameModelReview: plan.sameModelReview,
   });
   let last: { out: Extract<HeadlessOutcome, { ok: false }>; limit: LimitHit; cand: Candidate } | null = null;
-  for (let i = 0; i < plan.candidates.length; i++) {
-    const cand = plan.candidates[i]!;
+  for (let i = 0; i < candidates.length; i++) {
+    const cand = candidates[i]!;
     // 前一次的账号级标记可能连带标上了后面的模型。
     if (i > 0 && !routing.usable(cand.model)) continue;
     const prev = last;

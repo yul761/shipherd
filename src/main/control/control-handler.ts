@@ -99,6 +99,8 @@ export interface ControlHandlerDeps {
    * 不给时原样传（2.1.0 的行为）。
    */
   sessionModel?: (requested: string) => SessionModelChoice;
+  /** 这个 session 实际会用的模型（默认模型的上限，BTL-311）；不给就照请求的。 */
+  capModel?: (model: string | null) => string | null;
   /**
    * 开新终端前按内存放行（工作流 W，取代每 ticket、每 feature 的固定上限）：start_session、
    * Shipherd 总控打开关着的总控都先问它；list_sessions 带上还能再开几个。不给时一律放行。
@@ -172,6 +174,8 @@ export function controlHandler(d: ControlHandlerDeps): (req: ControlRequest, met
       if (!c.ok) return fail(c.error);
       actual = c.model;
     }
+    // 实际启动用的模型：比默认模型高的、没传的都按设置来（SessionService.open 同样这么算）。
+    const used = d.capModel ? d.capModel(actual ?? null) : (actual ?? null);
     const room = await admitOrRefuse(d.admission, `start_session ${t.key}`);
     if (!room.ok) return fail(room.error);
     let r: OpenSessionResult;
@@ -193,7 +197,7 @@ export function controlHandler(d: ControlHandlerDeps): (req: ControlRequest, met
       (e: unknown) => d.log?.(`control: task for ${r.termId} failed`, e),
     );
     return okCap({
-      sessionId: r.termId, ...(model !== undefined && { model: actual ?? null }), ...(model !== undefined && actual !== model && { requestedModel: model }),
+      sessionId: r.termId, ...((model !== undefined || used !== null) && { model: used }), ...(model !== undefined && used !== model && { requestedModel: model }),
       ...extra, repo: name(repo), dir: d.ticketService.workDir(repo),
       note: M().ctlTaskNote,
     }, room.capacity);

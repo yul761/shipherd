@@ -935,3 +935,65 @@ describe("SessionService.openLessonRun (lessons visibility task 7)", () => {
     expect(view.lessonSessions.map((s) => [s.id, s.termId])).toEqual([["new-1", "new-1"], ["closed", null]]);
   });
 });
+
+describe("default model (BTL-311)", () => {
+  const argModel = (args: string[]) => (args.includes("--model") ? args[args.indexOf("--model") + 1] : null);
+
+  it("launches new, resumed and fix sessions with the default", async () => {
+    const { service, sessions, settings, spawned, pty } = await setup({ shipherdWorkspace: tempDir("shipherd-ctl-") });
+    settings.set("defaultModel", "sonnet");
+    await service.open({ ticketKey: "PROJ-1" });
+    await service.open({ ticketKey: "PROJ-1" }, { model: "opus" });
+    await service.openShipherd({});
+    sessions.insertIfAbsent({ id: "old", ticketKey: "PROJ-1", cwd: "/elsewhere", origin: "shipherd", createdAt: 1, model: "opus" });
+    await service.open({ ticketKey: "PROJ-1", sessionId: "old" });
+    pty.kill("new-1");
+    service.handleExit("new-1");
+    expect(await service.open({ ticketKey: "PROJ-1", sessionId: "new-1" })).toMatchObject({ ok: true, alreadyOpen: false });
+    expect(spawned.map((s) => argModel(s.args))).toEqual(["sonnet", "sonnet", "sonnet", "sonnet", "sonnet"]);
+    expect(spawned[0].opts.env.CLAUDE_CODE_SUBAGENT_MODEL).toBe("sonnet");
+  });
+
+  it("uses the current setting on reopen, not the one at creation", async () => {
+    const { service, settings, spawned, pty } = await setup();
+    settings.set("defaultModel", "sonnet");
+    await service.open({ ticketKey: "PROJ-1" });
+    pty.kill("new-1");
+    service.handleExit("new-1");
+    settings.set("defaultModel", "opus");
+    await service.open({ ticketKey: "PROJ-1", sessionId: "new-1" });
+    expect(argModel(spawned[1].args)).toBe("opus");
+  });
+
+  it("keeps what the user picked with /model, even above the default", async () => {
+    const { service, sessions, settings, spawned } = await setup();
+    settings.set("defaultModel", "sonnet");
+    sessions.insertIfAbsent({ id: "old", ticketKey: "PROJ-1", cwd: "/elsewhere", origin: "shipherd", createdAt: 1 });
+    sessions.setModel("old", "opus", true);
+    await service.open({ ticketKey: "PROJ-1", sessionId: "old" });
+    expect(argModel(spawned[0].args)).toBe("opus");
+  });
+
+  it("keeps a session's lower model (a limit switch) instead of replacing it with the default", async () => {
+    const { service, sessions, settings, spawned, pty } = await setup();
+    settings.set("defaultModel", "sonnet");
+    await service.open({ ticketKey: "PROJ-1" });
+    sessions.setModel("new-1", "haiku");
+    expect(service.modelStale("new-1")).toBe(true);
+    pty.kill("new-1");
+    service.handleExit("new-1");
+    await service.open({ ticketKey: "PROJ-1", sessionId: "new-1" });
+    expect(argModel(spawned[1].args)).toBe("haiku");
+    expect(service.modelStale("new-1")).toBe(false);
+  });
+
+  it("says whether an open terminal runs on something else than the setting asks for", async () => {
+    const { service, settings } = await setup();
+    await service.open({ ticketKey: "PROJ-1" });
+    expect(service.modelStale("new-1")).toBe(false);
+    settings.set("defaultModel", "sonnet");
+    expect(service.modelStale("new-1")).toBe(true);
+    await service.open({ ticketKey: "PROJ-1" });
+    expect(service.modelStale("new-2")).toBe(false);
+  });
+});

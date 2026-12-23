@@ -67,6 +67,7 @@ export const SETTING_PLACEMENT: Record<EditableSettingKey, Placement> = {
   ticketPattern: basic,
   memoryEnabled: basic,
   refreshThresholdTokens: basic,
+  defaultModel: basic,
   onboardingDone: basic,
   showOutsideSessions: basic,
   updateCheckEnabled: basic,

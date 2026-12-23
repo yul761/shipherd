@@ -1,5 +1,6 @@
 // ticket 页「终端」页签（UI 重做第 3 层）：仓库条、session 条、各种打开提示和终端，原样从 TicketPage 搬来，CSS 类名一个不改（e2e 靠它们）。
 // 终端面板和打开 session 的状态（useTicketTerminals）由 TicketPage 持有：切到别的页签再回来，TerminalPane 从快照重建，不丢。
+import { ModelTag } from "./WorkspaceParts";
 import { useEffect, useRef, useState } from "react";
 import type { OpenSessionRequest, TicketRepo, TicketView } from "../../../shared/types";
 import { api, ShipherdError } from "../api";
@@ -206,6 +207,7 @@ export function TicketTerminalTab({ ticket, term }: { ticket: TicketView; term: 
               {sessionPlace(s, ticket.repos) && <span className="place">{sessionPlace(s, ticket.repos)}</span>}
               {s.spawnedBy && <span className="muted" title={S.spawnedByCoordinator}>↳</span>}
               <span className="label">{sessionLabel(s, S.untitledSession)}</span>
+              <ModelTag model={s.runningModel} />
               <NoChecksMark reason={s.checksAbsent} />
               <SessionPreReviewChip sessionId={s.id} />
               <span className="muted">{s.lastActivityAt ? formatShort(s.lastActivityAt) : ""}</span>

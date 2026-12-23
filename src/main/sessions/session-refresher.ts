@@ -110,6 +110,11 @@ export interface SessionRefresherDeps {
   sessions(): Session[];
   /** 用户上一次往这个终端里输入的时间（PtyManager.lastUserInputAt）：Shipherd 输入 /handoff 之后用户动过，就不再清空（I3）。 */
   lastUserInputAt(termId: string): number;
+  /**
+   * /clear 换不了模型：这个终端跑的模型和设置要求的不一样时先重开（--resume + 现在的 --model），返回新终端 id；
+   * 不用重开给 null；重开失败给 false。不给就不管。
+   */
+  relaunch?: (headId: string) => Promise<string | null | false>;
   /** 终端打开的时间（PtyManager.openedAt），0 = 不知道。刚打开的终端不自动换新（R36）。不给就不看。 */
   openedAt?: (termId: string) => number;
   /** 刚打开多久之内不自动换新，默认 REFRESH_OPEN_QUIET_MS（e2e 调短）。 */
@@ -362,6 +367,19 @@ export class SessionRefresher {
     // 清空之前：等记忆写完（recall 要拿到刚收进来的这份），再把换新前的最近对话存下来（清空之后旧 transcript 还在，但新 session 不知道它）。
     await this.waitForMemory(run);
     const tailPath = await this.saveTail(run);
+    // 重开会结束终端和它的后台任务：先确认停着、用户没动过；有后台任务就这次不换模型。
+    if (this.d.relaunch) {
+      const quiet = await this.untilQuiet(run);
+      if (typeof quiet === "string") return this.fail(run, `before reopening: ${quiet}`);
+      this.alive();
+      if (!quiet()) return this.fail(run, "before reopening: the session is no longer idle");
+      // 后台任务要看 untilQuiet 重读过的活动：guard 把只剩后台任务的 session 当作停着。
+      if (this.d.activity(run.headId)?.background !== true) {
+        const term = await this.d.relaunch(this.d.head(run.termId)?.id ?? run.headId);
+        if (term === false) return this.fail(run, "reopening with the default model failed");
+        if (term !== null) run.termId = term;
+      }
+    }
     const beforeClear = await this.untilQuiet(run);
     if (typeof beforeClear === "string") return this.fail(run, `before /clear: ${beforeClear}`);
     this.alive();

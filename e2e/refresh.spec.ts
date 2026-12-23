@@ -262,3 +262,32 @@ test("a /clear clears the terminal's scrollback; a message that mentions /clear 
     }).toBe("clean");
   });
 });
+
+test("a refresh reopens the terminal on the default model before /clear (BTL-311)", { tag: "@smoke" }, async ({ makeSandbox, launch }) => {
+  const s = makeSandbox();
+  s.env = FAST;
+  const { page } = await launch(s);
+  await withLogs(s, async () => {
+    await completeWizard(page, s);
+    await newTicket(page, s, "RF-3");
+    const first = await openSession(page);
+    await typeLine(page, "hello");
+    await expect.poll(() => terminalText(page)).toContain("收到：hello");
+    const models = () => [...readFileSync(s.fakeLog, "utf8").matchAll(new RegExp(`interactive-model ${first} (\\S+)`, "g"))].map((m) => m[1]);
+    expect(models()).toEqual(["-"]);
+
+    // 开着的终端没带 --model；设了默认模型后换新：先带上模型接着原来的对话重开，再 /handoff、/clear。
+    await openSettingsTab(page, "basic");
+    await page.getByTestId("setting-defaultModel").fill("sonnet");
+    await page.getByTestId("setting-defaultModel").blur();
+    await page.locator(".sidebar .ticket .key").getByText("RF-3", { exact: true }).click();
+    await openTicketTab(page, "terminal");
+    await expect(async () => {
+      await refreshButton(page).click();
+      await expect.poll(() => steps(s), { timeout: 2000 }).toContain("/handoff");
+    }).toPass({ timeout: 30_000 });
+    await expect.poll(() => steps(s), { timeout: 90_000 }).toEqual(["hello", "/handoff", "/clear", "resume"]);
+    expect(models()).toEqual(["-", "sonnet"]);
+    await expect.poll(() => terminalText(page)).toContain(RESUME);
+  });
+});

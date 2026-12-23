@@ -622,17 +622,15 @@ const MODEL_PROP = {
   type: "string",
   description:
     "这个 session 用哪个档位或模型：high / mid / low，或者一个模型名（旧的 opus、sonnet 照旧能用）。" +
-    "mid（或 sonnet）：范围小、目标明确的活，比如修 CI、处理 rebase 冲突、补测试、按已经定好的方案实现。" +
-    "high（或 opus）：需要判断的活，比如查原因不明的 bug、做架构设计、跨模块改动、代码审查。拿不准就用 high。" +
-    "Shipherd 会按模型路由挑这一档里能用的模型，结果里的 model 是实际用的。省略时用默认模型。",
+    "一般省略：用 Shipherd 设置里的默认模型（没设就跟 Claude Code 的默认）。范围小、目标明确的活（修 CI、处理 rebase 冲突、补测试）可以传 mid。" +
+    "比设置的默认模型高的会压到默认模型，结果里的 model 是实际用的。",
 } as const;
 const MODEL_PROP_EN = {
   ...MODEL_PROP,
   description:
     "Which tier or model this session uses: high / mid / low, or a model name (the old opus and sonnet still work). " +
-    "mid (or sonnet): small, well-defined work, such as fixing CI, resolving rebase conflicts, adding tests, or implementing an approach that is already settled. " +
-    "high (or opus): work that needs judgment, such as chasing a bug with an unknown cause, architecture design, changes across modules, or code review. When unsure, use high. " +
-    "Shipherd picks a usable model of that tier from its model routing; model in the result is the one actually used. Omit it to use the default model.",
+    "Usually leave it out: the session then uses the default model from Shipherd's Settings (Claude Code's own default when none is set). Small, well-defined work (fixing CI, resolving rebase conflicts, adding tests) can take mid. " +
+    "A model higher than the default in Settings is lowered to it; model in the result is the one actually used.",
 } as const;
 
 export const LIST_STACKS_TOOL = {

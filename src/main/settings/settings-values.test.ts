@@ -342,3 +342,12 @@ describe("reviewRequestScope setting (UI redesign layer 1)", () => {
     for (const bad of ["ALL", "", "mine"]) expect(() => normalizeSetting("reviewRequestScope", bad), bad).toThrow(SettingError);
   });
 });
+
+describe("default model setting (BTL-311)", () => {
+  it("takes an alias or a model name, or nothing", () => {
+    expect(normalizeSetting("defaultModel", " Sonnet ")).toBe("sonnet");
+    expect(normalizeSetting("defaultModel", "claude-sonnet-5-6")).toBe("claude-sonnet-5-6");
+    expect(normalizeSetting("defaultModel", "  ")).toBe("");
+    for (const bad of ["mid", "a b", "--x"]) expect(() => normalizeSetting("defaultModel", bad), bad).toThrow();
+  });
+});

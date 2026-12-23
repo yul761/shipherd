@@ -1991,4 +1991,8 @@ export const MIGRATIONS: string[] = [
     payload TEXT NOT NULL
   );
   `,
+  // 73（BTL-311）：model 是用户自己选的（终端里 /model、换模型），默认模型的上限不压它。
+  `
+  ALTER TABLE sessions ADD COLUMN model_by_user INTEGER NOT NULL DEFAULT 0;
+  `,
 ];

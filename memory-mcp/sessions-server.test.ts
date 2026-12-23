@@ -988,3 +988,12 @@ describe("pre-review and lessons switched off (BTL-308)", () => {
     expect(sessionsOptionsFromEnv({ ...env, SHIPHERD_REVIEW_LESSONS: "1" })?.reviewLessons).toBe(true);
   });
 });
+
+describe("start_session's model description (BTL-311)", () => {
+  it("does not suggest opus for unclear work, in either language", () => {
+    for (const tools of [FEATURE_TOOLS, FEATURE_TOOLS_EN]) {
+      const d = JSON.stringify(tools.find((t) => t.name === "start_session")!.inputSchema);
+      expect(d).not.toMatch(/拿不准|unsure|high（|high \(/i);
+    }
+  });
+});

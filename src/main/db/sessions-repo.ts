@@ -24,6 +24,7 @@ interface SessionRow {
   /** 以前的 epic session（BTL-246 去掉了）才有；新代码不写，只用来把这些老行挡在外面。 */
   epic_id: number | null;
   model: string | null;
+  model_by_user: number;
   shipherd: number;
   lesson_run_id: number | null;
   checks_absent: string | null;
@@ -64,6 +65,7 @@ function toSession(r: SessionRow): Session {
     featureId: r.feature_id === null ? null : Number(r.feature_id),
     fixesSession: r.fixes_session,
     model: r.model,
+    ...(r.model_by_user === 1 && { modelByUser: true }),
     shipherd: r.shipherd === 1,
     lessonRunId: r.lesson_run_id === null ? null : Number(r.lesson_run_id),
     checksAbsent: (r.checks_absent ?? null) as CheckAbsenceReason | null,
@@ -262,8 +264,8 @@ export class SessionsRepo {
   }
 
   /** session 换模型（撞限后「换下一档继续」）：下次 --resume 带这个 --model。 */
-  setModel(id: string, model: string | null): void {
-    this.db.prepare(`UPDATE sessions SET model = ? WHERE id = ?`).run(model, id);
+  setModel(id: string, model: string | null, byUser = false): void {
+    this.db.prepare(`UPDATE sessions SET model = ?, model_by_user = ? WHERE id = ?`).run(model, byUser ? 1 : 0, id);
   }
 
   /** 是不是以前的 epic session（BTL-246 去掉了）：Session 上没有这一列，要挡住它的地方（例如它的 /handoff）来问。 */
@@ -409,6 +411,7 @@ export class SessionsRepo {
              repo_id = COALESCE(repo_id, ${old("repo_id")}),
              spawned_by = COALESCE(spawned_by, ${old("spawned_by")}),
              model = COALESCE(model, ${old("model")}),
+             model_by_user = CASE WHEN model IS NULL THEN ${old("model_by_user")} ELSE model_by_user END,
              lesson_run_id = COALESCE(lesson_run_id, ${old("lesson_run_id")}),
              checks_absent = COALESCE(checks_absent, ${old("checks_absent")}),
              pinned = MAX(pinned, ${old("pinned")})${source === "resume" ? resumed : role}
