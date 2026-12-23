@@ -18,6 +18,8 @@ export interface SessionActivity {
   lastOutput: string[];
   /** 最近一条合成报错是限额（用量、频率、过载、模型不可用）；没有时为 null 或缺省。 */
   limit?: LimitHit | null;
+  /** 这个 session 实际在用的模型（transcript 里最近一条回复的，或刚 /model 选的）。 */
+  model?: string;
   /**
    * kind 为 approval 时在等的是什么：startup = 启动对话框（信任文件夹、新的 MCP server），claude 还没开始，
    * 总控交的任务等用户回答完才送进去（BTL-262 审查）。其余（权限确认、AskUserQuestion）为 null 或缺省。

@@ -1,3 +1,4 @@
+import { capModel } from "../../shared/default-model";
 import { METRICS_DAYS_DEFAULT, type MetricsOverview } from "../../shared/metrics";
 import { execFile } from "node:child_process";
 import type { CoreHost } from "./host";
@@ -1015,6 +1016,8 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     signal: headlessAbort.signal, onUsage: recordHeadlessUsage, timeoutMs: MODEL_PROBE_TIMEOUT_MS, log: logger,
   };
   const probeModel = (model: string) => probeWithHeadless(probeDeps, model);
+  // 默认模型（BTL-311）：每次现读设置。模型探测不过它（要探的就是指定的那个模型）。
+  const capToDefault = (model: string | null): string | null => capModel(model, settings.get("defaultModel"));
   // 模型路由（3.0）：没有登记任何模型时每个调用点照旧用 2.1.0 的模型。
   const routingRepo = new RoutingRepo(db);
   const routing: RoutingService = new RoutingService({
@@ -1042,7 +1045,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
   const costGate: HeadlessExecDeps["costGate"] = (o) => costBreaker?.gate(o) ?? "ok";
   const judgeDeps: HeadlessExecDeps = {
     run: runHeadless, ready: () => healthReady, claude: () => health.claude(), baseEnv: process.env, sessions, now: Date.now, newRunId: randomUUID,
-    signal: headlessAbort.signal, onUsage: recordHeadlessUsage, ...availabilityHooks, routing, costGate, log: logger,
+    signal: headlessAbort.signal, onUsage: recordHeadlessUsage, ...availabilityHooks, routing, costGate, capModel: capToDefault, log: logger,
   };
   // 打断原因（7.4）：ask_user、需要你、卡住、权限确认和 AskUserQuestion 各记一条。inboxService、waitTracker 在下面才建好：调用时才用到。
   const interrupts = new InterruptRecorder({
@@ -1554,6 +1557,12 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     // transcript 显示这一轮没经过 Stop 就结束了（Esc 打断、API / 限额错误）：Claude Code 不触发 Stop，不记成在等输入的话，
     // 之后往里发消息、闲置自动关闭都认为它还在忙。at 之后已经有输入（UserPromptSubmit）就不动。
     onTurnEnd: (id, at) => onTurnEndedWithoutStop({ sessions, notify, stopped: sessionStopped }, id, at),
+    onModelSeen: () => notify(),
+    // /model 的选择记到 session 上，重开时不丢（BTL-311）。
+    onModelChosen: (id, model) => {
+      sessions.setModel(sessions.head(id)?.id ?? id, model, model !== null);
+      notify();
+    },
     // 撞限（BTL-312）：记健康状态 → 能换就换 → 告诉该知道的人。
     onLimit: (id, hit, at, transcriptModel) => {
       const account = hit.kind === "usage_limit" && limitScope(hit.message) === "account";
@@ -1611,6 +1620,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
   const transcriptExists = (id: string): boolean => transcriptLocator.state(id) !== "absent";
   const sessionService = new SessionService({
     knownModel: routing.registered,
+    actualModel: (id) => activityMonitor.get(id)?.model ?? null,
     tickets, sessions, settings, ticketService, pty, blocks,
     activity: (id) => activityMonitor.get(id),
     wakeHold: (id) => hibernator?.holdOf(id) ?? null,
@@ -1660,6 +1670,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
         : false;
       const preReview = kind === "ticket" && preReviewActive(ticketKey);
       return writeSessionGuide(paths.mcp, currentLang(), kind, lessons, {
+        defaultModel: settings.get("defaultModel"),
         index: plan ? { rows: plan.index, more: plan.indexMore, rest: plan.rest } : undefined,
         lessonsTool: kind === "ticket" && !!ticketKey && reviewLessons,
         drip,
@@ -1707,7 +1718,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
   // 交互 session 撞限后「换下一档继续」（3.0 模型路由）：按 session 的种类用 --resume 重新打开。
   const switcher = new SessionModelSwitcher({
     head: (id) => sessions.head(id),
-    setModel: (id, model) => sessions.setModel(id, model),
+    setModel: (id, model, byUser) => sessions.setModel(id, model, byUser),
     termIdOf: (id) => sessionService.termIdOf(id),
     kill: (termId) => pty.kill(termId),
     running: (termId) => pty.isOpen(termId),
@@ -1717,7 +1728,8 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
       if (h.featureId !== null) return sessionService.openFeature({ featureId: h.featureId, sessionId: h.id });
       return Promise.resolve({ ok: false, reason: "no_session" } as const);
     },
-    nextModel: (m) => routing.nextModel(m),
+    // 没记模型的 session 跑的是默认模型，下一档从它往下找。
+    nextModel: (m) => routing.nextModel(capToDefault(m)),
     autoSwitch: () => routing.autoSwitch(),
     now: Date.now, onChange: () => notify(), log: logger,
     onSwitched: (id, from, to, reason) => {
@@ -1832,6 +1844,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     ...availabilityHooks,
     routing,
     costGate,
+    capModel: capToDefault,
     costBase,
     log: logger,
   });
@@ -1862,6 +1875,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     onUsage: recordHeadlessUsage,
     ...availabilityHooks,
     routing,
+    capModel: capToDefault,
     costBase,
     log: logger,
   });
@@ -2309,6 +2323,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     sessions: openShipherdHeads,
     lastUserInputAt: (termId) => pty.lastUserInputAt(termId),
     openedAt: (termId) => pty.openedAt(termId),
+    relaunch: async (headId) => (sessionService.modelStale(headId, activityMonitor.get(headId)?.model) ? switcher.restart(headId) : null),
     // SHIPHERD_REFRESH_OPEN_QUIET_MS 只给 e2e 用（后台窗口模式下才算数）：它刚打开终端就要看自动换新，不想多等 1 分钟。
     openQuietMs: process.env.SHIPHERD_BACKGROUND_WINDOWS === "1" ? Number(process.env.SHIPHERD_REFRESH_OPEN_QUIET_MS) || undefined : undefined,
     // handoff 收进来时 ingest 已经把记忆同步排进队列（syncTicket / syncFeature）：/clear 之前等它写完（BTL-190 第 6 点）。
@@ -2552,6 +2567,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     sessions,
     // 下面三个 ForkService 都用链上现在的 head id 调。
     devLaunchOf: (id) => sessionService.devLaunchOf(id),
+    modelFor: (head) => sessionService.modelFor(head),
     transcriptExists,
     // 分叉第一轮的准数：被分叉的开发 session 存下的累计（BTL-239）。
     costBase,
@@ -4698,6 +4714,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
       memoryEnabled: () => memoryOn(settings),
       ticketPattern: () => settings.get("ticketPattern"),
       sessionModel: (m) => routing.sessionModel(m),
+      capModel: capToDefault,
       admission,
       stacks: new StackControl({ service: stackService, tickets: () => tickets.list(), features }),
       ticketOps: new TicketControl({ tickets, followups, ...ticketClose, rederive: ticketCloseDeps.rederive, notify: ticketCloseDeps.notify, now: Date.now, log: logger }),

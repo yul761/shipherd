@@ -1,3 +1,4 @@
+import { isModelName, isTier } from "../../shared/model-routing";
 import { renderBranch } from "../../shared/branch";
 import { LANG_SETTINGS } from "../../shared/i18n";
 import { isAbsolute } from "node:path";
@@ -325,6 +326,15 @@ export function normalizeSetting(key: EditableSettingKey, value: string): string
       const t = value.trim();
       if (!FLOW_DAILY_ASKS_RE.test(t) || Number(t) < 1 || Number(t) > MAX_FLOW_DAILY_ASKS) throw new SettingError(M().flowDailyAsks);
       return String(Number(t));
+    }
+    case "defaultModel": {
+      const t = value.trim();
+      const lower = t.toLowerCase();
+      if (!t) return "";
+      if (["opus", "sonnet", "haiku", "fable"].includes(lower)) return lower;
+      // high / mid / low 是路由的档位，claude --model 不认。
+      if (isModelName(t) && !isTier(lower)) return t;
+      throw new SettingError(M().badDefaultModel);
     }
     case "refreshThresholdTokens": {
       const t = value.trim();

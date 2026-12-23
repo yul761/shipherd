@@ -445,3 +445,16 @@ describe("SessionsRepo coordinator role across /resume (BTL-313)", () => {
     expect(repo.rootOf("a")).toBe("b");
   });
 });
+
+describe("a model the user picked (BTL-311)", () => {
+  it("is carried over to the session after /clear", () => {
+    const db = memDb();
+    insertTicket(new TicketsRepo(db), { key: "T-1", title: null, repoPath: "/r", workMode: "branch", worktreePath: null, branch: "feature/T-1", status: "active", statusManual: null, createdAt: 1, archivedAt: null });
+    const repo = new SessionsRepo(db);
+    repo.insertIfAbsent({ id: "a", ticketKey: "T-1", cwd: "/r", origin: "shipherd", createdAt: 1 });
+    repo.insertIfAbsent({ id: "b", ticketKey: "T-1", cwd: "/r", origin: "shipherd", createdAt: 2 });
+    repo.setModel("a", "opus", true);
+    repo.setReplacedBy("a", "b", "clear");
+    expect(repo.get("b")).toMatchObject({ model: "opus", modelByUser: true });
+  });
+});

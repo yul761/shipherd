@@ -1,3 +1,4 @@
+import { familyOf } from "../../../shared/default-model";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { NoChecksMark } from "./NoChecksMark";
 import type { OpenSessionResult, SessionView } from "../../../shared/types";
@@ -174,6 +175,11 @@ interface AreaProps {
   children?: ReactNode;
 }
 
+/** session 实际在用的模型（BTL-311）；不知道就不显示。 */
+export function ModelTag({ model }: { model?: string }) {
+  return model ? <span className="muted" data-testid="session-model" title={model}>{familyOf(model) ?? model}</span> : null;
+}
+
 /** session 条上的一个 session：切换 / 打开（休眠的打开就是唤醒），开着时换新和结束，关着时隐藏；能休眠的可以钉住。 */
 export function SessionButton({ s, panes, place }: { s: SessionView; panes: SessionPanes; place: string }) {
   const label = sessionLabel(s, S.untitledSession);
@@ -189,6 +195,7 @@ export function SessionButton({ s, panes, place }: { s: SessionView; panes: Sess
         <span className="place">{place}</span>
         {s.current && <span className="current-coordinator" title={S.currentCoordinatorHint}>{S.currentCoordinator}</span>}
         <span className="label">{label}</span>
+        <ModelTag model={s.runningModel} />
         <NoChecksMark reason={s.checksAbsent} />
         <SessionPreReviewChip sessionId={s.id} />
         <HibernateBadges s={s} />

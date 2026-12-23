@@ -36,6 +36,17 @@ export function BasicSettings({ report, onHealth, onRerunWizard }: { report: Hea
       <h2>{S.general}</h2>
       <LanguagePicker />
       {form.error && <p className="error">{form.error}</p>}
+      <div className="field">
+        {S.defaultModel}
+        <input className="mono" list="model-aliases" data-testid="setting-defaultModel" placeholder={S.defaultModelPlaceholder} {...textBlur("defaultModel")} />
+        <datalist id="model-aliases">
+          {["sonnet", "opus", "haiku", "fable"].map((m) => <option key={m} value={m} />)}
+        </datalist>
+        <p className="muted">{S.defaultModelHelp}</p>
+        <div className="actions">
+          <button onClick={() => void reset("defaultModel")}>{S.resetDefault}</button>
+        </div>
+      </div>
       {TEXT_FIELDS.map((k) => (
         <div key={k} className="field">
           {S.generalFields[k]}

@@ -28,6 +28,8 @@ export interface ForkDeps {
   recentQa: (rootSessionId: string, maxChars: number) => string;
   sessions: { rootOf(id: string): string | null; head(id: string): Session | null };
   devLaunchOf: (sessionId: string) => DevLaunch | null;
+  /** 带 --resume 时用哪个模型（默认模型的上限，BTL-311）；不给就用记在 session 上的。 */
+  modelFor?: (head: Session) => string | null;
   transcriptExists: (sessionId: string) => boolean;
   /**
    * 这个 session 存下的累计花费（transcript 里它最后一条 cost-state，readCostBase）；读不到为 null。
@@ -343,7 +345,7 @@ export class ForkService {
     const settingsPath = this.d.files.settings(launch?.settingsPath ?? null);
     if (!settingsPath) throw new ForkError("no_claude");
     const runId = this.d.newRunId();
-    const args = mode === "full" ? this.fullArgs(head, launch, settingsPath, runId) : strictForkArgs({ model: head.model, addDirs: launch?.addDirs ?? [], forkSettingsPath: settingsPath });
+    const args = mode === "full" ? this.fullArgs(head, launch, settingsPath, runId) : strictForkArgs({ model: this.d.modelFor ? this.d.modelFor(head) : head.model, addDirs: launch?.addDirs ?? [], forkSettingsPath: settingsPath });
     const at = this.d.now();
     const row = this.d.repo.create({ rootSessionId: root, mode, ticketKey: head.ticketKey, featureId: head.featureId, cwd: launch?.cwd ?? head.cwd, launchArgs: args, at, reaskOf });
     this.appendUser(row, head.id, userText);
@@ -358,7 +360,7 @@ export class ForkService {
     if (plan.cacheOk && launch) {
       return devForkArgs(launch, { forkSettingsPath, forkMcpConfigPath: plan.ownMcpConfig ? this.d.files.mcp(launch, runId) : null, plan });
     }
-    return strictForkArgs({ resumeSessionId: head.id, model: head.model, addDirs: launch?.addDirs ?? [], forkSettingsPath });
+    return strictForkArgs({ resumeSessionId: head.id, model: this.d.modelFor ? this.d.modelFor(head) : head.model, addDirs: launch?.addDirs ?? [], forkSettingsPath });
   }
 
   private async lightPrompt(row: ForkRow, question: string): Promise<string> {

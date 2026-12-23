@@ -3,6 +3,7 @@ import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { SessionActivity } from "../../shared/activity";
+import { capModel } from "../../shared/default-model";
 import { BlocksRepo } from "../db/blocks-repo";
 import { FeaturesRepo } from "../db/features-repo";
 import { SessionsRepo } from "../db/sessions-repo";
@@ -25,12 +26,14 @@ async function setup(opts: {
   mailState?: "busy" | "idle" | "closed";
   resume?: ControlHandlerDeps["resume"];
   wakeState?: ControlHandlerDeps["wakeState"];
+  defaultModel?: string;
 } = {}) {
   const db = memDb();
   const tickets = new TicketsRepo(db);
   const sessions = new SessionsRepo(db);
   const features = new FeaturesRepo(db);
   const settings = new SettingsRepo(db);
+  if (opts.defaultModel) settings.set("defaultModel", opts.defaultModel);
   const blocks = new BlocksRepo(db);
   const ticketService = new TicketService({ tickets, features, settings, now: () => 1, workspacesDir: tempDir("shipherd-ws-") });
   const featureService = new FeatureService({ features, tickets, now: () => 1 });
@@ -90,6 +93,7 @@ async function setup(opts: {
     ...(opts.stacks && { stacks: opts.stacks({ tickets, features }) }),
     ...(opts.resume && { resume: opts.resume }),
     ...(opts.wakeState && { wakeState: opts.wakeState }),
+    capModel: (m) => capModel(m, settings.get("defaultModel")),
     log: (m) => void logs.push(m),
   });
   const parent = join(tempDir("shipherd-code-"), "shop");
@@ -142,6 +146,15 @@ describe("controlHandler for a feature coordinator (design 2026-10-26)", () => {
     expect(r).toMatchObject({ ok: true, value: { sessionId: "s-1", model: "opus" } });
     expect(sessions.get("s-1")).toMatchObject({ model: "opus" });
     expect(spawned[0].args).toEqual(expect.arrayContaining(["--model", "opus"]));
+  });
+
+  it("starts child sessions on the default model, lowering a higher request and saying so (BTL-311)", async () => {
+    const { handle, base, spawned } = await setup({ defaultModel: "sonnet" });
+    const none = await handle({ ...base, op: "start_session", ticket: "dms-1", task: "a" });
+    expect(none).toMatchObject({ ok: true, value: { model: "sonnet" } });
+    const higher = await handle({ ...base, op: "start_session", ticket: "dms-1", task: "b", model: "opus" });
+    expect(higher).toMatchObject({ ok: true, value: { model: "sonnet", requestedModel: "opus" } });
+    for (const s of spawned) expect(s.args.join(" ")).toContain("--model sonnet");
   });
 
   it("asks for the repo when the ticket has several, and accepts it by name", async () => {

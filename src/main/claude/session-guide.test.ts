@@ -12,9 +12,8 @@ describe("session guide", () => {
   });
 
   it("所有 session 都有子代理的模型准则，只有总控有 start_session 的", () => {
-    expect(sessionGuide("zh", "ticket")).toContain('model: "opus"');
-    expect(sessionGuide("zh", "coordinator")).toContain('model: "opus"');
-    expect(sessionGuide("en", "ticket")).toContain('model: "opus"');
+    expect(sessionGuide("zh", "ticket")).toContain("子代理默认用 Sonnet");
+    expect(sessionGuide("en", "ticket")).toContain("Subagents use Sonnet");
     expect(sessionGuide("zh", "coordinator")).toContain("start_session");
     expect(sessionGuide("en", "coordinator")).toContain("start_session");
     expect(sessionGuide("zh", "ticket")).not.toContain("start_session");
@@ -105,7 +104,7 @@ describe("session guide", () => {
   it("复盘分析 session 没有 Shipherd 的工具：不提 ask_user、report、记忆和 CI，只留子代理的模型准则（lessons visibility task 7）", () => {
     for (const lang of ["zh", "en"] as const) {
       const g = sessionGuide(lang, "lessons");
-      expect(g).toContain('model: "opus"');
+      expect(g).toContain("Sonnet");
       for (const word of ["ask_user", "report", "remember", "send_message", "start_session", "CI"]) expect(g, word).not.toContain(word);
     }
     expect(/[\u4e00-\u9fff]/.test(sessionGuide("en", "lessons"))).toBe(false);
@@ -310,6 +309,25 @@ describe("pre-review and lessons switched off (BTL-308)", () => {
       }
       // 开着时照旧有
       expect(sessionGuide(lang, "coordinator")).toContain("pre_review_status");
+    }
+  });
+});
+
+describe("session guide and the default model (BTL-311)", () => {
+  it("never suggests opus by itself", () => {
+    for (const lang of ["zh", "en"] as const) {
+      for (const kind of ["ticket", "coordinator", "shipherd"] as const) expect(sessionGuide(lang, kind).toLowerCase()).not.toContain("opus");
+    }
+  });
+
+  it("takes the models for subagents and child sessions from the setting", () => {
+    for (const lang of ["zh", "en"] as const) {
+      const sonnet = sessionGuide(lang, "coordinator", [], { defaultModel: "sonnet" });
+      expect(sonnet.toLowerCase()).not.toContain("opus");
+      expect(sonnet).toContain("sonnet");
+      expect(sessionGuide(lang, "ticket", [], { defaultModel: "opus" })).toContain('model: "opus"');
+      expect(sessionGuide(lang, "ticket", [], { defaultModel: "claude-opus-5-6" })).toContain('model: "opus"');
+      expect(sessionGuide(lang, "coordinator", [], { defaultModel: "haiku" })).not.toContain("sonnet");
     }
   });
 });

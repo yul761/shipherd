@@ -1919,6 +1919,28 @@ describe("the live window's signals (BTL-190 7)", () => {
     });
   });
 
+  describe("the model in use (BTL-311)", () => {
+    const reply = { type: "assistant", timestamp: NEW, message: { model: "claude-sonnet-5-6", content: [{ type: "text", text: "ok" }] } };
+    const picked = { type: "system", subtype: "local_command", timestamp: NEW, content: "<local-command-stdout>Set model to `Opus 5.6`</local-command-stdout>" };
+
+    it("tells once when it is first read, and once for a /model pick", async () => {
+      let seen = 0;
+      const chosen: [string, string | null][] = [];
+      const h = harness({ onModelSeen: () => seen++, onModelChosen: (id, m) => chosen.push([id, m]) });
+      h.openSession("s1");
+      h.transcript("s1", say("go"), reply);
+      await h.beat();
+      await h.beat();
+      expect(seen).toBe(1);
+      expect(h.monitor.get("s1")?.model).toBe("claude-sonnet-5-6");
+      h.transcript("s1", picked);
+      await h.beat();
+      await h.beat();
+      expect(seen).toBe(2);
+      expect(chosen).toEqual([["s1", "opus"]]);
+    });
+  });
+
   describe("onTurnEnd: turns that end without a Stop hook (follow-up D)", () => {
     const apiError = (timestamp = NEW) => ({ type: "assistant", timestamp, isApiErrorMessage: true, message: { model: "<synthetic>", stop_reason: "stop_sequence", content: [{ type: "text", text: "limit" }] } });
     const duration = (timestamp = NEW) => ({ type: "system", subtype: "turn_duration", timestamp });

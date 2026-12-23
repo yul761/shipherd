@@ -1,3 +1,4 @@
+import { chosenModel } from "../../shared/default-model";
 import type { LimitHit } from "../../shared/availability";
 import { classifyLimit } from "../claude/limits";
 import { extractUserText } from "./discovery";
@@ -53,6 +54,10 @@ export interface TranscriptState {
   apiError: boolean;
   /** apiError 那条合成消息按限额分类的结果；不是限额、或没有 apiError 时为 null。 */
   apiLimit: LimitHit | null;
+  /** 最近一条回复实际用的模型。 */
+  model?: string;
+  /** 最近一次用户在终端里 /model 选的（null = 选回默认）。 */
+  modelChosen?: { model: string | null; at: number };
   /** apiError 那条记录的时间；没有 apiError 时为 null。 */
   apiErrorAt: number | null;
   /** apiError 那条记录的文字（认不出是哪种限额时记进日志，方便补规则）。 */
@@ -160,7 +165,17 @@ export function applyEntry(s: TranscriptState, entry: unknown): void {
   if (!isObj(entry) || entry.isSidechain === true) return;
   const message = isObj(entry.message) ? entry.message : null;
 
+  // /model 的输出是一条本地命令记录（BTL-311）。
+  const local = entry.type === "system" && typeof entry.content === "string" ? entry.content : entry.type === "user" && message && typeof message.content === "string" ? message.content : "";
+  const printed = /^<local-command-stdout>([\s\S]*)<\/local-command-stdout>\s*$/.exec(local)?.[1];
+  const chosen = printed === undefined ? null : chosenModel(printed);
+  if (chosen) {
+    s.modelChosen = { ...chosen, at: entryTime(entry) };
+    s.model = chosen.model ?? undefined;
+  }
+
   if (entry.type === "assistant" && message) {
+    if (typeof message.model === "string" && message.model !== "<synthetic>") s.model = message.model;
     s.apiError = entry.isApiErrorMessage === true || message.model === "<synthetic>";
     if (!s.apiError && typeof message.model === "string" && message.model) s.lastModel = message.model;
     // 后台任务靠通知或 TaskStop 清，没拿到结果的前台工具（被打断）在轮次结束时清掉

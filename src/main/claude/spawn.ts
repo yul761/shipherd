@@ -88,7 +88,7 @@ function cleanEnv(base: NodeJS.ProcessEnv, pathValue: string): Record<string, st
 /** 交互式终端里的 claude：挂上 ticket 和启动时的 session id。feature 总控没有 ticket（设计文档 2026-10-26）。 */
 export function sessionEnv(
   base: NodeJS.ProcessEnv,
-  x: { pathValue: string; ticketKey?: string; sessionId: string },
+  x: { pathValue: string; ticketKey?: string; sessionId: string; subagentModel?: string | null },
 ): Record<string, string> {
   const out = cleanEnv(base, x.pathValue);
   out.TERM = "xterm-256color";
@@ -96,7 +96,7 @@ export function sessionEnv(
   if (x.ticketKey !== undefined) out.SHIPHERD_TICKET = x.ticketKey;
   out.SHIPHERD_SESSION = x.sessionId;
   // 用户自己的环境里有就不动。
-  out.CLAUDE_CODE_SUBAGENT_MODEL ??= SUBAGENT_MODEL_DEFAULT;
+  out.CLAUDE_CODE_SUBAGENT_MODEL ??= x.subagentModel || SUBAGENT_MODEL_DEFAULT;
   out.CLAUDE_CODE_AUTO_COMPACT_WINDOW ??= AUTO_COMPACT_WINDOW_DEFAULT;
   bypassProxyForLoopback(out);
   return out;

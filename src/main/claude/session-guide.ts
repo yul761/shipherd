@@ -1,7 +1,9 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { capModel, familyOf } from "../../shared/default-model";
 import type { Lang } from "../../shared/i18n";
+import { SUBAGENT_MODEL_DEFAULT } from "./spawn";
 import type { SessionLesson } from "../../shared/lessons";
 
 /** 说明里写不下全文的规矩（BTL-274）：索引一行，全文在旁边的文件里、也能用 lessons 工具查，编辑匹配的文件时 hook 补送。 */
@@ -22,6 +24,27 @@ export type GuideKind = "ticket" | "coordinator" | "shipherd" | "lessons";
 /** 段落按开关取舍用的（BTL-308）：reviewLessons 是预审和复盘的内部开关。 */
 export interface GuideSwitches {
   reviewLessons: boolean;
+  /** 设置里的默认模型；没设是空字符串。 */
+  defaultModel: string;
+}
+
+/** 子代理用哪个模型：跟着设置里的默认模型说（BTL-311），不写死。 */
+function subagentLine(zh: boolean, def: string): string {
+  if (!def) {
+    return zh
+      ? "子代理默认用 Sonnet。做代码审查、查原因不明的问题、做架构判断这类活，需要时可以给 Agent 工具传 model 换更强的模型；读代码、搜索、跑命令这类活用默认就行。"
+      : "Subagents use Sonnet by default. For code review, a problem with an unknown cause, or an architecture call you may pass a stronger model to the Agent tool; for reading code, searching, or running commands the default is fine.";
+  }
+  const family = familyOf(def);
+  const sub = familyOf(capModel(SUBAGENT_MODEL_DEFAULT, def)!);
+  if (!family || family === sub) {
+    return zh
+      ? `默认模型设置是 ${def}：子代理一律用默认的就行（代码审查、查 bug、架构判断也一样），不要给 Agent 工具传更高的 model。`
+      : `The default model in Settings is ${def}: leave subagents on their default, including for code review, debugging and architecture calls, and do not pass a higher model to the Agent tool.`;
+  }
+  return zh
+    ? `默认模型设置是 ${def}。子代理默认用 ${sub}；做代码审查、查原因不明的问题、做架构判断时，调用 Agent 工具传 model: "${family}"，不要用更高的；读代码、搜索、跑命令这类活用默认就行。`
+    : `The default model in Settings is ${def}. Subagents use ${sub} by default; for code review, a problem with an unknown cause, or an architecture call pass model: "${family}" to the Agent tool and nothing higher; for reading code, searching, or running commands the default is fine.`;
 }
 
 export const GUIDE_SECTIONS: Array<(lang: Lang, kind: GuideKind, sw: GuideSwitches) => string | null> = [
@@ -33,17 +56,21 @@ export const GUIDE_SECTIONS: Array<(lang: Lang, kind: GuideKind, sw: GuideSwitch
       ? "Shipherd 会在后台盯着你的 PR 和 CI。push 之后不要循环查 CI（不要 gh run watch、gh pr checks --watch、sleep 轮询），直接结束这一轮；CI 跑完后 Shipherd 会把结果发给你。"
       : "Shipherd watches your PR and CI in the background. After you push, do not poll CI (no gh run watch, gh pr checks --watch, or sleep loops); just end your turn. Shipherd will send you the result when CI finishes.",
   // 子代理的模型：所有 session 都有。
-  (lang) =>
-    lang === "zh"
-      ? '子代理默认用 Sonnet。派子代理做代码审查、查原因不明的问题、做架构判断时，调用 Agent 工具要传 model: "opus"；读代码、搜索、跑命令这类活用默认就行。'
-      : 'Subagents use Sonnet by default. When you send a subagent to review code, chase a problem with an unknown cause, or make an architecture call, pass model: "opus" to the Agent tool; for reading code, searching, or running commands the default is fine.',
+  (lang, _kind, sw) => subagentLine(lang === "zh", sw.defaultModel),
   // 只有总控会用 start_session 开子 session。
-  (lang, kind) =>
-    kind !== "coordinator"
-      ? null
-      : lang === "zh"
-        ? "用 start_session 开子 session 时按任务选 model：范围小、目标明确的用 sonnet，需要判断的用 opus，拿不准就用 opus。"
-        : "When you open a child session with start_session, pick the model by task: sonnet for small, well-defined work, opus for work that needs judgment, and opus when unsure.",
+  (lang, kind, sw) => {
+    if (kind !== "coordinator") return null;
+    const zh = lang === "zh";
+    const def = sw.defaultModel;
+    if (def) {
+      return zh
+        ? `用 start_session 开子 session 时不用传 model，会用设置里的默认模型 ${def}；传更高的会被压到 ${def}，范围小、目标明确的活可以传更低的。`
+        : `When you open a child session with start_session you can leave model out: it uses the default model from Settings, ${def}. Anything higher is lowered to ${def}; small, well-defined work can take a lower one.`;
+    }
+    return zh
+      ? "用 start_session 开子 session 时一般不用传 model；范围小、目标明确的活可以传 sonnet。"
+      : "When you open a child session with start_session you can usually leave model out; small, well-defined work can take sonnet.";
+  },
   // 提问和汇报（BTL-190 第 2+3 点）：有 shipherd-sessions 的 session 都有 ask_user 和 report；Shipherd 总控的写在它自己那一段里，复盘分析 session 没有这些工具。
   (lang, kind) =>
     kind === "shipherd" || kind === "lessons"
@@ -169,6 +196,8 @@ export const GUIDE_SECTIONS: Array<(lang: Lang, kind: GuideKind, sw: GuideSwitch
 ];
 
 export interface GuideOptions {
+  /** 设置里的默认模型（BTL-311）。 */
+  defaultModel?: string;
   /** 原则的案例文件（有原则行时）。 */
   casesFile?: string;
   /** 写不下全文的规矩（BTL-274）。 */
@@ -238,7 +267,7 @@ function lessonsSection(lang: Lang, kind: GuideKind, lessons: SessionLesson[], o
 }
 
 export function sessionGuide(lang: Lang, kind: GuideKind, lessons: SessionLesson[] = [], opts: GuideOptions = {}): string {
-  const sw: GuideSwitches = { reviewLessons: opts.reviewLessons !== false };
+  const sw: GuideSwitches = { reviewLessons: opts.reviewLessons !== false, defaultModel: opts.defaultModel ?? "" };
   const parts = GUIDE_SECTIONS.map((s) => s(lang, kind, sw)).filter((s): s is string => !!s);
   const l = lessonsSection(lang, kind, lessons, opts);
   if (l) parts.push(l);

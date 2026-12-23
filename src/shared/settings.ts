@@ -12,6 +12,7 @@ export const EDITABLE_SETTINGS = [
   "ticketPattern",
   "memoryEnabled",
   "refreshThresholdTokens",
+  "defaultModel",
   "idleCloseMinutes",
   "sessionMemoryReserveMb",
   "sessionMemoryEstimateMb",

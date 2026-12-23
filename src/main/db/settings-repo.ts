@@ -31,6 +31,8 @@ export const SETTING_DEFAULTS = {
   memoryEnabled: "1",
   /** 上下文（最近一轮的 token 数）超过这么多时自动换新 session（计划 16）；0 = 关。手动和总控触发不看它。 */
   refreshThresholdTokens: "150000",
+  // 默认模型（BTL-311）：别名或模型名，Shipherd 开的 session 和后台 claude -p 不超过它；空 = 跟 Claude Code 自己的默认。
+  defaultModel: "",
   /**
    * Shipherd 的 session 停下超过这么多分钟、没有要你决定的事，就写 handoff、结束终端并隐藏（BTL-190 第 8 点）；0 = 关。
    * 「清理闲置」按钮不看它。
