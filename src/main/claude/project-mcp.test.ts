@@ -565,7 +565,7 @@ describe("projectMcpApprovalSettings: interactive sessions use the same approval
     const plain = projectMcpApprovalSettings([s.repo], s.p);
     expect(Object.keys(read(plain!))).not.toContain("hooks");
     const file = projectMcpApprovalSettings([s.repo], { ...s.p, gateCommand: '"/b/shipherd-hook"' });
-    // BTL-292：Bash 前只有一条，先过 shell 预筛选；检查关着时只有合并闸门。
+    // BTL-292：Bash 前只有一条，先过 shell 预筛选。
     const pre = [{ matcher: "Bash", hooks: [{ type: "command", command: prefilterBashHook('"/b/shipherd-hook" gate'), timeout: 10 }] }];
     // Bash 后（成功、失败）也只有一条：释放闸门的占位，加上记下推送、开 PR（工作流 W）。
     const post = { matcher: "Bash", hooks: [{ type: "command", command: '"/b/shipherd-hook" gate+ship', timeout: 10 }] };
@@ -576,16 +576,14 @@ describe("projectMcpApprovalSettings: interactive sessions use the same approval
     expect(JSON.parse(readFileSync(file!, "utf8"))).toEqual({ enabledMcpjsonServers: [], disabledMcpjsonServers: [], hooks: { PreToolUse: pre, PostToolUse: [post, skill, agent], PostToolUseFailure: [post] } });
   });
 
-  it("runs the merge gate, the push check and ship in one shipherd-hook per Bash event, with or without checks (BTL-292)", () => {
+  it("runs one shipherd-hook per Bash event (BTL-292)", () => {
     const s = setup();
     // 信箱的 hook 是另外一条：只有这个 session 有信箱目录时才起 shipherd-hook（mailbox 模式），这里不算它。
     const mailboxCommand = mailboxHookCommand('"/b/h"', "/m", "darwin");
-    for (const checks of [undefined, { editTimeoutSec: 8, pushTimeoutSec: 600 }]) {
-      const hooks = JSON.parse(readFileSync(projectMcpApprovalSettings([s.repo], { ...s.p, gateCommand: '"/b/h"', mailboxCommand, checks })!, "utf8")).hooks as Record<string, { matcher: string; hooks: { command: string }[] }[]>;
-      for (const event of ["PreToolUse", "PostToolUse", "PostToolUseFailure"]) {
-        const bash = hooks[event].flatMap((g) => (new RegExp(`^(${g.matcher})$`).test("Bash") ? g.hooks : [])).filter((h) => h.command !== mailboxCommand);
-        expect(bash.map((h) => h.command.split('"/b/h"').length - 1), `${event} ${checks ? "checks" : "no checks"}`).toEqual([1]);
-      }
+    const hooks = JSON.parse(readFileSync(projectMcpApprovalSettings([s.repo], { ...s.p, gateCommand: '"/b/h"', mailboxCommand })!, "utf8")).hooks as Record<string, { matcher: string; hooks: { command: string }[] }[]>;
+    for (const event of ["PreToolUse", "PostToolUse", "PostToolUseFailure"]) {
+      const bash = hooks[event].flatMap((g) => (new RegExp(`^(${g.matcher})$`).test("Bash") ? g.hooks : [])).filter((h) => h.command !== mailboxCommand);
+      expect(bash.map((h) => h.command.split('"/b/h"').length - 1), event).toEqual([1]);
     }
   });
 
@@ -606,39 +604,16 @@ describe("projectMcpApprovalSettings: interactive sessions use the same approval
     expect(Object.keys(read(projectMcpApprovalSettings([s.repo], { ...s.p, mailboxCommand: "MB" })!))).not.toContain("hooks");
   });
 
-  it("for a coordinator's brain digest, also runs the mailbox hook on every prompt and after startup, resume, clear and compact, next to the lessons reset (BTL-280)", () => {
+  it("for a coordinator's brain digest, also runs the mailbox hook on every prompt and after startup, resume, clear and compact, (BTL-280)", () => {
     const s = setup();
-    const lessons = { command: "LD", resetCommand: "LR" };
-    const hooks = JSON.parse(readFileSync(projectMcpApprovalSettings([s.repo], { ...s.p, gateCommand: "/b/h", mailboxCommand: "MB", lessons, brainDigest: true })!, "utf8")).hooks;
+    const hooks = JSON.parse(readFileSync(projectMcpApprovalSettings([s.repo], { ...s.p, gateCommand: "/b/h", mailboxCommand: "MB", brainDigest: true })!, "utf8")).hooks;
     const mailbox = { type: "command", command: "MB", timeout: 10 };
     expect(hooks.UserPromptSubmit).toEqual([{ hooks: [mailbox] }]);
-    expect(hooks.SessionStart).toEqual([
-      { matcher: "startup|clear|compact", hooks: [{ type: "command", command: "LR", timeout: 10 }] },
-      { matcher: "startup|resume|clear|compact", hooks: [mailbox] },
-    ]);
+    expect(hooks.SessionStart).toEqual([{ matcher: "startup|resume|clear|compact", hooks: [mailbox] }]);
     // ticket 的 session（没有 brainDigest）没有这两个。
-    const member = JSON.parse(readFileSync(projectMcpApprovalSettings([s.repo], { ...s.p, gateCommand: "/b/h", mailboxCommand: "MB", lessons })!, "utf8")).hooks;
+    const member = JSON.parse(readFileSync(projectMcpApprovalSettings([s.repo], { ...s.p, gateCommand: "/b/h", mailboxCommand: "MB" })!, "utf8")).hooks;
     expect(member.UserPromptSubmit).toBeUndefined();
-    expect(member.SessionStart).toHaveLength(1);
-  });
-
-  it("with the lessons drip, sends matching lessons after edits and resets on startup, clear and compact (BTL-274)", () => {
-    const s = setup();
-    const hooks = JSON.parse(readFileSync(projectMcpApprovalSettings([s.repo], { ...s.p, gateCommand: "/b/h", lessons: { command: "LD", resetCommand: "LR" } })!, "utf8")).hooks;
-    expect(hooks.PostToolUse.at(-1)).toEqual({ matcher: "Edit|Write|MultiEdit|NotebookEdit", hooks: [{ type: "command", command: "LD", timeout: 10 }] });
-    expect(hooks.SessionStart).toEqual([{ matcher: "startup|clear|compact", hooks: [{ type: "command", command: "LR", timeout: 10 }] }]);
-    expect(Object.keys(read(projectMcpApprovalSettings([s.repo], { ...s.p, lessons: { command: "LD", resetCommand: "LR" } })!))).not.toContain("hooks");
-  });
-
-  it("with checks on, adds the edit check after Edit|Write|MultiEdit and the push check before Bash (contract 4.5)", () => {
-    const s = setup();
-    const hooks = JSON.parse(readFileSync(projectMcpApprovalSettings([s.repo], { ...s.p, gateCommand: "/b/h", checks: { editTimeoutSec: 8, pushTimeoutSec: 600 } })!, "utf8")).hooks;
-    // 合并闸门和 push 前检查合成一条（BTL-292）：预算照旧写在命令行上，超时照旧是检查的预算多留 30 秒。
-    expect(hooks.PreToolUse).toEqual([{ matcher: "Bash", hooks: [{ type: "command", command: prefilterBashHook("/b/h gate+check-push --budget-ms 600000"), timeout: 630 }] }]);
-    expect(hooks.PostToolUse.at(-1)).toEqual({ matcher: "Edit|Write|MultiEdit", hooks: [{ type: "command", command: "/b/h check --budget-ms 8000", timeout: 11 }] });
-    expect(hooks.PostToolUseFailure).toEqual([{ matcher: "Bash", hooks: [{ type: "command", command: "/b/h gate+ship", timeout: 10 }] }]);
-    // 没有 hook 程序就没有检查。
-    expect(Object.keys(read(projectMcpApprovalSettings([s.repo], { ...s.p, checks: { editTimeoutSec: 8, pushTimeoutSec: 600 } })!))).not.toContain("hooks");
+    expect(member.SessionStart).toBeUndefined();
   });
 
   it("writes the given tools as permissions.allow; without any there is no permissions key", () => {

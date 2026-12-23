@@ -3,7 +3,7 @@
 import { z } from "zod";
 import { headlessArgs } from "../claude/headless";
 import { toCliJsonSchema, validate } from "../handoff/schema";
-import type { ExecRun } from "../prereview/model";
+import type { ExecRun } from "../handoff/headless-exec";
 import { stripModelTags } from "../util/judge-text";
 import { normalizePath } from "../../shared/glob";
 import { INTAKE_RISKS, INTAKE_SIZES, type IncomingTicket, type IntakeRisk, type IntakeSize } from "../../shared/intake";

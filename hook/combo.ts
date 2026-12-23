@@ -1,12 +1,11 @@
-import { runPushCheck, type CheckHookDeps, type CheckRunOptions } from "./check";
 import { runGate, type GateDeps } from "./gate";
 import { ship } from "./shipherd-hook";
 
 /**
  * 组合模式（BTL-292）：一个 hook 进程里同时做几步，每次 Bash 调用少起几个 shipherd-hook（每个都是一整个 Node 运行时，
- * Windows 上外面还套一层 Git Bash）。模式写成用 + 连起来的步骤：`gate+check-push`（PreToolUse）、`gate+ship`（PostToolUse、
- * PostToolUseFailure）。每一步和它的单独模式（`gate`、`check-push`、不带参数）是同一个函数、同样的参数和预算，
- * 单独模式照旧可用（已经开着的 session 用的还是旧的 approve-*.json）。
+ * Windows 上外面还套一层 Git Bash）。模式写成用 + 连起来的步骤：`gate+ship`（PostToolUse、PostToolUseFailure）。每一步和它的单独模式
+ * （`gate`、不带参数）是同一个函数、同样的参数和预算，单独模式照旧可用（已经开着的 session 用的还是旧的 approve-*.json）。
+ * `check-push` 是删掉了的一步（BTL-314）：旧 settings 里还写着 `gate+check-push`，认得它、什么都不做，闸门照跑。
  */
 export type ComboStep = "gate" | "check-push" | "ship";
 
@@ -22,7 +21,6 @@ export function parseCombo(mode: string | undefined): ComboStep[] | null {
 
 export interface ComboDeps {
   gate: GateDeps;
-  check: CheckHookDeps;
   now(): number;
 }
 
@@ -39,7 +37,6 @@ export async function runCombo(
   raw: string,
   env: NodeJS.ProcessEnv,
   deps: ComboDeps,
-  opts: CheckRunOptions,
   outs: string[],
   pending: Promise<void>[] = [],
 ): Promise<string> {
@@ -49,8 +46,7 @@ export async function runCombo(
     let out = "";
     try {
       if (step === "gate") out = await runGate(raw, env, deps.gate);
-      else if (step === "check-push") out = await runPushCheck(raw, env, deps.check, opts);
-      else ship(raw, env, deps.now());
+      else if (step === "ship") ship(raw, env, deps.now());
     } catch {
       out = "";
     }
@@ -64,7 +60,7 @@ export async function runCombo(
 /**
  * 进程要因为没接住的异常退出时，组合模式该写出去的各步输出（BTL-292 后续）。几步同时跑，异常可能来自别的步骤，
  * 而闸门还在等结果：它的拒绝不能跟着丢（以前依次跑时，闸门总是先回答完）。所以闸门还没回答就等它，最多 waitMs；
- * 别的步骤只取此刻已经有的输出：调用方随后要杀掉还在跑的检查命令，被杀出来的「失败」不算数。
+ * 别的步骤只取此刻已经有的输出。
  * outs、pending 是 runCombo 从空数组开始填的（位置和 steps 一一对应）。
  */
 export async function outsOnCrash(steps: readonly ComboStep[], outs: readonly string[], pending: readonly Promise<void>[], waitMs: number): Promise<string[]> {

@@ -57,30 +57,6 @@ export const SETTING_DEFAULTS = {
   language: "auto",
   /** 请你 review 的查询：all = 账号能看到的所有仓库，registered = 只看 Shipherd 登记过的（UI 重做第 1 层）。 */
   reviewRequestScope: "all",
-  /** 准入策略的版本：每次改策略（任一层）加一，评分时写进 score_policy_version。不在设置页上。 */
-  admissionPolicyVersion: "1",
-  /** 每隔几天自动备份一次全部配置到 <SHIPHERD_HOME>/backups（契约 4.3）；0 = 关（默认）。 */
-  configBackupIntervalDays: "0",
-  /** 自动备份留几个（最新的）。 */
-  configBackupKeep: "10",
-  /** 多少天没导出也没备份就提醒一次；0 = 不提醒。 */
-  configExportReminderDays: "30",
-  /** 上次手动导出的时间（毫秒，字符串）；空 = 从没导出过。不在设置页上。 */
-  configLastExportAt: "",
-  /** 确定性检查（契约 4.5）的总开关：1 开 0 关。关掉后编辑和 push 时都不检查。 */
-  checksEnabled: "1",
-  /** 一次编辑的检查最多用几秒（1–30）；hook 自己的超时是它加 3。 */
-  checksEditTimeoutSec: "8",
-  /** push 前的检查最多用几秒（10–3600）。 */
-  checksPushTimeoutSec: "600",
-  /** 仓库现状扫描（工作流 E2）：标记文件和 CI 都认不出时，让 claude 只读地看一遍补上（auto）；off = 不调模型。 */
-  baselineInfer: "auto",
-  /** 配置文件改过后，开 session 时在后台重扫（只跑不调模型的两层）：1 开 0 关。 */
-  baselineAutoRescan: "1",
-  /** session guide 里一个仓库的档案最多几个字符（200–4000）。 */
-  baselineGuideChars: "1200",
-  /** 一次存量扫描最多看几个文件（100–500000），超了记成截断。 */
-  legacyScanMaxFiles: "50000",
   /** 模型路由（3.0）：每月配额，JSON 数组 [{ target: "tier:high" | "model:<名字>", unit: "usd" | "tokens", monthly }]；空 = 不限。 */
   routingQuotas: "",
   /** 配额的两个软阈值（百分比，逗号分隔）：到第一个时低价值任务降档，到第二个时只有关键任务用高档。 */
@@ -133,33 +109,11 @@ export const SETTING_DEFAULTS = {
   externalCiRerun: "0",
   externalIssuePost: "0",
   externalPushNotification: "0",
-  /** 工作流 G：预审完成后自动把 review 简报贴进 PR 描述。 */
-  externalPrBriefPost: "0",
   /** 工作流 N：自动接活缺信息时到 tracker 上提问；开工时把 ticket 改成进行中。 */
   externalIntakeTrackerComment: "0",
   externalIntakeTrackerStatus: "0",
   /** BTL-273：工作流程里 Shipherd 替 session 请 Copilot / Codex review。关着时提醒 session 自己请。 */
   externalPrReviewRequest: "0",
-  /** 工作流 G：开发 session 交证据、提 PR 前后台预审（复跑、对照规矩、核对证据），结果送回 session：1 开 0 关。 */
-  preReviewEnabled: "0",
-  /** BTL-271：预审同时最多跑几个（1–8）。不同 worktree 的可以同时跑，同一个 worktree 的一个接一个。新装 2；升级上来的迁移 60 写成 1（以前一次一个）。 */
-  preReviewConcurrency: "2",
-  /** 工作流 D：一次分析加了或命中了规矩以后自动判那个仓库（只推荐，除非 admission.autoConfirm）：1 开 0 关。 */
-  lessonsAutoAdmit: "0",
-  /** 工作流 D：每天把已确认的规矩归成原则，session 说明里写原则 + 案例文件：1 开 0 关。 */
-  lessonsPrinciples: "0",
-  /** 工作流 D：session 说明最多保留 10 条核心规矩：1 开 0 关。 */
-  lessonsCoreGuide: "0",
-  /** BTL-274：模型找到的「合并相似规矩」建议直接接受（批次照样能撤销）：1 开 0 关（默认要你点一下）。 */
-  lessonsMergeAuto: "0",
-  /** BTL-274：上一次找相似规矩的时间（毫秒）。不在设置页上。 */
-  lessonsMergeSuggestedAt: "",
-  /** 校准页「标为已校准」的时间（毫秒，字符串）；空 = 没校准过（策略页显示「未校准的默认值」）。不在设置页上。 */
-  admissionCalibratedAt: "",
-  /** 原则上一次每日重新分组的时间（毫秒）；重启以后也不会当天再分一次。 */
-  lessonsPrinciplesRegroupedAt: "",
-  /** 工作流 F：上一次阈值复查的时间（毫秒）；复查按 review.intervalDays 隔开。不在设置页上。 */
-  backtestThresholdReviewAt: "",
   /** 后台任务（工作流 L）什么时候跑：anytime（随时，默认）、idle（只在空闲时）、hours（只在 bgHours 里）、idle_or_hours。 */
   bgWindow: "anytime",
   /** 后台任务可以跑的小时（本地时间，可以跨午夜，逗号分开写几段）。 */

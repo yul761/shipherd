@@ -104,56 +104,8 @@ export const IPC = {
   prOpen: "pr:open",
   /** 终端里点的链接（BTL-257）：在系统浏览器里打开，主进程只放行 http / https。 */
   linkOpen: "link:open",
-  lessonsState: "lessons:state",
-  lessonsAct: "lessons:act",
-  lessonsRuns: "lessons:runs",
-  lessonsRun: "lessons:run",
-  lessonsPending: "lessons:pending",
-  /** 批次历史（契约 4.4）：列表和一个批次的明细。撤销走 lessons:act 的 undoBatch。 */
-  lessonsBatches: "lessons:batches",
-  lessonsBatch: "lessons:batch",
-  /** 规矩准入（工作流 D）：向导的运行、估算和动作；校准页；原则重新分组。 */
-  admissionState: "admission:state",
-  wizardEstimate: "admission:wizard-estimate",
-  wizardAct: "admission:wizard-act",
-  calibrationSample: "admission:calibration-sample",
-  calibrationStats: "admission:calibration-stats",
-  calibrationAct: "admission:calibration-act",
-  principlesRegroup: "admission:principles-regroup",
-  /** 三层准入策略（契约 4.2）。 */
-  policiesGet: "policies:get",
-  policiesSet: "policies:set",
-  /** 导入导出（契约 4.3）。文件选择框在主进程里开。 */
-  configStatus: "config:status",
-  /** 确定性检查（契约 4.5）：某一层看到的检查、一条检查的命中、页面上的操作、从规矩生成草稿。 */
-  checksView: "checks:view",
-  checksHits: "checks:hits",
-  checksAct: "checks:act",
-  checksDraft: "checks:draft",
-  /** 仓库现状（工作流 E2）：页面数据、扫描 / 取消 / 建检查 / 标记文件表的改动、某一层的标记文件表、一个范围的摘要。 */
-  baselinesView: "baselines:view",
-  baselinesAct: "baselines:act",
-  baselinesRules: "baselines:rules",
-  baselinesSummary: "baselines:summary",
-  /** 存量扫描：列表、开始 / 取消、一次扫描的明细。 */
-  legacyView: "legacy:view",
-  legacyAct: "legacy:act",
-  legacyViolations: "legacy:violations",
-  /** 导出成 lint：导出记录、导出 / 丢弃 / 推送 / 开 PR / 打开 worktree。 */
-  checkExportList: "checkExport:list",
-  checkExportAct: "checkExport:act",
-  /** 回测和自动升降级（工作流 F）：检查页的回测、分数、影子进度；重跑、清除复查、撤销、阈值复查。 */
-  backtestView: "backtest:view",
-  backtestAct: "backtest:act",
-  configExport: "config:export",
-  configImportPreview: "config:importPreview",
-  configImportRetarget: "config:importRetarget",
-  configImportApply: "config:importApply",
-  configBackupNow: "config:backupNow",
-  configOpenBackups: "config:openBackups",
-  /** Claude 可用状态（限流、模型不可用）和复盘的暂停。 */
+  /** Claude 可用状态（限流、模型不可用）。 */
   availabilityGet: "availability:get",
-  availabilityAct: "availability:act",
   /** 设置页「模型路由」（3.0）。 */
   routingView: "routing:view",
   routingAct: "routing:act",
@@ -199,19 +151,13 @@ export const IPC = {
   interruptsAct: "interrupts:act",
   profilesGet: "profiles:get",
   profilesScan: "profiles:scan",
-  /** 预审、就绪、风险、简报、review 效果（工作流 G）。 */
+  /** 就绪和风险（工作流 G）。 */
   prAssessment: "review:assessment",
-  preReviewRun: "review:run",
-  briefRegenerate: "review:brief:regenerate",
-  briefPost: "review:brief:post",
   prPolicyGet: "review:policy:get",
   prPolicySet: "review:policy:set",
-  reviewEffect: "review:effect",
+  /** 设置页的仓库和产品两层能选哪些。 */
+  policyLayers: "policy:layers",
   reviewQueue: "review:queue",
-  /** 预审看得见（BTL-271）：一批 ticket / session / PR 的预审徽标、整个预审队列、队列上的取消和插队。 */
-  preReviewStatus: "prereview:status",
-  preReviewQueue: "prereview:queue",
-  preReviewQueueAct: "prereview:queueAct",
   /** 栈式 PR（工作流 K）。 */
   stacksList: "stacks:list",
   stacksRebase: "stacks:rebase",
@@ -297,10 +243,10 @@ export const INVOKE_CHANNELS: readonly string[] = [
   IPC.shipherdView, IPC.dailyBrief, IPC.shipherdOpenSession, IPC.messagesList, IPC.metricsView,
   IPC.sessionsOpen, IPC.sessionsUnclaimed, IPC.sessionsUnclaimedCount, IPC.sessionsClaim, IPC.sessionsDismiss, IPC.sessionsHide, IPC.sessionsUnhide, IPC.sessionsRefresh, IPC.sessionsCloseIdle, IPC.sessionsDeleteHidden, IPC.sessionsPin, IPC.sessionsWake, IPC.sessionOpenFix, IPC.activityDismiss, IPC.usageSummary,
   IPC.ptyKill, IPC.healthGet, IPC.healthInstallHooks, IPC.healthUninstallHooks, IPC.dialogPickDir,
-  IPC.mergeEvents, IPC.prWatchList, IPC.prStages, IPC.prOpen, IPC.linkOpen, IPC.lessonsState, IPC.lessonsAct, IPC.lessonsRuns, IPC.lessonsRun, IPC.lessonsPending,
-  IPC.lessonsBatches, IPC.lessonsBatch, IPC.policiesGet, IPC.policiesSet, IPC.checksView, IPC.checksHits, IPC.checksAct, IPC.checksDraft,
-  IPC.baselinesView, IPC.baselinesAct, IPC.baselinesRules, IPC.baselinesSummary, IPC.legacyView, IPC.legacyAct, IPC.legacyViolations, IPC.checkExportList, IPC.checkExportAct, IPC.backtestView, IPC.backtestAct, IPC.configStatus, IPC.configExport, IPC.configImportPreview, IPC.configImportRetarget, IPC.admissionState, IPC.wizardEstimate, IPC.wizardAct, IPC.calibrationSample, IPC.calibrationStats, IPC.calibrationAct, IPC.principlesRegroup,
-  IPC.configImportApply, IPC.configBackupNow, IPC.configOpenBackups, IPC.availabilityGet, IPC.availabilityAct, IPC.ciResend, IPC.routingView, IPC.routingAct, IPC.costView, IPC.costSet, IPC.costResume, IPC.costBreakers, IPC.backgroundStatus, IPC.backgroundAct, IPC.sessionsSwitchModel, IPC.sessionsDismissLimit, IPC.sessionsLimits, IPC.nowView, IPC.turnBoard, IPC.turnSendToAgent, IPC.turnHomeOpened, IPC.viewsRefresh, IPC.inboxList, IPC.inboxAnswer, IPC.inboxBehalf,
+  IPC.mergeEvents, IPC.prWatchList, IPC.prStages, IPC.prOpen, IPC.linkOpen,
+
+
+  IPC.availabilityGet, IPC.ciResend, IPC.routingView, IPC.routingAct, IPC.costView, IPC.costSet, IPC.costResume, IPC.costBreakers, IPC.backgroundStatus, IPC.backgroundAct, IPC.sessionsSwitchModel, IPC.sessionsDismissLimit, IPC.sessionsLimits, IPC.nowView, IPC.turnBoard, IPC.turnSendToAgent, IPC.turnHomeOpened, IPC.viewsRefresh, IPC.inboxList, IPC.inboxAnswer, IPC.inboxBehalf,
   IPC.followupsList, IPC.followupsSetStatus, IPC.handoffsList, IPC.handoffsRun, IPC.jobsRunNightly,
   IPC.settingsGet, IPC.settingsSet, IPC.settingsReset, IPC.settingsDetectTrackerTools, IPC.settingsFeaturePolicy, IPC.settingsPolicyPatch,
   IPC.externalAuditList,
@@ -308,8 +254,8 @@ export const INVOKE_CHANNELS: readonly string[] = [
   IPC.interruptsState, IPC.interruptsAct, IPC.profilesGet, IPC.profilesScan,
   IPC.stacksList, IPC.stacksRebase, IPC.stacksLayerMode, IPC.stacksRestore, IPC.stacksRemove, IPC.stacksPolicyGet, IPC.stacksPolicySet, IPC.stacksPolicyLayers,
   IPC.intakeView, IPC.intakeEffect, IPC.intakePolicyGet, IPC.intakePolicySet, IPC.intakeClassify, IPC.intakePoll, IPC.intakeAct,
-  IPC.prAssessment, IPC.preReviewRun, IPC.briefRegenerate, IPC.briefPost, IPC.prPolicyGet, IPC.prPolicySet, IPC.reviewEffect, IPC.reviewQueue,
-  IPC.preReviewStatus, IPC.preReviewQueue, IPC.preReviewQueueAct,
+  IPC.prAssessment, IPC.prPolicyGet, IPC.prPolicySet, IPC.policyLayers, IPC.reviewQueue,
+
   IPC.memoryView, IPC.memoryWhy, IPC.memUsageHistory, IPC.convList, IPC.convSearch,
   IPC.forkAsk, IPC.forkSendConclusion, IPC.forkReaskFull, IPC.forkList, IPC.forkRemember, IPC.convSend, IPC.inboxReports,
   IPC.appAutostartGet, IPC.appAutostartSet, IPC.appKeepAwakeGet, IPC.appKeepAwakeSet, IPC.appLanguage, IPC.clipboardRead, IPC.clipboardWrite,

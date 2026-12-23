@@ -70,7 +70,7 @@ describe("turnSentence", () => {
     const base = { stackId: 1, stackName: "s", branch: "c", ticketKey: "C", prNumber: null };
     expect(say(shipherd({ kind: "stack", stack: { ...base, reason: "markers", files: ["b.txt"], where: "local" }, target: null }))).toBe("栈里有一层带着冲突标记，没推出去");
     expect(say(shipherd({ kind: "stack", stack: { ...base, reason: "held_below", branches: ["c", "d"], by: "b" }, target: null }))).toBe("栈里有一层带着冲突标记，没推出去");
-    expect(say(shipherd({ kind: "lessons_paused" }))).toBe("Shipherd 要你点一下");
+    expect(say(shipherd({ kind: "shared_mcp_failed", error: "x" }))).toBe("Shipherd 要你点一下");
     setUiLang("en");
     expect(say(waiting("review"))).toBe("2 comments to triage");
     expect(say(shipherd({ kind: "approval", target: T, title: null }))).toBe("Waiting for you to confirm a permission prompt");

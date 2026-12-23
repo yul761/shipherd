@@ -1,6 +1,6 @@
 // 同仓库冲突预判（设计补充 ws-n 第 5.1 节）：只读，不写合并闸门的表。
 import { normalizePath } from "../../shared/glob";
-import { defaultBase, type GitRun } from "../prereview/diff";
+import { defaultBase, type GitRun } from "../util/git-base";
 
 const norm = (p: string, ci: boolean): string => {
   const s = normalizePath(p.trim());

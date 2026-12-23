@@ -112,8 +112,6 @@ describe.each<[string, StackRunMode | undefined]>([["--update-refs", undefined],
 
     const create = fake.calls.find((c) => c.fn === "prCreate")!.args[0] as CreatePr;
     expect(create).toMatchObject({ base: "main", head: "b", draft: false, title: "B title b" });
-    expect(create.body.indexOf("brief for b")).toBeLessThan(create.body.indexOf("b one"));
-    expect(w.posted).toEqual(["https://github.com/acme/app/pull/100"]);
     const layers = w.repoT.layers(id);
     expect(layers.map((l) => l.state)).toEqual(["merged", "ready", "branch_only", "branch_only"]);
     expect(layers[1]!.prNumber).toBe(100);
@@ -297,7 +295,6 @@ describe("StackService draft layers", () => {
     await w.svc.onMerged({ url: "https://github.com/acme/app/pull/1", number: 1, headSha: head, headBranch: "a" }, w.repo);
     const nb = fake.prs.get(100)!;
     expect(nb).toMatchObject({ isDraft: false, base: "main", labels: [], title: "B title b" });
-    expect(nb.body).toContain("brief for b");
     expect(nb.body.split("\n")[0]).not.toMatch(/#1\b/);
     expect(w.repoT.layer(lb!.id)).toMatchObject({ state: "ready", mode: "branch", draftSince: null });
     // c 仍是 draft，k/n 和依赖行跟着变：现在是 3/4，依赖 #100

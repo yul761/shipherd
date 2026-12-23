@@ -19,8 +19,8 @@ function setup() {
     tickets: { get: (k) => tickets.find((t) => t.key === k) ?? null, list: () => tickets },
     featureName: (id) => features.find((f) => f.id === id)?.name ?? null,
     productsOf: () => [], productName: () => null, slugOf: slug,
-    prs: { byTicket: () => [] }, stages: { forTicket: () => [] }, preReviews: { latestFor: () => null, latestForBranch: () => null },
-    headSha: async () => null, level: () => "semi", mailbox: { send: () => {}, withdraw: () => false },
+    prs: { byTicket: () => [] }, stages: { forTicket: () => [] },
+    level: () => "semi", mailbox: { send: () => {}, withdraw: () => false },
     recipient: () => null, coordinator: () => null, session: () => null,
     requestBotReview: async () => ({ ok: true, via: "api" }), reviewCommentCount: async () => 0, ghCwd: () => null, now: () => 1, log: () => {}, onChange: () => {},
   });

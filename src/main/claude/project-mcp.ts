@@ -5,7 +5,7 @@ import { closeSync, fstatSync, lstatSync, openSync, readdirSync, readFileSync, r
 import { basename, dirname, join, resolve } from "node:path";
 import { MEMORY_WRITE_MATCHER } from "../../shared/memory-write";
 import { prefilterBashHook } from "../../shared/hook-prefilter";
-import { POST_BASH_COMBO, PRE_BASH_COMBO } from "../../shared/hook-modes";
+import { POST_BASH_COMBO } from "../../shared/hook-modes";
 import { renameWithRetrySync } from "../util/fs-retry";
 import { GIT_SAFE_ARGS, gitBinary } from "../util/git-path";
 import { perfOp } from "../diag/perf-stats";
@@ -398,21 +398,16 @@ export function projectMcpConfigs(cwd: string, p: ProjectMcpPaths): string[] {
  */
 /**
  * allowTools：不用确认就能调用的工具（写进 permissions.allow），空的或者不给就不写。
- * checks：确定性检查打开时给（契约 4.5）：编辑后跑 `check`，Bash 前跑 `check-push`（和合并闸门合成一条 `gate+check-push`，BTL-292）；hook 的超时比检查的预算多留几秒，
- * 检查自己到点就放行，不会被 Claude Code 当成 hook 超时。预算也写在命令行上（--budget-ms）：session 开着时把设置调大，
- * 快照里的预算变了，但这份 settings 里的超时不会变，hook 按两者里小的那个跑。
  */
 export function projectMcpApprovalSettings(
   /** 第一个是 session 的目录（cwd），后面是这个 session 涉及的仓库路径；审批只取 cwd 和 cwd 所在仓库的主目录（approvalDirs）。 */
   dirs: string[],
   p: ProjectMcpPaths & {
-    gateCommand?: string; allowTools?: readonly string[]; checks?: { editTimeoutSec: number; pushTimeoutSec: number };
+    gateCommand?: string; allowTools?: readonly string[];
     /** 信箱（BTL-245）的 hook 命令（mailboxHookCommand）：每次工具调用之后跑，信箱为空时只是一次 test。要有 gateCommand 才挂。 */
     mailboxCommand?: string;
     /** 总控（epic 总控、全局总控，BTL-280）：用户发话、开始 / 清空 / 压缩时也跑信箱 hook，只送大脑的变化摘要。要有 mailboxCommand 才挂。 */
     brainDigest?: boolean;
-    /** 编辑时补送规矩（BTL-274）：lessonsHookCommand 和 lessonsResetCommand。要有 gateCommand 才挂。 */
-    lessons?: { command: string; resetCommand: string };
     /** 权限档案（ws-j）确认过的只读规则：再过一遍 isSafeRule，排在 allowTools 后面。 */
     profileRules?: readonly string[];
   },
@@ -431,12 +426,8 @@ export function projectMcpApprovalSettings(
     // 合并总控的 gate hook 只写进这份 session 专用的 settings，不碰用户全局的 settings.json
     if (p.gateCommand) {
       // BTL-292：一次 Bash 调用前后各只起一个 shipherd-hook（每个都是一整个 Node 运行时，Windows 上外面还套一层 Git Bash）。
-      // PreToolUse：合并闸门和 push 前检查合成一条（gate+check-push），检查关着时只有 gate；先过 shell 预筛选
-      // （prefilterBashHook），闸门和检查都不管的命令根本不起 shipherd-hook。超时取两者里大的那个（检查的预算多留 30 秒）。
-      const pre = p.checks
-        ? { command: `${p.gateCommand} ${PRE_BASH_COMBO} --budget-ms ${p.checks.pushTimeoutSec * 1000}`, timeout: p.checks.pushTimeoutSec + 30 }
-        : { command: `${p.gateCommand} gate`, timeout: 10 };
-      const group = [{ matcher: "Bash", hooks: [{ type: "command", command: prefilterBashHook(pre.command), timeout: pre.timeout }] }];
+      // PreToolUse：合并闸门；先过 shell 预筛选（prefilterBashHook），闸门不管的命令根本不起 shipherd-hook。
+      const group = [{ matcher: "Bash", hooks: [{ type: "command", command: prefilterBashHook(`${p.gateCommand} gate`), timeout: 10 }] }];
       // PostToolUse：释放合并闸门的占位（gate）和记下推送、开 PR（ship，工作流 W）合成一条（gate+ship）。
       // 命令失败时只有 PostToolUseFailure，没有 PostToolUse：两个都要，不然失败的合并一直占着；`git push && gh pr create`
       // 里 gh 失败了只有 PostToolUseFailure，推送却成功了。
@@ -453,15 +444,6 @@ export function projectMcpApprovalSettings(
         // 三个记忆 server 的 remember / forget 都写信封：约定广播（BTL-245）和大脑账本（BTL-280）。
         hooks.PostToolUse.push(mailbox, { matcher: MEMORY_WRITE_MATCHER, hooks: [{ type: "command", command: p.gateCommand, timeout: 10 }] });
         hooks.PostToolUseFailure.push(mailbox);
-      }
-      if (p.checks) {
-        hooks.PostToolUse.push({ matcher: "Edit|Write|MultiEdit", hooks: [{ type: "command", command: `${p.gateCommand} check --budget-ms ${p.checks.editTimeoutSec * 1000}`, timeout: p.checks.editTimeoutSec + 3 }] });
-      }
-      // 编辑时补送规矩（BTL-274）：改了文件以后送匹配的、说明里没写全文的规矩；清单不在时只是一次 test。
-      // 上下文清掉（clear、compact）或者全新开始时已送记录作废，之后的编辑重新补送。
-      if (p.lessons) {
-        hooks.PostToolUse.push({ matcher: "Edit|Write|MultiEdit|NotebookEdit", hooks: [{ type: "command", command: p.lessons.command, timeout: 10 }] });
-        (hooks.SessionStart ??= []).push({ matcher: "startup|clear|compact", hooks: [{ type: "command", command: p.lessons.resetCommand, timeout: 10 }] });
       }
       // 总控的大脑摘要（BTL-280）：用户发话时跟着这句话送进去；开始、恢复、清空、压缩之后马上送（交接里没有的变化）。
       if (p.mailboxCommand && p.brainDigest) {

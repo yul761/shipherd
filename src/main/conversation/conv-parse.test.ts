@@ -2,7 +2,6 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { setLang } from "../i18n";
-import { deliveryText } from "../prereview/delivery";
 import { M } from "../strings";
 import { capText, cleanUserText, CONV_TEXT_MAX, convEntriesOf, toolEffect, userOpenOf, type ConvEntry } from "./conv-parse";
 
@@ -152,10 +151,11 @@ describe.each(["zh", "en"] as const)("Shipherd's own messages (%s)", (lang) => {
     expect(openOf(m.shipherdPatrolMessage)).toBe("silent");
     expect(openOf(m.cost.continueAfterDowngrade("haiku"))).toBe("silent");
     expect(openOf(m.cost.continueAfterRaise("$5"))).toBe("silent");
-    const pre = { shortSha: "abc1234", violations: [], gaps: [], error: "boom", lang };
-    expect(openOf(deliveryText({ ...pre, verdict: "error" }))).toBe("silent");
-    expect(openOf(deliveryText({ ...pre, verdict: "clean" }))).toBe("silent");
-    expect(openOf(deliveryText({ ...pre, verdict: "violations", violations: [{ lessonId: null, checkKey: null, severity: "must", file: "a.ts", line: 1, what: "x", fix: "y" }] }))).toBe("silent");
+    // 删掉了的预审（BTL-314）以前打进终端的结果：老 transcript 里仍按静默认。
+    for (const old of lang === "zh"
+      ? ["Shipherd 预审通过（abc1234）。", "Shipherd 对 abc1234 的预审没做完（boom）。没有要你改的，可以继续。", "Shipherd 预审（abc1234）：有违规。\n\n必须改（1 条）：\n- a.ts:1: x"]
+      : ["Shipherd pre-review of abc1234 passed.", "Shipherd pre-review of abc1234 could not finish (boom). Nothing to fix from it; you can carry on.", "Shipherd pre-review of abc1234: found violations.\n\nMust fix (1):\n- a.ts:1: x"])
+      expect(openOf(old), old).toBe("silent");
   });
 
   // BTL-289 把开头从「Shipherd 总控…」改成「全局总控…」：老 transcript 里以前的写法（含 Butler 时期）从头重读时仍要认成静默。

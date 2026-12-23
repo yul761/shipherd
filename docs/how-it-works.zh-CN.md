@@ -8,7 +8,7 @@
 
 ![ticket 的概况 tab：等你的 PR、agent 最后说的话、分支](media/ticket.zh-CN.png)
 
-每个 ticket 有自己的 worktree 或分支、自己的 Claude Code session（内嵌终端）、PR 状态和合并后的跟进事项。打开 **设置 → 基本 → 显示 Shipherd 之外开的 session**（`showOutsideSessions`，默认关）以后，最近 7 天里你在 Shipherd 之外开的 session 会出现在 **全部工作 → 未认领 session** 下，可以把它们挂到某个 ticket 上。关着时 Shipherd 不扫描 `~/.claude/projects` 去找它们。一个 ticket 可以跨几个仓库（比如一个前端加一个后端）：建 ticket 时可以选仓库也可以不选，之后在 ticket 页上再加。每个仓库有自己的工作方式和分支，之后可以用 **编辑** 修改。新建 session 时会问你在哪个仓库里工作。正在运行的 session（包括总控开的）按钮旁边有个 ×：点两下就结束这个 session。它的对话会保留，再点按钮就能重新打开。没在运行的 session 也可以用同一个 × 隐藏，它只是从列表里拿掉（对话仍在），**已隐藏** 能把它找回来。Shipherd 开的 session 不会卡在 Claude Code 询问"要启用仓库 `.mcp.json` 里哪些 server"那一步：Shipherd 会替你启用，你之前在这个仓库里关掉的除外。一个 ticket 的所有 session 共享它的记忆。ticket 没有自己的总控：它的几个 session 各干各的，在 epic 里由 epic 总控（见 [Epic](#epic)）来开、来管。每个 ticket 的 session 都有一个 `shipherd-sessions` MCP server，提供 `ask_user` 和 `report`（见[提问和汇报](#提问和汇报)），[预审](configuration.zh-CN.md#预审就绪和风险) 用的 `submit_evidence` 和 `pre_review_result`，查仓库[规矩](#复盘与规矩)用的 `lessons`，[工作流程](#工作流程)用的 `workflow_step_done`，以及[共用大脑](#共用大脑)的工具。
+每个 ticket 有自己的 worktree 或分支、自己的 Claude Code session（内嵌终端）、PR 状态和合并后的跟进事项。打开 **设置 → 基本 → 显示 Shipherd 之外开的 session**（`showOutsideSessions`，默认关）以后，最近 7 天里你在 Shipherd 之外开的 session 会出现在 **全部工作 → 未认领 session** 下，可以把它们挂到某个 ticket 上。关着时 Shipherd 不扫描 `~/.claude/projects` 去找它们。一个 ticket 可以跨几个仓库（比如一个前端加一个后端）：建 ticket 时可以选仓库也可以不选，之后在 ticket 页上再加。每个仓库有自己的工作方式和分支，之后可以用 **编辑** 修改。新建 session 时会问你在哪个仓库里工作。正在运行的 session（包括总控开的）按钮旁边有个 ×：点两下就结束这个 session。它的对话会保留，再点按钮就能重新打开。没在运行的 session 也可以用同一个 × 隐藏，它只是从列表里拿掉（对话仍在），**已隐藏** 能把它找回来。Shipherd 开的 session 不会卡在 Claude Code 询问"要启用仓库 `.mcp.json` 里哪些 server"那一步：Shipherd 会替你启用，你之前在这个仓库里关掉的除外。一个 ticket 的所有 session 共享它的记忆。ticket 没有自己的总控：它的几个 session 各干各的，在 epic 里由 epic 总控（见 [Epic](#epic)）来开、来管。每个 ticket 的 session 都有一个 `shipherd-sessions` MCP server，提供 `ask_user` 和 `report`（见[提问和汇报](#提问和汇报)），交[完成证据](configuration.zh-CN.md#就绪和风险)用的 `submit_evidence`，[工作流程](#工作流程)用的 `workflow_step_done`，以及[共用大脑](#共用大脑)的工具。
 
 新 ticket 的分支从远端的默认分支开：Shipherd 先 fetch origin，再从 `origin/<默认分支>`（`origin/HEAD`，或者 `main` / `master`）开，不管你的 checkout 停在哪个分支，也不去动它。离线时用上次 fetch 到的，没有远端的仓库从本地的 `main` 开。用 `stack_on` 叠在另一个 ticket 上的，仍从下层 ticket 的分支开。
 
@@ -24,7 +24,7 @@ Shipherd 给新 session 交第一条任务之前，会先看真实的终端屏�
 
 ## 信箱
 
-Shipherd 开的每个 session 都有一个信箱。Shipherd 或别的 session 发给它的东西都进信箱：总控的消息、汇报、`ask_user` 的回答、预审结果、PR 评论、CI 结论、合并通知、[工作流程](#工作流程)的下一步、「可以合」的提醒、[大脑](#共用大脑)摘要、栈冲突、每日巡检、花费提醒、换新以后的「接着做」、你在对话 tab 里发的话、回复。消息排在 Shipherd 的数据库里，重启也不丢，也不会因为对方在忙而被退回。正在干活的 session 在下一次调用工具时收到，走它自己那份 session 设置里的 `PostToolUse` hook，几条合成一次送。开着但停下来的 session 不用你提醒，用和交第一条任务一样的安全输入送进去：先看屏幕，你在打字时等着，送完再确认真的提交了。休眠的 session 先被叫醒。总控开的、已经关掉的 session，在别的 session 给它发东西时，Shipherd 先看内存再在后台恢复它；Shipherd 自己发的提醒（CI、预审、合并通知、大脑摘要）等它下次打开再送（见 [session 的收尾和换新](#session-的收尾和换新)）。发消息的一方会知道消息送进去没有；没送进去的，会知道原因和大概什么时候能送，总控发的消息排了 2 分钟还没送进去（对方还在这一轮里干活时是 10 分钟；你在打字时不算），会收到一条回执。消息列表里的 **现在送进去** 能马上把排着的那条输入进去。总控的消息可以要求叫停：Shipherd 先按 Esc，再输入进去。一个 session 的信箱空着时，hook 只是一次 shell 判断，不启动 Shipherd 的 hook 程序（Apple 芯片的 Mac 上约 2 毫秒，直接启动约 28 毫秒）。一个 session 存进记忆的约定不会推给别的 session：要用时用 [`brain_search`](#共用大脑) 查，总控要谁知道就用 `send_message` 明说。每条消息是 **已排队**、**已送达**（工具调用间隙送到，或者直接输入）或 **已回复**。**全局总控** 页面和 epic 的 **总控** tab 上的 **消息（N）** 列出最近的几条。
+Shipherd 开的每个 session 都有一个信箱。Shipherd 或别的 session 发给它的东西都进信箱：总控的消息、汇报、`ask_user` 的回答、PR 评论、CI 结论、合并通知、[工作流程](#工作流程)的下一步、「可以合」的提醒、[大脑](#共用大脑)摘要、栈冲突、每日巡检、花费提醒、换新以后的「接着做」、你在对话 tab 里发的话、回复。消息排在 Shipherd 的数据库里，重启也不丢，也不会因为对方在忙而被退回。正在干活的 session 在下一次调用工具时收到，走它自己那份 session 设置里的 `PostToolUse` hook，几条合成一次送。开着但停下来的 session 不用你提醒，用和交第一条任务一样的安全输入送进去：先看屏幕，你在打字时等着，送完再确认真的提交了。休眠的 session 先被叫醒。总控开的、已经关掉的 session，在别的 session 给它发东西时，Shipherd 先看内存再在后台恢复它；Shipherd 自己发的提醒（CI、合并通知、大脑摘要）等它下次打开再送（见 [session 的收尾和换新](#session-的收尾和换新)）。发消息的一方会知道消息送进去没有；没送进去的，会知道原因和大概什么时候能送，总控发的消息排了 2 分钟还没送进去（对方还在这一轮里干活时是 10 分钟；你在打字时不算），会收到一条回执。消息列表里的 **现在送进去** 能马上把排着的那条输入进去。总控的消息可以要求叫停：Shipherd 先按 Esc，再输入进去。一个 session 的信箱空着时，hook 只是一次 shell 判断，不启动 Shipherd 的 hook 程序（Apple 芯片的 Mac 上约 2 毫秒，直接启动约 28 毫秒）。一个 session 存进记忆的约定不会推给别的 session：要用时用 [`brain_search`](#共用大脑) 查，总控要谁知道就用 `send_message` 明说。每条消息是 **已排队**、**已送达**（工具调用间隙送到，或者直接输入）或 **已回复**。**全局总控** 页面和 epic 的 **总控** tab 上的 **消息（N）** 列出最近的几条。
 
 ## 从对话里记决定
 
@@ -45,7 +45,7 @@ Shipherd 开的每个 session 都有一个信箱。Shipherd 或别的 session �
 - `refresh_session`：等这些 session 停下来以后给它换一个新的上下文（见 [session 的收尾和换新](#session-的收尾和换新) 里的 **换新不丢对话**）；
 - `close_ticket`、`reopen_ticket` 和 `set_ticket_status`（见[关闭 ticket](#关闭-ticket)），以及管合并后跟进事项的 `list_followups` 和 `resolve_followup`；
 - `get_workflow`、`set_workflow` 和 `list_workflow_presets`（见[工作流程](#工作流程)）；
-- `list_prs` 和 `pr_assessment`，以及 `pre_review_status`、`pre_review_run`、`pre_review_queue` 和 `pre_review_queue_act`（见[预审](#预审)）；
+- `list_prs` 和 `pr_assessment`；
 - [feature 工具](#epic-里的-feature)、[栈](configuration.zh-CN.md#栈) 的工具、[共用大脑](#共用大脑)的工具，以及 `ask_user` 和 `report`。
 
 它的所有 session 还共享 epic 的记忆 `shipherd-feature`，用来记前后端之间的 API 约定这类东西。你自己在工作区文件夹里开的 `claude` 也算这个 epic 的总控。归档 epic 时它的 ticket 一起归档；epic 或它的 ticket 还有终端开着时 Shipherd 会拒绝。恢复时一起归档的 ticket 也会恢复。
@@ -67,7 +67,7 @@ feature 是一个轻量的分块：一个名字、可选的说明、在 epic 里
 
 epic 页有五个 tab：**概况**、**进行中**、**全部 ticket**、**总控** 和 **状态**。同一时间只显示一个，都不会收起，页面记着上次停在哪个 tab。**概况** 先是一行进度（合了几个 ticket、几件事轮到你）和最慢的 ticket，然后是 **这个范围里轮到你的** 下的卡片。再往下，epic 有了 feature 以后，**feature** 一节按顺序每个 feature 一行，可以展开收起，写着它的 ticket 合了几个；展开后用和 **全部 ticket** 一样的列显示它的 ticket，第一个还没全合的 feature 默认展开。不在任何 feature 里的 ticket 放在最后一行 **不在任何 feature 里**。还没有 feature 的 epic 则每个 ticket 一行，写着它的 PR 合了几个（或者 **还没开 PR**），还有一条按每个 PR 轮到谁上色的进度条。有卡片在等你时，**概况** 这个 tab 名会标红。**进行中** 列出此刻不用你动手、正在往前走的事：agent 在干活，或者在等 CI、某位 reviewer、合并队列、栈里下面那层 PR，写明是谁、这样多久了。**全部 ticket** 是下面说的表格，按同样的顺序按 feature 分组。**总控** 左边是仓库、总控 session 和终端，右边是对话：你和总控的来回，这个 epic 里 session 的汇报按时间穿插在里面。**状态** 里是跨 epic 里所有 ticket 的汇总，写着卡在哪里、下一步做什么；epic 有规划时还有它的 **规划**。汇总由晚间任务为有新动静的 epic 生成，或者在总控里输入 `/handoff`，或者点 **立即更新**。它从不显示完成百分比。
 
-**全部 ticket** 每个 ticket 一行：谁该动（你、agent，或者外面的人和事，比如 CI 或点了名的 reviewer），**现在怎么样**（这一轮的那句话，比如"agent 在修 CI"或"在等某某 review"），它的[预审](#预审)状态，以及它的 PR。每行显示这个 ticket 的轮次（见 [PR 进度](#pr-进度)），ticket 还有别的开着的 PR 时后面跟着"· 另有 N 个 PR"。epic 有 feature 时，每个 feature 有一行标题，写着名字和它的 ticket 合了几个。点一行打开这个 ticket。
+**全部 ticket** 每个 ticket 一行：谁该动（你、agent，或者外面的人和事，比如 CI 或点了名的 reviewer），**现在怎么样**（这一轮的那句话，比如"agent 在修 CI"或"在等某某 review"），以及它的 PR。每行显示这个 ticket 的轮次（见 [PR 进度](#pr-进度)），ticket 还有别的开着的 PR 时后面跟着"· 另有 N 个 PR"。epic 有 feature 时，每个 feature 有一行标题，写着名字和它的 ticket 合了几个。点一行打开这个 ticket。
 
 侧栏里每个 epic 是一行，可以收起，下面是它的 ticket，排在不属于任何 epic 的 ticket 上面。每个 ticket 和 epic 都有一个按轮到谁上色的圆点和等你处理的数量；从 ticket 往 epic 累加，epic 收起时也看得到。
 
@@ -79,7 +79,7 @@ epic 页有五个 tab：**概况**、**进行中**、**全部 ticket**、**总�
 - **开修复 session** 在 epic 的工作区里开一个新 session，把详情交给它。卡住的 session 保持运行，两者共用它的 worktree，所以新 session 的任务里写明：切分支或停进程前先告诉卡住的 session，杀任何东西前先问你，问题解决后告诉总控。
 - **没事，忽略** 拿掉这张卡片。只有当这个 session 再动起来、然后又卡住时，卡片才会回来。只有因为"很久没输出"判成卡住时才有这个按钮，因为只有这种可能是误判（比如在跑很长的测试）。
 
-session 有新动态时卡片也会自己消失。不经你点击，什么都不会去修；卡住标记只存在内存里，所以 Shipherd 重启后会重新检查。修复 session、复盘分析的 session，以及已归档的 ticket 或 epic 里的 session 不检查。
+session 有新动态时卡片也会自己消失。不经你点击，什么都不会去修；卡住标记只存在内存里，所以 Shipherd 重启后会重新检查。修复 session，以及已归档的 ticket 或 epic 里的 session 不检查。
 
 ### 从 Jira 来
 
@@ -104,7 +104,7 @@ Shipherd 开的每个 session 都有两个工具，`ask_user` 和 `report`，所
 - epic 的 **总控** tab 右边，它的 session 的汇报按时间穿插在和总控的对话里，标明是谁、什么时候（还没有总控 session 时只列汇报）；**全局总控** 页也一样，带上所有地方最近的 30 条汇报。未决的 `ask_user` 问题在 **轮到你** 页和它所在 epic 的 **这个范围里轮到你的** 下是一张卡片，显示问题、最多两个选项按钮和 **去看看**（打开那个 session 的终端）。在 ticket 的 **概况** tab 里，还开着的 session 问的问题就是这个 ticket 的轮次，占最上面一行，只有一个 **去回答** 按钮，点了切到 **终端** tab。别的提问（同一个 session 后来又问的，或者发问的 session 已经结束了的）在下面各占一行，带最多两个选项按钮和 **去看看**；这里的 **去看看** 只切到 **终端** tab，不会换到发问的那个 session。没有回答框：第三个及以后的选项，或者想用自己的话回答，都在终端里答。
 - 点按钮的回答放进 session 的信箱，送的时候是"你问的『…』，用户的回答：…"：在干活的 session 下一次调用工具时收到，停着的直接输入进去。点完以后，卡片或那一行会写明正在送。ticket **概况** 里的提问行切到别的 tab 再回来，这个状态还在；送进去之前离开这个 ticket 再回来，问题会重新出现，再答一次会换掉之前的回答。如果你先在终端里回答了，卡片自己消失。
 - session 这边，只有真要你拍板的事才有卡片：屏幕上的权限确认、提问或退出计划模式的确认，未决的 `ask_user`，真的卡住的 session，以及确实在请你决定的回复。"要我继续吗？""还有别的吗？"这类回复不算，总控也不会为子 session 已经提过的事再出现一张。PR 也会出卡片（**可以合并**、**要你 review**，以及 **没人推进**，比如 CI 挂了没有 session 在修），需要你的 Shipherd 提醒也是（**Shipherd 要你点一下**，见[「轮到你」页](#轮到你页)）。侧栏 **轮到你** 旁边的数字是所有这些卡片的个数。
-- 这两个工具在 Shipherd 给 session 写的设置里是放行的，第一次用不会弹权限确认。同一个 server 里只读的工具、`submit_evidence`、`workflow_step_done` 和 `brain_remember` 也放行；关 ticket、改工作流程、操作预审的工具照样要确认。
+- 这两个工具在 Shipherd 给 session 写的设置里是放行的，第一次用不会弹权限确认。同一个 server 里只读的工具、`submit_evidence`、`workflow_step_done` 和 `brain_remember` 也放行；关 ticket、改工作流程的工具照样要确认。
 
 ## 「轮到你」页
 
@@ -120,18 +120,14 @@ Shipherd 开的每个 session 都有两个工具，`ask_user` 和 `report`，所
 
 阶段在 ticket 的 **PR 详情** tab 最上面的 **阶段** 一节里，默认收起，点开以后按 ticket 记在这台电脑上；ticket 的 **概况** tab 只写最新那个 PR 走完了几个阶段，和上下文大小一起放在默认收起的 **细节** 里。ticket 的每个仓库一条，分六步：设计、开发、自我 review、CI、peer review、合并。做完的是绿色，当前这一步是蓝色，失败或被打回的是红色，还没到的是灰色。每一步都由 Shipherd 自己判断：这个 ticket 的 session 调用了设计类 skill（比如 brainstorming、writing-plans）时设计开始，分支上出现第一个 commit 时结束，没调用过就显示 **跳过**（之前在 epic 总控里做过设计的算已完成）；开发从第一个 commit 开始；session 调用了 review 类 skill（比如 code-review、simplify）时自我 review 开始，下一次 push 或开了 PR 时结束，没调用过就显示 **跳过**；开了 PR 以后开始 CI，CI 失败会回到开发；CI 通过后开始 peer review，有一个人（不是 PR 作者、不是 bot、也不是 Copilot）批准时结束，有人要求修改就回到开发，下一轮记作第 2 轮，没有人批准就合并了显示 **跳过**；PR 合并时合并这一步结束，关闭但没合并会标成 **已关闭**。Shipherd 看的是 PR 拉回来的 review 列表，不是 `reviewDecision`，所以没开“必须 review”的仓库也能判断。hook 程序不是当前版本时，设计和自我 review 显示 **未知**，不显示 **跳过**。升级前就开始的 session 和更早的 ticket，即使做过设计或 review，也可能显示 **跳过**，因为那些 session 没有被记录：skill 记录只对升级后启动的 session 生效（Skill hook 在 session 启动时才加进它的设置）。人的批准后来被撤销（dismiss）的，不再算 peer review。步骤下面是时间线：skill 调用、第一个 commit、CI 结果、Copilot 和 peer review 的评论，以及这个 ticket 的 session 发的 `report`，比如自我 review 之后的那一句说明。**收起时间线** 能把它收起来，每一条各自记在这台电脑上。
 
-### 预审
-
-[预审](configuration.zh-CN.md#预审就绪和风险)（默认关；设了工作流程时，看流程里有没有 **预审** 这一步）在你 review 之前先检查一遍改动：Shipherd 在那个 commit 上重跑仓库的检查，拿 diff 对照仓库确认过的规矩，把违规的地方送回 session。它的状态是一个小标签，显示在 ticket 页顶部、epic 的 **全部 ticket** 里的 **预审** 一列、**全部工作** 页、每个 PR 的 review 面板和 session 的终端 tab 上：**未预审**、**预审排队 #N**、**预审暂停**（带原因，比如花费熔断、额度、内存不够、你在用电脑、不在工作时间）、**预审中**、**预审通过**、**预审违规 N 条** 或 **预审出错**。有在跑或排队的预审时，侧栏有一行，比如「预审 1 个进行中 · 2 个排队」；点进去是 **预审队列** 页，排着的可以 **提到最前** 或 **取消**。PR 的 review 面板上的 **重新预审** 能再跑一次。同时跑几个由 **同时最多预审几个**（`preReviewConcurrency`，默认 2）决定。
-
 ## 工作流程
 
-工作流程是做完一个 ticket 的一串按顺序的步骤。在 **设置 → 工作流程** 里设，或者在那里点 **用 Claude 设置**，用一句话说你想怎么做。步骤有 **写代码**、**自我 review**、**预审**、**开 PR**、**CI 通过**、**bot review**、**处理意见**、**再请 review**、**人工 review** 和 **合并**。**开 PR** 可以先开 draft，**bot review** 和 **再请 review** 请 Copilot 或 Codex，**再请 review** 最多 5 轮（默认 2 轮），**合并** 写明谁来合：**总控合** 或 **我自己合**。自带两套预设：**快速**（写完开 PR，CI 过了就合）和 **严格**（自我 review、预审、Copilot review、处理意见、再请 review，再由你合）。
+工作流程是做完一个 ticket 的一串按顺序的步骤。在 **设置 → 工作流程** 里设，或者在那里点 **用 Claude 设置**，用一句话说你想怎么做。步骤有 **写代码**、**自我 review**、**开 PR**、**CI 通过**、**bot review**、**处理意见**、**再请 review**、**人工 review** 和 **合并**。**开 PR** 可以先开 draft，**bot review** 和 **再请 review** 请 Copilot 或 Codex，**再请 review** 最多 5 轮（默认 2 轮），**合并** 写明谁来合：**总控合** 或 **我自己合**。自带两套预设：**快速**（写完开 PR，CI 过了就合）和 **严格**（自我 review、Copilot review、处理意见、再请 review，再由你合）。
 
-工作流程可以按全局、产品、仓库、epic 或单个 ticket 设。设了的层里最下面那层生效，整个替换上面的层；都没设就照原来的方式做。ticket 页有一条 **工作流程**；epic 页有 **这个 epic 的流程**，显示每个 ticket 走到哪一步。
+工作流程可以按全局、仓库、epic 或单个 ticket 设。设了的层里最下面那层生效，整个替换上面的层；都没设就照原来的方式做。ticket 页有一条 **工作流程**；epic 页有 **这个 epic 的流程**，显示每个 ticket 走到哪一步。
 
-- **Shipherd 告诉 session 下一步。** 每走完一步，它往 ticket session 的信箱里放一条消息，比如「第 3/6 步是……」。大部分步骤按实际发生的事来判断（预审结果、PR、CI、review）。其余几步由 session 自己用 `workflow_step_done` 标：写代码、自我 review、处理意见、再请 review。前面由 Shipherd 判断的步骤（比如预审、CI、bot review）没做完时，不能标后面的。
-- **顺序不对会被拦住。** session 在前面的步骤还没做完时跑 `gh pr create`，或者流程要求先预审、当前 commit 却还没预审通过，hook 会拦下来，并说还差什么。合并（`gh pr merge`，或者合并、推送进目标分支）在前面的步骤没做完、流程规定由你来合、或者流程规定总控合而别人去合时，都会被拦下。
+- **Shipherd 告诉 session 下一步。** 每走完一步，它往 ticket session 的信箱里放一条消息，比如「第 3/6 步是……」。大部分步骤按实际发生的事来判断（PR、CI、review）。其余几步由 session 自己用 `workflow_step_done` 标：写代码、自我 review、处理意见、再请 review。前面由 Shipherd 判断的步骤（比如 CI、bot review）没做完时，不能标后面的。
+- **顺序不对会被拦住。** session 在前面的步骤还没做完时跑 `gh pr create`，hook 会拦下来，并说还差什么。合并（`gh pr merge`，或者合并、推送进目标分支）在前面的步骤没做完、流程规定由你来合、或者流程规定总控合而别人去合时，都会被拦下。
 - **总控能看、能设工作流程**，用 `get_workflow`、`set_workflow` 和 `list_workflow_presets`。epic 总控只能改它自己的 epic 和其中的 ticket，并被要求先和你确认步骤。
 
 ### 告诉总控 PR 可以合了
@@ -143,7 +139,7 @@ Shipherd 开的每个 session 都有两个工具，`ask_user` 和 `report`，所
 一个在所有 epic 之上的全局 session，从侧栏的 **全局总控** 打开。它的工作目录是 `~/.shipherd/workspaces/_shipherd`，用的是 workspace 记忆。同一时间只有一个：已经开着时，点按钮会切到它，想换另一段对话要先在终端里退出。它的页面 **全局总控** 没有 tab：左边是这个 session 和它的终端，右边是对话，所有 epic 和 ticket 的汇报按时间穿插在里面，下面是折叠的 **消息（N）**。
 
 - **它能看**所有 epic、epic 里的 feature 和每个 ticket，每个 PR 的 review 和 CI 状态，每个开着的 session 在做什么、是不是需要你，以及未决的提问和最近的汇报（`list_epics`、`list_features`、`list_tickets`、`list_prs`、`list_sessions`、`session_activity`、`list_inbox`）。`list_epics` 给出每个 epic 的状态、Jira epic、总控 session、汇总和卡点，按顺序列出它的 feature 和各自的 ticket 合了几个，还标明汇总是不是过时了。`list_prs` 还带着每个 PR 的 base 和 head 分支、是不是草稿、请了谁 review、谁 review 过、能不能合并和 label。`progress_overview` 一次返回整个进度总览：各格数字、每个开着的 PR 轮到谁、等了多久、PR 叠放、PR 表和每个 epic 的一句进度。`metrics_overview` 返回 **效果与花费** 页：每个 Shipherd PR 的周期、评论、人介入和花费，和你在 Shipherd 之前自己合并的 PR 比；session 停下来等你的原因；钱花在哪。
-- **它能做的**主要是说话：`send_message` 给 epic 总控带一句话，用 epic 或 session id 指定。ticket 的 session 和修复 session 不能发。总控的终端关着（闲置时被自动关掉了，或者 Shipherd 重启过）时，Shipherd 接着它最近的对话打开（epic 从没开过总控就新开一个），再把话交进去。开着的走它的信箱：在干活就在下一次调用工具时收到，停着就在你没在打字时输入进去。带 `interrupt` 时 Shipherd 先按 Esc。每条消息有一个 `requestId`；对方这一轮做完时，它最后一段回复会以 **【回复】** 开头、写明 `requestId`，输入回全局总控，总控页面上的 **消息（N）** 列出最近 30 条消息（新的在前），每条是 **已排队**、**已送达** 或 **已回复**。`refresh_epic_summary` 在后台重写一份 epic 汇总，和 **立即更新** 一样。`refresh_session` 给某个 session 换新。`ask_user` 和 `report` 和别的 session 一样；它自己的汇报只存着。和 epic 总控一样，它也能关闭、重新打开 ticket（见[关闭 ticket](#关闭-ticket)），看和设[工作流程](#工作流程)，跑[预审](#预审)、调整预审队列，用[共用大脑](#共用大脑)，而且什么都看得到。
+- **它能做的**主要是说话：`send_message` 给 epic 总控带一句话，用 epic 或 session id 指定。ticket 的 session 和修复 session 不能发。总控的终端关着（闲置时被自动关掉了，或者 Shipherd 重启过）时，Shipherd 接着它最近的对话打开（epic 从没开过总控就新开一个），再把话交进去。开着的走它的信箱：在干活就在下一次调用工具时收到，停着就在你没在打字时输入进去。带 `interrupt` 时 Shipherd 先按 Esc。每条消息有一个 `requestId`；对方这一轮做完时，它最后一段回复会以 **【回复】** 开头、写明 `requestId`，输入回全局总控，总控页面上的 **消息（N）** 列出最近 30 条消息（新的在前），每条是 **已排队**、**已送达** 或 **已回复**。`refresh_epic_summary` 在后台重写一份 epic 汇总，和 **立即更新** 一样。`refresh_session` 给某个 session 换新。`ask_user` 和 `report` 和别的 session 一样；它自己的汇报只存着。和 epic 总控一样，它也能关闭、重新打开 ticket（见[关闭 ticket](#关闭-ticket)），看和设[工作流程](#工作流程)，用[共用大脑](#共用大脑)，而且什么都看得到。
 - **它不能**建 ticket，也不能为别的事开 session；除了这些工具和 [栈](configuration.zh-CN.md#栈)，它不建、不删、不结束任何东西。这些留给 epic 总控。
 - 只读的工具和 `brain_remember` 在 Shipherd 给它写的设置里是放行的，巡检时不会每个工具都停下来等确认；`send_message`、`refresh_session`、`refresh_epic_summary`、`list_followups`，以及会改东西的 ticket、工作流程、预审和栈的工具，照样要确认。
 - **每日简报。** 全局总控页上方直接显示今天的简报，不用先问：要你处理的、做完的、按 epic 分的正在做的、没人管的；每一行可以点进 ticket、PR 或提问。简报由代码汇总（不起 claude、不花额度），在 `dailyBriefTime`（默认 08:00）和每天第一次启动时生成，能翻最近 14 天。在对话里问全局总控「昨天做到哪了」，它调 `daily_brief`，拿到的是同一份数据；epic 总控有只看自己 epic 的同一个工具。
@@ -163,10 +159,6 @@ Shipherd 开的每个 session 都有两个工具，`ask_user` 和 `report`，所
 - **换新不丢对话。** session 换新时（↻ 按钮、总控的 `refresh_session`，或者上下文太长时自动换新），Shipherd 先让它写 handoff，等记忆真的存好，同时把最近几轮对话存到 `~/.shipherd/refresh/<session>.md`，不调用模型。`/clear` 之后 session 会 recall 那份 handoff、读这个文件，然后接着做换新前在做的事；如果当时在等什么，就说一句在等什么并继续等。不会再停住等你的下一条指令。
 - **合并后清理 worktree。** 一旦 handoff 报告某个 ticket 的 PR 已合并，Shipherd 就用 `git worktree remove` 删掉这个 ticket 的 worktree。分支保留，在那里再开 session 时会重建 worktree。有未提交改动或未跟踪文件的 worktree，或者自己的 session 还在终端里运行的，Shipherd 不会删。这时 ticket 页会说明原因，并给一个 **重新检查** 按钮，那个终端退出时 Shipherd 也会再试一次。被 `.gitignore` 忽略的文件（`node_modules`、本地的 `.env`）会随 worktree 一起删掉。
 - **防止休眠。** 想在你离开、盖子开着的时候让 session 继续跑，就勾上侧栏底部或托盘菜单里的 **防止休眠**。开着时电脑空闲也不会睡眠，屏幕保持亮着。取消勾选、电脑睡眠（合上盖子）或 Shipherd 退出时它会关掉，Shipherd 每次启动时它都是关的。合上盖子照样会让 Mac 睡眠；Windows 上取决于你的合盖设置。
-
-## 复盘与规矩
-
-Shipherd 会读你已合并 PR 上的 review 评论（经 `gh` 和你自己的 `claude`），为每个仓库提炼出规矩，比如“改 schema 要加迁移”。在侧栏打开 **复盘与规矩** 查看：页面上只有 **待确认** 列表，跨所有仓库和产品，每条写着属于哪里、为什么和出处 PR，等你确认、编辑后确认或驳回，侧栏上的数字是待确认的条数。其余的都在默认收起的 **高级** 里：按仓库和产品看全部规矩、筛选和批量、批次和撤销、准入策略、产品、导入导出、向导、校准、检查和回测。在某个仓库上点 **分析历史**，会回头分析它过去的 PR，之后新合并的 PR 会自动接着分析。相关的仓库可以归成一个产品，产品的规矩对它的所有仓库都生效。只有你确认过的规矩才会送出去，而且只送给 Shipherd 开的 ticket session 和修复 session，放在 session 说明里。确认过的规矩一条都不丢：说明里放大约 8000 字的规矩全文，其余的进一个索引，session 第一次改到某条规矩管的文件时，把那条的全文一起送过去（见[配置 Shipherd](configuration.zh-CN.md#复盘与规矩批量操作准入策略和导入导出)）。session 也可以用 `lessons` 工具查规矩。规矩改了以后，下一次打开或恢复 session 时才生效，已经开着的 session 不受影响。规矩只存在 Shipherd 里，不会写进你的仓库（不写 `CLAUDE.md`，也不写 `.github/copilot-instructions.md`）。
 
 ## 状态和晚间交接
 
@@ -215,7 +207,7 @@ session 学到的东西还会记进同一本账，也就是共用大脑：[从�
 
 | 路径 | 内容 |
 |------|------|
-| `~/.shipherd/app.db` | ticket、session、handoff、跟进事项、设置、对外动作的审计、review 经验（只存在这里，不会写进你的仓库）和加密后的通知 webhook 地址（SQLite）。旧版本留下的表（早间简报、LLM 调用日志、敏感词列表）还在，但已清空或不再使用。 |
+| `~/.shipherd/app.db` | ticket、session、handoff、跟进事项、设置、对外动作的审计和加密后的通知 webhook 地址（SQLite）。旧版本留下的表（早间简报、LLM 调用日志、敏感词列表、复盘规矩、预审、检查）还在，但已清空或不再使用。 |
 | `~/.shipherd/statecore/statecore.db` | StateCore 记忆 |
 | `~/.shipherd/statecore/brain.db` | [共用大脑](#共用大脑)的账本 |
 | `~/.shipherd/inbox/` | 等待处理的 hook 报告（读不了的放在 `inbox/bad/`） |
@@ -257,9 +249,9 @@ Electron 还有自己的配置文件夹，里面是 Chromium 的缓存和单实�
 
 Shipherd 的数据都存在本地的 SQLite 文件里，自己不调用任何模型。数据只会经由你自己的 `claude` 离开你的电脑，加上每天一次经你的 `gh` 做的更新检查，另外还有两条由你自己打开的路：通过你的 `gh` 往 GitHub 写东西（对外动作），以及通知用的 webhook。每一次对外动作和更新检查都记在 **审计** 页上。
 
-Shipherd 自己不调用任何模型，也没有 API key。所有要用模型的事，包括 handoff、记忆笔记和 review 经验的分析，都交给你自己的 `claude`，用的是你公司的登录和设置。数据只会经由四条路离开你的电脑：
+Shipherd 自己不调用任何模型，也没有 API key。所有要用模型的事，包括 handoff 和记忆笔记，都交给你自己的 `claude`，用的是你公司的登录和设置。数据只会经由四条路离开你的电脑：
 
-- **你的 `claude`。** Shipherd 启动的 session 和后台任务（handoff、汇总、检查）都是你自己的 Claude Code。它发出什么，由 Claude Code 和你公司的配置决定。
+- **你的 `claude`。** Shipherd 启动的 session 和后台任务（handoff、汇总、卡住判断）都是你自己的 Claude Code。它发出什么，由 Claude Code 和你公司的配置决定。
 - **经你的 `gh` 做的对外动作。** 回复 PR 评论、推分支、改 PR 等。每一种都有自己的开关，在 **设置 → 对外动作** 里，默认全部关闭；每一次做了、失败或跳过的动作都列在 **审计** 页上。
 - **经你的 `gh` 做的更新检查。** Shipherd 每天经你自己的 `gh` 查一次新版本，只提示，不下载不安装，自己不发 HTTP 请求，没有 `gh` 就静默跳过；**设置 → 基本** 可以关，每次查询都记在 **审计** 页。
 - **通知 webhook。** 默认关闭（**推送通知**）。默认情况下一条消息只说是哪类事件、有几件；见 [docs/configuration.zh-CN.md](configuration.zh-CN.md#通知)。

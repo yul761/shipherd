@@ -8,7 +8,7 @@ import { closeBrainReaders } from "../src/main/brain/brain-reader";
 import { BrainStore } from "../src/main/brain/brain-store";
 import { MESSAGE_LIMIT, REASON_LIMIT } from "../src/shared/control";
 import {
-  BRAIN_TOOLS, BRAIN_TOOLS_EN, SHIPHERD_TOOLS, SHIPHERD_TOOLS_EN, FEATURE_SEND_TOOL, FEATURE_SEND_TOOL_EN, FEATURE_TOOLS, FEATURE_TOOLS_EN, FEATURE_PR_TOOLS, FEATURE_PR_TOOLS_EN, PRE_REVIEW_TOOLS, PRE_REVIEW_TOOLS_EN, PRE_REVIEW_ACT_TOOL, PRE_REVIEW_ACT_TOOL_EN, INBOX_TOOLS, INBOX_TOOLS_EN, MEMBER_TOOLS, MEMBER_TOOLS_EN, STACK_TOOLS, STACK_TOOLS_EN, TICKET_TOOLS, TICKET_TOOLS_EN, SessionsServer, LESSONS_TOOL, LESSONS_TOOL_EN,
+  BRAIN_TOOLS, BRAIN_TOOLS_EN, SHIPHERD_TOOLS, SHIPHERD_TOOLS_EN, FEATURE_SEND_TOOL, FEATURE_SEND_TOOL_EN, FEATURE_TOOLS, FEATURE_TOOLS_EN, FEATURE_PR_TOOLS, FEATURE_PR_TOOLS_EN, INBOX_TOOLS, INBOX_TOOLS_EN, MEMBER_TOOLS, MEMBER_TOOLS_EN, STACK_TOOLS, STACK_TOOLS_EN, TICKET_TOOLS, TICKET_TOOLS_EN, SessionsServer,
   type SessionsServerOptions,
 } from "./sessions-server";
 import { serveStdio } from "./stdio";
@@ -46,7 +46,7 @@ describe("shipherd-sessions MCP server", () => {
     expect(await server.handle({ jsonrpc: "2.0", method: "notifications/initialized" })).toBeNull();
     expect(await server.handle({ jsonrpc: "2.0", id: 2, method: "ping" })).toEqual({ jsonrpc: "2.0", id: 2, result: {} });
     const list = (await server.handle({ jsonrpc: "2.0", id: 3, method: "tools/list" })) as { result: { tools: { name: string }[] } };
-    expect(list.result.tools).toEqual([...FEATURE_TOOLS, FEATURE_SEND_TOOL, ...STACK_TOOLS, ...INBOX_TOOLS, ...FEATURE_PR_TOOLS, ...PRE_REVIEW_TOOLS, PRE_REVIEW_ACT_TOOL, ...TICKET_TOOLS]);
+    expect(list.result.tools).toEqual([...FEATURE_TOOLS, FEATURE_SEND_TOOL, ...STACK_TOOLS, ...INBOX_TOOLS, ...FEATURE_PR_TOOLS, ...TICKET_TOOLS]);
     expect(await server.handle({ jsonrpc: "2.0", id: 4, method: "resources/list" })).toMatchObject({ id: 4, error: { code: -32601 } });
   });
 
@@ -141,10 +141,10 @@ describe("shipherd-sessions for a feature coordinator (design 2026-10-26)", () =
       "list_tickets", "list_repos", "create_ticket", "start_session", "list_sessions", "session_activity", "end_session", "refresh_session",
       "list_features", "create_feature", "reorder_features", "set_ticket_feature", "daily_brief", "get_workflow", "set_workflow", "list_workflow_presets", "send_message",
       "list_stacks", "stack_define", "stack_rebase", "stack_layer_mode", "ask_user", "report",
-      "list_prs", "pr_assessment", "pre_review_status", "pre_review_run", "pre_review_queue", "pre_review_queue_act",
+      "list_prs", "pr_assessment",
       "close_ticket", "reopen_ticket", "set_ticket_status", "list_followups", "resolve_followup",
     ]);
-    expect(list.result.tools).toEqual([...FEATURE_TOOLS, FEATURE_SEND_TOOL, ...STACK_TOOLS, ...INBOX_TOOLS, ...FEATURE_PR_TOOLS, ...PRE_REVIEW_TOOLS, PRE_REVIEW_ACT_TOOL, ...TICKET_TOOLS]);
+    expect(list.result.tools).toEqual([...FEATURE_TOOLS, FEATURE_SEND_TOOL, ...STACK_TOOLS, ...INBOX_TOOLS, ...FEATURE_PR_TOOLS, ...TICKET_TOOLS]);
     expect(FEATURE_TOOLS_EN.find((t) => t.name === "set_ticket_feature")!.inputSchema.properties.feature.type).toEqual(["string", "null"]);
     expect(FEATURE_SEND_TOOL_EN.inputSchema.required).toEqual(["session", "text"]);
     expect(/[\u4e00-\u9fff]/.test(JSON.stringify(FEATURE_SEND_TOOL_EN))).toBe(false);
@@ -441,7 +441,7 @@ describe("refresh_session (plan 16)", () => {
 });
 
 describe("ask_user and report for every Shipherd session (BTL-190 2+3)", () => {
-  it("a member (normal ticket session) has submit_evidence, pre_review_result, ask_user and report, in both languages", async () => {
+  it("a member (normal ticket session) has submit_evidence, workflow_step_done, ask_user and report, in both languages", async () => {
     expect(await tools(setup(2000, { ticketKey: "P-1" }).server)).toEqual([...MEMBER_TOOLS, ...INBOX_TOOLS]);
     const en = await tools(setup(2000, { ticketKey: "P-1" }, "en").server);
     expect(en).toEqual([...MEMBER_TOOLS_EN, ...INBOX_TOOLS_EN]);
@@ -455,7 +455,7 @@ describe("ask_user and report for every Shipherd session (BTL-190 2+3)", () => {
     expect(INBOX_TOOLS_EN[0].description).toContain("shall I continue?");
   });
 
-  it("a member sends submit_evidence cleaned up, and pre_review_result (ws-g)", async () => {
+  it("a member sends submit_evidence cleaned up; nothing well formed means nothing is sent (ws-g)", async () => {
     const { server, answer, requestsDir } = setup(2000, { ticketKey: "P-1" });
     const base = { v: 1, ticketKey: "P-1", from: "boss" };
     const sub = callTool(server, "submit_evidence", {
@@ -467,46 +467,11 @@ describe("ask_user and report for every Shipherd session (BTL-190 2+3)", () => {
       evidence: { checks: [{ name: "unit", category: "test", command: "pnpm test", result: "pass", output: "12 passed" }], acceptance: [{ criterion: "AC1", how: "added a branch" }] },
     });
     await sub;
-    const res = callTool(server, "pre_review_result");
-    expect(await answer({ v: 1, ok: true, value: {} })).toEqual({ ...base, op: "pre_review_result" });
-    await res;
     // 什么成形的都没有：不发。
+    const sent = readdirSync(requestsDir).length;
     const bad = (await callTool(server, "submit_evidence", { checks: [{ name: "x" }], acceptance: [] })) as { result: { isError?: boolean } };
     expect(bad.result.isError).toBe(true);
-    expect(existsSync(requestsDir) ? readdirSync(requestsDir) : []).toEqual([]);
-  });
-
-  it("a member sends pre_review_respond answers through as given; without an answers list nothing is sent (BTL-296)", async () => {
-    const { server, answer, requestsDir } = setup(2000, { ticketKey: "P-1" });
-    const answers = [{ item: "S1", status: "declined", reason: "out of scope" }];
-    const r = callTool(server, "pre_review_respond", { answers });
-    expect(await answer({ v: 1, ok: true, value: { note: "ok" } })).toEqual({ v: 1, ticketKey: "P-1", from: "boss", op: "pre_review_respond", answers });
-    await r;
-    const bad = (await callTool(server, "pre_review_respond", { answers: "S1 fixed" })) as { result: { isError?: boolean } };
-    expect(bad.result.isError).toBe(true);
-    expect(existsSync(requestsDir) ? readdirSync(requestsDir) : []).toEqual([]);
-  });
-
-  it("pre_review_result / pre_review_respond pass a commit sha through; a malformed one is refused before sending (BTL-296)", async () => {
-    const { server, answer, requestsDir } = setup(2000, { ticketKey: "P-1" });
-    const r = callTool(server, "pre_review_result", { sha: "ABCDEF1" });
-    expect(await answer({ v: 1, ok: true, value: {} })).toEqual({ v: 1, ticketKey: "P-1", from: "boss", op: "pre_review_result", sha: "abcdef1" });
-    await r;
-    const bad = (await callTool(server, "pre_review_respond", { answers: [{ item: "S1", status: "fixed", reason: "" }], sha: "nope" })) as { result: { isError?: boolean } };
-    expect(bad.result.isError).toBe(true);
-    expect(existsSync(requestsDir) ? readdirSync(requestsDir) : []).toEqual([]);
-  });
-
-  it("pre_review_result / pre_review_respond pass a pre-review number (id) through; a bad one is refused before sending (BTL-296 follow-up)", async () => {
-    const { server, answer, requestsDir } = setup(2000, { ticketKey: "P-1" });
-    const answers = [{ item: "S1", status: "fixed", reason: "" }];
-    const r = callTool(server, "pre_review_respond", { answers, id: 42 });
-    expect(await answer({ v: 1, ok: true, value: { note: "ok" } })).toEqual({ v: 1, ticketKey: "P-1", from: "boss", op: "pre_review_respond", answers, id: 42 });
-    await r;
-    const before = readdirSync(requestsDir).length;
-    const bad = (await callTool(server, "pre_review_result", { id: 0 })) as { result: { isError?: boolean } };
-    expect(bad.result.isError).toBe(true);
-    expect(readdirSync(requestsDir)).toHaveLength(before);
+    expect(readdirSync(requestsDir)).toHaveLength(sent);
   });
 
   it("a ticket session cannot call session-management tools; nothing is sent", async () => {
@@ -517,30 +482,9 @@ describe("ask_user and report for every Shipherd session (BTL-190 2+3)", () => {
     for (const name of ["list_sessions", "list_repos", "session_activity", "end_session", "refresh_session"]) {
       expect(await callTool(server, name, { session: "s", reason: "r" }), name).toMatchObject({ result: { isError: true } });
     }
-    // ticket 的 session 只有这七个工具：没有总控的那一套（BTL-274 加了 lessons，BTL-273 加了 workflow_step_done，BTL-296 加了 pre_review_respond）。
-    expect((await tools(server)).map((t) => t.name)).toEqual(["submit_evidence", "pre_review_result", "lessons", "workflow_step_done", "pre_review_respond", "ask_user", "report"]);
+    // ticket 的 session 只有这四个工具：没有总控的那一套。
+    expect((await tools(server)).map((t) => t.name)).toEqual(["submit_evidence", "workflow_step_done", "ask_user", "report"]);
     expect(existsSync(requestsDir) ? readdirSync(requestsDir) : []).toEqual([]);
-  });
-
-  it("a member looks up lessons by paths and query; bad arguments are refused before sending (BTL-274)", async () => {
-    const { server, answer, requestsDir } = setup(2000, { ticketKey: "P-1" });
-    const base = { v: 1, ticketKey: "P-1", from: "boss" };
-    const r = callTool(server, "lessons", { paths: ["src/db/repo.ts"], query: "#12" });
-    expect(await answer({ v: 1, ok: true, value: { lessons: [] } })).toEqual({ ...base, op: "lessons", paths: ["src/db/repo.ts"], query: "#12" });
-    await r;
-    const all = callTool(server, "lessons", {});
-    expect(await answer({ v: 1, ok: true, value: { lessons: [] } })).toEqual({ ...base, op: "lessons" });
-    await all;
-    for (const bad of [{ paths: "src" }, { paths: [""] }, { paths: Array.from({ length: 51 }, () => "a") }, { query: "x".repeat(201) }, { query: 3 }]) {
-      expect(await callTool(server, "lessons", bad), JSON.stringify(bad).slice(0, 40)).toMatchObject({ result: { isError: true } });
-    }
-    expect(existsSync(requestsDir) ? readdirSync(requestsDir) : []).toEqual([]);
-  });
-
-  it("describes the lessons tool in both languages, with the same schema shape", () => {
-    expect(LESSONS_TOOL.description).toMatch(/[\u4e00-\u9fff]/);
-    expect(/[一-鿿]/.test(JSON.stringify(LESSONS_TOOL_EN))).toBe(false);
-    expect(Object.keys(LESSONS_TOOL_EN.inputSchema.properties)).toEqual(Object.keys(LESSONS_TOOL.inputSchema.properties));
   });
 
   it("sends ask_user and report in each scope, dropping empty options and blank context, defaulting kind to progress", async () => {
@@ -590,7 +534,7 @@ describe("shipherd-sessions for the Shipherd 总控 (BTL-190 5)", () => {
   const NAMES = ["daily_brief", "list_epics", "list_tickets", "list_prs", "list_sessions", "session_activity", "list_inbox", "send_message", "refresh_session", "progress_overview", "refresh_epic_summary", "metrics_overview", "pr_assessment", "list_features", "get_workflow", "set_workflow", "list_workflow_presets"];
 
   it("lists only read tools, send_message and refresh_session, plus ask_user and report, in both languages", async () => {
-    expect(await tools(setup(2000, { shipherd: true }).server)).toEqual([...SHIPHERD_TOOLS, ...STACK_TOOLS, ...INBOX_TOOLS, ...PRE_REVIEW_TOOLS, PRE_REVIEW_ACT_TOOL, ...TICKET_TOOLS]);
+    expect(await tools(setup(2000, { shipherd: true }).server)).toEqual([...SHIPHERD_TOOLS, ...STACK_TOOLS, ...INBOX_TOOLS, ...TICKET_TOOLS]);
     expect(SHIPHERD_TOOLS.map((t) => t.name)).toEqual(NAMES);
     // 不建、不删、不结束；没有开 session 的工具（send_message 会接着关掉的终端）。
     for (const t of ["create_ticket", "start_session", "end_session"]) expect(NAMES).not.toContain(t);
@@ -599,7 +543,7 @@ describe("shipherd-sessions for the Shipherd 总控 (BTL-190 5)", () => {
       .toEqual(SHIPHERD_TOOLS.map((t) => [t.name, "required" in t.inputSchema ? t.inputSchema.required : []]));
     const en = await tools(setup(2000, { shipherd: true }, "en").server);
     expect(/[\u4e00-\u9fff]/.test(JSON.stringify(en))).toBe(false);
-    expect(en.map((t) => t.name)).toEqual([...NAMES, ...STACK_TOOLS.map((t) => t.name), "ask_user", "report", "pre_review_status", "pre_review_run", "pre_review_queue", "pre_review_queue_act", ...TICKET_TOOLS.map((t) => t.name)]);
+    expect(en.map((t) => t.name)).toEqual([...NAMES, ...STACK_TOOLS.map((t) => t.name), "ask_user", "report", ...TICKET_TOOLS.map((t) => t.name)]);
     // send_message 说清楚只能发给 epic 总控（BTL-246）。
     const send = SHIPHERD_TOOLS.find((t) => t.name === "send_message")!;
     expect(send.description).toContain("epic 总控");
@@ -705,7 +649,7 @@ describe("sessionsOptionsFromEnv", () => {
   });
 });
 
-describe("shipherd-sessions pre-review tools (BTL-271)", () => {
+describe("shipherd-sessions PR tools for coordinators (BTL-271)", () => {
   const call = async (scope: { featureId: number } | { shipherd: true }, name: string, args: object) => {
     const { server, answer } = setup(2000, scope);
     const res = server.handle({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name, arguments: args } });
@@ -714,47 +658,19 @@ describe("shipherd-sessions pre-review tools (BTL-271)", () => {
     return req;
   };
 
-  it("both levels have pre_review_status / run / queue / queue_act, in zh and en with the same arguments; the epic level also has list_prs and pr_assessment", async () => {
-    for (const scope of [{ featureId: 7 }, { shipherd: true }] as const) {
-      const zh = (await tools(setup(2000, scope).server)).map((t) => t.name);
-      const en = await tools(setup(2000, scope, "en").server);
-      // 取消、插队是单独的工具，追加在预审工具最后（只读的 pre_review_queue 不带参数）；后合的 ticket 关闭工具（BTL-270）排在它们后面。
-      expect(zh.slice(-TICKET_TOOLS.length)).toEqual(TICKET_TOOLS.map((t) => t.name));
-      expect(zh.slice(-4 - TICKET_TOOLS.length, -TICKET_TOOLS.length)).toEqual(["pre_review_status", "pre_review_run", "pre_review_queue", "pre_review_queue_act"]);
-      expect(en.map((t) => t.name)).toEqual(zh);
-      expect(/[\u4e00-\u9fff]/.test(JSON.stringify(en))).toBe(false);
-    }
-    expect(PRE_REVIEW_TOOLS_EN.map((t) => [t.name, Object.keys(t.inputSchema.properties)])).toEqual(PRE_REVIEW_TOOLS.map((t) => [t.name, Object.keys(t.inputSchema.properties)]));
+  it("the epic level has list_prs and pr_assessment, in zh and en with the same arguments", async () => {
+    const zh = (await tools(setup(2000, { featureId: 7 }).server)).map((t) => t.name);
+    expect((await tools(setup(2000, { featureId: 7 }, "en").server)).map((t) => t.name)).toEqual(zh);
     expect(FEATURE_PR_TOOLS_EN.map((t) => [t.name, "required" in t.inputSchema ? t.inputSchema.required : []])).toEqual([["list_prs", []], ["pr_assessment", ["pr"]]]);
-    expect(Object.keys(PRE_REVIEW_ACT_TOOL_EN.inputSchema.properties)).toEqual(Object.keys(PRE_REVIEW_ACT_TOOL.inputSchema.properties));
-    expect(PRE_REVIEW_TOOLS.find((t) => t.name === "pre_review_queue")!.inputSchema.properties).toEqual({});
-    for (const t of [...PRE_REVIEW_TOOLS, ...FEATURE_PR_TOOLS, PRE_REVIEW_ACT_TOOL]) expect(t.description).toMatch(/[\u4e00-\u9fff]/);
-    // list_tickets / list_sessions 说了 preReview。
-    for (const tbl of [FEATURE_TOOLS, FEATURE_TOOLS_EN, SHIPHERD_TOOLS, SHIPHERD_TOOLS_EN]) {
-      for (const n of ["list_tickets", "list_sessions"]) expect((tbl as readonly { name: string; description: string }[]).find((t) => t.name === n)!.description, n).toContain("preReview");
-    }
+    for (const t of FEATURE_PR_TOOLS) expect(t.description).toMatch(/[\u4e00-\u9fff]/);
   });
 
-  it("sends the requests for both levels, turning a numeric pr into a string", async () => {
-    expect(await call({ featureId: 7 }, "pre_review_status", { ticket: "A-1" })).toEqual({ v: 1, featureId: 7, from: "boss", op: "pre_review_status", ticket: "A-1" });
-    expect(await call({ shipherd: true }, "pre_review_run", { pr: 3 })).toMatchObject({ v: 1, shipherd: true, op: "pre_review_run", pr: "3" });
-    expect(await call({ featureId: 7 }, "pre_review_queue", {})).toMatchObject({ v: 1, featureId: 7, op: "pre_review_queue" });
-    expect(await call({ featureId: 7 }, "pre_review_queue_act", { cancel: 9 })).toMatchObject({ v: 1, featureId: 7, op: "pre_review_queue_act", cancel: 9 });
-    expect(await call({ shipherd: true }, "pre_review_queue_act", { front: 4 })).toMatchObject({ v: 1, shipherd: true, op: "pre_review_queue_act", front: 4 });
+  it("sends the requests, turning a numeric pr into a string; bad arguments are refused before sending", async () => {
     expect(await call({ featureId: 7 }, "list_prs", {})).toEqual({ v: 1, featureId: 7, from: "boss", op: "list_prs" });
     expect(await call({ featureId: 7 }, "pr_assessment", { pr: 4 })).toEqual({ v: 1, featureId: 7, from: "boss", op: "pr_assessment", pr: "4" });
-  });
-
-  it("refuses bad arguments without sending anything, in the session's language", async () => {
-    for (const lang of ["zh", "en"] as const) {
-      for (const [name, args] of [["pre_review_status", {}], ["pre_review_run", { ticket: "A-1", pr: "2" }], ["pre_review_queue", { cancel: 1 }], ["pre_review_queue_act", {}], ["pre_review_queue_act", { cancel: 1, front: 2 }], ["pr_assessment", {}]] as const) {
-        const { server, requestsDir } = setup(2000, { featureId: 7 }, lang);
-        const r = (await callTool(server, name, args)) as { result: { isError?: boolean; content: { text: string }[] } };
-        expect(r.result.isError, name).toBe(true);
-        expect(/[\u4e00-\u9fff]/.test(r.result.content[0].text), `${lang} ${name}`).toBe(lang === "zh");
-        expect(existsSync(requestsDir) ? readdirSync(requestsDir) : []).toEqual([]);
-      }
-    }
+    const { server, requestsDir } = setup(2000, { featureId: 7 });
+    expect(await callTool(server, "pr_assessment", {})).toMatchObject({ result: { isError: true } });
+    expect(existsSync(requestsDir) ? readdirSync(requestsDir) : []).toEqual([]);
   });
 });
 
@@ -930,62 +846,6 @@ describe("brain tools (BTL-280 step 2)", () => {
     for (const args of [{ text: "x".repeat(501), scope: "ticket" }, { text: " ", scope: "ticket" }, { text: "x" }, { text: "x", scope: "ticket", kind: "status" }]) {
       expect(await callTool(s, "brain_remember", args), JSON.stringify(args)).toMatchObject({ result: { isError: true } });
     }
-  });
-});
-
-describe("pre-review and lessons switched off (BTL-308)", () => {
-  const RETIRED = ["submit_evidence", "pre_review_result", "pre_review_respond", "lessons", "pre_review_status", "pre_review_run", "pre_review_queue", "pre_review_queue_act"];
-  const off = (scope: SessionsServerOptions["scope"], lang: "zh" | "en") => {
-    const dir = tempDir("shipherd-control-");
-    mkdirSync(join(dir, "results"), { recursive: true });
-    return new SessionsServer({ scope, lang, from: "s1", requestsDir: join(dir, "requests"), resultsDir: join(dir, "results"), timeoutMs: 200, pollMs: 10, reviewLessons: false });
-  };
-
-  it("lists none of the tools and no word of pre-review in any scope or language", async () => {
-    for (const scope of [{ ticketKey: "A-1" }, { featureId: 7 }, { shipherd: true as const }]) {
-      for (const lang of ["zh", "en"] as const) {
-        const list = await tools(off(scope, lang));
-        const names = list.map((t) => t.name);
-        for (const n of RETIRED) expect(names, `${JSON.stringify(scope)} ${lang}`).not.toContain(n);
-        const json = JSON.stringify(list);
-        for (const word of ["pre_review", "preReview", "预审", "pre-review", "submit_evidence", "规矩"]) expect(json, `${JSON.stringify(scope)} ${lang} ${word}`).not.toContain(word);
-      }
-    }
-  });
-
-  it("keeps the other tools", async () => {
-    const names = (await tools(off({ ticketKey: "A-1" }, "zh"))).map((t) => t.name);
-    expect(names).toContain("workflow_step_done");
-    expect(names).toContain("report");
-    const feature = (await tools(off({ featureId: 7 }, "zh"))).map((t) => t.name);
-    expect(feature).toContain("list_tickets");
-    expect(feature).toContain("set_workflow");
-  });
-
-  it("refuses calls to them without writing a request", async () => {
-    for (const scope of [{ ticketKey: "A-1" }, { featureId: 7 }, { shipherd: true as const }]) {
-      const dir = tempDir("shipherd-control-");
-      const requestsDir = join(dir, "requests");
-      mkdirSync(join(dir, "results"), { recursive: true });
-      mkdirSync(requestsDir, { recursive: true });
-      const s = new SessionsServer({ scope, lang: "zh", from: "s1", requestsDir, resultsDir: join(dir, "results"), timeoutMs: 200, pollMs: 10, reviewLessons: false });
-      const valid: Record<string, object> = {
-        submit_evidence: { checks: [{ name: "t", category: "test", command: "pnpm test", result: "pass" }] },
-        pre_review_respond: { answers: [{ item: "S1", status: "fixed" }] },
-        pre_review_status: { ticket: "A-1" }, pre_review_run: { ticket: "A-1" }, pre_review_queue_act: { cancel: 1 },
-      };
-      // 当场答「没有这个工具」，不发给 Shipherd（发了等不到回复会是「Shipherd 没有回应」）。
-      for (const n of RETIRED) {
-        expect(await callTool(s, n, valid[n] ?? {}), `${JSON.stringify(scope)} ${n}`).toMatchObject({ result: { isError: true, content: [{ text: `没有这个工具：${n}` }] } });
-      }
-      expect(readdirSync(requestsDir), JSON.stringify(scope)).toEqual([]);
-    }
-  });
-
-  it("is on by default and read from SHIPHERD_REVIEW_LESSONS", async () => {
-    const env = { SHIPHERD_CONTROL_REQUESTS: "/c/req", SHIPHERD_CONTROL_RESULTS: "/c/res", SHIPHERD_TICKET: "A-1" };
-    expect(sessionsOptionsFromEnv(env)?.reviewLessons).toBe(false);
-    expect(sessionsOptionsFromEnv({ ...env, SHIPHERD_REVIEW_LESSONS: "1" })?.reviewLessons).toBe(true);
   });
 });
 

@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
-import type { PolicyScope } from "../../../shared/admission-policy";
+import type { PolicyScope } from "../../../shared/policy-scope";
 import { INTAKE_SOURCES } from "../../../shared/intake";
 import type { EditableSettingKey, EditableSettings } from "../../../shared/settings";
-import { api, reviewLessonsUi, ShipherdError } from "../api";
+import { api, ShipherdError } from "../api";
 import { reportError } from "../errors";
 import { INTAKE_ENUMS, intakeInputValue, intakeOverridesFromDraft, intakeValueText, parseIntakeInput, type IntakeDraft } from "../intake-view";
-import { policyScopeFromKey, policyScopeKey } from "../policy-view";
+import { policyScopeFromKey, policyScopeKey } from "../policy-scope";
 import { S } from "../strings";
 import { useStateRefetch } from "./useStateRefetch";
 
@@ -75,7 +75,7 @@ function IntakeSource() {
 
 /** 策略的三层编辑器（同花费上限）：总开关、自动开工的上限、并行数、冲突、缺信息时怎么办、档位。 */
 function IntakePolicyEditor() {
-  const lessons = useStateRefetch("intake-layers", api.lessonsState);
+  const layers = useStateRefetch("intake-layers", api.policyLayers);
   const [scope, setScope] = useState<PolicyScope>({ kind: "global" });
   const key = policyScopeKey(scope);
   const view = useStateRefetch(`intake-policy-${key}`, () => api.intakePolicyGet(scope));
@@ -110,7 +110,7 @@ function IntakePolicyEditor() {
   return (
     <div className="field" data-testid="intake-policy">
       <h3>{S.ik.policyTitle}</h3>
-      <p className="muted">{reviewLessonsUi() ? S.ik.policyIntro : S.ik.policyIntroBare}</p>
+      <p className="muted">{S.ik.policyIntro}</p>
       <label className="inline">
         {S.policyLayer}
         <select
@@ -122,8 +122,8 @@ function IntakePolicyEditor() {
           }}
         >
           <option value="global">{S.policyLayerGlobal}</option>
-          {(lessons?.products ?? []).map((p) => <option key={`p${p.id}`} value={`product:${p.id}`}>{S.policyLayerProduct(p.name)}</option>)}
-          {(lessons?.repos ?? []).map((r) => <option key={`r${r.slug}`} value={`repo:${r.slug}`}>{S.policyLayerRepo(r.slug)}</option>)}
+          {(layers?.products ?? []).map((p) => <option key={`p${p.id}`} value={`product:${p.id}`}>{S.policyLayerProduct(p.name)}</option>)}
+          {(layers?.repos ?? []).map((r) => <option key={`r${r.slug}`} value={`repo:${r.slug}`}>{S.policyLayerRepo(r.slug)}</option>)}
         </select>
       </label>
       {current && (

@@ -9,10 +9,9 @@ import { roleOf, type InboxService } from "../inbox/inbox-service";
 import { progressOverview } from "../progress/progress-view";
 import { briefForTool } from "../brief/brief-tool";
 import type { MetricsOverview } from "../../shared/metrics";
-import { noPreReview, type PrAssessmentView, type Readiness, type RiskLevel } from "../../shared/prereview";
+import type { PrAssessmentView, Readiness, RiskLevel } from "../../shared/assess";
 import { M } from "../strings";
 import { admitOrRefuse } from "./admission";
-import { preReviewControl, preReviewField, ticketPreReviewField } from "./prereview-control";
 import type { ControlHandlerDeps, ControlMeta } from "./control-handler";
 
 /** Shipherd 总控（BTL-190 第 5 点）要的数据：index.ts 从 SessionService、PrWatcher、「需要你」和收件箱拿。 */
@@ -88,13 +87,10 @@ export function prRows(
   const prs = b.prs().filter((p) => keep(p.ticketKey));
   const turnOf = b.prTurns();
   const assessed = b.assessment?.summaries(prs.flatMap((p) => (p.prId !== null ? [p.prId] : []))) ?? new Map();
-  // BTL-271：每个 PR 的预审状态（和界面徽标同一份）。
-  const pre = d.preReviewOps?.status.forPrs(prs.flatMap((p) => (p.prId !== null ? [p.prId] : []))) ?? null;
   return prs.map((p) => {
     const t = d.tickets.get(p.ticketKey);
     const x = p.detail;
     const a = p.prId !== null ? assessed.get(p.prId) : undefined;
-    const pb = pre && p.prId !== null ? pre.get(p.prId) : undefined;
     return {
       prId: p.prId,
       ticket: p.ticketKey, repo: p.repoPath === null ? null : basename(p.repoPath), branch: p.branch, number: p.number, url: p.url, state: p.state, review: p.review, ci: p.ci,
@@ -107,7 +103,6 @@ export function prRows(
       }),
       // ws-g：只是读表（还没评估过为 null）。
       ...(b.assessment && p.prId !== null && { risk: a?.risk ?? null, ready: a?.ready ?? null, missing: (a?.missing ?? []).map((m: Readiness["missing"][number]) => m.detail) }),
-      ...(pre && p.prId !== null && { preReview: pb ? preReviewField(pb) : null }),
     };
   });
 }
@@ -314,25 +309,16 @@ export function shipherdControl(d: ControlHandlerDeps, h: ShipherdControlHelpers
           if (!f) return fail(M().ctlNoSuchEpic(req.epic, features.map((x) => x.name).join(", ") || M().ctlNoEpics));
           list = list.filter((t) => t.featureId === f.id);
         }
-        // BTL-271：每个 ticket 的预审状态，一次查完。
-        const pre = d.preReviewOps?.status.forTickets(list.map((t) => t.key)) ?? null;
         return ok(list.map((t) => ({
           key: t.key, title: t.title, status: effectiveStatus(t), ...ticketOwners(t),
           repos: t.repos.map((r) => ({ name: name(r), dir: d.ticketService.workDir(r), branch: r.branch })),
-          ...(pre && { preReview: ticketPreReviewField(pre.get(t.key) ?? { overall: noPreReview(t.key), items: [] }) }),
           ...(d.workflow && { workflow: d.workflow.summary(t.key) }),
         })));
       }
       case "list_prs":
         return ok(prRows(d, b, ticketOwners, () => true));
-      case "pre_review_status":
-      case "pre_review_run":
-      case "pre_review_queue":
-      case "pre_review_queue_act":
-        // 全局总控不限 epic，插队排到全队最前；重跑、取消、插队只接受开着的 Shipherd 总控自己发的（会花额度、动别人的队列）。
-        return preReviewControl(d.preReviewOps, { owns: () => true, known: (key) => !!d.tickets.get(key), canAct: fromOpenShipherd, whole: true }, req);
       case "pr_assessment": {
-        if (!b.assessment) return fail(M().ctlPreReviewUnavailable);
+        if (!b.assessment) return fail(M().ctlAssessUnavailable);
         const v = b.assessment.view(req.pr);
         return v ? ok(v) : fail(M().ctlNoSuchPr(req.pr));
       }
@@ -340,8 +326,6 @@ export function shipherdControl(d: ControlHandlerDeps, h: ShipherdControlHelpers
         const decisions = new Map<string, number>();
         for (const x of b.inbox.view({ all: true }).decisions) decisions.set(x.sessionId, (decisions.get(x.sessionId) ?? 0) + 1);
         const heads = b.openHeads().filter((s) => !s.shipherd);
-        // BTL-271：「等 CI」和「预审中」分开：每个 session 最近一次预审。
-        const pre = d.preReviewOps?.status.forSessions(heads.map((s) => s.id)) ?? null;
         return ok(heads.map((s) => {
           const { repo, ...own } = owners(s);
           return {
@@ -349,7 +333,6 @@ export function shipherdControl(d: ControlHandlerDeps, h: ShipherdControlHelpers
             waitingForInput: s.waitingForInput, lastActivityAt: s.lastActivityAt ? new Date(s.lastActivityAt).toISOString() : null,
             activity: h.listedActivity(s.id), needs_you: b.needsYou(s.id), decisions: decisions.get(s.id) ?? 0, mailbox: h.pendingMail(s.id), last_reply: h.lastReply(s.id),
             waiting_on_user: h.waitingOnUser(s.id),
-            ...(pre && { preReview: pre.has(s.id) ? preReviewField(pre.get(s.id)!) : null }),
           };
         }));
       }

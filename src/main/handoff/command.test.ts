@@ -170,6 +170,8 @@ describe("/handoff command for feature coordinators", () => {
       const [purposeNow, purposeBefore] = PREVIOUS[l].purpose;
       // 后来加的那句“PR 的 url 照原样复制”也去掉，才是那个版本的正文。
       const previous = current.replace(featureCoordinatorSection(l), "").replace(now, before).replace(purposeNow, purposeBefore).replace(PREVIOUS[l].urlRule, "")
+        // 那个版本的 schema 说明里写的是 lessons（BTL-314 改成 things）。
+        .replace("things other tickets can use later", "lessons other tickets can use later")
         // 那个版本是改名（BTL-260）前装的，正文里是 Butler。
         .replaceAll("Shipherd", "Butler").replaceAll("shipherd", "butler");
       expect(commandBodyHash(previous)).toBe(PREVIOUS[l].hash);

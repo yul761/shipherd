@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  AUTOMATION_PRESETS, automationDisplay, externalOverride, GOVERNED_SETTINGS, isAutomationLevel, overlayIntake, overlayLoop, overlayStack, preReviewOn, presetLayer, stackLevel,
+  AUTOMATION_PRESETS, automationDisplay, externalOverride, GOVERNED_SETTINGS, isAutomationLevel, overlayIntake, overlayLoop, overlayStack, presetLayer, stackLevel,
   type GovernedCurrent,
 } from "./automation";
 import { INTAKE_POLICY_DEFAULTS } from "./intake";
@@ -39,7 +39,6 @@ describe("automation presets", () => {
     expect(s.settings.externalCiRerun).toBe("1");
     expect(s.stacks.autoRebase).toBe(true);
     expect([s.settings.externalBranchPush, s.settings.externalForcePush, s.settings.externalPrOpen]).toEqual(["1", "1", "1"]);
-    expect(s.settings.preReviewEnabled).toBe("1");
     expect(s.intake).toEqual({ enabled: true, autoStart: true });
   });
 });
@@ -96,7 +95,6 @@ describe("epic overlays", () => {
     expect(overlayLoop(p, null)).toBe(p);
     expect(overlayStack(STACK_POLICY_DEFAULTS, null)).toBe(STACK_POLICY_DEFAULTS);
     expect(externalOverride(null, "externalForcePush")).toBeUndefined();
-    expect(preReviewOn(null, true)).toBe(true);
   });
 
   it("puts the epic preset on top of the layers", () => {
@@ -108,8 +106,6 @@ describe("epic overlays", () => {
     expect(externalOverride("semi", "externalForcePush")).toBe("1");
     expect(externalOverride("semi", "externalCommentReply")).toBe("0");
     expect(externalOverride("semi", "externalIssuePost")).toBeUndefined();
-    expect(preReviewOn("semi", false)).toBe(true);
-    expect(preReviewOn("manual", true)).toBe(false);
   });
 
   it("maps an epic level onto intake: only whether it starts, never whether intake is on (BTL-246 §7)", () => {

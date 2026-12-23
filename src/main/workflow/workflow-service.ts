@@ -1,8 +1,7 @@
 import type { AutomationLevel } from "../../shared/automation";
-import type { PreReviewVerdict, ReviewTarget } from "../../shared/prereview";
-import { ticketFinished, type Session, type Ticket, type TicketRepo } from "../../shared/types";
+import { ticketFinished, type Session, type Ticket } from "../../shared/types";
 import {
-  botOf, hasStep, maxRoundsOf, mergeByOf, parseWorkflow, pendingBefore, preReviewGatesPr, presetOf, progressOf, scopeKey, stepOf, withoutPreReview,
+  botOf, hasStep, maxRoundsOf, mergeByOf, parseWorkflow, pendingBefore, presetOf, progressOf, scopeKey, stepOf,
   type MergeBy, type ReviewBot, type TicketWorkflowView, type Workflow, type WorkflowLayerView, type WorkflowProblem, type WorkflowScope, type WorkflowStep,
   type WorkflowStepId,
   WORKFLOW_SCOPE_KINDS,
@@ -12,15 +11,14 @@ import type { TicketPr } from "../db/ticket-prs-repo";
 import type { BotRequest, WorkflowRepo } from "../db/workflow-repo";
 import { LayeredResolver, type ScopeRef } from "../scope/layered";
 import { aiReviewerOf } from "../tickets/gh";
-import { samePath } from "../tickets/ticket-service";
 import { botReviewCommands, type BotReviewResult } from "./bot-review";
 import { WF } from "./strings";
 
 /**
- * 工作流程（BTL-273）：分层取一个 ticket 的流程，按实际情况（预审、PR、CI、bot review、合并）和 session 的标记算每一步，
+ * 工作流程（BTL-273）：分层取一个 ticket 的流程，按实际情况（PR、CI、bot review、合并）和 session 的标记算每一步，
  * 用信箱提醒 session 下一步，走到 bot review 时请 Copilot / Codex，走到合并时告诉总控；闸门问它能不能开 PR、能不能合。
  *
- * 和自动化档位的关系（写在 epic 记忆里）：流程决定这个 ticket 走哪些步骤（有流程时预审开不开、评论转不转按流程）；
+ * 和自动化档位的关系（写在 epic 记忆里）：流程决定这个 ticket 走哪些步骤（有流程时评论转不转按流程）；
  * 档位只是总开关，决定对外动作谁做：半自动由 Shipherd 自己请 bot review，手动让 session 跑命令。
  */
 
@@ -51,11 +49,6 @@ const MERGE_NOTICE = (key: string) => `${key}#merge`;
 type WorkflowHolder = { workflow: Workflow | null };
 
 export interface WorkflowServiceDeps {
-  /**
-   * 预审能不能用（内部开关，BTL-308）：false 时生效的流程里去掉 pre_review（当作跳过），开 PR、合并、看板、说明都不再等预审。
-   * 不给当作能用。
-   */
-  preReviewAllowed?: boolean;
   repo: WorkflowRepo;
   tickets: { get(key: string): Ticket | null; list(): Ticket[] };
   featureName(id: number): string | null;
@@ -67,17 +60,6 @@ export interface WorkflowServiceDeps {
   slugOf(path: string): string | null;
   prs: { byTicket(key: string): TicketPr[] };
   stages: { forTicket(key: string): StageEvent[] };
-  preReviews: {
-    latestFor(t: ReviewTarget): { verdict: PreReviewVerdict | null; id: number } | null;
-    latestForBranch(slug: string, branch: string): { verdict: PreReviewVerdict | null; id: number; target: ReviewTarget } | null;
-  };
-  /** 分支现在的提交（本地 ref）；读不到 null。 */
-  headSha(dir: string, branch: string): Promise<string | null>;
-  /**
-   * 请 bot review 之前（BTL-296）：这个 PR 的提交的预审还在排队、在跑，或者结果还没送到 session 时返回原因；这一轮先不占、不请，
-   * 结果送到以后（预审的变化会让有流程的 ticket 重新判断）接着请。不给就不等。
-   */
-  reviewHeld?(pr: TicketPr): Promise<string | null>;
   level(ticketKey: string): AutomationLevel;
   /** withdraw：撤回了一条还排着的为 true（已经送到了、本来就没有为 false）。 */
   mailbox: { send(i: { kind: "shipherd"; from: null; to: string; featureId: number | null; body: string; ref: string }): unknown; withdraw(ref: string): boolean };
@@ -98,8 +80,6 @@ export interface WorkflowServiceDeps {
 
 export interface EffectiveWorkflow {
   workflow: Workflow;
-  /** 这一层存的那份（预审停用时 workflow 去掉了 pre_review，预设按这份认）。 */
-  stored: Workflow;
   scope: WorkflowScope;
   label: string;
 }
@@ -114,8 +94,6 @@ export class WorkflowService {
   private readonly chains = new Map<string, Promise<void>>();
   /** 没设流程的 ticket 上次判断时 PR 行的样子（prRead 用）。 */
   private readonly readSig = new Map<string, string>();
-  /** 等预审时只记一次日志（PR@提交）。 */
-  private readonly heldLogged = new Set<string>();
 
   constructor(private readonly d: WorkflowServiceDeps) {
     this.resolver = new LayeredResolver<WorkflowHolder>({
@@ -223,8 +201,7 @@ export class WorkflowService {
     const c = this.chain(ticketKey);
     const last = c[c.length - 1];
     if (!last) return null;
-    const workflow = this.d.preReviewAllowed === false ? withoutPreReview(last.workflow) : last.workflow;
-    return workflow ? { workflow, stored: last.workflow, scope: last.scope, label: last.label } : null;
+    return { workflow: last.workflow, scope: last.scope, label: last.label };
   }
 
   /** 某一层自己（不往上找）。 */
@@ -348,27 +325,6 @@ export class WorkflowService {
     return byPr;
   }
 
-  /** 预审：每个有 PR 的仓库，PR 现在的 head 预审 clean；还没有 PR 的，分支最近一次预审 clean。至少要有一个。 */
-  private preReviewDone(t: Ticket, prs: TicketPr[]): { done: boolean; detail: string | null } {
-    let seen = 0;
-    const ids: number[] = [];
-    for (const r of t.repos) {
-      const slug = this.d.slugOf(r.repoPath);
-      if (!slug) continue;
-      const pr = prs.find((p) => p.repoId === r.id);
-      const branch = pr?.headBranch ?? r.branch;
-      const row = pr?.headSha ? this.d.preReviews.latestFor({ repoSlug: slug, branch, headSha: pr.headSha }) : this.d.preReviews.latestForBranch(slug, branch);
-      if (!row) {
-        if (pr) return { done: false, detail: null };
-        continue;
-      }
-      seen++;
-      if (row.verdict !== "clean") return { done: false, detail: null };
-      ids.push(row.id);
-    }
-    return { done: seen > 0, detail: ids.length ? ids.map((i) => `#${i}`).join(",") : null };
-  }
-
   /**
    * 按实际情况现在算得上做完的步骤（live）。ci_green、human_review、merge 只看现在（闸门用它）；其余的一旦成立就记下来。
    */
@@ -386,10 +342,6 @@ export class WorkflowService {
     if (hasStep(w, "self_review")) {
       const e = events.find((x) => x.kind === "skill" && x.data.category === "review");
       if (e) out.set("self_review", String(e.data.name ?? ""));
-    }
-    if (hasStep(w, "pre_review")) {
-      const p = this.preReviewDone(t, prs);
-      if (p.done) out.set("pre_review", p.detail);
     }
     if (prs.length > 0) {
       if (prs.every((p) => ciOk(p, now))) out.set("ci_green", prList);
@@ -452,7 +404,7 @@ export class WorkflowService {
       if (hasStep(eff.workflow, "re_review")) rounds.re_review = Math.max(0, max - 1);
     }
     const p = progressOf(eff.workflow, done, rounds);
-    return { ticketKey, workflow: eff.workflow, source: { scope: eff.scope, label: eff.label }, preset: presetOf(eff.stored), steps: p.steps, current: p.current };
+    return { ticketKey, workflow: eff.workflow, source: { scope: eff.scope, label: eff.label }, preset: presetOf(eff.workflow), steps: p.steps, current: p.current };
   }
 
   /** list_tickets 里的一项：用的哪份流程、现在在哪一步、做完几步。 */
@@ -469,7 +421,7 @@ export class WorkflowService {
     const eff = this.effective(ticketKey);
     if (!eff) return { ok: false, message: WF().noWorkflow };
     if (!hasStep(eff.workflow, step)) return { ok: false, message: WF().stepNotInWorkflow(step) };
-    if (!SESSION_STEPS.includes(step)) return { ok: false, message: WF().stepAuto(step, this.d.preReviewAllowed !== false) };
+    if (!SESSION_STEPS.includes(step)) return { ok: false, message: WF().stepAuto(step) };
     const text = note?.trim() || null;
     if (text !== null && text.length > STEP_NOTE_MAX) return { ok: false, message: WF().stepNoteTooLong(STEP_NOTE_MAX) };
     // 前面还有 Shipherd 按实际情况判断的步骤没做完（例如 bot 还没 review 就标「处理意见」）：不收，不然那一轮的意见会被跳过。
@@ -513,7 +465,7 @@ export class WorkflowService {
     return this.evaluate(ticketKey);
   }
 
-  /** 重新判断一个 ticket（PR 读到了、预审出结果了、session 标了一步、流程改了、session 开了）。同一个 ticket 串行。 */
+  /** 重新判断一个 ticket（PR 读到了、session 标了一步、流程改了、session 开了）。同一个 ticket 串行。 */
   evaluate(ticketKey: string): Promise<void> {
     const prev = this.chains.get(ticketKey) ?? Promise.resolve();
     const next = prev.then(() => this.evaluateNow(ticketKey)).catch((e: unknown) => {
@@ -595,17 +547,6 @@ export class WorkflowService {
       // 再请：上一轮回来了、还有意见、没到上限，而且之后 push 过（head 变了）。
       if (current === "re_review" && last && last.reviewedAt !== null && (last.reviewComments ?? 0) > 0 && rs.length - 1 < max && pr.headSha && pr.headSha !== last.sha) round = rs.length + 1;
       if (round === null) continue;
-      // 先等预审：占住这一轮就不会再请了，所以在占之前看。
-      const held = this.d.reviewHeld ? await this.d.reviewHeld(pr) : null;
-      if (held !== null) {
-        const k = `${pr.id}@${pr.headSha}`;
-        if (!this.heldLogged.has(k)) {
-          if (this.heldLogged.size > 1000) this.heldLogged.clear();
-          this.heldLogged.add(k);
-          this.d.log(`workflow: ${t.key} PR #${pr.number} round ${round}: waiting for the pre-review before asking ${bot}: ${held}`);
-        }
-        continue;
-      }
       const claim = this.d.repo.claimBotRequest(t.key, pr.id, round, bot, pr.headSha, this.d.now());
       if (!claim) continue;
       any = true;
@@ -733,15 +674,13 @@ export class WorkflowService {
     switch (step.id) {
       case "implement":
       case "self_review":
-      case "pre_review":
       case "address_comments":
       case "human_review":
         return s.doIt[step.id];
       case "ci_green":
         return s.doIt.ci_green(mergeByOf(w));
       case "open_pr":
-        // 和 gh pr create 的闸门同一个判断：预审排在前面才要求这次的提交过预审。
-        return s.doIt.open_pr(step.draft === true) + (preReviewGatesPr(w) ? s.openPrNeedsPreReview : "");
+        return s.doIt.open_pr(step.draft === true);
       case "merge":
         return s.mergeWait(mergeByOf(w));
       case "bot_review":
@@ -802,18 +741,17 @@ export class WorkflowService {
 
   // ---------------------------------------------------------------- 闸门
 
-  /** 开 PR 之前：排在 open_pr 前面的步骤都做完（预审要对上这次的提交），draft 要带 --draft。 */
-  async prCreate(i: { ticketKey: string; repoPath: string | null; dir: string | null; branch: string | null; draft: boolean }): Promise<string | null> {
+  /** 开 PR 之前：排在 open_pr 前面的步骤都做完，draft 要带 --draft。 */
+  prCreate(i: { ticketKey: string; draft: boolean }): string | null {
     const t = this.d.tickets.get(i.ticketKey);
     const eff = t ? this.effective(i.ticketKey) : null;
     if (!t || !eff || !hasStep(eff.workflow, "open_pr")) return null;
     const w = eff.workflow;
     const { done, live } = this.doneSet(t, w);
     const have = new Set<WorkflowStepId>([...done.keys(), ...live.keys()]);
-    // 写代码不用标：开 PR 本身就说明写完了。预审（排在开 PR 前面时）另外按这次的提交查；排在后面的预审是对 PR 做的，开 PR 时不查。
-    const pending = pendingBefore(w, "open_pr", have).filter((s) => s !== "implement" && s !== "pre_review");
+    // 写代码不用标：开 PR 本身就说明写完了。
+    const pending = pendingBefore(w, "open_pr", have).filter((s) => s !== "implement");
     if (pending.length > 0) return WF().prPending(pending);
-    if (preReviewGatesPr(w) && !(await this.preReviewAtHead(t, i))) return WF().prPreReview;
     if (stepOf(w, "open_pr")?.draft && !i.draft) return WF().prDraft;
     return null;
   }
@@ -822,53 +760,10 @@ export class WorkflowService {
    * 不经 hook 开 PR 的路径（栈服务自动开栈底的 PR）用的判断：和 gh pr create 的 hook 是同一个 prCreate。
    * 能开成可以 review 的就是 open；只差「流程要先开 draft」就是 draft；别的拦着就是 blocked，带上原因。
    */
-  async prOpenMode(i: { ticketKey: string; repoPath: string; branch: string }): Promise<{ mode: "open" } | { mode: "draft" } | { mode: "blocked"; reason: string }> {
-    const at = { ticketKey: i.ticketKey, repoPath: i.repoPath, dir: null, branch: i.branch };
-    if ((await this.prCreate({ ...at, draft: false })) === null) return { mode: "open" };
-    const asDraft = await this.prCreate({ ...at, draft: true });
+  prOpenMode(i: { ticketKey: string }): { mode: "open" } | { mode: "draft" } | { mode: "blocked"; reason: string } {
+    if (this.prCreate({ ticketKey: i.ticketKey, draft: false }) === null) return { mode: "open" };
+    const asDraft = this.prCreate({ ticketKey: i.ticketKey, draft: true });
     return asDraft === null ? { mode: "draft" } : { mode: "blocked", reason: asDraft };
-  }
-
-  /**
-   * 要开 PR 的这个提交有没有 clean 的预审。仓库认得出就只看它；认不出（比如目录是 shell 变量）时，ticket 里分支对得上的仓库
-   * 每一个都要 clean：多仓库 ticket 的几个仓库可能用同名分支，不能拿一个仓库的预审放行另一个仓库开 PR。
-   */
-  private async preReviewAtHead(t: Ticket, i: { repoPath: string | null; dir: string | null; branch: string | null }): Promise<boolean> {
-    const repoPath = i.repoPath;
-    const candidates =
-      repoPath !== null
-        ? t.repos.filter((r) => samePath(r.repoPath, repoPath) && (i.branch === null || r.branch === i.branch)).slice(0, 1)
-        : i.branch !== null
-          ? t.repos.filter((r) => r.branch === i.branch)
-          : t.repos.length === 1
-            ? t.repos
-            : [];
-    if (candidates.length === 0) return false;
-    // 命令给的目录只有在认得出是哪个仓库时才用；同名分支的几个仓库各自用自己的 checkout。
-    const useDir = candidates.length === 1 ? i.dir : null;
-    for (const repo of candidates) if (!(await this.cleanAtHead(repo, i.branch ?? repo.branch, useDir))) return false;
-    return true;
-  }
-
-  private async cleanAtHead(repo: TicketRepo, branch: string, dirHint: string | null): Promise<boolean> {
-    const slug = this.d.slugOf(repo.repoPath);
-    if (!slug) return false;
-    const dir = dirHint ?? (repo.workMode === "worktree" && repo.worktreePath ? repo.worktreePath : repo.repoPath);
-    const sha = await this.d.headSha(dir, branch);
-    if (!sha) return false;
-    return this.d.preReviews.latestFor({ repoSlug: slug, branch, headSha: sha })?.verdict === "clean";
-  }
-
-  /** 开着的 PR 里，现在的 head 没有 clean 预审的（合并闸门用；和开 PR 一样按提交查）。返回 #号；全都过了是空。 */
-  private staleForMerge(t: Ticket): string[] {
-    const out: string[] = [];
-    for (const pr of this.prsOf(t.key).filter((p) => p.state === "open")) {
-      const repo = t.repos.find((r) => r.id === pr.repoId);
-      const slug = repo ? this.d.slugOf(repo.repoPath) : null;
-      const row = slug && pr.headSha ? this.d.preReviews.latestFor({ repoSlug: slug, branch: pr.headBranch ?? repo!.branch, headSha: pr.headSha }) : null;
-      if (row?.verdict !== "clean") out.push(`#${pr.number}`);
-    }
-    return out;
   }
 
   /** 合并之前：谁来合对不对、合并前的步骤（PR 相关的按现在的状态）做完没有。 */
@@ -884,13 +779,10 @@ export class WorkflowService {
     if (!isCoordinator(who) || !(who!.shipherd || (t.featureId !== null && who!.featureId === t.featureId))) return WF().mergeNotCoordinator;
     const { done, live } = this.doneSet(t, w);
     const have = new Set<WorkflowStepId>();
-    // 预审和 CI、人工 review 一样按现在算：push 了没预审过的新提交，不能凭旧记录合。
-    for (const s of done.keys()) if (s !== "ci_green" && s !== "human_review" && s !== "pre_review") have.add(s);
-    for (const s of live.keys()) if (s !== "pre_review") have.add(s);
-    const stale = hasStep(w, "pre_review") ? this.staleForMerge(t) : [];
-    if (stale.length === 0 && hasStep(w, "pre_review")) have.add("pre_review");
+    // CI、人工 review 按现在算。
+    for (const s of done.keys()) if (s !== "ci_green" && s !== "human_review") have.add(s);
+    for (const s of live.keys()) have.add(s);
     const pending = pendingBefore(w, "merge", have);
-    if (pending.length === 1 && pending[0] === "pre_review" && stale.length > 0) return WF().mergePreReview(stale);
     return pending.length > 0 ? WF().mergePending(pending) : null;
   }
 }

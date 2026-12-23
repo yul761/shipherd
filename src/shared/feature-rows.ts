@@ -3,22 +3,14 @@
  * 不新加总开关、不迁移；一行对应几个开关时一起开、一起关。仓库、产品层的覆盖只数个数、不改。
  * 这里只有状态和要写的键，文案由渲染进程按 id 从 S 取（切换语言会整窗重载）。
  */
-import type { PolicyScope } from "./admission-policy";
+import type { PolicyScope } from "./policy-scope";
 import type { EditableSettingKey, EditableSettings } from "./settings";
 import type { AdvancedGroupId } from "./settings-layout";
 
 export const FEATURE_IDS = [
-  "ci_triage", "review_comments", "stacks", "prereview", "intake", "lessons_auto", "fewer_interrupts", "hibernate", "routing_switch", "mem_relief", "shared_mcp",
+  "ci_triage", "review_comments", "stacks", "intake", "fewer_interrupts", "hibernate", "routing_switch", "mem_relief", "shared_mcp",
 ] as const;
 export type FeatureId = (typeof FEATURE_IDS)[number];
-
-/** 预审和复盘的那几行：内部开关（SHIPHERD_REVIEW_LESSONS，BTL-308）关着时功能页不列。 */
-export const REVIEW_LESSONS_FEATURES: readonly FeatureId[] = ["prereview", "lessons_auto"];
-
-/** 功能页要列的行：开关关着时去掉预审和复盘的。 */
-export function visibleFeatureRows<T extends { id: FeatureId }>(rows: readonly T[], reviewLessons: boolean): T[] {
-  return rows.filter((r) => reviewLessons || !REVIEW_LESSONS_FEATURES.includes(r.id));
-}
 
 export type PolicyFamily = "loop" | "stacks" | "intake";
 export const POLICY_FAMILIES: readonly PolicyFamily[] = ["loop", "stacks", "intake"];
@@ -32,9 +24,7 @@ export const FEATURES: Record<FeatureId, { switches: readonly FeatureSwitch[]; g
   ci_triage: { switches: [pol("loop", "ci.enabled")], group: "loop" },
   review_comments: { switches: [pol("loop", "comments.enabled")], group: "loop" },
   stacks: { switches: [pol("stacks", "autoRebase")], group: "stacks" },
-  prereview: { switches: [set("preReviewEnabled")], group: "review" },
   intake: { switches: [pol("intake", "enabled")], group: "intake" },
-  lessons_auto: { switches: [set("lessonsAutoAdmit"), set("lessonsPrinciples"), set("lessonsCoreGuide")], group: "lessons" },
   // interruptChoiceDefaults（按你设的默认答案替你答）不进这一行，留在高级。
   fewer_interrupts: { switches: [set("interruptChoiceRule"), set("interruptSelfServe")], group: "interrupts" },
   hibernate: { switches: [set("hibernateEnabled")], group: "sessions" },

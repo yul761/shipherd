@@ -1,28 +1,27 @@
-import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { BatchRecorder } from "../batches/batch-recorder";
-import { checkAdapter, lessonAdapter, policyAdapter, productAdapter } from "../batches/table-adapter";
-import { LessonsRepo } from "../db/lessons-repo";
-import { AdmissionPolicyService } from "../lessons/admission-policies";
-import { memDb, tempDir } from "../test-utils";
-import { ConfigIoService, defaultRegistry } from "../config-io";
+import { ProductsRepo } from "../db/products-repo";
+import { memDb } from "../test-utils";
 import { BUILTIN_RISK_PATHS, checkPrValue, defaultPrPolicy, expandPrPolicy, PR_POLICY_DEFAULTS, PrPolicyError } from "../../shared/pr-policy";
 import { PrPolicies } from "./policies";
 
 function setup() {
   const db = memDb();
-  const lessons = new LessonsRepo(db);
-  const pol = new PrPolicies({ db, products: { productsOf: (s) => lessons.productsOf(s), product: (id) => lessons.product(id) }, now: () => 5 });
-  return { db, lessons, pol };
+  const products = new ProductsRepo(db);
+  const pol = new PrPolicies({ db, products, now: () => 5 });
+  /** 一个挂了仓库 a/b 的产品（产品管理页已删，测试直接写表）。 */
+  const product = (name: string): number => {
+    db.prepare(`INSERT INTO lesson_repos (slug, local_path, created_at) VALUES ('a/b', '/r', 1)`).run();
+    const id = Number(db.prepare(`INSERT INTO lesson_products (name, created_at) VALUES (?, 1)`).run(name).lastInsertRowid);
+    db.prepare(`INSERT INTO lesson_product_repos (product_id, repo_slug) VALUES (?, 'a/b')`).run(id);
+    return id;
+  };
+  return { db, product, pol };
 }
 
 describe("pr policy keys", () => {
-  it("defaults: readiness on, should not block, evidence auto, rerun all, build off", () => {
+  it("defaults: readiness on, builtin risk paths and ticket type floors", () => {
     const p = defaultPrPolicy();
     expect(Object.values(p.readiness.enabled).every(Boolean)).toBe(true);
-    expect(p.readiness.shouldBlocks).toBe(false);
-    expect(p.evidence.require).toEqual({ test: "auto", lint: "auto", typecheck: "auto", build: "off" });
-    expect(p.evidence.rerun).toBe("all");
     expect(p.risk.paths.migration).toEqual([...BUILTIN_RISK_PATHS.migration]);
     expect(p.risk.types.floors).toMatchObject({ hotfix: "high", security: "high", bug: "medium" });
   });
@@ -30,7 +29,7 @@ describe("pr policy keys", () => {
   it("rejects unknown keys, out-of-range values and malformed type mappings", () => {
     expect(() => checkPrValue("nope", true)).toThrow(PrPolicyError);
     expect(() => checkPrValue("readiness.descriptionMinChars", -1)).toThrow(PrPolicyError);
-    expect(() => checkPrValue("evidence.rerun", "sometimes")).toThrow(PrPolicyError);
+    expect(() => checkPrValue("evidence.rerun", "all")).toThrow(PrPolicyError);
     expect(() => checkPrValue("risk.types.floors", ["hotfix=urgent"])).toThrow(PrPolicyError);
     expect(() => checkPrValue("risk.types.labels", ["noequals"])).toThrow(PrPolicyError);
     expect(checkPrValue("risk.types.labels", [" p0=hotfix ", "p0=hotfix"])).toEqual(["p0=hotfix"]);
@@ -54,15 +53,13 @@ describe("pr policy keys", () => {
 
 describe("PrPolicies", () => {
   it("three layers: repo overrides product overrides global; path lists union across layers", () => {
-    const { lessons, pol } = setup();
-    lessons.upsertRepo("a/b", "/r", 1);
-    const pid = lessons.createProduct("shop", ["a/b"], 1);
+    const { product, pol } = setup();
+    const pid = product("shop");
     pol.setLayer({ kind: "global" }, { "readiness.descriptionMinChars": 10, "risk.paths.auth": ["g/**"] });
     pol.setLayer({ kind: "product", productId: pid }, { "readiness.descriptionMinChars": 20, "risk.paths.auth": ["p/**"] });
-    pol.setLayer({ kind: "repo", slug: "a/b" }, { "risk.paths.auth": ["r/**"], "evidence.rerun": "fast" });
+    pol.setLayer({ kind: "repo", slug: "a/b" }, { "risk.paths.auth": ["r/**"] });
     const p = pol.forSlug("a/b");
     expect(p.readiness.descriptionMinChars).toBe(20);
-    expect(p.evidence.rerun).toBe("fast");
     expect(p.risk.paths.auth).toEqual([...BUILTIN_RISK_PATHS.auth, "g/**", "p/**", "r/**"]);
     expect(pol.forSlug("x/y").risk.paths.auth).toEqual([...BUILTIN_RISK_PATHS.auth, "g/**"]);
     expect(pol.forSlug(null).readiness.descriptionMinChars).toBe(10);
@@ -75,39 +72,21 @@ describe("PrPolicies", () => {
     const { db, pol } = setup();
     let n = 0;
     pol.onChange(() => n++);
-    expect(() => pol.setLayer({ kind: "global" }, { "evidence.rerun": "bad" })).toThrow(PrPolicyError);
+    expect(() => pol.setLayer({ kind: "global" }, { "readiness.descriptionMinChars": "bad" })).toThrow(PrPolicyError);
     pol.setLayer({ kind: "repo", slug: "a/b" }, {});
     expect((db.prepare(`SELECT COUNT(*) AS c FROM pr_policies`).get() as { c: number }).c).toBe(0);
     expect(n).toBe(0);
-    pol.setLayer({ kind: "global" }, { "readiness.shouldBlocks": true });
+    pol.setLayer({ kind: "global" }, { "readiness.checks.enabled": false });
     expect(n).toBe(1);
-    expect(pol.forSlug(null).readiness.shouldBlocks).toBe(true);
+    expect(pol.forSlug(null).readiness.enabled.checks).toBe(false);
   });
 
-  it("exports and imports through config-io (prPolicies section)", () => {
-    const mk = () => {
-      const db = memDb();
-      const repo = new LessonsRepo(db);
-      const recorder = new BatchRecorder(db, [lessonAdapter(db), productAdapter(db), policyAdapter(db), checkAdapter(db)]);
-      let version = 1;
-      const policies = new AdmissionPolicyService({ db, repo, recorder, version: { get: () => version, set: (v) => (version = v) }, now: () => 9 });
-      const io = new ConfigIoService({ db, repo, policies, recorder, registry: defaultRegistry(), shipherdVersion: "3.0.0", backupDir: join(tempDir(), "b"), now: () => 9 });
-      return { io, pol: new PrPolicies({ db, products: { productsOf: (s) => repo.productsOf(s), product: (id) => repo.product(id) }, now: () => 9 }) };
-    };
-    const a = mk();
-    a.pol.setLayer({ kind: "repo", slug: "a/b" }, { "risk.paths.migration": ["db/changes/**"], "readiness.shouldBlocks": true });
-    const doc = a.io.exportDoc({ scope: { kind: "all" }, options: { content: "all", includeSourceUrls: false } })!;
-    expect((doc.sections as Record<string, unknown>).prPolicies).toEqual([
-      { layer: { kind: "repo", slug: "a/b" }, overrides: { "readiness.shouldBlocks": true, "risk.paths.migration": ["db/changes/**"] } },
-    ]);
-    const b = mk();
-    return b.io.previewText(JSON.stringify(doc)).then((p) => {
-      if (!p.ok) throw new Error(p.reason);
-      expect(p.preview.sections.find((s) => s.id === "prPolicies")?.rows[0]?.status).toBe("added");
-      const r = b.io.apply({ token: p.preview.token, mode: "merge" });
-      expect(r.ok).toBe(true);
-      expect(b.pol.forSlug("a/b").risk.paths.migration).toContain("db/changes/**");
-      expect(b.pol.forSlug("a/b").readiness.shouldBlocks).toBe(true);
-    });
+  it("ignores stored keys that no longer exist (pre-review and evidence)", () => {
+    const { db, pol } = setup();
+    db.prepare(`INSERT INTO pr_policies (scope_kind, overrides, updated_at) VALUES ('global', ?, 1)`).run(
+      JSON.stringify({ "readiness.shouldBlocks": true, "evidence.rerun": "fast", "readiness.descriptionMinChars": 7 }),
+    );
+    expect(pol.overrides({ kind: "global" })).toEqual({ "readiness.descriptionMinChars": 7 });
+    expect(pol.forSlug(null).readiness.descriptionMinChars).toBe(7);
   });
 });

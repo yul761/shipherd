@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
 import { EXTERNAL_ACTION_SETTINGS } from "../../../shared/external";
 import type { EditableSettings } from "../../../shared/settings";
-import type { PolicyScope } from "../../../shared/admission-policy";
+import type { PolicyScope } from "../../../shared/policy-scope";
 import type { StackActionResult, StackPolicyOverrides, StackView, StacksFilter } from "../../../shared/stacks";
 import { api } from "../api";
 import { reportError } from "../errors";
-import { policyScopeFromKey, policyScopeKey } from "../policy-view";
+import { policyScopeFromKey, policyScopeKey } from "../policy-scope";
 import { isBottom, lastRunLines, layerActions, stackAutoRebaseNote, stackEpicLines, stackInputValue, stackKeyKind, stackOverridesFromDraft, stackShown, type StackDraft } from "../stack-view";
 import { S } from "../strings";
 import { useStateRefetch } from "./useStateRefetch";
@@ -101,7 +101,7 @@ export function StackSettings() {
 }
 
 function StackPolicyEditor() {
-  const lessons = useStateRefetch("stack-layers", api.lessonsState);
+  const layers = useStateRefetch("stack-layers", api.policyLayers);
   const [scope, setScope] = useState<PolicyScope>({ kind: "global" });
   const key = policyScopeKey(scope);
   const view = useStateRefetch(`stack-policy-${key}`, () => api.stacksPolicyGet(scope));
@@ -146,8 +146,8 @@ function StackPolicyEditor() {
         {S.lp.layer}
         <select data-testid="stack-layer" value={key} onChange={(e) => pick(e.target.value)}>
           <option value="global">{S.lp.layerGlobal}</option>
-          {(lessons?.products ?? []).map((p) => <option key={`p${p.id}`} value={`product:${p.id}`}>{S.lp.layerProduct(p.name)}</option>)}
-          {(lessons?.repos ?? []).map((r) => <option key={`r${r.slug}`} value={`repo:${r.slug}`}>{S.lp.layerRepo(r.slug)}</option>)}
+          {(layers?.products ?? []).map((p) => <option key={`p${p.id}`} value={`product:${p.id}`}>{S.lp.layerProduct(p.name)}</option>)}
+          {(layers?.repos ?? []).map((r) => <option key={`r${r.slug}`} value={`repo:${r.slug}`}>{S.lp.layerRepo(r.slug)}</option>)}
         </select>
       </label>
       {current && (

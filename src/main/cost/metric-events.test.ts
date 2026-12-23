@@ -21,13 +21,13 @@ describe("cost and background metric events", () => {
     const record = vi.fn(() => true);
     const log = vi.fn();
     const on = backgroundMetricEvents(record, log);
-    on("yield", { kind: "backtest", reason: "active" });
-    on("resume", { kind: "backtest" });
+    on("yield", { kind: "intake", reason: "active" });
+    on("resume", { kind: "intake" });
     expect(record.mock.calls).toEqual([
-      ["background.yield", { data: { kind: "backtest", reason: "active" } }],
-      ["background.resume", { data: { kind: "backtest" } }],
+      ["background.yield", { data: { kind: "intake", reason: "active" } }],
+      ["background.resume", { data: { kind: "intake" } }],
     ]);
-    expect(log).toHaveBeenCalledWith("background: yield backtest (active)");
+    expect(log).toHaveBeenCalledWith("background: yield intake (active)");
   });
 
   it("lands in H's metrics_events with valid kinds", () => {
@@ -35,7 +35,7 @@ describe("cost and background metric events", () => {
     const repo = new MetricsRepo(db);
     const { recordEvent } = new Metrics({ repo, now: () => 1000 });
     costMetricEvents(recordEvent)("takeover", { subjectKind: "ticket", subjectId: "BTL-2", spent: 1, cap: null, unit: "tokens" });
-    backgroundMetricEvents(recordEvent, () => undefined)("yield", { kind: "backtest", reason: "quota" });
+    backgroundMetricEvents(recordEvent, () => undefined)("yield", { kind: "intake", reason: "quota" });
     const rows = db.prepare("SELECT kind, ticket_key AS ticketKey, data FROM metrics_events ORDER BY id").all() as { kind: string; ticketKey: string | null; data: string }[];
     expect(rows.map((r) => [r.kind, r.ticketKey])).toEqual([["cost.takeover", "BTL-2"], ["background.yield", null]]);
     expect(JSON.parse(rows[0]!.data)).toEqual({ subject: "ticket", spent: 1, cap: null, unit: "tokens" });

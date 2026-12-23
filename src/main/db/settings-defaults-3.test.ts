@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { ADMISSION_POLICY_DEFAULTS } from "../../shared/admission-policy";
 import { COST_POLICY_DEFAULTS } from "../../shared/cost";
 import { EXTERNAL_ACTION_SETTINGS } from "../../shared/external";
 import { INTAKE_POLICY_DEFAULTS } from "../../shared/intake";
@@ -20,8 +19,8 @@ describe("3.0.0 defaults: nothing new acts on its own", () => {
   it("keeps every new master switch off", () => {
     for (const key of [
       "backgroundPriority", "hibernateEnabled", "memoryPressureEnabled", "sharedMcp", "winBundledConpty",
-      "refreshMemoryMb", "preReviewEnabled", "lessonsAutoAdmit", "lessonsPrinciples", "lessonsCoreGuide", "lessonsMergeAuto",
-      "interruptChoiceRule", "interruptChoiceDefaults", "interruptSelfServe", "notifyDetails", "configBackupIntervalDays",
+      "refreshMemoryMb",
+      "interruptChoiceRule", "interruptChoiceDefaults", "interruptSelfServe", "notifyDetails",
       "sessionMaxRunning", "showOutsideSessions", "autoResumeAfterRestart",
     ] as const) expect(SETTING_DEFAULTS[key], key).toBe("0");
     expect(SETTING_DEFAULTS.routingQuotas).toBe("");
@@ -44,9 +43,6 @@ describe("3.0.0 defaults: nothing new acts on its own", () => {
     expect(LOOP_POLICY_DEFAULTS["ci.enabled"]).toBe(false);
     expect(STACK_POLICY_DEFAULTS.autoRebase).toBe(false);
     expect(INTAKE_POLICY_DEFAULTS.enabled).toBe(false);
-    expect(ADMISSION_POLICY_DEFAULTS["shadow.autoPromote"]).toBe(false);
-    expect(ADMISSION_POLICY_DEFAULTS["admission.autoConfirm"]).toBe(false);
-    expect(ADMISSION_POLICY_DEFAULTS["conflict.autoPickHigherHits"]).toBe(false);
     expect(COST_POLICY_DEFAULTS.sessionCap).toBeNull();
     expect(COST_POLICY_DEFAULTS.ticketCap).toBeNull();
   });

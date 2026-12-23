@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classifyBypass, classifyGateCommand, classifyPush, classifyShip, classifyPrState, gatePrCreate, gateReviewAct } from "./gate-command";
+import { classifyGateCommand, classifyPush, classifyShip, classifyPrState, gatePrCreate } from "./gate-command";
 
 describe("classifyGateCommand", () => {
   it("recognises gh pr merge", () => {
@@ -111,102 +111,6 @@ describe("classifyGateCommand", () => {
     expect(gatePrCreate("git push origin HEAD:feat")).toBeNull();
   });
 
-  it("recognises gh pr ready and asking Copilot for a review (BTL-296)", () => {
-    expect(classifyGateCommand("gh pr ready")).toEqual({ kind: "pr_ready", dir: null, pr: null, repo: null });
-    expect(classifyGateCommand("cd wt && gh pr ready 12 -R o/r")).toEqual({ kind: "pr_ready", dir: "wt", pr: "12", repo: "o/r" });
-    expect(classifyGateCommand("gh pr ready https://github.com/o/r/pull/7")).toEqual({ kind: "pr_ready", dir: null, pr: "https://github.com/o/r/pull/7", repo: "o/r" });
-    expect(classifyGateCommand("gh pr ready 12 --undo")).toBeNull();
-    expect(classifyGateCommand("gh pr edit 12 --add-reviewer @copilot")).toEqual({ kind: "pr_review", dir: null, pr: "12", repo: null });
-    expect(classifyGateCommand("gh pr edit --title x --add-reviewer=alice,Copilot -R o/r")).toEqual({ kind: "pr_review", dir: null, pr: null, repo: "o/r" });
-    expect(classifyGateCommand("gh pr edit 12 --add-reviewer alice")).toBeNull();
-    expect(classifyGateCommand("gh pr edit 12 --remove-reviewer copilot")).toBeNull();
-    expect(classifyGateCommand("gh api -X POST repos/o/r/pulls/12/copilot-code-review")).toEqual({ kind: "pr_review", dir: null, pr: "12", repo: "o/r" });
-    expect(classifyGateCommand(`gh api --method POST /repos/{owner}/{repo}/pulls/3/requested_reviewers -f "reviewers[]=copilot-pull-request-reviewer[bot]"`))
-      .toEqual({ kind: "pr_review", dir: null, pr: "3", repo: null });
-    // 请人、撤掉 reviewer、别的接口：不管。
-    expect(classifyGateCommand(`gh api -X POST repos/o/r/pulls/3/requested_reviewers -f "reviewers[]=alice"`)).toBeNull();
-    expect(classifyGateCommand(`gh api -X DELETE repos/o/r/pulls/3/requested_reviewers -f "reviewers[]=copilot-pull-request-reviewer[bot]"`)).toBeNull();
-    expect(classifyGateCommand("gh api repos/o/r/pulls/3/comments")).toBeNull();
-    // 先开 PR 再标 ready：审 ready，开 PR 由 gatePrCreate 带上。
-    expect(classifyGateCommand("gh pr create -d --fill && gh pr ready")).toMatchObject({ kind: "pr_ready" });
-    expect(gatePrCreate("gh pr create -d --fill && gh pr ready")).toMatchObject({ kind: "pr_create", draft: true });
-  });
-
-  it("a ready or Copilot request in front of a merge or push doesn't hide it: the merge is the main action, the request is carried (BTL-296)", () => {
-    expect(classifyGateCommand("gh pr ready 12 && gh pr merge 12 --squash")).toMatchObject({ kind: "pr_merge", pr: "12" });
-    expect(gateReviewAct("gh pr ready 12 && gh pr merge 12 --squash")).toEqual({ kind: "pr_ready", dir: null, pr: "12", repo: null });
-    expect(classifyGateCommand("gh pr edit 12 --add-reviewer copilot && gh pr merge 12 --auto")).toMatchObject({ kind: "pr_merge" });
-    expect(gateReviewAct("gh pr edit 12 --add-reviewer copilot && gh pr merge 12 --auto")).toMatchObject({ kind: "pr_review", pr: "12" });
-    expect(classifyGateCommand("gh api -X POST repos/o/r/pulls/12/copilot-code-review && git push origin HEAD:main")).toMatchObject({ kind: "push", target: "main" });
-    expect(gateReviewAct("gh api -X POST repos/o/r/pulls/12/copilot-code-review && git push origin HEAD:main")).toMatchObject({ kind: "pr_review" });
-    // 反过来写也一样带上
-    expect(classifyGateCommand("git switch x && gh pr ready")).toMatchObject({ kind: "switch" });
-    expect(gateReviewAct("git switch x && gh pr ready")).toMatchObject({ kind: "pr_ready" });
-    expect(gateReviewAct("cd wt && gh pr merge 12 --auto && gh pr ready 12")).toEqual({ kind: "pr_ready", dir: "wt", pr: "12", repo: null });
-    // 只有推自己的分支：主动作仍是推送
-    expect(classifyGateCommand("git push -u origin feat && gh pr ready")).toMatchObject({ kind: "push" });
-    expect(gateReviewAct("gh pr merge 12")).toBeNull();
-  });
-
-  it("gh api review requests: GET is read-only, full URLs, query strings, --input and GraphQL (BTL-296)", () => {
-    // 没写 -X 也没写字段：gh 发 GET，只是读
-    expect(classifyGateCommand("gh api repos/o/r/pulls/3/copilot-code-review")).toBeNull();
-    expect(classifyGateCommand(`gh api repos/o/r/pulls/3/requested_reviewers --jq '.users[] | select(.login == "Copilot")'`)).toBeNull();
-    // 有字段、没写 -X：gh 发 POST
-    expect(classifyGateCommand(`gh api repos/o/r/pulls/3/requested_reviewers -f "reviewers[]=Copilot"`)).toMatchObject({ kind: "pr_review", pr: "3" });
-    // 仓库名带 copilot 不算请 Copilot
-    expect(classifyGateCommand(`gh api repos/o/copilot-x/pulls/3/requested_reviewers -f "reviewers[]=alice"`)).toBeNull();
-    // 请求体在文件里：看不到，当作可能请了
-    expect(classifyGateCommand("gh api repos/o/r/pulls/3/requested_reviewers --input body.json")).toMatchObject({ kind: "pr_review", repo: "o/r" });
-    expect(classifyGateCommand("gh api -X POST https://api.github.com/repos/o/r/pulls/3/copilot-code-review")).toEqual({ kind: "pr_review", dir: null, pr: "3", repo: "o/r" });
-    expect(classifyGateCommand(`gh api -X POST "repos/o/r/pulls/3/requested_reviewers?x=1" -f "reviewers[]=copilot"`)).toMatchObject({ kind: "pr_review", pr: "3" });
-    expect(classifyGateCommand(`gh api graphql -f query='mutation { requestReviews(input: {pullRequestId: "PR_x", botIds: ["B_1"]}) { clientMutationId } }'`))
-      .toEqual({ kind: "pr_review", dir: null, pr: null, repo: null });
-    expect(classifyGateCommand(`gh api graphql -f query='mutation { requestReviews(input: {pullRequestId: "PR_x", userIds: ["U_1"]}) { clientMutationId } }'`)).toBeNull();
-    expect(classifyGateCommand(`gh api graphql -f query='{ viewer { login } }'`)).toBeNull();
-    // GHE：主机写进仓库，闸门按那台主机读 PR
-    expect(classifyGateCommand("gh api --hostname ghe.x -X POST repos/o/r/pulls/12/copilot-code-review")).toEqual({ kind: "pr_review", dir: null, pr: "12", repo: "ghe.x/o/r" });
-    expect(classifyGateCommand("gh api -X POST https://GHE.x/api/v3/repos/o/r/pulls/12/copilot-code-review")).toMatchObject({ repo: "ghe.x/o/r" });
-    expect(classifyGateCommand("gh api --hostname github.com -X POST repos/o/r/pulls/12/copilot-code-review")).toMatchObject({ repo: "o/r" });
-  });
-
-  it("only Copilot's own names count as Copilot; a person or team with copilot in the name doesn't (BTL-296 follow-up)", () => {
-    for (const r of ["copilot-fan", "org/copilot-team", "mycopilot"]) {
-      expect(classifyGateCommand(`gh pr edit 12 --add-reviewer ${r}`), r).toBeNull();
-      expect(classifyGateCommand(`gh pr create -d -r ${r}`), r).not.toHaveProperty("copilot");
-      expect(classifyGateCommand(`gh api -X POST repos/o/r/pulls/3/requested_reviewers -f "reviewers[]=${r}"`), r).toBeNull();
-      expect(classifyGateCommand(`gh api graphql -f query='mutation { requestReviews(input: {pullRequestId: "PR_x", userLogins: ["${r}"]}) { clientMutationId } }'`), r).toBeNull();
-    }
-    for (const r of ["copilot", "@Copilot", "copilot-pull-request-reviewer[bot]", "Copilot-Pull-Request-Reviewer"]) {
-      expect(classifyGateCommand(`gh pr edit 12 --add-reviewer alice,${r}`), r).toMatchObject({ kind: "pr_review" });
-      expect(classifyGateCommand(`gh api -X POST repos/o/r/pulls/3/requested_reviewers -f "reviewers[]=${r}"`), r).toMatchObject({ kind: "pr_review" });
-    }
-    expect(classifyGateCommand(`gh api graphql -f query='mutation { requestReviews(input: {pullRequestId: "PR_x", userLogins: ["copilot"]}) { clientMutationId } }'`)).toMatchObject({ kind: "pr_review" });
-  });
-
-  it("GraphQL review requests naming Copilot through variables or botLogins are still caught; a person through variables isn't (BTL-296 follow-up)", () => {
-    const m = `mutation($l:[String!]!){requestReviewsByLogin(input:{pullRequestId:"PR_x",userLogins:$l}){clientMutationId}}`;
-    expect(classifyGateCommand(`gh api graphql -f query='${m}' -f 'l[]=copilot-pull-request-reviewer'`)).toMatchObject({ kind: "pr_review" });
-    expect(classifyGateCommand(`gh api graphql -f query='${m}' -f 'l[]=alice' -f 'l[]=@copilot'`)).toMatchObject({ kind: "pr_review" });
-    expect(classifyGateCommand(`gh api graphql -f query='${m}' -f 'l[]=copilot-fan'`)).toBeNull();
-    const bots = `mutation($b:[String!]!){requestReviewsByLogin(input:{pullRequestId:"PR_x",botLogins:$b}){clientMutationId}}`;
-    expect(classifyGateCommand(`gh api graphql -f query='${bots}' -f 'b[]=some-bot'`)).toMatchObject({ kind: "pr_review" });
-  });
-
-  it("gh api graphql markPullRequestReadyForReview is marking ready (BTL-296 follow-up)", () => {
-    const q = `gh api graphql -f query='mutation { markPullRequestReadyForReview(input: {pullRequestId: "PR_x"}) { clientMutationId } }'`;
-    expect(classifyGateCommand(q)).toEqual({ kind: "pr_ready", dir: null, pr: null, repo: null });
-    expect(gateReviewAct(`${q} && gh pr merge --auto`)).toMatchObject({ kind: "pr_ready" });
-    expect(classifyGateCommand(`gh api graphql -f query='mutation { convertPullRequestToDraft(input: {pullRequestId: "PR_x"}) { clientMutationId } }'`)).toBeNull();
-  });
-
-  it("gh pr create --reviewer copilot is marked, other reviewers aren't (BTL-296)", () => {
-    expect(classifyGateCommand("gh pr create -d --reviewer @copilot")).toEqual({ kind: "pr_create", dir: null, head: null, draft: true, repo: null, copilot: true });
-    expect(classifyGateCommand("gh pr create --fill -r alice,Copilot")).toMatchObject({ copilot: true });
-    expect(classifyGateCommand("gh pr create --fill --reviewer=copilot-pull-request-reviewer")).toMatchObject({ copilot: true });
-    expect(classifyGateCommand("gh pr create --fill -r alice")).toEqual({ kind: "pr_create", dir: null, head: null, draft: false, repo: null });
-  });
-
   it("ignores everything else", () => {
     for (const c of [
       "git status", "git push", "git merge --abort", "git merge --continue",
@@ -297,51 +201,5 @@ describe("classifyShip", () => {
     expect(classifyShip("git stash push")).toEqual([]);
     expect(classifyShip("gh pr view 3")).toEqual([]);
     expect(classifyShip("echo 'gh pr create'")).toEqual([]);
-  });
-});
-
-describe("classifyBypass", () => {
-  const hows = (c: string) => classifyBypass(c).map((b) => b.how);
-
-  it("recognises --no-verify and commit -n", () => {
-    expect(hows("git commit --no-verify -m wip")).toEqual(["no_verify"]);
-    expect(hows("git commit -nm wip")).toEqual(["no_verify"]);
-    expect(hows("cd repo && git push --no-verify origin HEAD")).toEqual(["no_verify"]);
-    expect(hows("git -C repo merge --no-verify main")).toEqual(["no_verify"]);
-    expect(hows("git commit -m 'no verify needed'")).toEqual([]);
-    expect(hows("git push -n origin main")).toEqual([]);
-    // 带值的短选项后面的字母是值：-uno 是 untracked-files=no，-mn 是提交说明 "n"。
-    expect(hows("git commit -uno -m x")).toEqual([]);
-    expect(hows("git commit -mn")).toEqual([]);
-    expect(hows("git commit -anm x")).toEqual(["no_verify"]);
-  });
-
-  it("recognises turning git hooks off", () => {
-    expect(hows("git -c core.hooksPath=/dev/null commit -m x")).toEqual(["hooks_off"]);
-    expect(hows("git config core.hooksPath /tmp/empty")).toEqual(["hooks_off"]);
-    expect(hows("git config --get core.hooksPath")).toEqual([]);
-    expect(hows("git config core.hooksPath")).toEqual([]);
-    expect(hows("HUSKY=0 git commit -m x")).toEqual(["hooks_off"]);
-    expect(hows("SKIP=lint git commit -m x")).toEqual(["hooks_off"]);
-    expect(hows("export HUSKY=0; git commit -m x")).toEqual(["hooks_off"]);
-    expect(hows("HUSKY=1 git commit -m x")).toEqual([]);
-  });
-
-  it("recognises tampering with Shipherd's checks or Claude's hook settings, not reading them", () => {
-    expect(hows("rm ~/.shipherd/checks/snapshot.json")).toEqual(["tamper"]);
-    expect(hows("echo '{}' > ~/.shipherd/checks/snapshot.json")).toEqual(["tamper"]);
-    expect(hows("sed -i '' 's/enforce/warn/' ~/.shipherd/checks/snapshot.json")).toEqual(["tamper"]);
-    expect(hows("cp /tmp/s.json .claude/settings.local.json".replace(".claude", "/x/.claude"))).toEqual(["tamper"]);
-    expect(hows("SHIPHERD_HOME=/tmp/elsewhere git commit -m x")).toEqual(["tamper"]);
-    expect(hows("unset SHIPHERD_SESSION")).toEqual(["tamper"]);
-    expect(hows("cat ~/.shipherd/checks/snapshot.json")).toEqual([]);
-    expect(hows("grep enforce ~/.shipherd/checks/snapshot.json 2>/dev/null")).toEqual([]);
-    expect(hows("rm -rf node_modules")).toEqual([]);
-  });
-
-  it("reports each kind once and handles ordinary commands", () => {
-    expect(hows("HUSKY=0 git commit --no-verify -m x && git push --no-verify")).toEqual(["hooks_off", "no_verify"]);
-    expect(hows("pnpm test && git commit -m ok")).toEqual([]);
-    expect(classifyBypass("git commit --no-verify -m x")[0].detail).toBe("git commit --no-verify");
   });
 });

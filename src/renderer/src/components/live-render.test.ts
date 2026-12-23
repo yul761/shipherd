@@ -33,7 +33,6 @@ const renders = vi.hoisted(() => {
 
 vi.mock("../api", () => ({
   api: new Proxy({}, { get: (_t, k) => (String(k).startsWith("on") ? () => () => {} : () => new Promise(() => {})) }),
-  reviewLessonsUi: () => false,
 }));
 
 const { createRoot } = await import("react-dom/client");

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { IntakeItemView, IntakePolicyView } from "../../shared/intake";
-import { intakeItemActions, intakePreReviewOffShown, intakeNoticeActions, intakeNoticeText, intakeOverridesFromDraft, intakeRecentText, intakeStateText, parseIntakeInput } from "./intake-view";
+import { intakeItemActions, intakeNoticeActions, intakeNoticeText, intakeOverridesFromDraft, intakeRecentText, intakeStateText, parseIntakeInput } from "./intake-view";
 import { S, setUiLang } from "./strings";
 
 afterEach(() => setUiLang("zh"));
@@ -61,10 +61,4 @@ describe("intake notices and rows", () => {
 });
 
 describe("intake pre-review-off note (BTL-308)", () => {
-  it("shows only while intake runs with pre-review off, and never with pre-review and lessons switched off", () => {
-    expect(intakePreReviewOffShown({ active: true, preReviewOn: false }, true)).toBe(true);
-    expect(intakePreReviewOffShown({ active: true, preReviewOn: true }, true)).toBe(false);
-    expect(intakePreReviewOffShown({ active: false, preReviewOn: false }, true)).toBe(false);
-    expect(intakePreReviewOffShown({ active: true, preReviewOn: false }, false)).toBe(false);
-  });
 });

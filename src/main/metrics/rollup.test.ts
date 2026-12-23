@@ -9,7 +9,7 @@ import { UsageRepo } from "../db/usage-repo";
 import { memDb } from "../test-utils";
 import type { RegistryModel } from "../../shared/model-routing";
 import { Metrics } from "./events";
-import { readAvoidable, readFacts, readRisk, type Facts, type PrFact, type SessionFact, type UsageFact } from "./facts";
+import { readFacts, readRisk, type Facts, type PrFact, type SessionFact, type UsageFact } from "./facts";
 import { computeDaily, computeRollup, dayOf, isShipherdMade, MetricsRollup, prMetrics, ROLLUP_DAYS, startOfDay, ticketMetrics, UNRATED, usdOf, weightedOf } from "./rollup";
 
 const H = 60 * 60_000;
@@ -30,7 +30,7 @@ const span = (o: Partial<WaitSpan> = {}): WaitSpan => ({
   id: 1, sessionId: "s1", ticketKey: "T-1", kind: "human", category: "permission", source: "permission_prompt", startedAt: T0 + 3 * H, endedAt: T0 + 4 * H, lastSeenAt: T0, ...o,
 });
 const facts = (o: Partial<Facts> = {}): Facts => ({
-  prs: [pr()], sessions: [session()], usage: [], stages: [], avoidable: new Map(), products: new Map(), risk: new Map(),
+  prs: [pr()], sessions: [session()], usage: [], stages: [], products: new Map(), risk: new Map(),
   owners: [], holds: [], events: [], spans: [], registry: [], ...o,
 });
 const find = (rows: DailyRow[], metric: string, groupKind = "all", groupKey = "") => rows.filter((r) => r.metric === metric && r.groupKind === groupKind && r.groupKey === groupKey);
@@ -69,7 +69,7 @@ describe("prMetrics", () => {
     expect(m.shipherd).toBe(true);
   });
 
-  it("counts human and Copilot comments, skips empty reviews, and takes avoidable and auto-handled counts", () => {
+  it("counts human and Copilot comments, skips empty reviews, and takes auto-handled counts", () => {
     const f = facts({
       stages: [
         { prId: 1, kind: "comment", at: T0, who: "human", hasBody: true, result: null, reviewId: null },
@@ -79,11 +79,10 @@ describe("prMetrics", () => {
         { prId: 1, kind: "ci", at: T0, who: null, hasBody: false, result: "failing", reviewId: null },
         { prId: 1, kind: "ci", at: T0, who: null, hasBody: false, result: "passing", reviewId: null },
       ],
-      avoidable: new Map([["o/app#7", 2]]),
       events: [ev({ kind: "comment_auto_handled", prId: 1 }), ev({ kind: "pr_reopened", prId: 1 }), ev({ kind: "pr_reverted", prId: 1 })],
     });
     expect(prMetrics(f, new Map(), T0).get(1)).toMatchObject({
-      commentsHuman: 1, commentsCopilot: 1, commentsAvoidable: 2, commentsAutoHandled: 1, ciFailures: 1, reopens: 1, reverts: 1,
+      commentsHuman: 1, commentsCopilot: 1, commentsAutoHandled: 1, ciFailures: 1, reopens: 1, reverts: 1,
     });
   });
 
@@ -168,14 +167,14 @@ describe("computeDaily", () => {
     const f = facts({
       events: [
         ev({ kind: "terminal_input", data: { mode: "prompt" } }), ev({ kind: "terminal_input", data: { mode: "prompt" } }), ev({ kind: "terminal_input", data: { mode: "dialog" } }),
-        ev({ kind: "needs_you_answer", data: { via: "card" } }), ev({ kind: "manual_trigger", data: { channel: "lessons:run" } }), ev({ kind: "manual_merge", data: { mode: 3 } }),
+        ev({ kind: "needs_you_answer", data: { via: "card" } }), ev({ kind: "manual_trigger", data: { channel: "ci:resend" } }), ev({ kind: "manual_merge", data: { mode: 3 } }),
       ],
     });
     const rows = computeDaily(f, new Map(), T0 + 6 * H, "2000-01-01");
     expect(find(rows, "event_sub:terminal_input:prompt")[0]).toMatchObject({ n: 2, total: 2, groupKind: "all" });
     expect(find(rows, "event_sub:terminal_input:dialog")[0].n).toBe(1);
     expect(find(rows, "event_sub:needs_you_answer:card")[0].n).toBe(1);
-    expect(find(rows, "event_sub:manual_trigger:lessons:run")[0].n).toBe(1);
+    expect(find(rows, "event_sub:manual_trigger:ci:resend")[0].n).toBe(1);
     expect(rows.filter((r) => r.metric.startsWith("event_sub:manual_merge"))).toHaveLength(0); // 不是字符串的不算
     expect(rows.filter((r) => r.metric.startsWith("event_sub:") && r.groupKind !== "all")).toHaveLength(0);
   });
@@ -221,17 +220,6 @@ describe("readers", () => {
     db.exec(`CREATE TABLE pr_risk (pr_id INTEGER, tier TEXT)`);
     db.exec(`INSERT INTO pr_risk VALUES (3, ' High '), (4, NULL)`);
     expect([...readRisk(db)]).toEqual([[3, "high"]]);
-  });
-
-  it("counts avoidable findings from the latest finished lesson run", () => {
-    const db = memDb();
-    db.exec(`INSERT INTO lesson_repos (slug, local_path, created_at) VALUES ('o/app', '/r', 0)`);
-    const run = (id: number, status: string, findings: unknown) =>
-      db.prepare(`INSERT INTO lesson_runs (id, repo_slug, pr_number, origin, status, findings_json, started_at) VALUES (?, 'o/app', 7, 'manual', ?, ?, 0)`).run(id, status, JSON.stringify(findings));
-    run(1, "done", [{ avoidable: true }, { avoidable: true }]);
-    run(2, "done", [{ avoidable: true }, { avoidable: false }]);
-    run(3, "failed", [{ avoidable: true }, { avoidable: true }, { avoidable: true }]);
-    expect(readAvoidable(db).get("o/app#7")).toBe(1);
   });
 
   it("reads comment, review and CI stages for PRs in the window without parsing bodies in JS, and tolerates bad JSON", () => {

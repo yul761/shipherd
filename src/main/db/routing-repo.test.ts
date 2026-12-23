@@ -40,10 +40,10 @@ describe("RoutingRepo", () => {
 
   it("task routes", () => {
     const r = repo();
-    r.setTaskRoute({ task: "lesson_analyze", tier: "high", policy: "wait", critical: true });
+    r.setTaskRoute({ task: "comment_classify", tier: "high", policy: "wait", critical: true });
     r.setTaskRoute({ task: "needs_you", minTier: "low" });
     expect(r.taskRoutes()).toEqual([
-      { task: "lesson_analyze", tier: "high", minTier: null, policy: "wait", critical: true },
+      { task: "comment_classify", tier: "high", minTier: null, policy: "wait", critical: true },
       { task: "needs_you", tier: null, minTier: "low", policy: null, critical: null },
     ]);
     r.clearTaskRoute("needs_you");
@@ -90,7 +90,7 @@ describe("RoutingRepo", () => {
   it("events: newest first, counted, pruned after 30 days", () => {
     const r = repo();
     r.addEvent({ at: 1, kind: "fallback", task: "needs_you", model: "a", toModel: "b" });
-    r.addEvent({ at: EVENTS_KEEP_MS + 10, kind: "wait", task: "pre_review", model: "a" });
+    r.addEvent({ at: EVENTS_KEEP_MS + 10, kind: "wait", task: "intake_fetch", model: "a" });
     expect(r.events().map((e) => e.kind)).toEqual(["wait", "fallback"]);
     expect(r.countEvents(["fallback"], 0)).toBe(1);
     r.pruneEvents(EVENTS_KEEP_MS + 5);

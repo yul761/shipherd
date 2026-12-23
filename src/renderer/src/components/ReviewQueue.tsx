@@ -1,6 +1,6 @@
 // 待 review（工作流 G，设计 §10）：原来在进度页上，UI 重做第 3 层放进全部工作页的「更多」，挨着栈和 intake。
-import type { ReviewQueueItem } from "../../../shared/prereview";
-import { api, reviewLessonsUi } from "../api";
+import type { ReviewQueueItem } from "../../../shared/assess";
+import { api } from "../api";
 import { reportError } from "../errors";
 import { riskPill } from "../review-view";
 import { S } from "../strings";
@@ -19,9 +19,9 @@ export function ReviewBadges({ item }: { item: ReviewQueueItem | undefined }) {
   );
 }
 
-/** 还缺的就绪条件；预审和复盘停用（BTL-308）时不提「预审」。 */
+/** 还缺的就绪条件。 */
 function missingText(i: ReviewQueueItem): string {
-  const keys = i.missing.map((m) => m.key).filter((k) => reviewLessonsUi() || k !== "pre_review");
+  const keys = i.missing.map((m) => m.key);
   return keys.length > 0 ? S.rv.missing(keys.map((k) => S.rv.cond[k]).join(", ")) : "";
 }
 

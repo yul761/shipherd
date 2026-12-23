@@ -119,11 +119,11 @@ describe("stack PR text", () => {
     expect(g).toBe("1. #1 A · merged\n2. **#2 B** · ready for review ← review this one now\n3. `c` · branch");
   });
 
-  it("puts the brief before the commit list on the bottom PR", () => {
-    const body = bottomBody({ k: 2, n: 4, brief: "## Brief\nok", commits: ["b one"], graph: [], current: 0, above: ["c", "d"] }, "en");
-    expect(body.indexOf("## Brief")).toBeLessThan(body.indexOf("### Commits"));
-    expect(body).toContain("Still above: `c` → `d`");
-    expect(bottomBody({ k: 1, n: 1, brief: null, commits: [], graph: [], current: 0, above: [] }, "zh")).toContain("这是最后一层");
+  it("lists the commits, the stack and the layers above on the bottom PR", () => {
+    const body = bottomBody({ k: 2, n: 4, commits: ["b one"], graph: [], current: 0, above: ["c", "d"] }, "en");
+    expect(body).toContain("- b one");
+    expect(body.indexOf("### Commits")).toBeLessThan(body.indexOf("`c`"));
+    expect(bottomBody({ k: 1, n: 1, commits: [], graph: [], current: 0, above: [] }, "zh")).toContain("这是最后一层");
   });
 
   it("starts a draft body with the depends line", () => {

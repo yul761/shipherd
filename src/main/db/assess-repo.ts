@@ -1,5 +1,5 @@
 import type { Db } from "./database";
-import type { BriefView, Readiness, ReadinessCondition, ReviewTarget, Risk, RiskLevel, RiskReason } from "../../shared/prereview";
+import { READINESS_KEYS, RISK_RULES, type Readiness, type ReadinessCondition, type Risk, type RiskLevel, type RiskReason } from "../../shared/assess";
 
 export interface StoredReadiness extends Readiness {
   prId: number;
@@ -15,18 +15,10 @@ export interface StoredRisk extends Risk {
   computedAt: number;
 }
 
-export interface NewBrief {
-  prId: number | null;
-  preReviewId: number | null;
-  target: ReviewTarget;
-  markdown: string;
-  summaryOk: boolean;
-  createdAt: number;
-}
-
 type Row = Record<string, unknown>;
 const s = (v: unknown): string | null => (v === null || v === undefined ? null : String(v));
-const n = (v: unknown): number | null => (v === null || v === undefined ? null : Number(v));
+// 库里可能留着预审、证据时代算的条件和原因（BTL-314 删掉了）：读的时候丢掉。
+const conditionsOf = <T extends { key: string }>(raw: unknown): T[] => json<T[]>(raw, []).filter((c) => (READINESS_KEYS as readonly string[]).includes(c.key));
 
 function json<T>(raw: unknown, fallback: T): T {
   if (typeof raw !== "string") return fallback;
@@ -37,18 +29,7 @@ function json<T>(raw: unknown, fallback: T): T {
   }
 }
 
-function toBrief(r: Row): BriefView & { auditId: number | null } {
-  return {
-    id: Number(r.id), prId: n(r.pr_id), preReviewId: n(r.pre_review_id),
-    target: { repoSlug: String(r.repo_slug), branch: String(r.branch), headSha: String(r.head_sha) },
-    markdown: String(r.markdown), summaryOk: Number(r.summary_ok) === 1, createdAt: Number(r.created_at),
-    postedAt: n(r.posted_at), postedUrl: s(r.posted_url), auditId: n(r.audit_id),
-  };
-}
-
-export type StoredBrief = ReturnType<typeof toBrief>;
-
-/** 就绪度、风险、简报（工作流 G，契约 4.6；都以 ticket_prs.id 为键，简报在 PR 之前可能没有 pr_id）。 */
+/** 就绪度、风险（工作流 G，契约 4.6；都以 ticket_prs.id 为键）。 */
 export class AssessRepo {
   constructor(private readonly db: Db) {}
 
@@ -56,8 +37,8 @@ export class AssessRepo {
     const r = this.db.prepare(`SELECT * FROM pr_readiness WHERE pr_id = ?`).get(prId) as Row | undefined;
     if (!r) return null;
     return {
-      prId, headSha: s(r.head_sha), ready: Number(r.ready) === 1, conditions: json<ReadinessCondition[]>(r.conditions, []),
-      missing: json<Readiness["missing"]>(r.missing, []), computedAt: Number(r.computed_at),
+      prId, headSha: s(r.head_sha), ready: Number(r.ready) === 1, conditions: conditionsOf<ReadinessCondition>(r.conditions),
+      missing: conditionsOf<Readiness["missing"][number]>(r.missing), computedAt: Number(r.computed_at),
     };
   }
 
@@ -83,7 +64,7 @@ export class AssessRepo {
     const r = this.db.prepare(`SELECT * FROM pr_risk WHERE pr_id = ?`).get(prId) as Row | undefined;
     if (!r) return null;
     return {
-      prId, headSha: s(r.head_sha), level: r.level as RiskLevel, reasons: json<RiskReason[]>(r.reasons, []),
+      prId, headSha: s(r.head_sha), level: r.level as RiskLevel, reasons: json<RiskReason[]>(r.reasons, []).filter((x) => (RISK_RULES as readonly string[]).includes(x.rule)),
       inputs: json<Record<string, unknown>>(r.inputs, {}), rulesVersion: Number(r.rules_version), computedAt: Number(r.computed_at),
     };
   }
@@ -119,58 +100,8 @@ export class AssessRepo {
     for (const r of this.db.prepare(`SELECT pr_id, ready, missing FROM pr_readiness WHERE pr_id IN (${marks})`).all(...prIds) as Row[]) {
       const o = out.get(Number(r.pr_id))!;
       o.ready = Number(r.ready) === 1;
-      o.missing = json<Readiness["missing"]>(r.missing, []);
+      o.missing = conditionsOf<Readiness["missing"][number]>(r.missing);
     }
     return out;
-  }
-
-  // ---------------------------------------------------------------- 简报
-
-  /** 存一份简报；和这份代码最近一份内容一样就不新增，返回那一份的 id。 */
-  addBrief(b: NewBrief): { id: number; created: boolean } {
-    const last = this.latestBriefFor(b.target);
-    if (last && last.markdown === b.markdown && last.summaryOk === b.summaryOk) {
-      if (b.prId !== null && last.prId === null) this.db.prepare(`UPDATE pr_briefs SET pr_id = ? WHERE id = ?`).run(b.prId, last.id);
-      return { id: last.id, created: false };
-    }
-    const res = this.db
-      .prepare(
-        `INSERT INTO pr_briefs (pr_id, pre_review_id, repo_slug, branch, head_sha, markdown, summary_ok, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .run(b.prId, b.preReviewId, b.target.repoSlug, b.target.branch, b.target.headSha, b.markdown, b.summaryOk ? 1 : 0, b.createdAt);
-    return { id: Number(res.lastInsertRowid), created: true };
-  }
-
-  brief(id: number): StoredBrief | null {
-    const r = this.db.prepare(`SELECT * FROM pr_briefs WHERE id = ?`).get(id) as Row | undefined;
-    return r ? toBrief(r) : null;
-  }
-
-  latestBriefFor(t: ReviewTarget): StoredBrief | null {
-    const r = this.db
-      .prepare(`SELECT * FROM pr_briefs WHERE repo_slug = ? AND branch = ? AND head_sha = ? ORDER BY id DESC LIMIT 1`)
-      .get(t.repoSlug, t.branch, t.headSha) as Row | undefined;
-    return r ? toBrief(r) : null;
-  }
-
-  latestBriefForBranch(repoSlug: string, branch: string): StoredBrief | null {
-    const r = this.db
-      .prepare(`SELECT * FROM pr_briefs WHERE repo_slug = ? AND branch = ? ORDER BY id DESC LIMIT 1`)
-      .get(repoSlug, branch) as Row | undefined;
-    return r ? toBrief(r) : null;
-  }
-
-  latestBriefForPr(prId: number): StoredBrief | null {
-    const r = this.db.prepare(`SELECT * FROM pr_briefs WHERE pr_id = ? ORDER BY id DESC LIMIT 1`).get(prId) as Row | undefined;
-    return r ? toBrief(r) : null;
-  }
-
-  /** 这个 PR 有没有贴过简报（效果统计用）。 */
-  briefPosted(prId: number): boolean {
-    return !!this.db.prepare(`SELECT 1 FROM pr_briefs WHERE pr_id = ? AND posted_at IS NOT NULL LIMIT 1`).get(prId);
-  }
-
-  markPosted(id: number, url: string, at: number, auditId: number | null): void {
-    this.db.prepare(`UPDATE pr_briefs SET posted_at = ?, posted_url = ?, audit_id = ? WHERE id = ?`).run(at, url, auditId, id);
   }
 }

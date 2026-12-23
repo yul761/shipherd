@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AutomationLevel } from "../../shared/automation";
-import type { PreReviewVerdict, ReviewTarget } from "../../shared/prereview";
 import type { Session, Ticket, TicketRepo } from "../../shared/types";
 import { presetWorkflow, type Workflow } from "../../shared/workflow";
 import type { StageEvent } from "../db/pr-stage-repo";
@@ -29,27 +28,23 @@ const pr = (o: Partial<TicketPr> & { id: number; ticketKey: string; repoId: numb
 
 const session = (o: Partial<Session> & { id: string }): Session => ({ ticketKey: null, coordinator: false, featureId: null, fixesSession: null, shipherd: false, repoId: null, gitBranch: null, ...o }) as Session;
 
-function setup(o: { tickets?: Ticket[]; level?: AutomationLevel; preReviewAllowed?: boolean } = {}) {
+function setup(o: { tickets?: Ticket[]; level?: AutomationLevel } = {}) {
   const db = memDb();
   const repo = new WorkflowRepo(db);
   let now = 1_000_000;
   const tickets = o.tickets ?? [ticket("X-1", [repoRow(1, "X-1", "/r/a", "feature/X-1")])];
   const prs: TicketPr[] = [];
   const events: StageEvent[] = [];
-  const preReviews: { target: ReviewTarget; verdict: PreReviewVerdict; id: number }[] = [];
   const sent: { to: string; body: string; ref: string }[] = [];
   const queued = new Map<string, { to: string; body: string }>();
-  const heads = new Map<string, string>();
   const sessions = new Map<string, Session>();
   const bot: { calls: number; result: BotReviewResult; gate?: Promise<void> } = { calls: 0, result: { ok: true, via: "api" } };
   const counts: { calls: string[][]; result: number | null } = { calls: [], result: 0 };
   let recipient: string | null = "sess-1";
   let coord: string | null = "coord-4";
   let level: AutomationLevel = o.level ?? "semi";
-  let held: string | null = null;
   const mk = () =>
     new WorkflowService({
-      ...(o.preReviewAllowed !== undefined && { preReviewAllowed: o.preReviewAllowed }),
       repo,
       tickets: { get: (k) => tickets.find((t) => t.key === k) ?? null, list: () => tickets },
       featureName: (id) => (id === 4 ? "4.3.0" : null),
@@ -58,11 +53,6 @@ function setup(o: { tickets?: Ticket[]; level?: AutomationLevel; preReviewAllowe
       slugOf: (p) => (p === "/r/a" ? "o/a" : p === "/r/b" ? "o/b" : null),
       prs: { byTicket: (k) => prs.filter((p) => p.ticketKey === k) },
       stages: { forTicket: (k) => events.filter((e) => e.ticketKey === k) },
-      preReviews: {
-        latestFor: (t) => [...preReviews].reverse().find((p) => p.target.repoSlug === t.repoSlug && p.target.branch === t.branch && p.target.headSha === t.headSha) ?? null,
-        latestForBranch: (slug, branch) => [...preReviews].reverse().find((p) => p.target.repoSlug === slug && p.target.branch === branch) ?? null,
-      },
-      headSha: async (dir, branch) => heads.get(`${dir}|${branch}`) ?? null,
       level: () => level,
       mailbox: {
         send: (m) => {
@@ -84,20 +74,18 @@ function setup(o: { tickets?: Ticket[]; level?: AutomationLevel; preReviewAllowe
         return counts.result;
       },
       ghCwd: () => "/r/a-wt",
-      reviewHeld: async () => held,
       now: () => now,
       log: () => {},
       onChange: () => {},
     });
   return {
-    db, repo, tickets, prs, events, preReviews, sent, queued, heads, sessions, bot, counts, mk,
+    db, repo, tickets, prs, events, sent, queued, sessions, bot, counts, mk,
     svc: mk(),
     tick: (ms: number) => (now += ms),
     now: () => now,
     setRecipient: (r: string | null) => (recipient = r),
     setCoordinator: (c: string | null) => (coord = c),
     setLevel: (l: AutomationLevel) => (level = l),
-    setHeld: (h: string | null) => (held = h),
   };
 }
 
@@ -129,7 +117,7 @@ describe("WorkflowService: layers", () => {
     expect(t.svc.anyWorkflow()).toBe(false);
     await t.svc.evaluate("X-1");
     expect(t.sent).toEqual([]);
-    expect(await t.svc.prCreate({ ticketKey: "X-1", repoPath: "/r/a", dir: "/r/a-wt", branch: "feature/X-1", draft: false })).toBeNull();
+    expect(await t.svc.prCreate({ ticketKey: "X-1", draft: false })).toBeNull();
     expect(t.svc.merge({ ticketKey: "X-1", sessionId: "sess-1" })).toBeNull();
   });
 
@@ -255,7 +243,7 @@ describe("WorkflowService: progress and notices", () => {
   it("only session steps can be marked by the session", async () => {
     const t = setup();
     t.svc.setLayer({ kind: "global" }, presetWorkflow("strict"));
-    expect(t.svc.markStep("X-1", "pre_review", null)).toMatchObject({ ok: false });
+    expect(t.svc.markStep("X-1", "open_pr", null)).toMatchObject({ ok: false });
     expect(t.svc.markStep("X-1", "human_review", null)).toMatchObject({ ok: false, message: expect.stringContaining("没有") });
     expect(t.svc.markStep("X-1", "implement", "done")).toMatchObject({ ok: true, message: "记下了：「写代码」做完了。下一步是「自我 review」。" });
   });
@@ -266,7 +254,7 @@ describe("WorkflowService: progress and notices", () => {
     t.svc.markStep("X-1", "implement", null);
     t.events.push(ev({ kind: "skill", at: 5, prId: null, data: { name: "code-review", category: "review" } }));
     await t.svc.evaluate("X-1");
-    expect(t.svc.view("X-1").current).toBe("pre_review");
+    expect(t.svc.view("X-1").current).toBe("open_pr");
   });
 });
 
@@ -491,72 +479,16 @@ describe("WorkflowService: telling the coordinator a PR can merge (BTL-282)", ()
 });
 
 describe("WorkflowService: gate", () => {
-  const strictUpToPr = { steps: ["implement", "self_review", "pre_review", { id: "open_pr", draft: true }, "ci_green", "merge"] };
+  const strictUpToPr = { steps: ["implement", "self_review", { id: "open_pr", draft: true }, "ci_green", "merge"] };
 
-  it("pre-review switched off (BTL-308): the pre_review step counts as skipped everywhere, the stored layer is unchanged", async () => {
-    const t = setup({ preReviewAllowed: false });
-    t.svc.setLayer({ kind: "global" }, presetWorkflow("strict"));
-    // 库里存的整份不动（打开开关后照旧）
-    expect(t.repo.layer({ kind: "global" })?.workflow.steps.some((x) => x.id === "pre_review")).toBe(true);
-    // 生效的流程、看板、说明里都没有这一步；预设照样认得出是 strict
-    expect(t.svc.workflowFor("X-1")?.steps.map((x) => x.id)).not.toContain("pre_review");
-    const v = t.svc.view("X-1");
-    expect(v.steps.map((x) => x.id)).not.toContain("pre_review");
-    expect(v.preset).toBe("strict");
-    expect(t.svc.guideLines("X-1").join("\n")).not.toMatch(/预审|submit_evidence/);
-    // 开 PR 不等预审
-    t.svc.setLayer({ kind: "global" }, strictUpToPr);
-    t.svc.markStep("X-1", "self_review", null);
-    t.heads.set("/r/a-wt|feature/X-1", "s2");
-    expect(await t.svc.prCreate({ ticketKey: "X-1", repoPath: "/r/a", dir: "/r/a-wt", branch: "feature/X-1", draft: true })).toBeNull();
-    // 只剩预审这一步也不拦合并（总控合的流程，CI 绿）
-    t.svc.setLayer({ kind: "global" }, { steps: ["implement", "pre_review", "open_pr", "ci_green", { id: "merge", mergeBy: "coordinator" }] });
-    t.sessions.set("coord-4", session({ id: "coord-4", featureId: 4 }));
-    t.prs.push(pr({ id: 1, ticketKey: "X-1", repoId: 1, ci: "passing" }));
-    await t.svc.evaluate("X-1");
-    expect(t.svc.merge({ ticketKey: "X-1", sessionId: "coord-4" })).toBeNull();
-    // 只有预审一步的流程：等于没有流程
-    t.svc.setLayer({ kind: "global" }, { steps: ["pre_review"] });
-    expect(t.svc.workflowFor("X-1")).toBeNull();
-  });
-
-  it("blocks gh pr create until the steps before it are done and the commit passed pre-review", async () => {
+  it("blocks gh pr create until the steps before it are done, and wants --draft when the workflow says so", () => {
     const t = setup();
     t.svc.setLayer({ kind: "global" }, strictUpToPr);
-    const req = { ticketKey: "X-1", repoPath: "/r/a", dir: "/r/a-wt", branch: "feature/X-1", draft: true };
-    expect(await t.svc.prCreate(req)).toContain("「自我 review」");
+    const req = { ticketKey: "X-1", draft: true };
+    expect(t.svc.prCreate(req)).toContain("「自我 review」");
     t.svc.markStep("X-1", "self_review", null);
-    t.heads.set("/r/a-wt|feature/X-1", "s2");
-    expect(await t.svc.prCreate(req)).toContain("还没通过预审");
-    // 旧提交的预审 clean 不算
-    t.preReviews.push({ id: 1, target: { repoSlug: "o/a", branch: "feature/X-1", headSha: "s1" }, verdict: "clean" });
-    expect(await t.svc.prCreate(req)).toContain("还没通过预审");
-    t.preReviews.push({ id: 2, target: { repoSlug: "o/a", branch: "feature/X-1", headSha: "s2" }, verdict: "violations" });
-    expect(await t.svc.prCreate(req)).toContain("还没通过预审");
-    t.preReviews.push({ id: 3, target: { repoSlug: "o/a", branch: "feature/X-1", headSha: "s2" }, verdict: "clean" });
-    expect(await t.svc.prCreate({ ...req, draft: false })).toContain("--draft");
-    expect(await t.svc.prCreate(req)).toBeNull();
-    // 闸门给的仓库路径写法不同（末尾斜杠、Windows 大小写）也认得出是这个仓库
-    expect(await t.svc.prCreate({ ...req, repoPath: "/r/a/" })).toBeNull();
-  });
-
-  it("a repo it can't tell apart: every repo of the ticket on that branch must be clean, not the first one", async () => {
-    // 同一 ticket 两个仓库用同名分支，只有 A 的预审 clean；从 B 开 PR、目录又认不出（cd "$WT" && gh pr create --head …）时要拦下
-    const b = "feature/X-1";
-    const t = setup({ tickets: [ticket("X-1", [repoRow(1, "X-1", "/r/a", b), repoRow(2, "X-1", "/r/b", b)])] });
-    t.svc.setLayer({ kind: "global" }, { steps: ["implement", "pre_review", "open_pr", "merge"] });
-    t.heads.set(`/r/a-wt|${b}`, "a1");
-    t.heads.set(`/r/b-wt|${b}`, "b1");
-    t.preReviews.push({ id: 1, target: { repoSlug: "o/a", branch: b, headSha: "a1" }, verdict: "clean" });
-    const unknown = { ticketKey: "X-1", repoPath: null, dir: null, branch: b, draft: false };
-    expect(await t.svc.prCreate(unknown)).toContain("还没通过预审");
-    // 认得出是 A：A 的预审放行 A
-    expect(await t.svc.prCreate({ ...unknown, repoPath: "/r/a", dir: "/r/a-wt" })).toBeNull();
-    // 认得出是 B：A 的预审不能放行 B
-    expect(await t.svc.prCreate({ ...unknown, repoPath: "/r/b", dir: "/r/b-wt" })).toContain("还没通过预审");
-    // 两个都 clean 了，认不出仓库也放行
-    t.preReviews.push({ id: 2, target: { repoSlug: "o/b", branch: b, headSha: "b1" }, verdict: "clean" });
-    expect(await t.svc.prCreate(unknown)).toBeNull();
+    expect(t.svc.prCreate({ ...req, draft: false })).toContain("--draft");
+    expect(t.svc.prCreate(req)).toBeNull();
   });
 
   it("a user-merged workflow blocks every session, the coordinator included", () => {
@@ -593,43 +525,17 @@ describe("WorkflowService: review fixes (BTL-273)", () => {
   const coordMerge = { id: "merge", mergeBy: "coordinator" };
   const queuedNotice = (t: ReturnType<typeof setup>) => [...t.queued.entries()].filter(([ref]) => ref.includes("X-1"));
 
-  it("a pre-review after open_pr doesn't hold back the PR: the reminder and the gate agree", async () => {
+  it("the stack's own PR opening uses the hook's judgment: blocked before the self-review, draft when the workflow wants one (review 11)", () => {
     const t = setup();
-    t.svc.setLayer({ kind: "global" }, { steps: ["implement", "open_pr", "pre_review", "merge"] });
-    t.svc.markStep("X-1", "implement", null);
-    await t.svc.evaluate("X-1");
-    const body = t.sent.at(-1)!.body;
-    expect(body).toContain("可以开 PR 了");
-    expect(body).not.toContain("通过预审");
-    t.heads.set("/r/a-wt|feature/X-1", "s1");
-    expect(await t.svc.prCreate({ ticketKey: "X-1", repoPath: "/r/a", dir: "/r/a-wt", branch: "feature/X-1", draft: false })).toBeNull();
-  });
-
-  it("a pre-review before open_pr: the reminder says the commit must pass, and the gate checks it", async () => {
-    const t = setup();
-    t.svc.setLayer({ kind: "global" }, { steps: ["implement", "pre_review", "open_pr", "merge"] });
-    t.svc.markStep("X-1", "implement", null);
-    t.preReviews.push({ id: 1, target: { repoSlug: "o/a", branch: "feature/X-1", headSha: "s1" }, verdict: "clean" });
-    await t.svc.evaluate("X-1");
-    expect(t.sent.at(-1)!.body).toContain("现在这个提交要通过预审");
-    // 预审之后又提交了：闸门按这次的提交拦
-    t.heads.set("/r/a-wt|feature/X-1", "s2");
-    expect(await t.svc.prCreate({ ticketKey: "X-1", repoPath: "/r/a", dir: "/r/a-wt", branch: "feature/X-1", draft: false })).toContain("还没通过预审");
-  });
-
-  it("the stack's own PR opening uses the hook's judgment: blocked without a pre-review, draft when the workflow wants one (review 11)", async () => {
-    const t = setup();
-    t.svc.setLayer({ kind: "global" }, { steps: ["implement", "pre_review", { id: "open_pr", draft: true }, "merge"] });
-    t.heads.set("/r/a-wt|feature/X-1", "s1");
-    const at = { ticketKey: "X-1", repoPath: "/r/a", branch: "feature/X-1" };
-    expect(await t.svc.prOpenMode(at)).toEqual({ mode: "blocked", reason: expect.stringContaining("还没通过预审") });
-    t.preReviews.push({ id: 1, target: { repoSlug: "o/a", branch: "feature/X-1", headSha: "s1" }, verdict: "clean" });
-    expect(await t.svc.prOpenMode(at)).toEqual({ mode: "draft" });
-    t.svc.setLayer({ kind: "global" }, { steps: ["implement", "pre_review", "open_pr", "merge"] });
-    expect(await t.svc.prOpenMode(at)).toEqual({ mode: "open" });
+    t.svc.setLayer({ kind: "global" }, { steps: ["implement", "self_review", { id: "open_pr", draft: true }, "merge"] });
+    expect(t.svc.prOpenMode({ ticketKey: "X-1" })).toEqual({ mode: "blocked", reason: expect.stringContaining("「自我 review」") });
+    t.svc.markStep("X-1", "self_review", null);
+    expect(t.svc.prOpenMode({ ticketKey: "X-1" })).toEqual({ mode: "draft" });
+    t.svc.setLayer({ kind: "global" }, { steps: ["implement", "open_pr", "merge"] });
+    expect(t.svc.prOpenMode({ ticketKey: "X-1" })).toEqual({ mode: "open" });
     // 没有流程：照常开
     t.svc.setLayer({ kind: "global" }, null);
-    expect(await t.svc.prOpenMode(at)).toEqual({ mode: "open" });
+    expect(t.svc.prOpenMode({ ticketKey: "X-1" })).toEqual({ mode: "open" });
   });
 
   it("a finished ticket gets no more reminders: a queued one is withdrawn, and evaluateAll / layer changes skip it", async () => {
@@ -709,21 +615,6 @@ describe("WorkflowService: review fixes (BTL-273)", () => {
     expect(t.svc.merge({ ticketKey: "X-1", sessionId: "global" })).toBeNull();
   });
 
-  it("a merge checks pre-review at the PR's current head: a new unreviewed push can't merge on the old record", async () => {
-    const t = setup();
-    t.svc.setLayer({ kind: "global" }, { steps: ["implement", "pre_review", "open_pr", "ci_green", coordMerge] });
-    t.sessions.set("coord-4", session({ id: "coord-4", featureId: 4 }));
-    t.svc.markStep("X-1", "implement", null);
-    t.preReviews.push({ id: 1, target: { repoSlug: "o/a", branch: "feature/X-1", headSha: "s1" }, verdict: "clean" });
-    t.prs.push(pr({ id: 1, ticketKey: "X-1", repoId: 1, headSha: "s1", ci: "passing" }));
-    await t.svc.evaluate("X-1");
-    expect(t.repo.done("X-1").map((d) => d.step)).toContain("pre_review");
-    expect(t.svc.merge({ ticketKey: "X-1", sessionId: "coord-4" })).toBeNull();
-    t.prs[0].headSha = "s2";
-    expect(t.svc.merge({ ticketKey: "X-1", sessionId: "coord-4" })).toContain("#1 现在的提交还没通过预审");
-    t.preReviews.push({ id: 2, target: { repoSlug: "o/a", branch: "feature/X-1", headSha: "s2" }, verdict: "clean" });
-    expect(t.svc.merge({ ticketKey: "X-1", sessionId: "coord-4" })).toBeNull();
-  });
 });
 
 describe("WorkflowService: bot review", () => {
@@ -744,21 +635,6 @@ describe("WorkflowService: bot review", () => {
     expect(t.repo.botRequests("X-1")).toMatchObject([{ round: 1, status: "requested" }]);
     expect(t.svc.view("X-1").current).toBe("bot_review");
     expect(t.queued.get("workflow:X-1")?.body).toContain("已经请了 Copilot review");
-  });
-
-  it("waits for this commit's pre-review before asking, without using up the round (BTL-296)", async () => {
-    const t = setup();
-    t.svc.setLayer({ kind: "global" }, botFlow);
-    t.prs.push(pr({ id: 1, ticketKey: "X-1", repoId: 1 }));
-    t.setHeld("pre-review still running");
-    await t.svc.evaluate("X-1");
-    expect(t.bot.calls).toBe(0);
-    expect(t.repo.botRequests("X-1")).toEqual([]);
-    // 结果送到了：下一次判断接着请
-    t.setHeld(null);
-    await t.svc.evaluate("X-1");
-    expect(t.bot.calls).toBe(1);
-    expect(t.repo.botRequests("X-1")).toMatchObject([{ round: 1, status: "requested" }]);
   });
 
   it("a failed request is not done and hands the command to the session", async () => {

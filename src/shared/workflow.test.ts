@@ -46,14 +46,14 @@ describe("parseWorkflow", () => {
 describe("progress", () => {
   const w = presetWorkflow("strict");
   it("the first step not done is current", () => {
-    const done = new Map<WorkflowStepId, { at: number; detail: string | null }>([["implement", { at: 1, detail: null }], ["pre_review", { at: 2, detail: null }]]);
+    const done = new Map<WorkflowStepId, { at: number; detail: string | null }>([["implement", { at: 1, detail: null }], ["open_pr", { at: 2, detail: null }]]);
     const p = progressOf(w, done);
     expect(p.current).toBe("self_review");
     expect(p.steps.map((s) => s.state).slice(0, 4)).toEqual(["done", "current", "done", "todo"]);
   });
 
   it("pendingBefore lists what is still missing before a step", () => {
-    expect(pendingBefore(w, "open_pr", new Set(["implement", "pre_review"]))).toEqual(["self_review"]);
+    expect(pendingBefore(w, "open_pr", new Set(["implement"]))).toEqual(["self_review"]);
     expect(pendingBefore(presetWorkflow("fast"), "merge", new Set(["implement", "open_pr", "ci_green"]))).toEqual([]);
   });
 

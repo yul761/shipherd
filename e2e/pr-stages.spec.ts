@@ -114,7 +114,7 @@ function makeShop(s: Sandbox): string {
  */
 test("three PRs: two sequential on the branch and one on another branch linked by handoff", async ({ makeSandbox, launch }) => {
   test.skip(process.platform === "win32", "the fake gh is an sh wrapper; resolveGh only accepts gh.exe on Windows");
-  // 合并时间必须比现在早超过 MERGED_RECENT_MS（24 小时）：链接时早就合并了的 PR 不排复盘分析。
+  // 合并时间必须比现在早超过 MERGED_RECENT_MS（24 小时）：链接时早就合并了的 PR 不算「刚合并」。
   const one = mergedPr(1, "feature/DMS-1", "2026-10-20T08:00:00Z", "2026-10-21T08:00:00Z");
   const two = mergedPr(2, "feature/DMS-1", "2026-10-22T08:00:00Z", "2026-10-23T08:00:00Z");
   const three = mergedPr(3, "other", "2026-10-24T08:00:00Z", "2026-10-25T08:00:00Z");

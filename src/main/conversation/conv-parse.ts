@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
 import { isHandoffInvocation, isToolResultOnly } from "../handoff/transcript";
-import { deliveryText } from "../prereview/delivery";
 import { classifyCommand } from "../sessions/activity-parse";
 import { MAIN_STRINGS } from "../strings";
 
@@ -122,6 +121,17 @@ const fits = (shape: Shape, text: string): boolean => {
   return true;
 };
 const shapes = (pick: (s: (typeof MAIN_STRINGS)["zh"]) => string): Shape[] => Object.values(MAIN_STRINGS).flatMap((s) => withLegacyName(pick(s)).map(shapeOf));
+/** 预审删掉了（BTL-314），以前送进终端的结果还在老 transcript 里：按当时的第一行认。\u0000 是提交号，\u0001 是原因。 */
+const RETIRED_PRE_REVIEW_HEADS = [
+  "Shipherd 预审通过（\u0000）。",
+  "Shipherd 对 \u0000 的预审没做完（\u0001）。没有要你改的，可以继续。",
+  "Shipherd 预审（\u0000）：没有必须改的违规。",
+  "Shipherd 预审（\u0000）：有违规。",
+  "Shipherd pre-review of \u0000 passed.",
+  "Shipherd pre-review of \u0000 could not finish (\u0001). Nothing to fix from it; you can carry on.",
+  "Shipherd pre-review of \u0000: no blocking violations.",
+  "Shipherd pre-review of \u0000: found violations.",
+];
 /**
  * Shipherd 往终端里打的其它固定格式（「Shipherd：」开头的通知另由 SHIPHERD_NOTICE 认）：别的 session 的回复、预审结果、
  * 进件缺信息时让总控去问。开头加上占位符之间的固定段一起认。
@@ -132,9 +142,7 @@ const SILENT_SHAPES: Shape[] = [
   ...shapes((s) => s.intakeClarify("\u0000", "\u0001", "", true)),
   ...shapes((s) => s.intakeEpicTickets("\u0000", "\u0001", "")),
   ...shapes((s) => s.intakeEpicTickets("\u0000", null, "")),
-  ...(["zh", "en"] as const).flatMap((lang) =>
-    (["error", "clean", "violations"] as const).flatMap((verdict) => withLegacyName(deliveryText({ shortSha: "\u0000", verdict, violations: [], gaps: [], error: "\u0001", lang })).map(shapeOf)),
-  ),
+  ...RETIRED_PRE_REVIEW_HEADS.flatMap((head) => withLegacyName(head).map(shapeOf)),
 ];
 /** 总控发来的消息、每日巡检、花费上限后的「接着做」：固定开头本身就够长。 */
 const SILENT_HEADS = [

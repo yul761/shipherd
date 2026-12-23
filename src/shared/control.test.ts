@@ -3,45 +3,12 @@ import { CLOSE_TICKET_MAX_PR_URLS, CLOSE_TICKET_PR_URL_MAX, MAX_CREATE_REPOS, MA
 
 describe("parseControlRequest", () => {
   it("accepts a ticket session's own requests, and none of the old ticket coordinator's (BTL-246)", () => {
-    expect(parseControlRequest({ v: 1, ticketKey: "P-1", from: "s1", op: "pre_review_result" })).toEqual({ v: 1, ticketKey: "P-1", from: "s1", op: "pre_review_result" });
+    expect(parseControlRequest({ v: 1, ticketKey: "P-1", from: "s1", op: "submit_evidence", evidence: {} })).toEqual({ v: 1, ticketKey: "P-1", from: "s1", op: "submit_evidence", evidence: {} });
     expect(parseControlRequest({ v: 1, ticketKey: "P-1", op: "report", text: "done", kind: "done" })).toMatchObject({ op: "report", from: null });
     for (const op of ["list_repos", "list_sessions", "session_activity", "end_session", "refresh_session"]) {
       expect(parseControlRequest({ v: 1, ticketKey: "P-1", op, session: "s", reason: "r" })).toBeNull();
     }
     expect(parseControlRequest({ v: 1, ticketKey: "P-1", from: null, op: "start_session", repo: "api", task: "写接口" })).toBeNull();
-  });
-
-  it("pre_review_result / pre_review_respond take an optional commit sha: 7-40 hex, lowercased; anything else is refused (BTL-296)", () => {
-    const base = { v: 1, ticketKey: "P-1", from: "s1" };
-    expect(parseControlRequest({ ...base, op: "pre_review_result", sha: "ABCDEF1" })).toEqual({ ...base, op: "pre_review_result", sha: "abcdef1" });
-    const answers = [{ item: "S1", status: "fixed", reason: "" }];
-    expect(parseControlRequest({ ...base, op: "pre_review_respond", answers, sha: "a".repeat(40) })).toMatchObject({ sha: "a".repeat(40) });
-    for (const sha of ["abc", "a".repeat(41), "xyz1234", 1234567]) {
-      expect(parseControlRequest({ ...base, op: "pre_review_result", sha }), String(sha)).toBeNull();
-    }
-    // 空串、null 当作没填
-    expect(parseControlRequest({ ...base, op: "pre_review_result", sha: "" })).toEqual({ ...base, op: "pre_review_result" });
-  });
-
-  it("pre_review_result / pre_review_respond take an optional pre-review number (id): a positive integer, as a number or digits (BTL-296 follow-up)", () => {
-    const base = { v: 1, ticketKey: "P-1", from: "s1" };
-    expect(parseControlRequest({ ...base, op: "pre_review_result", id: 12 })).toEqual({ ...base, op: "pre_review_result", id: 12 });
-    const answers = [{ item: "S1", status: "fixed", reason: "" }];
-    expect(parseControlRequest({ ...base, op: "pre_review_respond", answers, id: " 7 ", sha: "ABCDEF1" })).toEqual({ ...base, op: "pre_review_respond", answers, id: 7, sha: "abcdef1" });
-    for (const id of [0, -1, 1.5, "x", "1e3", Number.MAX_SAFE_INTEGER + 2, "9".repeat(16), {}]) {
-      expect(parseControlRequest({ ...base, op: "pre_review_result", id }), String(id)).toBeNull();
-    }
-    expect(parseControlRequest({ ...base, op: "pre_review_result", id: null })).toEqual({ ...base, op: "pre_review_result" });
-  });
-
-  it("accepts a ticket session's lessons lookup and refuses malformed paths or query (BTL-274)", () => {
-    const base = { v: 1, ticketKey: "P-1", from: "s1", op: "lessons" };
-    expect(parseControlRequest({ ...base, paths: ["a.ts"], query: "x" })).toEqual({ ...base, paths: ["a.ts"], query: "x" });
-    expect(parseControlRequest(base)).toEqual(base);
-    for (const bad of [{ paths: "a" }, { paths: [1] }, { paths: [""] }, { paths: Array.from({ length: 51 }, () => "a") }, { query: "q".repeat(201) }, { query: 1 }]) {
-      expect(parseControlRequest({ ...base, ...bad })).toBeNull();
-    }
-    expect(parseControlRequest({ v: 1, featureId: 1, from: "s1", op: "lessons" })).toBeNull();
   });
 
   it("rejects other versions, operations and malformed fields", () => {
@@ -327,27 +294,12 @@ describe("parseControlRequest for the Shipherd 总控 (BTL-190 5)", () => {
   });
 });
 
-describe("parseControlRequest for the pre-review tools (BTL-271)", () => {
-  it("accepts pre_review_status / run with exactly one of ticket and pr, a read-only pre_review_queue, and pre_review_queue_act with exactly one action, at both levels", () => {
-    for (const base of [{ v: 1, featureId: 2 }, { v: 1, shipherd: true }] as const) {
-      expect(parseControlRequest({ ...base, op: "pre_review_status", ticket: "P-1" })).toEqual({ ...base, from: null, op: "pre_review_status", ticket: "P-1" });
-      expect(parseControlRequest({ ...base, op: "pre_review_run", pr: 12 })).toEqual({ ...base, from: null, op: "pre_review_run", pr: "12" });
-      expect(parseControlRequest({ ...base, op: "pre_review_run", pr: "https://github.com/o/r/pull/3" })).toEqual({ ...base, from: null, op: "pre_review_run", pr: "https://github.com/o/r/pull/3" });
-      expect(parseControlRequest({ ...base, op: "pre_review_queue" })).toEqual({ ...base, from: null, op: "pre_review_queue" });
-      expect(parseControlRequest({ ...base, op: "pre_review_queue_act", cancel: 4 })).toEqual({ ...base, from: null, op: "pre_review_queue_act", cancel: 4 });
-      expect(parseControlRequest({ ...base, op: "pre_review_queue_act", front: 5 })).toEqual({ ...base, from: null, op: "pre_review_queue_act", front: 5 });
-      for (const bad of [
-        { op: "pre_review_status" }, { op: "pre_review_status", ticket: "P-1", pr: "3" }, { op: "pre_review_status", ticket: " " }, { op: "pre_review_run", pr: -1 },
-        { op: "pre_review_run", pr: 2.5 }, { op: "pre_review_queue_act", cancel: 1, front: 2 }, { op: "pre_review_queue_act", cancel: 0 }, { op: "pre_review_queue_act", front: "3" },
-        // 只读的 pre_review_queue 不收动作；动作没给也不行。
-        { op: "pre_review_queue", cancel: 4 }, { op: "pre_review_queue", front: 5 }, { op: "pre_review_queue_act" },
-      ]) expect(parseControlRequest({ ...base, ...bad }), JSON.stringify(bad)).toBeNull();
-    }
-    // epic 总控也有 list_prs、pr_assessment；ticket session 没有。
+describe("parseControlRequest for an epic coordinator's PR tools (BTL-271)", () => {
+  it("accepts list_prs and pr_assessment; a ticket session has neither", () => {
     expect(parseControlRequest({ v: 1, featureId: 2, op: "list_prs" })).toEqual({ v: 1, featureId: 2, from: null, op: "list_prs" });
     expect(parseControlRequest({ v: 1, featureId: 2, op: "pr_assessment", pr: "7" })).toEqual({ v: 1, featureId: 2, from: null, op: "pr_assessment", pr: "7" });
     expect(parseControlRequest({ v: 1, featureId: 2, op: "pr_assessment" })).toBeNull();
-    expect(parseControlRequest({ v: 1, ticketKey: "P-1", op: "pre_review_status", ticket: "P-1" })).toBeNull();
+    expect(parseControlRequest({ v: 1, ticketKey: "P-1", op: "list_prs" })).toBeNull();
   });
 });
 

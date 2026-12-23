@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { BgSettingError, inHours, nextHoursStart, normalizeBgSetting, parseHours, parseKinds, readBgSettings } from "./bg-settings";
+import { LOW, LOW_PAIR } from "./test-kinds.testkit";
 
 const at = (h: number, m = 0) => new Date(2026, 10, 18, h, m).getTime();
 
@@ -63,15 +64,15 @@ describe("background settings", () => {
     expect(normalizeBgSetting("bgYield", "interrupt")).toBe("interrupt");
     expect(normalizeBgSetting("bgQuotaOrder", "downgrade_first")).toBe("downgrade_first");
     expect(normalizeBgSetting("bgKinds", "")).toBe("");
-    expect(normalizeBgSetting("bgKinds", `{"backtest":{"priority":"high","window":"idle"},"lesson_backfill":{"paused":true}}`)).toBe(
-      `{"backtest":{"priority":"high","window":"idle"},"lesson_backfill":{"paused":true}}`,
+    expect(normalizeBgSetting("bgKinds", `{"intake":{"priority":"high","window":"idle"},"${LOW_PAIR}":{"paused":true}}`)).toBe(
+      `{"intake":{"priority":"high","window":"idle"},"${LOW_PAIR}":{"paused":true}}`,
     );
     expect(() => normalizeBgSetting("bgKinds", `{"nope":{}}`)).toThrow(BgSettingError);
-    expect(() => normalizeBgSetting("bgKinds", `{"backtest":{"priority":"urgent"}}`)).toThrow(BgSettingError);
-    expect(normalizeBgSetting("bgKinds", `{"backtest":{}}`)).toBe("");
+    expect(() => normalizeBgSetting("bgKinds", `{"intake":{"priority":"urgent"}}`)).toThrow(BgSettingError);
+    expect(normalizeBgSetting("bgKinds", `{"intake":{}}`)).toBe("");
   });
 
   it("drops unknown kinds and fields when reading", () => {
-    expect(parseKinds(`{"backtest":{"priority":"high","x":1},"nope":{"paused":true}}`)).toEqual({ backtest: { priority: "high" } });
+    expect(parseKinds(`{"${LOW}":{"priority":"high","x":1},"nope":{"paused":true}}`)).toEqual({ [LOW]: { priority: "high" } });
   });
 });

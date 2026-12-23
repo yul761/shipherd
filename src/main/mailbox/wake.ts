@@ -11,7 +11,7 @@ export interface QueuedMail {
 
 /**
  * 这个 head 有没有别的 session 发来、还排着、该叫醒它的消息（关掉的 session 据此在后台恢复）。
- * Shipherd 自己发的（CI、预审、回答，fromSession 为 null）不算：那些等下次打开再看；约定广播、不重要的要点（wakesTarget 为 false）也不算。
+ * Shipherd 自己发的（CI、回答，fromSession 为 null）不算：那些等下次打开再看；约定广播、不重要的要点（wakesTarget 为 false）也不算。
  * headOf：把消息的收件 session 换成它现在的 head（接替过的按新 head 算）。
  */
 export function hasSessionMail(queued: readonly QueuedMail[], headOf: (id: string) => string, headId: string): boolean {
@@ -32,7 +32,7 @@ const INSTRUCTION_KINDS: ReadonlySet<string> = new Set(["instruction", "shipherd
 const FROM_THE_USER = new Set(["user", "answer"]);
 
 /**
- * 这条是收件人自己的总控直接发的指示（BTL-279、BTL-290 预审）：instruction 或 shipherd，有发件 session，不是巡检那一轮自动发的，
+ * 这条是收件人自己的总控直接发的指示（BTL-279）：instruction 或 shipherd，有发件 session，不是巡检那一轮自动发的，
  * 并且 fromController 认它是收件人的总控（index.ts 里是 mailboxControls → isControllerOf）。
  * controllerMailSince（用户点 × 关掉的也为它恢复）和 wakesUrgently（刚因内存紧张休眠的也叫醒）都用这一个判断。
  */

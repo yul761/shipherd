@@ -10,7 +10,7 @@ export interface TermOpenMarks {
  *
  * 待恢复的不只记在内存里：库里的「终端开着」标记（BTL-256 的 term_open_at）留着，等宿主真的重启、交出去恢复时才清。
  * 这样宿主崩太多次放弃了、用户没点「重新启动」就退出 Shipherd，下次启动时 takeTermOpen 还能看到它们，
- * 和退出时开着的终端一样处理（预审 S1）。恢复回来的终端开起来时会重新标上。
+ * 和退出时开着的终端一样处理。恢复回来的终端开起来时会重新标上。
  */
 export class LostTerminals {
   private lost: string[] = [];

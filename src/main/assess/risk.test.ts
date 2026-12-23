@@ -1,19 +1,18 @@
 import { describe, expect, it } from "vitest";
 import { defaultPrPolicy, expandPrPolicy, PR_POLICY_DEFAULTS } from "../../shared/pr-policy";
-import type { DiffFile } from "../../shared/prereview";
+import type { DiffFile } from "../../shared/assess";
 import { computeRisk, type RiskInput } from "./risk";
 import { inferTicketType } from "./ticket-type";
 
 const f = (path: string, added = 5, deleted = 0): DiffFile => ({ path, added, deleted, binary: false });
 const P = defaultPrPolicy().risk;
 const base = (o: Partial<RiskInput> = {}): RiskInput => ({
-  files: [f("src/util.test.ts")], openRepoCount: 1, ci: "passing", rerun: "passed", unresolvedHits: 0, checksAbsent: null,
-  mustViolations: 0, evidenceGaps: [], verifiedTest: true, ticketType: null, ...o,
+  files: [f("src/util.test.ts")], openRepoCount: 1, ci: "passing", ticketType: null, ...o,
 });
 const rules = (r: ReturnType<typeof computeRisk>) => r.reasons.map((x) => x.rule);
 
-describe("computeRisk (rules v1)", () => {
-  it("low: small, test/doc-only change, CI green and a verified test", () => {
+describe("computeRisk (rules v2)", () => {
+  it("low: small, test/doc-only change, CI green", () => {
     expect(computeRisk(base(), P)).toMatchObject({ level: "low", reasons: [{ rule: "low" }] });
     // 改动 ≤ 20 行的非测试文件也可以是低风险。
     expect(computeRisk(base({ files: [f("src/a.ts", 10, 5)] }), P).level).toBe("low");
@@ -55,21 +54,10 @@ describe("computeRisk (rules v1)", () => {
     expect(rules(computeRisk(base({ openRepoCount: 2 }), P))).toContain("multi_repo");
   });
 
-  it("R8: CI failing, unresolved hits, checks_absent or must violations are high", () => {
-    for (const o of [{ ci: "failing" as const }, { unresolvedHits: 1 }, { checksAbsent: "hook missing" }, { mustViolations: 2 }]) {
-      const r = computeRisk(base(o), P);
-      expect(r.level).toBe("high");
-      expect(rules(r)).toContain("check_warnings");
-    }
-  });
-
-  it("R9: missing evidence raises one level and does not go past high", () => {
-    const gap = [{ category: "lint" as const, state: "missing" as const, detail: "" }];
-    expect(computeRisk(base({ evidenceGaps: gap }), P)).toMatchObject({ level: "medium" });
-    expect(computeRisk(base({ evidenceGaps: gap, files: [f("src/a.ts", 50)] }), P).level).toBe("high");
-    const r = computeRisk(base({ evidenceGaps: gap, files: [f("src/auth/x.ts")] }), P);
+  it("R8: CI failing is high", () => {
+    const r = computeRisk(base({ ci: "failing" }), P);
     expect(r.level).toBe("high");
-    expect(rules(r)).toContain("missing_evidence");
+    expect(rules(r)).toContain("check_warnings");
   });
 
   it("R10: ticket type floors (hotfix high, bug medium, docs none)", () => {
@@ -78,17 +66,8 @@ describe("computeRisk (rules v1)", () => {
     expect(computeRisk(base({ ticketType: "docs" }), P).level).toBe("low");
   });
 
-  it("acceptance: a PR with no verified test output is never low", () => {
-    const r = computeRisk(base({ verifiedTest: false }), P);
-    expect(r.level).toBe("medium");
-    expect(r.reasons[0]!.detail).toContain("no verified test output");
-    // 预审关着：没有证据、也没有缺口，仍然到不了 low。
-    expect(computeRisk(base({ verifiedTest: false, evidenceGaps: [] }), P).level).not.toBe("low");
-  });
-
-  it("without a PR, a passing rerun stands in for CI", () => {
-    expect(computeRisk(base({ ci: null, rerun: "passed" }), P).level).toBe("low");
-    expect(computeRisk(base({ ci: null, rerun: "none" }), P).level).toBe("medium");
+  it("is not low without passing CI", () => {
+    expect(computeRisk(base({ ci: null }), P)).toMatchObject({ level: "medium", reasons: [{ rule: "default", detail: "no CI result" }] });
     expect(computeRisk(base({ ci: "pending" }), P).level).toBe("medium");
   });
 });

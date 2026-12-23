@@ -46,14 +46,14 @@ export interface BackgroundQueueDeps {
   clearTimer?: (h: unknown) => void;
   log?: (msg: string, err?: unknown) => void;
   onChange?: () => void;
-  /** 这一种同时最多跑几个（设置里的，比如预审并发 preReviewConcurrency）；没给或返回 null 用 BACKGROUND_KINDS 里的。 */
+  /** 这一种同时最多跑几个（设置里的）；没给或返回 null 用 BACKGROUND_KINDS 里的。 */
   concurrency?: (kind: BgKind) => number | null;
 }
 
 /** 登记处理函数时的选项。 */
 export interface BgRegisterOptions {
   /**
-   * 互斥键：键相同的任务不同时跑（比如预审按 worktree：同一个目录里复跑命令、查 HEAD 会互相干扰）。
+   * 互斥键：键相同的任务不同时跑。
    * 返回 null 的不受限制。取任务时算一次，跑完才放开。
    */
   lockKey?: (job: BgJob) => string | null;
@@ -106,7 +106,7 @@ export class BackgroundQueue {
     return out;
   }
 
-  /** 排队的这一个提到最前面（预审队列的「提到最前」）；within 给了时只提到这些 ticket 的最前。不在排队返回 false。 */
+  /** 排队的这一个提到最前面；within 给了时只提到这些 ticket 的最前。不在排队返回 false。 */
   moveToFront(id: number, within?: (ticketKey: string | null) => boolean): boolean {
     let ok = false;
     try {

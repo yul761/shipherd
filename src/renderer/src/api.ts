@@ -3,13 +3,10 @@ import type { AutomationLevel, AutomationState } from "../../shared/automation";
 import type { TicketGlance } from "../../shared/ticket-glance";
 import type { CloseLeftoversResult, ClosePreview } from "./close-ticket-outcome";
 import { normTurnFilter, type TurnBoard, type TurnFilter, type TurnSendReason } from "../../shared/turn";
-import type { CheckDraftResult, CheckHitView, CheckScope, ChecksAction, ChecksActResult, ChecksView } from "../../shared/checks";
-import type { BacktestActResult, BacktestAction, BacktestView } from "../../shared/backtest";
 import type { IntakeActResult, IntakeAction, IntakeClassifyEdit, IntakeEffect, IntakePolicyOverrides, IntakePolicySetResult, IntakePolicyView, IntakeView } from "../../shared/intake";
 import type { MemoryHistoryPoint } from "../../shared/mem-usage";
 import type { ConvListOpts, ConvMessage, ConvPage } from "../../shared/conversation";
 import type { DevSendResult, ForkView, RememberResult } from "../../shared/fork";
-import type { BaselineSummary, BaselinesAction, BaselinesActResult, BaselinesView, CheckExportAction, CheckExportResult, CheckExportView, LegacyAction, LegacyScanView, LegacyViolation, RuleRowView } from "../../shared/baselines";
 import type { ActivityEvent } from "../../shared/activity";
 import type { Lang } from "../../shared/i18n";
 import type { AppMenuAction, UpdateCheckResult, UpdateView } from "../../shared/update";
@@ -19,21 +16,12 @@ import { createStateBus } from "./state-bus";
 import type { StateScope } from "../../shared/state-scope";
 import { IPC, type IpcResult } from "../../shared/ipc";
 import type { PrStagesScope, PrStagesTicket } from "../../shared/pr-stages";
-import type { AvailabilityAction, AvailabilityView } from "../../shared/availability";
-import type { BatchDetail, BatchView } from "../../shared/batches";
-import type { AdmissionPolicyOverrides, AdmissionPolicyView, PolicyScope } from "../../shared/admission-policy";
+import type { AvailabilityView } from "../../shared/availability";
+import type { PolicyScope } from "../../shared/policy-scope";
 import type { LoopPolicyOverrides, LoopPolicyView, LoopScope } from "../../shared/loop-policy";
 import type { PrPolicyOverrides, PrPolicyView, PrScope } from "../../shared/pr-policy";
-import type {
-  PreReviewQueueAction, PreReviewQueueActResult, PreReviewQueueView, PreReviewStatusBatch, PreReviewStatusRequest, ReviewActResult, ReviewQueueItem, TicketAssessmentView,
-} from "../../shared/prereview";
-import type { ReviewEffectView } from "../../shared/review-effect";
+import type { ReviewQueueItem, TicketAssessmentView } from "../../shared/assess";
 import type { CommentAction, CommentItemView, FlakyAction, FlakyEntry, LoopEffect, PrCommentsView } from "../../shared/loop";
-import type { ConfigIoStatus, ExportRequest, ExportResult, ImportApplyRequest, ImportApplyResult, ImportPreviewResult, StarterTarget } from "../../shared/config-io";
-import type {
-  AdmissionPageState, AdmissionScope, CalibrationAction, CalibrationActResult, CalibrationSample, CalibrationStatsView, RegroupResult, WizardAction, WizardActResult, WizardEstimate,
-} from "../../shared/lesson-admission";
-import type { LessonAction, LessonActResult, LessonQueueRowView, LessonRunDetail, LessonsState } from "../../shared/lessons";
 import type { MemoryView, WhyEntry } from "../../shared/memory";
 import type { RoutingAction, RoutingView, SessionLimitView, SwitchModelResult } from "../../shared/model-routing";
 import type { BackgroundAction, BackgroundStatusView } from "../../shared/background";
@@ -63,7 +51,6 @@ declare global {
       terminalRenderer?: "webgl" | "dom";
       terminalCacheMax?: number | null;
       mobileUi?: boolean;
-      reviewLessons?: boolean;
       /** e2e 测试钩子开着（BTL-310）；正式版是 false。 */
       testHooks?: boolean;
       pathForFile(file: File): string;
@@ -90,8 +77,6 @@ export const platform = (): string => window.shipherd.platform;
 export const terminalRendererPref = (): "webgl" | "dom" => window.shipherd.terminalRenderer ?? "webgl";
 /** 手机端的内部开关（BTL-307）：false 时界面上不出现任何手机入口。 */
 export const mobileUi = (): boolean => typeof window !== "undefined" && window.shipherd?.mobileUi === true;
-/** 预审和复盘的内部开关（BTL-308）：false 时界面上不出现任何预审、复盘与规矩的入口。 */
-export const reviewLessonsUi = (): boolean => typeof window !== "undefined" && window.shipherd?.reviewLessons === true;
 export const terminalCacheMaxPref = (): number | null => window.shipherd.terminalCacheMax ?? null;
 export const pathForFile = (file: File): string => window.shipherd.pathForFile(file);
 
@@ -187,22 +172,6 @@ export const api = {
   prOpen: (url: string) => call<{ ok: true } | { ok: false; reason: "bad_url" }>(IPC.prOpen, url),
   /** 终端里点的链接（BTL-257）：主进程只放行 http / https，交给系统浏览器。 */
   linkOpen: (url: string) => call<{ ok: true } | { ok: false; reason: "bad_url" }>(IPC.linkOpen, url),
-  lessonsState: () => call<LessonsState>(IPC.lessonsState),
-  lessonsAct: (a: LessonAction) => call<LessonActResult>(IPC.lessonsAct, a),
-  lessonsRuns: (slug: string) => call<LessonQueueRowView[]>(IPC.lessonsRuns, slug),
-  lessonsRun: (id: number) => call<LessonRunDetail | null>(IPC.lessonsRun, id),
-  lessonsPending: () => call<number>(IPC.lessonsPending),
-  lessonsBatches: (opts?: { limit?: number; beforeId?: number }) => call<BatchView[]>(IPC.lessonsBatches, opts ?? {}),
-  lessonsBatch: (id: number) => call<BatchDetail | null>(IPC.lessonsBatch, id),
-  admissionState: () => call<AdmissionPageState>(IPC.admissionState),
-  wizardEstimate: (scope: AdmissionScope) => call<WizardEstimate>(IPC.wizardEstimate, scope),
-  wizardAct: (a: WizardAction) => call<WizardActResult>(IPC.wizardAct, a),
-  calibrationSample: (scope: AdmissionScope) => call<CalibrationSample>(IPC.calibrationSample, scope),
-  calibrationStats: (since: number | null) => call<CalibrationStatsView>(IPC.calibrationStats, since),
-  calibrationAct: (a: CalibrationAction) => call<CalibrationActResult>(IPC.calibrationAct, a),
-  principlesRegroup: () => call<RegroupResult>(IPC.principlesRegroup),
-  policiesGet: (scope: PolicyScope) => call<AdmissionPolicyView>(IPC.policiesGet, scope),
-  policiesSet: (scope: PolicyScope, overrides: AdmissionPolicyOverrides) => call<{ batchId: number | null; version: number }>(IPC.policiesSet, { scope, overrides }),
   loopPolicyGet: (scope: LoopScope) => call<LoopPolicyView>(IPC.loopPolicyGet, scope),
   loopPolicySet: (scope: LoopScope, overrides: LoopPolicyOverrides) => call<void>(IPC.loopPolicySet, { scope, overrides }),
   loopComments: (ticketKey: string) => call<PrCommentsView[]>(IPC.loopCommentsList, ticketKey),
@@ -224,22 +193,10 @@ export const api = {
   profilesGet: () => call<ProfileScan>(IPC.profilesGet),
   profilesScan: (explain = false) => call<ProfileScan>(IPC.profilesScan, { explain }),
   prAssessment: (ticketKey: string) => call<TicketAssessmentView>(IPC.prAssessment, ticketKey),
-  preReviewRun: (prId: number) => call<ReviewActResult>(IPC.preReviewRun, prId),
-  briefRegenerate: (prId: number) => call<ReviewActResult>(IPC.briefRegenerate, prId),
-  briefPost: (prId: number) => call<ReviewActResult>(IPC.briefPost, prId),
   prPolicyGet: (scope: PrScope) => call<PrPolicyView>(IPC.prPolicyGet, scope),
   prPolicySet: (scope: PrScope, overrides: PrPolicyOverrides) => call<void>(IPC.prPolicySet, { scope, overrides }),
-  reviewEffect: (days?: number) => call<ReviewEffectView>(IPC.reviewEffect, days ?? 30),
+  policyLayers: () => call<{ products: { id: number; name: string }[]; repos: { slug: string }[] }>(IPC.policyLayers),
   reviewQueue: () => call<ReviewQueueItem[]>(IPC.reviewQueue),
-  /** 预审看得见（BTL-271）：一批 ticket / session / PR 的徽标一次要。 */
-  preReviewStatus: (req: PreReviewStatusRequest) => call<PreReviewStatusBatch>(IPC.preReviewStatus, req),
-  preReviewQueue: () => call<PreReviewQueueView>(IPC.preReviewQueue),
-  preReviewQueueAct: (a: PreReviewQueueAction) => call<PreReviewQueueActResult>(IPC.preReviewQueueAct, a),
-  checksView: (scope: CheckScope) => call<ChecksView>(IPC.checksView, scope),
-  checksHits: (key: string) => call<CheckHitView[]>(IPC.checksHits, key),
-  checksAct: (a: ChecksAction) => call<ChecksActResult>(IPC.checksAct, a),
-  checksDraft: (lessonId: number) => call<CheckDraftResult>(IPC.checksDraft, lessonId),
-  backtestView: () => call<BacktestView>(IPC.backtestView),
   intakeView: () => call<IntakeView>(IPC.intakeView),
   intakeEffect: (days?: number) => call<IntakeEffect>(IPC.intakeEffect, days ?? 30),
   intakePolicyGet: (scope: PolicyScope) => call<IntakePolicyView>(IPC.intakePolicyGet, scope),
@@ -247,25 +204,7 @@ export const api = {
   intakeClassify: (e: IntakeClassifyEdit) => call<IntakeActResult>(IPC.intakeClassify, e),
   intakePoll: () => call<IntakeActResult>(IPC.intakePoll),
   intakeAct: (a: IntakeAction) => call<IntakeActResult>(IPC.intakeAct, a),
-  backtestAct: (a: BacktestAction) => call<BacktestActResult>(IPC.backtestAct, a),
-  baselinesView: () => call<BaselinesView>(IPC.baselinesView),
-  baselinesAct: (a: BaselinesAction) => call<BaselinesActResult>(IPC.baselinesAct, a),
-  baselinesRules: (scope: CheckScope) => call<RuleRowView[]>(IPC.baselinesRules, scope),
-  baselinesSummary: (scope: CheckScope) => call<BaselineSummary>(IPC.baselinesSummary, scope),
-  legacyView: () => call<LegacyScanView[]>(IPC.legacyView),
-  legacyAct: (a: LegacyAction) => call<{ ok: true } | { ok: false; message: string }>(IPC.legacyAct, a),
-  legacyViolations: (scanId: number, offset = 0, limit = 200) => call<LegacyViolation[]>(IPC.legacyViolations, { scanId, offset, limit }),
-  checkExportList: () => call<CheckExportView[]>(IPC.checkExportList),
-  checkExportAct: (a: CheckExportAction) => call<CheckExportResult>(IPC.checkExportAct, a),
-  configStatus: () => call<ConfigIoStatus>(IPC.configStatus),
-  configExport: (req: ExportRequest) => call<ExportResult>(IPC.configExport, req),
-  configImportPreview: () => call<ImportPreviewResult>(IPC.configImportPreview),
-  configImportRetarget: (token: string, target: StarterTarget) => call<ImportPreviewResult>(IPC.configImportRetarget, { token, target }),
-  configImportApply: (req: ImportApplyRequest) => call<ImportApplyResult>(IPC.configImportApply, req),
-  configBackupNow: () => call<{ ok: true; name: string } | { ok: false }>(IPC.configBackupNow),
-  configOpenBackups: () => call<void>(IPC.configOpenBackups),
   availability: () => call<AvailabilityView>(IPC.availabilityGet),
-  availabilityAct: (a: AvailabilityAction) => call<void>(IPC.availabilityAct, a),
   /** 模型路由（3.0）：act 返回错误文字，成功为 null。 */
   routingView: () => call<RoutingView>(IPC.routingView),
   routingAct: (a: RoutingAction) => call<string | null>(IPC.routingAct, a),

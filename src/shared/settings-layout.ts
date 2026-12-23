@@ -12,26 +12,13 @@ export const SETTINGS_TABS = ["basic", "features", "workflow", "advanced", "mobi
 export type SettingsTabId = (typeof SETTINGS_TABS)[number];
 
 export const ADVANCED_GROUPS = [
-  "schedule", "sessions", "routing", "cost", "loop", "review", "stacks", "intake", "interrupts", "lessons", "external",
+  "schedule", "sessions", "routing", "cost", "loop", "review", "stacks", "intake", "interrupts", "external",
 ] as const;
 export type AdvancedGroupId = (typeof ADVANCED_GROUPS)[number];
 
 /** 界面上列出的 tab：手机端的内部开关关着时没有「手机」（BTL-307）。 */
 export function visibleSettingsTabs(mobile: boolean): SettingsTabId[] {
   return SETTINGS_TABS.filter((t) => mobile || t !== "mobile");
-}
-
-/**
- * 只和预审、复盘有关的设置项：内部开关（SHIPHERD_REVIEW_LESSONS，BTL-308）关着时界面上不列。
- * 它们所在的分组（review、lessons）还在：就绪和风险、简报、备份不属于预审复盘。
- */
-export const REVIEW_LESSONS_SETTING_KEYS: readonly EditableSettingKey[] = [
-  "preReviewEnabled", "preReviewConcurrency", "lessonsAutoAdmit", "lessonsPrinciples", "lessonsCoreGuide", "lessonsMergeAuto",
-];
-
-/** 这个设置项在界面上列不列：预审复盘的项只在开关打开时列。 */
-export function settingShown(key: EditableSettingKey, reviewLessons: boolean): boolean {
-  return reviewLessons || !REVIEW_LESSONS_SETTING_KEYS.includes(key);
 }
 
 /** 路由里的 `section`：一个 tab，或者高级里的一个分组。旧值 health / routing / cost 仍然有效。 */
@@ -52,12 +39,11 @@ export function sectionTarget(s: SettingsSection | undefined): { tab: SettingsTa
   return { tab: "basic", group: null };
 }
 
-export type Placement = { tab: "basic" } | { tab: "features" } | { tab: "advanced"; group: AdvancedGroupId } | { tab: "health" } | { tab: "elsewhere" };
+export type Placement = { tab: "basic" } | { tab: "features" } | { tab: "advanced"; group: AdvancedGroupId } | { tab: "health" };
 
 const basic: Placement = { tab: "basic" };
 const adv = (group: AdvancedGroupId): Placement => ({ tab: "advanced", group });
-/** 在别的页面自己的区块里编辑（「复盘与规矩」页的检查、基线）。 */
-const elsewhere: Placement = { tab: "elsewhere" };
+/** 在别的页面自己的区块里编辑（别的页面）。 */
 
 export const SETTING_PLACEMENT: Record<EditableSettingKey, Placement> = {
   // 基本
@@ -121,9 +107,7 @@ export const SETTING_PLACEMENT: Record<EditableSettingKey, Placement> = {
   bgQuotaOrder: adv("cost"),
   bgPlentifulPercent: adv("cost"),
   bgKinds: adv("cost"),
-  // 高级 › 预审和就绪
-  preReviewEnabled: adv("review"),
-  preReviewConcurrency: adv("review"),
+  // 高级 › 就绪和风险
   // UI 重做第 1 层：首页「请你 review」只看登记过的仓库还是全部
   reviewRequestScope: adv("review"),
   // 高级 › 自动接活
@@ -142,14 +126,6 @@ export const SETTING_PLACEMENT: Record<EditableSettingKey, Placement> = {
   notifyEvents: adv("interrupts"),
   notifyDetails: adv("interrupts"),
   notifyQuietHours: adv("interrupts"),
-  // 高级 › 规矩与备份
-  lessonsAutoAdmit: adv("lessons"),
-  lessonsPrinciples: adv("lessons"),
-  lessonsCoreGuide: adv("lessons"),
-  lessonsMergeAuto: adv("lessons"),
-  configBackupIntervalDays: adv("lessons"),
-  configBackupKeep: adv("lessons"),
-  configExportReminderDays: adv("lessons"),
   // 高级 › 对外动作（auditRetentionDays：对外动作审计的保留天数，BTL-243 从「隐私」挪过来）
   auditRetentionDays: adv("external"),
   externalCommentReply: adv("external"),
@@ -163,16 +139,7 @@ export const SETTING_PLACEMENT: Record<EditableSettingKey, Placement> = {
   externalCiRerun: adv("external"),
   externalIssuePost: adv("external"),
   externalPushNotification: adv("external"),
-  externalPrBriefPost: adv("external"),
   externalIntakeTrackerComment: adv("external"),
   externalIntakeTrackerStatus: adv("external"),
   externalPrReviewRequest: adv("external"),
-  // 「复盘与规矩」页自己的区块
-  checksEnabled: elsewhere,
-  checksEditTimeoutSec: elsewhere,
-  checksPushTimeoutSec: elsewhere,
-  baselineInfer: elsewhere,
-  baselineAutoRescan: elsewhere,
-  baselineGuideChars: elsewhere,
-  legacyScanMaxFiles: elsewhere,
 };

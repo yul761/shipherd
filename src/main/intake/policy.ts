@@ -2,7 +2,7 @@ import {
   INTAKE_POLICY_DEFAULTS, INTAKE_POLICY_KEYS, parseIntakeOverrides, sanitizeIntakeOverrides,
   type IntakePolicy, type IntakePolicyKeyView, type IntakePolicyOverrides, type IntakePolicyValue, type IntakePolicyView,
 } from "../../shared/intake";
-import type { PolicyScope } from "../../shared/admission-policy";
+import type { PolicyScope } from "../../shared/policy-scope";
 import type { Db } from "../db/database";
 import { LayeredResolver, type ScopeRef } from "../scope/layered";
 

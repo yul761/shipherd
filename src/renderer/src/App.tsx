@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { NowTarget, OpenSessionRequest } from "../../shared/types";
-import { api, reviewLessonsUi } from "./api";
+import { api } from "./api";
 import { onError, reportError } from "./errors";
 import { firstRunProps, homeOpenedSignal } from "./home-view";
 import { pageChangedSignal, pageIdentity, refreshForPage } from "./page-refresh";
-import { fixLanding, missingTicket, routeGone, shownRoute } from "./route-view";
+import { fixLanding, missingTicket, routeGone } from "./route-view";
 import { ArchivedPage } from "./components/ArchivedPage";
 import { AuditPage } from "./components/AuditPage";
 import { ShipherdPage } from "./components/ShipherdPage";
@@ -15,7 +15,6 @@ import { EffectPage } from "./components/EffectPage";
 import { UpdateBanner } from "./components/UpdateBanner";
 import { SettingsPage } from "./components/SettingsPage";
 import { sameDots, scopeDots, type Dot } from "./sidebar-view";
-import { LessonsPage } from "./components/LessonsPage";
 import { Wizard } from "./components/Wizard";
 import { FeedbackDialog } from "./components/FeedbackDialog";
 import { onOpenFeedback, openFeedback, type FeedbackRequest } from "./feedback-bus";
@@ -25,7 +24,6 @@ import type { SettingsSection } from "../../shared/settings-layout";
 import type { Turn } from "../../shared/turn";
 import { createLiveStore, LiveStoreContext, selectAllTickets } from "./live-store";
 import { LiveAllWorkPage, LiveFeatureRoute, LiveHomePage, LiveNewTicketDialog, LiveSidebar, LiveTicketRoute, LiveUnclaimedPage } from "./components/live-pages";
-import { PreReviewQueuePage } from "./components/PreReviewQueuePage";
 
 export type Route =
   | { page: "home" }
@@ -46,16 +44,11 @@ export type Route =
   | { page: "archived" }
   /** section：要看的那个 tab 或高级里的分组（首页的提醒跳来时用 health / routing）。 */
   | { page: "settings"; section?: SettingsSection; /** 每次从菜单打开都换一个：已经在设置页别的 tab 上也切过去。 */ nonce?: number }
-  | { page: "audit" }
-  /** 预审队列（BTL-271）：侧栏的「预审 1 个进行中 · 2 个排队」点进来。 */
-  | { page: "prereview" }
-  /** tab：从「现在」页的检查升降级提醒跳来时直接打开检查标签。 */
-  | { page: "lessons"; tab?: "checks" };
+  | { page: "audit" };
 
 export function App() {
   const [wantedRoute, setRoute] = useState<Route>({ page: "home" });
-  // 预审和复盘停用（BTL-308）时它们的页面不显示：提醒按钮、旧的跳转要去那里时落到首页。
-  const route = shownRoute(wantedRoute, reviewLessonsUi());
+  const route = wantedRoute;
   // 切到首页时告诉第 1 层一次（它按需补查「请你 review」）；规则和测试在 homeOpenedSignal。失败第 1 层自己记日志，这里不提示。
   const homeOpened = useRef(homeOpenedSignal());
   useEffect(() => {
@@ -269,8 +262,6 @@ export function App() {
             {route.page === "archived" && <ArchivedPage onRestored={showRestored} onFeatureRestored={goFeature} />}
             {route.page === "settings" && <SettingsPage section={route.section} nonce={route.nonce} onRerunWizard={() => dispatchOnboarding({ type: "rerun" })} onOpenShipherd={(id) => setRoute({ page: "shipherd", focusSession: id })} />}
             {route.page === "audit" && <AuditPage />}
-            {route.page === "prereview" && <PreReviewQueuePage onOpenTicket={(key) => openTicket(key)} onOpenSettings={() => go({ page: "settings", section: "review", nonce: Date.now() })} />}
-            {route.page === "lessons" && <LessonsPage tab={route.tab} onOpenSession={(id) => setRoute({ page: "shipherd", focusSession: id })} />}
           </>
         )}
       </main>

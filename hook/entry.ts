@@ -1,11 +1,8 @@
 import { inboxDir, main, readStdin, writeEnvelope } from "./shipherd-hook";
-import { parseCheckArgs, realCheckDeps, runCheck, runPushCheck } from "./check";
-import { killLiveCommands } from "./check-run";
 import { realGateDeps, runGate } from "./gate";
 import { writeSync } from "node:fs";
 import { runReadonly } from "./readonly";
 import { mailboxEnvelope, runMailbox } from "./mailbox";
-import { resetLessonDrip, runLessonDrip } from "./lessons";
 import { mergeHookOutputs, outsOnCrash, parseCombo, runCombo } from "./combo";
 import { GATE_WAIT_MS } from "../src/shared/gate";
 
@@ -31,7 +28,7 @@ const flushCombo = () => {
 // 设计文档 4.3：任何异常都以退出码 0 静默结束，绝不阻塞 Claude Code。
 // 例外：readonly 模式出错必须拒绝（见 readonlyAnswer），所以这里同步写出 deny 再退出。
 // 组合模式里各步同时跑（BTL-292 后续）：别的步骤出了异常时闸门可能还在等结果，先等它（最多比它自己的等待多 1 秒），
-// 再写出去，见 outsOnCrash。先写结果、再杀还在跑的检查命令（Windows 上 taskkill 可能要好几秒），别留下孤儿。
+// 再写出去，见 outsOnCrash。
 let bailing = false;
 const bail = () => {
   if (bailing) return;
@@ -45,7 +42,6 @@ const bail = () => {
         // stdout 已不可写：无能为力。
       }
     }
-    killLiveCommands();
     process.exit(0);
   };
   if (!combo || comboWritten || comboPending.length === 0) return finish();
@@ -55,11 +51,10 @@ const bail = () => {
 };
 process.on("uncaughtException", bail);
 process.on("unhandledRejection", bail);
-// Claude Code 到点会杀掉 hook：先把还在跑的检查命令（各自的进程组）一起杀掉，别留下孤儿。
+// Claude Code 到点会杀掉 hook：先把已经算出来的结果写出去。
 for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"] as const) {
   process.on(sig, () => {
     flushCombo();
-    killLiveCommands();
     process.exit(0);
   });
 }
@@ -109,27 +104,19 @@ async function mailboxAnswer(): Promise<void> {
   }
 }
 
-/** lessons：编辑以后补送匹配的规矩全文（BTL-274）。stdout 写完才记成已送。 */
-async function lessonsAnswer(): Promise<void> {
-  const run = runLessonDrip(await readStdin(), process.env, process.argv[3] ?? "");
-  if (!run.out) return;
-  try {
-    const ok = await new Promise<boolean>((resolve) => process.stdout.write(run.out, (err) => resolve(!err)));
-    if (ok) run.commit();
-  } finally {
-    run.release();
-  }
-}
-
 /** 组合模式：每一步和单独模式同一个函数；整份输出等写完再退出。 */
 async function comboAnswer(steps: NonNullable<typeof combo>): Promise<void> {
-  const out = await runCombo(steps, await readStdin(), process.env, { gate: realGateDeps, check: realCheckDeps, now: () => Date.now() }, opts, comboOuts, comboPending);
+  const out = await runCombo(steps, await readStdin(), process.env, { gate: realGateDeps, now: () => Date.now() }, comboOuts, comboPending);
   comboWritten = true;
   if (out) await new Promise<void>((resolve) => process.stdout.write(out, () => resolve()));
 }
 
-const opts = parseCheckArgs(process.argv.slice(3));
-// gate：合并闸门；check：编辑后的确定性检查；check-push：push 前的检查（契约 4.5）；a+b：组合模式，几步同时跑（BTL-292）；其余照旧写收件箱。
+// gate：合并闸门；a+b：组合模式，几步同时跑（BTL-292）；其余照旧写收件箱。
+/**
+ * 删掉了的模式（BTL-314：编辑后的检查、push 前检查、补送规矩）：升级前开着的 session 的 settings 里还写着它们，
+ * 什么都不做就退出（不能落到写收件箱那一支）。
+ */
+const RETIRED_MODES = new Set(["check", "check-push", "lessons", "lessons-reset"]);
 const job = combo
   ? comboAnswer(combo)
   : mode === "gate"
@@ -137,14 +124,8 @@ const job = combo
     : mode === "readonly"
       ? readonlyAnswer()
       : mode === "mailbox"
-      ? mailboxAnswer()
-      : mode === "lessons"
-      ? lessonsAnswer()
-      : mode === "lessons-reset"
-      ? Promise.resolve(resetLessonDrip(process.env, process.argv[3] ?? ""))
-      : mode === "check"
-      ? answer((s) => runCheck(s, process.env, realCheckDeps, opts))
-      : mode === "check-push"
-        ? answer((s) => runPushCheck(s, process.env, realCheckDeps, opts))
-        : main();
+        ? mailboxAnswer()
+        : RETIRED_MODES.has(mode ?? "")
+          ? Promise.resolve()
+          : main();
 void job.finally(() => process.exit(0));

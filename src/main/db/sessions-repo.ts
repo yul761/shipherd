@@ -1,5 +1,4 @@
 import type { HibernateReason, Session, SessionOrigin } from "../../shared/types";
-import type { CheckAbsenceReason } from "../../shared/checks";
 import { withTransaction, type Db } from "./database";
 import { QUIET_WRITE } from "./table-watch";
 
@@ -27,7 +26,6 @@ interface SessionRow {
   model_by_user: number;
   shipherd: number;
   lesson_run_id: number | null;
-  checks_absent: string | null;
   mem_kb?: number | null;
   mem_at?: number | null;
   hibernated_at?: number | null;
@@ -68,7 +66,6 @@ function toSession(r: SessionRow): Session {
     ...(r.model_by_user === 1 && { modelByUser: true }),
     shipherd: r.shipherd === 1,
     lessonRunId: r.lesson_run_id === null ? null : Number(r.lesson_run_id),
-    checksAbsent: (r.checks_absent ?? null) as CheckAbsenceReason | null,
     memKb: r.mem_kb == null ? null : Number(r.mem_kb),
     memAt: r.mem_at == null ? null : Number(r.mem_at),
     hibernatedAt: r.hibernated_at == null ? null : Number(r.hibernated_at),
@@ -247,22 +244,6 @@ export class SessionsRepo {
     return rows.map(toSession);
   }
 
-  /** 这次复盘运行的复盘分析 session：最近活动的 head（隐藏着的也算）；没有是 null。 */
-  forLessonRun(runId: number): Session | null {
-    const row = this.db
-      .prepare(`SELECT * FROM sessions WHERE lesson_run_id = ? AND replaced_by IS NULL ORDER BY ${RECENCY} DESC, id LIMIT 1`)
-      .get(runId) as SessionRow | undefined;
-    return row ? toSession(row) : null;
-  }
-
-  /** 没隐藏的复盘分析 session（head），最近活动的在前。 */
-  listLessonSessions(): Session[] {
-    const rows = this.db
-      .prepare(`SELECT * FROM sessions WHERE lesson_run_id IS NOT NULL AND replaced_by IS NULL AND dismissed = 0 ORDER BY ${RECENCY} DESC, id`)
-      .all() as unknown as SessionRow[];
-    return rows.map(toSession);
-  }
-
   /** session 换模型（撞限后「换下一档继续」）：下次 --resume 带这个 --model。 */
   setModel(id: string, model: string | null, byUser = false): void {
     this.db.prepare(`UPDATE sessions SET model = ?, model_by_user = ? WHERE id = ?`).run(model, byUser ? 1 : 0, id);
@@ -413,28 +394,11 @@ export class SessionsRepo {
              model = COALESCE(model, ${old("model")}),
              model_by_user = CASE WHEN model IS NULL THEN ${old("model_by_user")} ELSE model_by_user END,
              lesson_run_id = COALESCE(lesson_run_id, ${old("lesson_run_id")}),
-             checks_absent = COALESCE(checks_absent, ${old("checks_absent")}),
              pinned = MAX(pinned, ${old("pinned")})${source === "resume" ? resumed : role}
            WHERE id = ?2 AND ticket_key IS ${old("ticket_key")}`,
         )
         .run(id, newId);
     });
-  }
-
-  /**
-   * 记下这个 session 为什么没有检查（null = 有检查，或者根本没有启用的检查；契约 4.5）。
-   * 沿着 /clear 的接替链一直写到当前的 head：hook 报上来的是启动时的终端 id。
-   */
-  setChecksAbsent(id: string, reason: CheckAbsenceReason | null): void {
-    let cur: string | null = id;
-    const seen = new Set<string>();
-    while (cur && !seen.has(cur)) {
-      seen.add(cur);
-      const row = this.db.prepare(`SELECT replaced_by FROM sessions WHERE id = ?`).get(cur) as { replaced_by: string | null } | undefined;
-      if (!row) break;
-      this.db.prepare(`UPDATE sessions SET checks_absent = ? WHERE id = ?`).run(reason, cur);
-      cur = row.replaced_by;
-    }
   }
 
   /** 隐藏；at 是隐藏的时间（隐藏超过 14 天的自动删掉，BTL-190 第 8 点）。已经隐藏着的不改时间。 */

@@ -1,16 +1,15 @@
 /**
- * 就绪度、证据、风险（工作流 G，设计 §6）的三层策略：扁平的点分键，每个键能在全局 / 产品 / 仓库任一层单独覆盖（契约 4.2）。
+ * 就绪度、风险（工作流 G，设计 §6）的三层策略：扁平的点分键，每个键能在全局 / 产品 / 仓库任一层单独覆盖（契约 4.2）。
  * 路径类（`risk.paths.*`）的列表是**额外**的 glob：各层**取并集**加在内置列表上（风险路径常常是「这个仓库还多一个目录」）；
  * `risk.paths.<类>.builtin = false` 去掉内置列表（迁移那一类没有这个键：迁移一定是高风险，只能加路径）。
  */
 
-export type PrPolicyGroup = "readiness" | "evidence" | "risk";
-export const PR_POLICY_GROUPS: readonly PrPolicyGroup[] = ["readiness", "evidence", "risk"];
+export type PrPolicyGroup = "readiness" | "risk";
+export const PR_POLICY_GROUPS: readonly PrPolicyGroup[] = ["readiness", "risk"];
 
 export type PrPolicyKeyDef =
   | { key: string; group: PrPolicyGroup; kind: "bool"; default: boolean }
   | { key: string; group: PrPolicyGroup; kind: "int"; min: number; max: number; default: number }
-  | { key: string; group: PrPolicyGroup; kind: "enum"; options: readonly string[]; default: string }
   | { key: string; group: PrPolicyGroup; kind: "list"; union?: boolean; default: readonly string[] };
 
 export const PR_LIST_MAX = 100;
@@ -36,32 +35,17 @@ export const LOCKED_PATH_CLASSES: readonly RiskPathClass[] = ["migration"];
 
 const b = (key: string, group: PrPolicyGroup, d: boolean): PrPolicyKeyDef => ({ key, group, kind: "bool", default: d });
 const i = (key: string, group: PrPolicyGroup, d: number, min: number, max: number): PrPolicyKeyDef => ({ key, group, kind: "int", min, max, default: d });
-const e = (key: string, group: PrPolicyGroup, options: readonly string[], d: string): PrPolicyKeyDef => ({ key, group, kind: "enum", options, default: d });
 const l = (key: string, group: PrPolicyGroup, union = false): PrPolicyKeyDef => ({ key, group, kind: "list", union, default: [] });
-
-export const REQUIRE_MODES = ["auto", "on", "off"] as const;
-export type RequireMode = (typeof REQUIRE_MODES)[number];
-export const RERUN_MODES = ["all", "fast", "off"] as const;
-export type RerunMode = (typeof RERUN_MODES)[number];
 
 export const PR_POLICY_KEYS = [
   b("readiness.checks.enabled", "readiness", true),
-  b("readiness.pre_review.enabled", "readiness", true),
-  b("readiness.evidence.enabled", "readiness", true),
   b("readiness.comments.enabled", "readiness", true),
   b("readiness.mergeable.enabled", "readiness", true),
   b("readiness.description.enabled", "readiness", true),
-  b("readiness.shouldBlocks", "readiness", false),
   i("readiness.descriptionMinChars", "readiness", 80, 0, 5000),
   l("readiness.whatWords", "readiness"),
   l("readiness.whyWords", "readiness"),
   l("readiness.verifyWords", "readiness"),
-  e("evidence.require.test", "evidence", REQUIRE_MODES, "auto"),
-  e("evidence.require.lint", "evidence", REQUIRE_MODES, "auto"),
-  e("evidence.require.typecheck", "evidence", REQUIRE_MODES, "auto"),
-  e("evidence.require.build", "evidence", REQUIRE_MODES, "off"),
-  e("evidence.rerun", "evidence", RERUN_MODES, "all"),
-  i("evidence.rerunTimeoutSec", "evidence", 600, 10, 3600),
   l("risk.paths.migration", "risk", true),
   l("risk.paths.auth", "risk", true),
   l("risk.paths.publicApi", "risk", true),
@@ -123,9 +107,6 @@ export function checkPrValue(key: string, v: unknown): PrValue {
     case "int":
       if (typeof v !== "number" || !Number.isSafeInteger(v) || v < d.min || v > d.max) throw new PrPolicyError(key, "bad_value");
       return v;
-    case "enum":
-      if (typeof v !== "string" || !d.options.includes(v)) throw new PrPolicyError(key, "bad_value");
-      return v;
     case "list": {
       if (!Array.isArray(v) || v.length > PR_LIST_MAX) throw new PrPolicyError(key, "bad_value");
       const out: string[] = [];
@@ -184,15 +165,9 @@ export const DEFAULT_TICKET_TYPES = {
 
 export interface ResolvedPrPolicy {
   readiness: {
-    enabled: Record<"checks" | "pre_review" | "evidence" | "comments" | "mergeable" | "description", boolean>;
-    shouldBlocks: boolean;
+    enabled: Record<"checks" | "comments" | "mergeable" | "description", boolean>;
     descriptionMinChars: number;
     words: { what: string[]; why: string[]; verify: string[] };
-  };
-  evidence: {
-    require: Record<"test" | "lint" | "typecheck" | "build", RequireMode>;
-    rerun: RerunMode;
-    rerunTimeoutSec: number;
   };
   risk: {
     paths: Record<RiskPathClass, string[]>;
@@ -228,29 +203,16 @@ export function expandPrPolicy(flat: PrPolicy, unions?: Partial<Record<RiskPathC
     readiness: {
       enabled: {
         checks: g<boolean>("readiness.checks.enabled"),
-        pre_review: g<boolean>("readiness.pre_review.enabled"),
-        evidence: g<boolean>("readiness.evidence.enabled"),
         comments: g<boolean>("readiness.comments.enabled"),
         mergeable: g<boolean>("readiness.mergeable.enabled"),
         description: g<boolean>("readiness.description.enabled"),
       },
-      shouldBlocks: g<boolean>("readiness.shouldBlocks"),
       descriptionMinChars: g<number>("readiness.descriptionMinChars"),
       words: {
         what: [...DEFAULT_DESCRIPTION_WORDS.what, ...g<string[]>("readiness.whatWords")],
         why: [...DEFAULT_DESCRIPTION_WORDS.why, ...g<string[]>("readiness.whyWords")],
         verify: [...DEFAULT_DESCRIPTION_WORDS.verify, ...g<string[]>("readiness.verifyWords")],
       },
-    },
-    evidence: {
-      require: {
-        test: g<RequireMode>("evidence.require.test"),
-        lint: g<RequireMode>("evidence.require.lint"),
-        typecheck: g<RequireMode>("evidence.require.typecheck"),
-        build: g<RequireMode>("evidence.require.build"),
-      },
-      rerun: g<RerunMode>("evidence.rerun"),
-      rerunTimeoutSec: g<number>("evidence.rerunTimeoutSec"),
     },
     risk: {
       paths,

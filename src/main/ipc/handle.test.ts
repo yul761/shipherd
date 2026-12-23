@@ -41,13 +41,13 @@ function rig() {
 
 describe("ipcHandler: a page refetching on push cannot write its way into another push (BTL-298 follow-up 7 review)", () => {
   // 效果页（intake:effect）读 metrics_events，于是 metrics_events 记进 PageReads；之后写它就推 data。
-  // 复盘详情页（lessons:run）跟着 data 重取；原来 lessons:run 算手动触发，每次重取都往 metrics_events 插一行 →
+  // 当时的复盘详情页（lessons:run，和 workflow:ticket 一样按通道名认不出是读）跟着 data 重取；它原来算手动触发，每次重取都往 metrics_events 插一行 →
   // 推 data → 详情页重取 → 再插一行，每秒一圈，一直转。
-  it("refetching a lesson run's detail on every data push neither records a trigger nor pushes again", async () => {
+  it("refetching a ticket's workflow on every data push neither records a trigger nor pushes again", async () => {
     const r = rig();
     const effect = ipcHandler(IPC.intakeEffect, () => r.db.prepare("SELECT count(*) AS n FROM metrics_events").get(), r.deps);
-    const detail = ipcHandler(IPC.lessonsRun, () => null, r.deps);
-    expect(isReadChannel(IPC.intakeEffect) && isReadChannel(IPC.lessonsRun)).toBe(true);
+    const detail = ipcHandler(IPC.workflowTicket, () => null, r.deps);
+    expect(isReadChannel(IPC.intakeEffect) && isReadChannel(IPC.workflowTicket)).toBe(true);
 
     await effect(30);
     await r.settle();
@@ -93,8 +93,8 @@ describe("ipcHandler wrapper", () => {
 
   it("a read channel tracks its reads, does not invalidate, and is never handed to onInvoked", async () => {
     const s = spy();
-    expect(await ipcHandler(IPC.lessonsRun, (id: number) => id * 2, s.deps)(4)).toEqual({ ok: true, value: 8 });
-    expect(s.calls).toEqual([`track ${IPC.lessonsRun}`, `diag ${IPC.lessonsRun}`]);
+    expect(await ipcHandler(IPC.workflowTicket, (id: number) => id * 2, s.deps)(4)).toEqual({ ok: true, value: 8 });
+    expect(s.calls).toEqual([`track ${IPC.workflowTicket}`, `diag ${IPC.workflowTicket}`]);
   });
 
   it("a write channel invalidates before and after, is not tracked, and is handed to onInvoked on success only", async () => {

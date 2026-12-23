@@ -71,10 +71,10 @@ describe("parseCostInput / costOverridesFromDraft", () => {
 
 describe("withKindOverride", () => {
   it("merges a per-kind change into the bgKinds JSON and drops empty entries", () => {
-    expect(withKindOverride("", "backtest", { priority: "high" })).toBe('{"backtest":{"priority":"high"}}');
-    expect(withKindOverride('{"backtest":{"priority":"high","paused":true}}', "backtest", { priority: undefined })).toBe('{"backtest":{"paused":true}}');
-    expect(withKindOverride('{"backtest":{"window":"idle"}}', "backtest", { window: undefined })).toBe("");
-    expect(withKindOverride("not json", "repo_scan", { window: "hours" })).toBe('{"repo_scan":{"window":"hours"}}');
+    expect(withKindOverride("", "intake", { priority: "high" })).toBe('{"intake":{"priority":"high"}}');
+    expect(withKindOverride('{"intake":{"priority":"high","paused":true}}', "intake", { priority: undefined })).toBe('{"intake":{"paused":true}}');
+    expect(withKindOverride('{"intake":{"window":"idle"}}', "intake", { window: undefined })).toBe("");
+    expect(withKindOverride("not json", "intake", { window: "hours" })).toBe('{"intake":{"window":"hours"}}');
   });
 });
 

@@ -36,11 +36,6 @@ export interface Sandbox {
   ghLog: string;
   /** 换掉假 gh 的 fixture（假 gh 每次调用都重新读）；沙盒还没有 gh 就装上，下次启动 Shipherd 时生效。 */
   setGh(fixture: FakeGhFixture): void;
-  /**
-   * 假 claude 复盘分析的模式（ok、fail、limit:<秒级时间戳>，见 fake-claude.cjs）：写进模式文件，假 claude 每次分析都重新读，测试中途可以改。
-   * 同时把 FAKE_CLAUDE_LESSONS_FILE 设进 s.env：env 在启动 Shipherd 时才传过去，所以第一次要在启动之前调；之后整个换掉 s.env 会把它丢掉。
-   */
-  lessonsMode(mode: string): void;
 }
 
 /** gh pr list --head <分支> --state all --json … 的一项（gh 的字段名）。 */
@@ -64,7 +59,7 @@ export interface PrViewFixture extends BranchPrFixture {
   reviews: unknown[];
   comments: unknown[];
   commits: unknown[];
-  /** gh pr view <号> 给复盘分析的字段（prLessonData）。 */
+  /** gh pr view 给的标题和描述。 */
   title?: string;
   body?: string;
   /** 叠放树、轮到谁、PR 分组（ws-b）用。 */
@@ -240,11 +235,6 @@ function createSandbox(opts: SandboxOptions = {}): Sandbox {
         s.ghFixture = join(dir, "fake-gh.json");
       }
       writeFileSync(s.ghFixture, JSON.stringify(fixture, null, 2));
-    },
-    lessonsMode(mode) {
-      const file = join(dir, "fake-claude-lessons");
-      writeFileSync(file, mode);
-      s.env.FAKE_CLAUDE_LESSONS_FILE = file;
     },
   };
   if (opts.gh) s.setGh(opts.gh);
@@ -477,7 +467,7 @@ export const test = base.extend<{ e2eCleanup: Tracker; makeSandbox: (opts?: Sand
 export { expect };
 
 /**
- * 页面上面的 tab（ticket、feature、效果、复盘、审计页）：名字开头是 name 的那个（后面跟着数量和记号）。
+ * 页面上面的 tab（ticket、feature、效果、审计页）：名字开头是 name 的那个（后面跟着数量和记号）。
  * tab 永远有一个选中，页面记着上次停在哪个；openTab 已选中就不点，点完等它选中。
  */
 export const pageTab = (page: Page, name: string) =>
@@ -495,24 +485,6 @@ const TICKET_TAB_LABEL = {
 export async function openTicketTab(page: Page, tab: keyof typeof TICKET_TAB_LABEL): Promise<void> {
   await expect(page.locator(".ticket-page:not(.feature-page)")).toBeVisible();
   await openTab(page, TICKET_TAB_LABEL[tab]);
-}
-
-/**
- * 进复盘规矩页并展开默认收起的「高级」（BTL-244）：按仓库看、批量、批次、准入、产品、导入导出、向导、校准、检查、基线都在里面。
- * 开合记在 localStorage 里，已经展开就不动。
- * 预审和复盘停用（BTL-308 的开关关着）时这一页没有「高级」折叠，检查、仓库现状、导入导出直接列着，进页就够了。
- */
-export async function openLessonsAdvanced(page: Page): Promise<void> {
-  await page.getByTestId("lessons-nav").click();
-  await expect(page.locator(".lessons-page h2")).toBeVisible();
-  if ((await page.getByTestId("lessons-advanced").count()) > 0) await expandLessonsAdvanced(page);
-}
-
-/** 已经在复盘规矩页上：展开「高级」（已经展开就不动）。 */
-export async function expandLessonsAdvanced(page: Page): Promise<void> {
-  const toggle = page.getByTestId("lessons-advanced").locator(".section-toggle");
-  if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
-  await expect(toggle).toHaveAttribute("aria-expanded", "true");
 }
 
 /** 打开 ticket 页的「PR 详情」并展开默认收起的「阶段」（BTL-244）。开合按 ticket 记着，已经展开就不动。 */

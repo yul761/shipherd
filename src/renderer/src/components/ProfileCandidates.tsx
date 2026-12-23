@@ -3,7 +3,7 @@ import type { ProfileScan } from "../../../shared/interrupts";
 import { api, ShipherdError } from "../api";
 import { reportError } from "../errors";
 import { defaultPicks, groupCandidates, pickKey } from "../interrupts-view";
-import { timeText } from "../lesson-runs-view";
+import { timeText } from "../tone";
 import { S } from "../strings";
 
 /**

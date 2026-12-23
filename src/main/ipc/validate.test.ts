@@ -1,17 +1,12 @@
 import { turnFilterArg, turnSendArg } from "./validate";
-import { backtestActionArg, baselinesActionArg, checkExportActionArg, checkKeyArg, checkLessonIdArg, checkScopeArg, checksActionArg, legacyActionArg, legacyViolationsArg } from "./validate";
 import { describe, expect, it } from "vitest";
-import type { LessonAction } from "../../shared/lessons";
 import { backgroundActionArg, costSetArg, costSubjectArg } from "./validate";
 import { convListOptsArg, convQueryArg, convRootArg } from "./validate";
 import { devMessageArg, forkIdArg, forkQuestionArg, messageIdArg, reportsPageArg } from "./validate";
 import { TASK_LIMIT } from "../../shared/control";
 import { FORK_QUESTION_MAX } from "../../shared/fork";
 import { CONV_LIST_MAX, CONV_QUERY_MAX } from "../../shared/conversation";
-import { commentActionArg, flakyActionArg, loopSetArg } from "./validate";
-import { batchIdArg, batchListArg, exportRequestArg, importApplyArg, importRetargetArg, lessonTargetArg, policyScopeArg, policySetArg, starterTargetArg } from "./validate";
-import { availabilityActionArg, boolArg, addRepoArg, CLOSE_RETRY_MAX, closeRetryArg, closeTicketArg, createFeatureArg, createTicketArg, dirArg, featureIdArg, inboxAnswerArg, inboxBehalfArg, inboxIdArg, inboxScopeArg, messageScopeArg, lessonActionArg, lessonQueueIdArg, lessonRunIdArg, lessonSlugArg, prStagesScopeArg, prUrlArg, linkUrlArg, openShipherdArg, openFeatureArg, openFixArg, clipboardTextArg, factIdArg, repoIdArg, routingActionArg, sessionIdArg, switchModelArg, sessionIdsArg, ticketKeyArg, updateRepoArg, updateTicketArg, versionArg } from "./validate";
-import { flowActArg, flowIdArg } from "./validate";
+import { commentActionArg, flakyActionArg, loopSetArg, policyScopeArg, boolArg, addRepoArg, CLOSE_RETRY_MAX, closeRetryArg, closeTicketArg, createFeatureArg, createTicketArg, dirArg, featureIdArg, inboxAnswerArg, inboxBehalfArg, inboxIdArg, inboxScopeArg, messageScopeArg, prStagesScopeArg, prUrlArg, linkUrlArg, openShipherdArg, openFeatureArg, openFixArg, clipboardTextArg, factIdArg, repoIdArg, routingActionArg, sessionIdArg, switchModelArg, sessionIdsArg, ticketKeyArg, updateRepoArg, updateTicketArg, versionArg, flowActArg, flowIdArg } from "./validate";
 import { EXTERNAL_LINK_MAX } from "../util/external-link";
 
 describe("memory IPC arguments", () => {
@@ -168,206 +163,12 @@ describe("inbox IPC arguments (BTL-190 2+3)", () => {
   });
 });
 
-describe("merge proposal actions (BTL-274)", () => {
-  it("validate the proposal id and the optional slug", () => {
-    expect(lessonActionArg({ op: "acceptMerge", id: 3 })).toEqual({ op: "acceptMerge", id: 3 });
-    expect(lessonActionArg({ op: "dismissMerge", id: 3 })).toEqual({ op: "dismissMerge", id: 3 });
-    expect(lessonActionArg({ op: "suggestMerges" })).toEqual({ op: "suggestMerges" });
-    expect(lessonActionArg({ op: "suggestMerges", slug: "acme/web" })).toEqual({ op: "suggestMerges", slug: "acme/web" });
-    for (const bad of [{ op: "acceptMerge", id: "3" }, { op: "dismissMerge" }, { op: "suggestMerges", slug: 5 }]) expect(() => lessonActionArg(bad)).toThrow();
-  });
-});
-
-describe("bulk lesson actions", () => {
-  it("validate the verb, the target and the batch id", () => {
-    expect(lessonActionArg({ op: "bulk", verb: "confirm", target: { filter: { slug: "acme/web", status: ["pending"] } } })).toEqual({
-      op: "bulk", verb: "confirm", target: { filter: { slug: "acme/web", status: ["pending"] } },
-    });
-    expect(lessonActionArg({ op: "bulk", verb: "delete", target: { ids: [1, 2] } })).toEqual({ op: "bulk", verb: "delete", target: { ids: [1, 2] } });
-    expect(lessonActionArg({ op: "enrich", extra: 1 })).toEqual({ op: "enrich" });
-    expect(lessonActionArg({ op: "acceptRecommended" })).toEqual({ op: "acceptRecommended" });
-    expect(lessonActionArg({ op: "bulk", verb: "confirm", target: { filter: { maxId: 40 } }, expect: 12 })).toEqual({ op: "bulk", verb: "confirm", target: { filter: { maxId: 40 } }, expect: 12 });
-    expect(lessonActionArg({ op: "acceptRecommended", expect: 0 })).toEqual({ op: "acceptRecommended", expect: 0 });
-    for (const bad of [-1, 1.5, "3", null]) expect(() => lessonActionArg({ op: "bulk", verb: "confirm", target: { ids: [1] }, expect: bad })).toThrow();
-    expect(() => lessonActionArg({ op: "bulk", verb: "confirm", target: { filter: { maxId: -1 } } })).toThrow();
-    expect(lessonActionArg({ op: "acceptRecommended", target: { filter: {} } })).toEqual({ op: "acceptRecommended", target: { filter: {} } });
-    expect(lessonActionArg({ op: "undoBatch", batchId: 3 })).toEqual({ op: "undoBatch", batchId: 3 });
-    for (const bad of [
-      { op: "bulk", verb: "explode", target: { ids: [1] } },
-      { op: "bulk", verb: "confirm" },
-      { op: "bulk", verb: "confirm", target: { ids: [1], filter: {} } },
-      { op: "bulk", verb: "confirm", target: { ids: [0] } },
-      { op: "bulk", verb: "confirm", target: { ids: Array.from({ length: 5001 }, (_, i) => i + 1) } },
-      { op: "bulk", verb: "confirm", target: { filter: { status: ["nope"] } } },
-      { op: "bulk", verb: "confirm", target: { other: 1 } },
-      { op: "undoBatch", batchId: 0 },
-      { op: "undoBatch", batchId: "1" },
-    ]) expect(() => lessonActionArg(bad), JSON.stringify(bad).slice(0, 80)).toThrow();
-    expect(() => lessonTargetArg([])).toThrow();
-    expect(batchIdArg(1)).toBe(1);
-    expect(batchListArg(undefined)).toEqual({});
-    expect(batchListArg({ limit: 50, beforeId: 9 })).toEqual({ limit: 50, beforeId: 9 });
-    for (const bad of [{ limit: 0 }, { limit: 501 }, { beforeId: -1 }, { other: 1 }, []]) expect(() => batchListArg(bad)).toThrow();
-  });
-});
-
-describe("lessonActionArg", () => {
-  it("rejects blank text, unknown ops and bad fields", () => {
-    expect(() => lessonActionArg({ op: "edit", id: 1, text: "  " })).toThrow();
-    expect(() => lessonActionArg({ op: "nope" })).toThrow();
-    expect(() => lessonActionArg({ op: "edit", id: 1, text: "x".repeat(2001) })).toThrow();
-    expect(() => lessonActionArg({ op: "reject", id: "1" })).toThrow();
-    expect(() => lessonActionArg({ op: "createProduct", name: " ", slugs: [] })).toThrow();
-    expect(() => lessonActionArg({ op: "createProduct", name: "p", slugs: [1] })).toThrow();
-    expect(() => lessonActionArg(null)).toThrow();
-  });
-
-  it("every op accepts a valid payload", () => {
-    const valid: LessonAction[] = [
-      { op: "confirm", id: 1 },
-      { op: "confirm", id: 1, text: "t" },
-      { op: "reject", id: 1 },
-      { op: "edit", id: 1, text: "t" },
-      { op: "setDisabled", id: 1, disabled: false },
-      { op: "delete", id: 1 },
-      { op: "merge", keepId: 1, dropId: 2, text: "t" },
-      { op: "createProduct", name: "shop", slugs: ["a/b"] },
-      { op: "deleteProduct", id: 1 },
-      { op: "addToProduct", id: 1, slug: "a/b" },
-      { op: "removeFromProduct", id: 1, slug: "a/b" },
-      { op: "backfill", slug: "a/b" },
-      { op: "openSource", sourceId: 1 },
-      { op: "retry", queueId: 1 },
-      { op: "retryFailed", slug: "a/b" },
-      { op: "cancel", queueId: 2 },
-      { op: "pauseQueue" },
-      { op: "resumeQueue" },
-      { op: "runNow" },
-    ];
-    for (const a of valid) expect(lessonActionArg(a), a.op).toEqual(a);
-  });
-
-  it("lessonActionArg accepts the queue ops and rejects a non-integer queueId", () => {
-    expect(lessonActionArg({ op: "retry", queueId: 3 })).toEqual({ op: "retry", queueId: 3 });
-    expect(lessonActionArg({ op: "pauseQueue", extra: 1 })).toEqual({ op: "pauseQueue" });
-    for (const bad of [1.5, 0, -1, "1", null, undefined, NaN]) {
-      expect(() => lessonActionArg({ op: "cancel", queueId: bad })).toThrow();
-      expect(() => lessonActionArg({ op: "retry", queueId: bad })).toThrow();
-    }
-    expect(() => lessonActionArg({ op: "retryFailed" })).toThrow();
-  });
-
-  it("lessonActionArg accepts openInClaude with a positive runId", () => {
-    expect(lessonActionArg({ op: "openInClaude", runId: 3 })).toEqual({ op: "openInClaude", runId: 3 });
-    for (const bad of [0, -1, 1.5, "3", undefined]) expect(() => lessonActionArg({ op: "openInClaude", runId: bad })).toThrow();
-  });
-
-  it("lessonRunIdArg rejects 0 and strings", () => {
-    expect(lessonRunIdArg(7)).toBe(7);
-    for (const bad of [0, -1, 1.5, "1", null, undefined]) expect(() => lessonRunIdArg(bad)).toThrow();
-    expect(() => lessonRunIdArg(0)).toThrow("invalid lesson run id");
-    expect(() => lessonQueueIdArg(0)).toThrow("invalid lesson queue id");
-    expect(lessonQueueIdArg(3)).toBe(3);
-    expect(() => lessonActionArg({ op: "cancel", queueId: 0 })).toThrow("invalid lesson queue id");
-    expect(lessonSlugArg("a/b")).toBe("a/b");
-    expect(() => lessonSlugArg("")).toThrow();
-  });
-
-  it("returns valid actions, trimming text and names", () => {
-    expect(lessonActionArg({ op: "backfill", slug: "acme/web" })).toEqual({ op: "backfill", slug: "acme/web" });
-    expect(lessonActionArg({ op: "confirm", id: 2 })).toEqual({ op: "confirm", id: 2 });
-    expect(lessonActionArg({ op: "confirm", id: 2, text: " hi " })).toEqual({ op: "confirm", id: 2, text: "hi" });
-    expect(lessonActionArg({ op: "createProduct", name: " shop ", slugs: ["a/b"] })).toEqual({ op: "createProduct", name: "shop", slugs: ["a/b"] });
-    expect(lessonActionArg({ op: "merge", keepId: 1, dropId: 2, text: "t" })).toEqual({ op: "merge", keepId: 1, dropId: 2, text: "t" });
-    expect(lessonActionArg({ op: "setDisabled", id: 1, disabled: true })).toEqual({ op: "setDisabled", id: 1, disabled: true });
-  });
-
-  it("availabilityActionArg accepts the two ops and rejects others", () => {
-    expect(availabilityActionArg({ op: "resumeLessons" })).toEqual({ op: "resumeLessons" });
-    expect(availabilityActionArg({ op: "pauseLessons", extra: 1 })).toEqual({ op: "pauseLessons" });
-    for (const bad of [null, undefined, "pauseLessons", {}, { op: "x" }, { op: 1 }]) expect(() => availabilityActionArg(bad)).toThrow();
-  });
-});
-
-describe("policy and config import / export arguments", () => {
-  const tok = "0123abcd-0123-4567-89ab-0123456789ab";
+describe("policy scope arguments", () => {
   it("accepts the three policy layers and checks override values", () => {
     expect(policyScopeArg({ kind: "global" })).toEqual({ kind: "global" });
     expect(policyScopeArg({ kind: "product", productId: 2 })).toEqual({ kind: "product", productId: 2 });
     expect(policyScopeArg({ kind: "repo", slug: "o/web" })).toEqual({ kind: "repo", slug: "o/web" });
     for (const bad of [null, {}, { kind: "global", slug: "x" }, { kind: "product", productId: 0 }, { kind: "repo" }, { kind: "x" }]) expect(() => policyScopeArg(bad)).toThrow();
-    expect(policySetArg({ scope: { kind: "global" }, overrides: { "score.admitLine": 0.8 } })).toEqual({ scope: { kind: "global" }, overrides: { "score.admitLine": 0.8 } });
-    expect(() => policySetArg({ scope: { kind: "global" }, overrides: { "score.admitLine": 2 } })).toThrow();
-    expect(() => policySetArg({ scope: { kind: "global" }, overrides: { nope: 1 } })).toThrow();
-  });
-
-  it("checks export requests", () => {
-    const options = { content: "all", includeSourceUrls: false };
-    expect(exportRequestArg({ scope: { kind: "all" }, options })).toEqual({ scope: { kind: "all" }, options });
-    expect(exportRequestArg({ scope: { kind: "repo", slug: "o/web" }, options, starter: { name: " pack " } }).starter).toEqual({ name: "pack" });
-    for (const bad of [
-      { scope: { kind: "all" }, options: { content: "x", includeSourceUrls: false } },
-      { scope: { kind: "all" }, options: { content: "all" } },
-      { scope: { kind: "product" }, options },
-      { scope: { kind: "all" }, options, starter: { name: "" } },
-      { scope: { kind: "all" }, options, extra: 1 },
-    ]) expect(() => exportRequestArg(bad)).toThrow();
-  });
-
-  it("checks import apply and retarget requests", () => {
-    const fp = "0123456789abcdef";
-    expect(importApplyArg({ token: tok, mode: "merge" })).toEqual({ token: tok, mode: "merge" });
-    expect(importApplyArg({ token: tok, mode: "replace", bulk: "local", resolutions: { [`lessons:${fp}`]: "imported" } })).toEqual({
-      token: tok, mode: "replace", bulk: "local", resolutions: { [`lessons:${fp}`]: "imported" },
-    });
-    for (const bad of [
-      { token: "x", mode: "merge" },
-      { token: tok, mode: "both" },
-      { token: tok, mode: "merge", bulk: "mine" },
-      { token: tok, mode: "merge", resolutions: { "lessons:zz": "imported" } },
-      { token: tok, mode: "merge", resolutions: { [`lessons:${fp}`]: "maybe" } },
-      { token: tok, mode: "merge", resolutions: [] },
-    ]) expect(() => importApplyArg(bad)).toThrow();
-    expect(importRetargetArg({ token: tok, target: { kind: "repo", slug: "o/web" } })).toEqual({ token: tok, target: { kind: "repo", slug: "o/web" } });
-    expect(starterTargetArg({ kind: "product", productId: 4 })).toEqual({ kind: "product", productId: 4 });
-    expect(() => starterTargetArg({ kind: "all" })).toThrow();
-  });
-});
-
-describe("checks IPC arguments", () => {
-  it("accepts well-formed actions and rejects the rest", () => {
-    expect(checkScopeArg({ kind: "repo", slug: "acme/web" })).toEqual({ kind: "repo", slug: "acme/web" });
-    expect(() => checkScopeArg({ kind: "repo", slug: "nope" })).toThrow();
-    // 别的主机带主机名和子组；一律小写。
-    expect(checkScopeArg({ kind: "repo", slug: "gitlab.com/Grp/Sub/Repo" })).toEqual({ kind: "repo", slug: "gitlab.com/grp/sub/repo" });
-    expect(checkScopeArg({ kind: "repo", slug: " Acme/Web " })).toEqual({ kind: "repo", slug: "acme/web" });
-    expect(() => checkScopeArg({ kind: "repo", slug: "a//b" })).toThrow();
-    expect(checkKeyArg("builtin:comment_policy")).toBe("builtin:comment_policy");
-    expect(() => checkKeyArg("a b")).toThrow();
-    expect(checksActionArg({ op: "save", scope: { kind: "global" }, id: null, input: { type: "forbidden_pattern" } })).toMatchObject({ op: "save", id: null, lessonId: null });
-    expect(() => checksActionArg({ op: "save", scope: { kind: "global" }, id: null, input: "x".repeat(70_000) })).toThrow();
-    expect(checksActionArg({ op: "bulk", ids: [1, 2], verb: "shadow" })).toEqual({ op: "bulk", ids: [1, 2], verb: "shadow" });
-  });
-
-  it("accepts only known backtest actions with positive ids", () => {
-    expect(backtestActionArg({ op: "rerun", checkId: 3 })).toEqual({ op: "rerun", checkId: 3 });
-    expect(backtestActionArg({ op: "clearReview", checkId: 3, extra: 1 })).toEqual({ op: "clearReview", checkId: 3 });
-    expect(backtestActionArg({ op: "undo", batchId: 9 })).toEqual({ op: "undo", batchId: 9 });
-    expect(backtestActionArg({ op: "dismissNotice", eventId: 2 })).toEqual({ op: "dismissNotice", eventId: 2 });
-    expect(backtestActionArg({ op: "applyThreshold", id: 1 })).toEqual({ op: "applyThreshold", id: 1 });
-    expect(backtestActionArg({ op: "dismissThreshold", id: 1 })).toEqual({ op: "dismissThreshold", id: 1 });
-    expect(() => backtestActionArg({ op: "rerun", checkId: -1 })).toThrow();
-    expect(() => backtestActionArg({ op: "undo", batchId: "1" })).toThrow();
-    expect(() => backtestActionArg({ op: "drop" })).toThrow();
-    expect(() => backtestActionArg(null)).toThrow();
-    expect(() => checksActionArg({ op: "bulk", ids: [], verb: "shadow" })).toThrow();
-    expect(() => checksActionArg({ op: "bulk", ids: [1], verb: "explode" })).toThrow();
-    expect(checksActionArg({ op: "verdict", hitId: 3, verdict: null })).toEqual({ op: "verdict", hitId: 3, verdict: null });
-    expect(() => checksActionArg({ op: "verdict", hitId: 3, verdict: "maybe" })).toThrow();
-    expect(checksActionArg({ op: "classify", lessonId: 4, checkability: "prose" })).toEqual({ op: "classify", lessonId: 4, checkability: "prose" });
-    expect(() => checksActionArg({ op: "classify", lessonId: 4, checkability: "converted" })).toThrow();
-    expect(() => checksActionArg({ op: "nope" })).toThrow();
-    expect(() => checkLessonIdArg(0)).toThrow();
   });
 });
 
@@ -377,8 +178,8 @@ describe("routingActionArg", () => {
     const model = { name: "corp-x", tier: "mid", enabled: true, account: "default", priceIn: 3, priceOut: null, note: "" };
     expect(routingActionArg({ op: "addModel", model })).toEqual({ op: "addModel", model });
     expect(routingActionArg({ op: "updateModel", name: "corp-x", patch: { enabled: false } })).toEqual({ op: "updateModel", name: "corp-x", patch: { enabled: false } });
-    expect(routingActionArg({ op: "setTaskRoute", route: { task: "pr_brief", tier: "low" } })).toEqual({
-      op: "setTaskRoute", route: { task: "pr_brief", tier: "low", minTier: null, policy: null, critical: null },
+    expect(routingActionArg({ op: "setTaskRoute", route: { task: "comment_classify", tier: "low" } })).toEqual({
+      op: "setTaskRoute", route: { task: "comment_classify", tier: "low", minTier: null, policy: null, critical: null },
     });
     expect(routingActionArg({ op: "confirmError", id: 3, category: "usage_limit", accountLevel: true })).toMatchObject({ id: 3 });
     for (const bad of [
@@ -394,54 +195,6 @@ describe("routingActionArg", () => {
   });
 });
 
-describe("repo baseline arguments (E2)", () => {
-  it("accepts the page's actions and rejects anything else", () => {
-    expect(baselinesActionArg({ kind: "scan", slugs: ["a/b"], infer: true })).toEqual({ kind: "scan", slugs: ["a/b"], infer: true });
-    expect(baselinesActionArg({ kind: "scan", slugs: ["a/b"], infer: false, force: false })).toEqual({ kind: "scan", slugs: ["a/b"], infer: false, force: false });
-    expect(() => baselinesActionArg({ kind: "scan", slugs: ["../x"], infer: true })).toThrow();
-    expect(() => baselinesActionArg({ kind: "scan", slugs: [], infer: true })).toThrow();
-    expect(baselinesActionArg({ kind: "adopt", slug: "a/b", ids: ["|test|vitest"], confirmLow: [] })).toMatchObject({ kind: "adopt" });
-    expect(() => baselinesActionArg({ kind: "adopt", slug: "a/b", ids: "x", confirmLow: [] })).toThrow();
-    expect(baselinesActionArg({ kind: "ruleSave", scope: { kind: "global" }, key: "node", rule: "{}", enabled: true })).toMatchObject({ key: "node" });
-    expect(() => baselinesActionArg({ kind: "ruleSave", scope: { kind: "global" }, key: "a b", rule: "{}", enabled: true })).toThrow();
-    expect(() => baselinesActionArg({ kind: "ruleSave", scope: { kind: "global" }, key: "k", rule: "x".repeat(20_000), enabled: true })).toThrow();
-    expect(baselinesActionArg({ kind: "ruleRemove", scope: { kind: "repo", slug: "a/b" }, key: "k" })).toMatchObject({ kind: "ruleRemove" });
-    expect(() => baselinesActionArg({ kind: "drop" })).toThrow();
-    expect(legacyActionArg({ kind: "run", checkId: 3, slug: "a/b" })).toEqual({ kind: "run", checkId: 3, slug: "a/b" });
-    expect(legacyActionArg({ kind: "cancel", scanId: 1 })).toEqual({ kind: "cancel", scanId: 1 });
-    expect(() => legacyActionArg({ kind: "run", checkId: 0, slug: "a/b" })).toThrow();
-    expect(legacyViolationsArg({ scanId: 2 })).toEqual({ scanId: 2, offset: 0, limit: 200 });
-    expect(() => legacyViolationsArg({ scanId: 2, limit: 5000 })).toThrow();
-    expect(checkExportActionArg({ kind: "run", checkKey: "ck_a", slug: "a/b" })).toEqual({ kind: "run", checkKey: "ck_a", slug: "a/b" });
-    expect(checkExportActionArg({ kind: "push", id: 4 })).toEqual({ kind: "push", id: 4 });
-    expect(() => checkExportActionArg({ kind: "merge", id: 4 })).toThrow();
-  });
-});
-
-describe("admission IPC arguments (workstream D)", () => {
-  it("checks the scope, wizard actions and calibration actions", async () => {
-    const { admissionScopeArg, wizardActionArg, calibrationActionArg, calibrationSinceArg } = await import("./validate");
-    expect(admissionScopeArg({ kind: "all" })).toEqual({ kind: "all" });
-    expect(admissionScopeArg({ kind: "repo", slug: "acme/web" })).toEqual({ kind: "repo", slug: "acme/web" });
-    expect(admissionScopeArg({ kind: "product", productId: 3 })).toEqual({ kind: "product", productId: 3 });
-    for (const bad of [null, {}, { kind: "repo" }, { kind: "product", productId: -1 }, { kind: "x" }]) expect(() => admissionScopeArg(bad)).toThrow();
-
-    expect(wizardActionArg({ op: "start", scope: { kind: "all" } })).toEqual({ op: "start", scope: { kind: "all" } });
-    expect(wizardActionArg({ op: "accept", runId: 4, extra: 1 })).toEqual({ op: "accept", runId: 4 });
-    expect(wizardActionArg({ op: "pullBack", runId: 4, lessonIds: [1, 2] })).toEqual({ op: "pullBack", runId: 4, lessonIds: [1, 2] });
-    for (const bad of [{ op: "accept" }, { op: "accept", runId: 0 }, { op: "pullBack", runId: 1, lessonIds: [] }, { op: "rejectGroup", runId: 1, lessonIds: ["a"] }, { op: "drop", runId: 1 }]) {
-      expect(() => wizardActionArg(bad)).toThrow();
-    }
-
-    expect(calibrationSinceArg(null)).toBeNull();
-    expect(calibrationSinceArg(5)).toBe(5);
-    expect(() => calibrationSinceArg(-1)).toThrow();
-    expect(calibrationActionArg({ op: "mark", lessonId: 2, mark: "good", since: 9 })).toEqual({ op: "mark", lessonId: 2, mark: "good", since: 9 });
-    expect(calibrationActionArg({ op: "markCalibrated" })).toEqual({ op: "markCalibrated" });
-    for (const bad of [{ op: "mark", lessonId: 2, mark: "great", since: 9 }, { op: "mark", lessonId: 2, mark: "good" }, { op: "other" }]) expect(() => calibrationActionArg(bad)).toThrow();
-  });
-});
-
 describe("cost and background IPC args (workstream L)", () => {
   it("accepts a cost layer change and a subject, rejects anything else", () => {
     expect(costSetArg({ scope: { kind: "repo", slug: "acme/web" }, overrides: { sessionCap: 5 } })).toEqual({ scope: { kind: "repo", slug: "acme/web" }, overrides: { sessionCap: 5 } });
@@ -454,9 +207,9 @@ describe("cost and background IPC args (workstream L)", () => {
   });
 
   it("accepts pausing a known background kind only", () => {
-    expect(backgroundActionArg({ op: "pauseKind", kind: "lesson_backfill" })).toEqual({ op: "pauseKind", kind: "lesson_backfill" });
+    expect(backgroundActionArg({ op: "pauseKind", kind: "intake" })).toEqual({ op: "pauseKind", kind: "intake" });
     expect(() => backgroundActionArg({ op: "pauseKind", kind: "nope" })).toThrow();
-    expect(() => backgroundActionArg({ op: "drop", kind: "lesson_backfill" })).toThrow();
+    expect(() => backgroundActionArg({ op: "drop", kind: "intake" })).toThrow();
   });
 });
 

@@ -124,7 +124,7 @@ export class RoutingService {
   private sems = new Map<Tier, Semaphore>();
   private listeners = new Set<() => void>();
   private probing = new Set<string>();
-  /** 周期结束时的定时器：配额用完在等的任务（和复盘闸门）到新周期要重新算。 */
+  /** 周期结束时的定时器：配额用完在等的任务到新周期要重新算。 */
   private periodTimer: { end: number; handle: unknown } | null = null;
   private log: (msg: string, err?: unknown) => void;
 
@@ -306,13 +306,6 @@ export class RoutingService {
     if (!s) this.sems.set(tier, (s = new Semaphore(max)));
     s.max = max;
     return s.acquire();
-  }
-
-  /** 复盘闸门（配置了路由时用）：lesson_analyze 现在哪里都跑不了就关，到最早恢复的时间。 */
-  lessonsBlockedUntil(): number | null {
-    if (!this.configured()) return null;
-    const p = this.plan("lesson_analyze");
-    return p.mode === "wait" ? p.until : null;
   }
 
   /** 这一档的第一个模型现在能用、也没超阈值：降级的结果可以升级重跑了。 */
@@ -643,15 +636,8 @@ export class RoutingService {
         this.changed();
         return null;
       }
-      case "rerunDegraded":
-        // 由 index.ts 接到复盘的升级重跑上（它订阅了这个服务）。
-        this.rerunHook?.();
-        return null;
     }
   }
-
-  /** 「立刻升级重跑」按钮的接收方（复盘）。 */
-  rerunHook: (() => void) | null = null;
 }
 
 export function validateModel(m: RegistryModel): string | null {

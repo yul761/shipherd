@@ -7,7 +7,6 @@ import { registryModelFor } from "../routing/spend";
 import { USAGE_WEIGHTS } from "../usage/usage-summary";
 import type { RegistryModel } from "../../shared/model-routing";
 import { INTERVENTION_KINDS, type RecordEvent } from "./events";
-import { sessionRepoId, type RepoPlace } from "./session-repo";
 import { readFacts, type Facts, type PrFact, type SessionFact, type UsageFact } from "./facts";
 import { recordMerges, type MergedPr } from "./interventions";
 
@@ -50,35 +49,6 @@ export type ShipherdPrKey = Pick<PrFact, "ticketKey" | "url" | "repoId" | "headB
 /** 一个 session 是不是 Shipherd 开的（origin 判，不是 Session.shipherd：那个是「全局总控」）。 */
 export const isShipherdOrigin = (origin: string): boolean => origin === "shipherd" || origin === LEGACY_ORIGIN;
 
-/**
- * 实时版（预审排队用）：只取这一个 PR 要用到的几行（分支的主人、PR 链接的占位、这个 ticket 的 session），
- * 再交给 shipherdMadeOf，和度量同一套规则、同一个「Shipherd 开的」口径。
- */
-export function shipherdMadeLive(
-  pr: ShipherdPrKey,
-  live: {
-    owner: (ticketKey: string, repoId: number, branch: string) => { sessionId: string } | null;
-    session: (id: string) => { id: string; ticketKey: string | null; cwd: string; gitBranch: string | null; repoId?: number | null; origin: string } | null;
-    ticketRepos: (ticketKey: string) => RepoPlace[];
-    ticketSessions: (ticketKey: string) => { id: string; ticketKey: string | null; cwd: string; gitBranch: string | null; repoId?: number | null; origin: string }[];
-    prHolds: () => MergeHold[];
-  },
-): boolean {
-  const o = pr.repoId !== null && pr.headBranch ? live.owner(pr.ticketKey, pr.repoId, pr.headBranch) : null;
-  const key = prUrlKey(pr.url);
-  const holds = live.prHolds().filter((h) => h.prUrl !== null && prUrlKey(h.prUrl) === key);
-  const ids = new Set([...(o ? [o.sessionId] : []), ...holds.flatMap((h) => (h.sessionId ? [h.sessionId] : []))]);
-  const rows = new Map(live.ticketSessions(pr.ticketKey).map((s) => [s.id, s]));
-  for (const id of ids) {
-    const s = live.session(id);
-    if (s) rows.set(s.id, s);
-  }
-  const repos = live.ticketRepos(pr.ticketKey);
-  const sessions: SessionFact[] = [...rows.values()].map((s) => ({ id: s.id, ticketKey: s.ticketKey, gitBranch: s.gitBranch, repoId: s.ticketKey ? sessionRepoId({ repoId: s.repoId ?? null, cwd: s.cwd }, repos) : (s.repoId ?? null), shipherd: isShipherdOrigin(s.origin), createdAt: 0 }));
-  const owners = o && pr.repoId !== null && pr.headBranch ? [{ ticketKey: pr.ticketKey, repoId: pr.repoId, branch: pr.headBranch, sessionId: o.sessionId }] : [];
-  return shipherdMadeOf({ owners, holds, sessions })(pr);
-}
-
 /** 这个 PR 是不是 Shipherd 做的（设计第 6 节）。 */
 export function isShipherdMade(pr: ShipherdPrKey, f: Pick<Facts, "owners" | "holds" | "sessions">): boolean {
   return shipherdMadeOf(f)(pr);
@@ -113,7 +83,6 @@ export interface PrMetrics {
   cycleTicketMs: number | null;
   commentsHuman: number;
   commentsCopilot: number;
-  commentsAvoidable: number;
   commentsAutoHandled: number;
   interventions: number;
   waitHumanMs: number;
@@ -166,7 +135,7 @@ class Attribution {
 }
 
 const blank = (pr: PrFact, shipherd: boolean): PrMetrics => ({
-  pr, shipherd, cycleOpenMs: null, cycleTicketMs: null, commentsHuman: 0, commentsCopilot: 0, commentsAvoidable: 0, commentsAutoHandled: 0,
+  pr, shipherd, cycleOpenMs: null, cycleTicketMs: null, commentsHuman: 0, commentsCopilot: 0, commentsAutoHandled: 0,
   interventions: 0, waitHumanMs: 0, costWeighted: 0, costUsd: 0, costUsdPartial: false, costByModel: new Map(), costByTask: new Map(),
   ciFailures: 0, reopens: 0, reverts: 0,
 });
@@ -187,7 +156,6 @@ export function prMetrics(f: Facts, shipherdMade: Map<number, boolean>, now: num
     if (pr.openedAt !== null && pr.openedAt <= pr.mergedAt) m.cycleOpenMs = pr.mergedAt - pr.openedAt;
     const first = firstSession.get(pr.ticketKey);
     if (first !== undefined && first <= pr.mergedAt) m.cycleTicketMs = pr.mergedAt - first;
-    m.commentsAvoidable = f.avoidable.get(`${pr.slug}#${pr.number}`) ?? 0;
   }
 
   // 同一个 review 换了状态（比如后来被 DISMISSED）会再记一条 stage：按 review id 只算一次。
@@ -352,7 +320,6 @@ export function computeDaily(f: Facts, shipherdMade: Map<number, boolean>, now: 
     if (m.cycleTicketMs !== null) add("cycle_ticket_ms", m.cycleTicketMs);
     add("comments_human", m.commentsHuman);
     add("comments_copilot", m.commentsCopilot);
-    add("comments_avoidable", m.commentsAvoidable);
     add("comments_auto_handled", m.commentsAutoHandled);
     add("interventions", m.interventions);
     add("wait_human_ms", m.waitHumanMs);
@@ -397,7 +364,7 @@ export function computeDaily(f: Facts, shipherdMade: Map<number, boolean>, now: 
     const metric = sp.kind === "human" ? `wait_human:${sp.category ?? "question"}` : "wait_idle";
     b.add(dayOf(sp.startedAt), ALL, shipherdSession(sp.sessionId), metric, 1, ms);
   }
-  // 全部用量按花掉的那天（不分给 PR）：后台的 headless 任务（handoff、需要你判断、打断分类、复盘）没有 session，
+  // 全部用量按花掉的那天（不分给 PR）：后台的 headless 任务（handoff、需要你判断、打断分类）没有 session，
   // 分不到 PR 上，按任务 / 模型看花费只能从这里看。没有 session 的算 Shipherd 的。
   for (const u of f.usage) {
     const day = dayOf(u.at);

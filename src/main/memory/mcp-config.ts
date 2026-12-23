@@ -5,14 +5,13 @@ import { FEATURE_SERVER, featureScope, MEMORY_SERVER, ticketScope, WORKSPACE_SCO
 import { currentLang } from "../i18n";
 import { renameWithRetrySync } from "../util/fs-retry";
 import { ticketFileStem } from "../util/ticket-file";
-import { REVIEW_LESSONS_ENV } from "../../shared/review-lessons-flag";
 import type { HubRouteSpec } from "./mcp-hub";
 
 // 三个记忆 server 的名字定义在 shared/memory.ts（hook 程序也要用来认记忆写入，BTL-280）。
 export { FEATURE_SERVER, MEMORY_SERVER, WORKSPACE_SERVER };
 /**
  * 总控 session：开子 session、列出仓库和 session（设计文档 2026-10-23 第二步）。
- * 普通 ticket session 也挂，但作用域是 member，只有 ask_user、report（BTL-190 第 2+3 点）和 submit_evidence、pre_review_result（工作流 G）、pre_review_respond（BTL-296）等。
+ * 普通 ticket session 也挂，但作用域是 member，只有 ask_user、report（BTL-190 第 2+3 点）和 submit_evidence（工作流 G）等。
  */
 export const SESSIONS_SERVER = "shipherd-sessions";
 /**
@@ -29,18 +28,12 @@ export const SESSIONS_AUTO_ALLOW: readonly string[] = [
   // BTL-319：每日简报（只读）。
   "daily_brief",
   "reorder_features", "set_ticket_feature",
-  // 工作流 G：交证据（只在 Shipherd 里排一次预审）、取预审结果、看一个 PR 的评估。
-  "submit_evidence", "pre_review_result", "pr_assessment",
-  // BTL-274：查规矩全文（只读）。
-  "lessons",
-  // BTL-271：看一个 ticket / PR 的预审、看预审队列（只读）。取消、插队（pre_review_queue_act）会作废花了钱的预审，要确认。
-  "pre_review_status", "pre_review_queue",
+  // 工作流 G：交证据（只记在 Shipherd 里）、看一个 PR 的评估。
+  "submit_evidence", "pr_assessment",
   // 工作流程（BTL-273）：session 标自己做完一步、总控看流程和预设，都只动 Shipherd 里的记录。改流程的 set_workflow 照样要确认。
   "workflow_step_done", "get_workflow", "list_workflow_presets",
   // BTL-280：查大脑账本（只读）、记一条进账本（只写 Shipherd 自己的账本，能写到哪一层 Shipherd 按身份判断）。
   "brain_search", "brain_why", "brain_remember", "brain_changes",
-  // BTL-296：session 答复自己预审的建议项（只记在 Shipherd 里）。
-  "pre_review_respond",
 ].map((tool) => `mcp__${SESSIONS_SERVER}__${tool}`);
 
 /** 怎么启动打包好的 StateCore MCP：command 是 Shipherd 自己的 Electron（process.execPath），script 是 bundle。 */
@@ -92,7 +85,7 @@ export function memoryServers(o: {
 export function sessionsServer(o: {
   launcher: MemoryMcpLauncher;
   /**
-   * ticketKey: ticket 的 session（只有 ask_user、report、submit_evidence、pre_review_result）。featureId: feature 总控。
+   * ticketKey: ticket 的 session（只有 ask_user、report、submit_evidence）。featureId: feature 总控。
    * shipherd: Shipherd 总控（BTL-190 第 5 点），全局一个。
    */
   scope: { ticketKey: string } | { featureId: number } | { shipherd: true };
@@ -100,8 +93,6 @@ export function sessionsServer(o: {
   resultsDir: string;
   /** 大脑账本 brain.db 的路径（BTL-280 第 2 步）：MCP 进程只读打开它查 brain_search；hub 路由跟着 SHIPHERD_* 一起带过去。 */
   brainDb?: string;
-  /** 预审和复盘与规矩开着（BTL-308）：写 SHIPHERD_REVIEW_LESSONS=1，MCP 才列那几个工具；不给、false 都不写，算停用。 */
-  reviewLessons?: boolean;
 }): Record<string, StdioServerSpec> {
   const scope = o.scope;
   const target: Record<string, string> =
@@ -118,7 +109,6 @@ export function sessionsServer(o: {
       env: {
         ELECTRON_RUN_AS_NODE: "1", ...target, SHIPHERD_CONTROL_REQUESTS: o.requestsDir, SHIPHERD_CONTROL_RESULTS: o.resultsDir,
         ...(o.brainDb !== undefined && { SHIPHERD_BRAIN_DB: o.brainDb }),
-        ...(o.reviewLessons === true && { [REVIEW_LESSONS_ENV]: "1" }),
       },
     },
   };

@@ -102,7 +102,6 @@ export function world(o: { mode?: StackRunMode; allow?: (k: ExternalActionKind, 
   const verify: { ticketKey: string; text: string }[] = [];
   const verifyWithdrawn: string[] = [];
   const withdrawn: string[] = [];
-  const posted: string[] = [];
   const deps: StackServiceDeps = {
     repo: repoT,
     policy,
@@ -127,12 +126,11 @@ export function world(o: { mode?: StackRunMode; allow?: (k: ExternalActionKind, 
     deliver: vi.fn(async (to: { ticketKey: string }, text: string, topic?: "verify") =>
       (topic === "verify" ? verify.push({ ticketKey: to.ticketKey, text }) : delivered.push({ ticketKey: to.ticketKey, text }), true)),
     withdraw: vi.fn((to: { ticketKey: string; branch: string }, topic?: "verify") => void (topic ? verifyWithdrawn : withdrawn).push(`${to.ticketKey}:${to.branch}`)),
-    briefProvider: (l) => ({ markdown: `<!-- shipherd:brief -->brief for ${l.branch}<!-- /shipherd:brief -->`, posted: (url) => posted.push(url) }),
     forceMode: o.mode,
   };
   const svc = new StackService(deps);
   return {
-    repo, remote, hub, db, svc, deps, repoT, policy, external, delivered, withdrawn, posted, verify, verifyWithdrawn,
+    repo, remote, hub, db, svc, deps, repoT, policy, external, delivered, withdrawn, verify, verifyWithdrawn,
     tip: (b: string) => g(repo, "rev-parse", b),
     remoteTip: (b: string) => g(remote, "rev-parse", b),
     /** 几个分支的提交，一个 git 进程。 */

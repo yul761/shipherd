@@ -98,6 +98,9 @@ export type HeadlessExecResult =
       waitUntil?: number | null;
     };
 
+/** 跑一次无头模型（测试里换假的）。 */
+export type ExecRun = (o: ExecOptions) => Promise<HeadlessExecResult>;
+
 export interface ExecOptions {
   task: TaskId;
   label: string;

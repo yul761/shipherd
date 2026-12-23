@@ -2,13 +2,13 @@ import { describe, expect, it } from "vitest";
 import { memDb } from "../test-utils";
 import { AvailabilityRepo, type StoredAvailability } from "./availability-repo";
 
-const hit = { kind: "usage_limit" as const, resetsAt: 5, message: "m", at: 1, source: "headless" as const, job: "lessons", sessionId: null };
+const hit = { kind: "usage_limit" as const, resetsAt: 5, message: "m", at: 1, source: "headless" as const, job: "judge", sessionId: null };
 
 describe("AvailabilityRepo", () => {
   it("round-trips state", () => {
     const repo = new AvailabilityRepo(memDb());
     expect(repo.load()).toBeNull();
-    const s: StoredAvailability = { current: hit, lastHit: hit, retryAt: 9, backoffStep: 2, lessonsPause: { reason: "limit", since: 1, until: 9 } };
+    const s: StoredAvailability = { current: hit, lastHit: hit, retryAt: 9, backoffStep: 2 };
     repo.save(s, 10);
     expect(repo.load()).toEqual(s);
     repo.save({ ...s, retryAt: null }, 11);

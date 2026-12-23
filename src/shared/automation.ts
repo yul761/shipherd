@@ -21,7 +21,6 @@ export function isAutomationLevel(v: unknown): v is AutomationLevel {
 
 /** 受管的设置项（都是 "1"/"0" 的开关）。 */
 export const GOVERNED_SETTINGS = [
-  "preReviewEnabled",
   "externalCommentReply",
   "externalCommentResolve",
   "externalCiRerun",
@@ -60,7 +59,7 @@ const allOff = Object.fromEntries(GOVERNED_SETTINGS.map((k) => [k, "0"])) as Rec
 /**
  * 手动 = 什么都不配置时的默认值（等于 4.0 以前的默认）。
  * 半自动：评论送回 session 但不回复、不 resolve；CI 分类，偶发失败重跑一次；栈自动 rebase，栈要用的推送、强推、开 PR；
- * 预审；配了来源的自动接活自动开工。Shipherd 自己从不合并：合并由你或某个 session 来做（工作流程可以规定谁合）。
+ * 配了来源的自动接活自动开工。Shipherd 自己从不合并：合并由你或某个 session 来做（工作流程可以规定谁合）。
  */
 export const AUTOMATION_PRESETS: Record<AutomationLevel, AutomationPreset> = {
   manual: {
@@ -70,7 +69,7 @@ export const AUTOMATION_PRESETS: Record<AutomationLevel, AutomationPreset> = {
     intake: pick(INTAKE_POLICY_DEFAULTS, GOVERNED_POLICY_KEYS.intake),
   },
   semi: {
-    settings: { ...allOff, preReviewEnabled: "1", externalCiRerun: "1", externalBranchPush: "1", externalForcePush: "1", externalPrOpen: "1" },
+    settings: { ...allOff, externalCiRerun: "1", externalBranchPush: "1", externalForcePush: "1", externalPrOpen: "1" },
     loop: { "comments.enabled": true, "comments.reply": false, "comments.resolve": false, "ci.enabled": true, "ci.maxReruns": 1 },
     stacks: { autoRebase: true },
     intake: { enabled: true, autoStart: true },
@@ -120,7 +119,7 @@ export interface AutomationState {
   level: AutomationLevel;
   display: AutomationDisplay;
   /**
-   * 和预设对不上的受管开关：设置项是它的键（preReviewEnabled），策略是 `族:键`（loop:ci.enabled），
+   * 和预设对不上的受管开关：设置项是它的键（externalCiRerun），策略是 `族:键`（loop:ci.enabled），
    * 产品、仓库层再加 `@名字`（loop:ci.enabled@org/repo）。
    */
   differs: string[];
@@ -173,11 +172,6 @@ export function overlayIntake(p: IntakePolicy, level: AutomationLevel | null): I
 export function externalOverride(level: AutomationLevel | null, key: ExternalActionSetting): "0" | "1" | undefined {
   if (!level || !(GOVERNED_SETTINGS as readonly string[]).includes(key)) return undefined;
   return AUTOMATION_PRESETS[level].settings[key as GovernedSetting];
-}
-
-/** 预审开没开：epic 另选了就按它，否则按全局设置。 */
-export function preReviewOn(level: AutomationLevel | null, globalOn: boolean): boolean {
-  return level ? AUTOMATION_PRESETS[level].settings.preReviewEnabled === "1" : globalOn;
 }
 
 /**

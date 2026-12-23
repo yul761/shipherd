@@ -271,12 +271,11 @@ export function stackGraph(layers: GraphLayer[], current: number | null, lang?: 
 }
 
 export function bottomBody(
-  p: { k: number; n: number; brief: string | null; commits: string[]; graph: GraphLayer[]; current: number; above: string[] },
+  p: { k: number; n: number; commits: string[]; graph: GraphLayer[]; current: number; above: string[] },
   lang?: Lang,
 ): string {
   const t = T(lang);
   const parts = [t.bottomIntro(p.k, p.n)];
-  if (p.brief) parts.push(p.brief.trim());
   if (p.commits.length) parts.push(`### ${t.commits}\n\n${p.commits.map((c) => `- ${c}`).join("\n")}`);
   parts.push(`### ${t.stack}\n\n${stackGraph(p.graph, p.current, lang)}\n\n${t.above(p.above)}`);
   parts.push(t.footer);

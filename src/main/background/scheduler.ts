@@ -46,7 +46,7 @@ const rank = (l: SpendLevel) => (l === "hard" ? 2 : l === "soft" ? 1 : 0);
 
 /**
  * 后台调度（工作流 L，设计 addendum 第 3 节）：交互 session 优先，后台任务按优先级和时段跑，额度紧张、被熔断时让路。
- * 本身不跑任务，只回答「现在能不能跑」，状态一变就通知；自己有队列的（复盘）和通用队列（BackgroundQueue）都问它。
+ * 本身不跑任务，只回答「现在能不能跑」，状态一变就通知；自己有队列的和通用队列（BackgroundQueue）都问它。
  */
 export class BackgroundScheduler {
   private readonly listeners = new Set<() => void>();

@@ -2,9 +2,8 @@ import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import { migrate } from "./database";
 import { MIGRATIONS } from "./migrations";
-import { SettingsRepo, SETTING_DEFAULTS } from "./settings-repo";
 
-/** BTL-271 的迁移：预审并发数新装默认 2，已经在用的留在以前的 1 个。 */
+/** BTL-271 的迁移：已经在用的库记下以前的并发数 1。预审和这个设置键已经删了（BTL-314），迁移历史不改，直接查表。 */
 const M = MIGRATIONS.findIndex((m) => m.includes("'preReviewConcurrency'"));
 
 function before(o: { ticket?: boolean; onboarded?: boolean; saved?: string }): DatabaseSync {
@@ -18,15 +17,14 @@ function before(o: { ticket?: boolean; onboarded?: boolean; saved?: string }): D
   return db;
 }
 
-const concurrency = (db: DatabaseSync) => new SettingsRepo(db).get("preReviewConcurrency");
+const concurrency = (db: DatabaseSync) => (db.prepare("SELECT value FROM settings WHERE key = 'preReviewConcurrency'").get() as { value: string } | undefined)?.value;
 
 describe("pre-review concurrency migration (BTL-271)", () => {
-  it("a fresh install gets the new default of 2", () => {
+  it("a fresh install gets no saved value", () => {
     expect(M).toBeGreaterThan(0);
-    expect(SETTING_DEFAULTS.preReviewConcurrency).toBe("2");
     const db = before({});
     migrate(db);
-    expect(concurrency(db)).toBe("2");
+    expect(concurrency(db)).toBeUndefined();
   });
 
   it("an install already in use (tickets, or onboarding done) stays at 1; a saved value is kept", () => {

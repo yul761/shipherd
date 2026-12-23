@@ -7,7 +7,6 @@ import { isAutomationLevel } from "../../shared/automation";
 import type { EditableSettingKey } from "../../shared/settings";
 import { SETTING_DEFAULTS, type SettingsRepo } from "../db/settings-repo";
 import { M } from "../strings";
-import { PRE_REVIEW_CONCURRENCY } from "../../shared/prereview";
 import { NOTIFY_EVENTS, NOTIFY_FORMATS } from "../../shared/interrupts";
 import { INTAKE_SOURCES } from "../../shared/intake";
 import { isAbsolutePath, parseRepoMap } from "../intake/repo-map";
@@ -254,7 +253,6 @@ export function normalizeSetting(key: EditableSettingKey, value: string): string
     case "autoResumeAfterRestart":
     case "flowExtract":
     case "flowAutoApply":
-    case "checksEnabled":
     case "memoryMonitor":
     case "backgroundPriority":
     case "orphanCleanup":
@@ -274,16 +272,9 @@ export function normalizeSetting(key: EditableSettingKey, value: string): string
     case "externalCiRerun":
     case "externalIssuePost":
     case "externalPushNotification":
-    case "externalPrBriefPost":
     case "externalIntakeTrackerComment":
     case "externalIntakeTrackerStatus":
     case "externalPrReviewRequest":
-    case "preReviewEnabled":
-    case "lessonsAutoAdmit":
-    case "lessonsPrinciples":
-    case "lessonsCoreGuide":
-    case "lessonsMergeAuto":
-    case "baselineAutoRescan":
     case "permissionProfiles":
     case "interruptChoiceRule":
     case "interruptChoiceDefaults":
@@ -310,11 +301,6 @@ export function normalizeSetting(key: EditableSettingKey, value: string): string
     case "hibernateIdleMinutes": {
       const t = value.trim();
       if (!HIBERNATE_MINUTES_RE.test(t) || (Number(t) !== 0 && Number(t) < MIN_HIBERNATE_MINUTES)) throw new SettingError(M().hibernateMinutes);
-      return String(Number(t));
-    }
-    case "preReviewConcurrency": {
-      const t = value.trim();
-      if (!/^\d{1,2}$/.test(t) || Number(t) < PRE_REVIEW_CONCURRENCY.min || Number(t) > PRE_REVIEW_CONCURRENCY.max) throw new SettingError(M().preReviewConcurrency);
       return String(Number(t));
     }
     case "memoryPressureFreePercent": {
@@ -365,39 +351,9 @@ export function normalizeSetting(key: EditableSettingKey, value: string): string
       if (!/^\d{1,7}$/.test(t) || Number(t) < min || Number(t) > max) throw new SettingError(M()[key]);
       return String(Number(t));
     }
-    case "configBackupIntervalDays":
-    case "configExportReminderDays": {
-      const t = value.trim();
-      if (!/^\d{1,3}$/.test(t) || Number(t) > MAX_CONFIG_DAYS) throw new SettingError(key === "configBackupIntervalDays" ? M().configBackupIntervalDays : M().configExportReminderDays);
-      return String(Number(t));
-    }
-    case "configBackupKeep": {
-      const t = value.trim();
-      if (!/^\d{1,3}$/.test(t) || Number(t) < 1) throw new SettingError(M().configBackupKeep);
-      return String(Number(t));
-    }
-    case "checksEditTimeoutSec":
-    case "checksPushTimeoutSec": {
-      const t = value.trim();
-      const [lo, hi] = key === "checksEditTimeoutSec" ? CHECKS_EDIT_RANGE : CHECKS_PUSH_RANGE;
-      if (!/^\d{1,4}$/.test(t) || Number(t) < lo || Number(t) > hi) throw new SettingError(key === "checksEditTimeoutSec" ? M().checksEditTimeoutSec : M().checksPushTimeoutSec);
-      return String(Number(t));
-    }
     case "refreshMemoryMb": {
       const t = value.trim();
       if (!MEMORY_MB_RE.test(t) || (Number(t) !== 0 && Number(t) < MIN_REFRESH_MEMORY_MB)) throw new SettingError(M().refreshMemoryMb);
-      return String(Number(t));
-    }
-    case "baselineInfer": {
-      const t = value.trim();
-      if (t !== "auto" && t !== "off") throw new SettingError(M().baselineInfer);
-      return t;
-    }
-    case "baselineGuideChars":
-    case "legacyScanMaxFiles": {
-      const t = value.trim();
-      const [lo, hi] = key === "baselineGuideChars" ? BASELINE_GUIDE_RANGE : LEGACY_FILES_RANGE;
-      if (!/^\d{1,6}$/.test(t) || Number(t) < lo || Number(t) > hi) throw new SettingError(key === "baselineGuideChars" ? M().baselineGuideChars : M().legacyScanMaxFiles);
       return String(Number(t));
     }
     case "reviewRequestScope": {
@@ -536,20 +492,6 @@ export function sessionAdmission(s: Pick<SettingsRepo, "get">): { reserveMb: num
   return { reserveMb: read("sessionMemoryReserveMb"), sessionMb: read("sessionMemoryEstimateMb") ?? 1024, maxRunning: read("sessionMaxRunning") ?? 0 };
 }
 
-/** 备份间隔和导出提醒最多一年。 */
-const MAX_CONFIG_DAYS = 365;
-const configNumber = (s: Pick<SettingsRepo, "get">, key: "configBackupIntervalDays" | "configBackupKeep" | "configExportReminderDays", ok: (n: number) => boolean): number => {
-  const t = s.get(key).trim();
-  const n = Number(t);
-  return /^\d{1,3}$/.test(t) && ok(n) ? n : Number(SETTING_DEFAULTS[key]);
-};
-/** 自动备份间隔（天）：0 = 关；存的值不合法时用默认（关）。 */
-export const configBackupIntervalDays = (s: Pick<SettingsRepo, "get">) => configNumber(s, "configBackupIntervalDays", (n) => n <= MAX_CONFIG_DAYS);
-/** 自动备份留几个：至少 1。 */
-export const configBackupKeep = (s: Pick<SettingsRepo, "get">) => configNumber(s, "configBackupKeep", (n) => n >= 1);
-/** 导出提醒（天）：0 = 不提醒。 */
-export const configExportReminderDays = (s: Pick<SettingsRepo, "get">) => configNumber(s, "configExportReminderDays", (n) => n <= MAX_CONFIG_DAYS);
-
 /** 开关读法：存成 "1" 才算开，其余（包括损坏的值）都按默认值。 */
 function flagOn(
   s: Pick<SettingsRepo, "get">,
@@ -632,38 +574,4 @@ export function auditRetentionDays(s: Pick<SettingsRepo, "get">): number {
   const t = s.get("auditRetentionDays").trim();
   const n = Number(t);
   return /^\d{1,4}$/.test(t) && n >= 1 && n <= 3650 ? n : 90;
-}
-
-const CHECKS_EDIT_RANGE = [1, 30] as const;
-const CHECKS_PUSH_RANGE = [10, 3600] as const;
-
-const BASELINE_GUIDE_RANGE = [200, 4000] as const;
-const LEGACY_FILES_RANGE = [100, 500_000] as const;
-
-/** 仓库现状和存量扫描的设置（工作流 E2）；存坏了的值回退到默认。 */
-export function baselinesConfig(s: Pick<SettingsRepo, "get">): { infer: "auto" | "off"; autoRescan: boolean; guideChars: number; legacyMaxFiles: number } {
-  const num = (k: "baselineGuideChars" | "legacyScanMaxFiles", [lo, hi]: readonly [number, number]) => {
-    const n = Number(s.get(k));
-    return Number.isInteger(n) && n >= lo && n <= hi ? n : Number(SETTING_DEFAULTS[k]);
-  };
-  return {
-    infer: s.get("baselineInfer") === "off" ? "off" : "auto",
-    autoRescan: s.get("baselineAutoRescan") !== "0",
-    guideChars: num("baselineGuideChars", BASELINE_GUIDE_RANGE),
-    legacyMaxFiles: num("legacyScanMaxFiles", LEGACY_FILES_RANGE),
-  };
-}
-
-/** 确定性检查的设置（契约 4.5）；存坏了的值回退到默认。 */
-export function checksConfig(s: Pick<SettingsRepo, "get">): { enabled: boolean; editTimeoutSec: number; pushTimeoutSec: number; ticketPattern: string } {
-  const num = (k: "checksEditTimeoutSec" | "checksPushTimeoutSec", [lo, hi]: readonly [number, number]) => {
-    const n = Number(s.get(k));
-    return Number.isInteger(n) && n >= lo && n <= hi ? n : Number(SETTING_DEFAULTS[k]);
-  };
-  return {
-    enabled: s.get("checksEnabled") !== "0",
-    editTimeoutSec: num("checksEditTimeoutSec", CHECKS_EDIT_RANGE),
-    pushTimeoutSec: num("checksPushTimeoutSec", CHECKS_PUSH_RANGE),
-    ticketPattern: s.get("ticketPattern") || SETTING_DEFAULTS.ticketPattern,
-  };
 }

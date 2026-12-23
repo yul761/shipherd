@@ -3,16 +3,14 @@
 import { memo, useState } from "react";
 import type { TurnItem } from "../../../shared/turn";
 import type { NowTarget } from "../../../shared/types";
-import { api, reviewLessonsUi } from "../api";
 import type { Route } from "../App";
+import { api } from "../api";
 import { reportError } from "../errors";
 import { cardActions, locationOf, lookTarget, turnTone, type CardAction, type NameCtx } from "../home-view";
 import { S } from "../strings";
 import { runCardAction } from "../turn-card-actions";
 import { turnSentence } from "../turn-text";
 import { Notice } from "./Notice";
-import { noticeShown } from "../availability-view";
-import { TicketPreReviewChip } from "./PreReviewChip";
 
 export interface TurnCardProps {
   item: TurnItem;
@@ -34,8 +32,6 @@ export const TurnCard = memo(function TurnCard({ item, ctx, now, onFix, onOpen, 
   const [result, setResult] = useState<string | null>(null);
   const [answered, setAnswered] = useState<string | null>(null);
   if (t.owner !== "you") return null;
-  // 预审和复盘停用（BTL-308）：复盘队列的提醒不显示，卡片也不留空壳。
-  if (t.kind === "shipherd" && !noticeShown(t.notice, reviewLessonsUi())) return null;
   const { path, scope, key, age } = locationOf(item, ctx, now, S);
   const shipherd = t.kind === "shipherd";
   // 不挂在任何地方的 Shipherd 提醒没有位置可写。
@@ -66,7 +62,6 @@ export const TurnCard = memo(function TurnCard({ item, ctx, now, onFix, onOpen, 
           <p className="where muted">
             {where && <span className="path" title={where}><span className="scope">{scope}</span>{key !== null && <span className="key">{key}</span>}</span>}
             {age && <span className="age">{age}</span>}
-            {item.ticketKey !== null && <TicketPreReviewChip ticketKey={item.ticketKey} />}
           </p>
         )}
         {result && <p className="muted" role="status">{result}</p>}
