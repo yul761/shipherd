@@ -64,13 +64,13 @@ describe("background settings", () => {
     expect(normalizeBgSetting("bgYield", "interrupt")).toBe("interrupt");
     expect(normalizeBgSetting("bgQuotaOrder", "downgrade_first")).toBe("downgrade_first");
     expect(normalizeBgSetting("bgKinds", "")).toBe("");
-    expect(normalizeBgSetting("bgKinds", `{"intake":{"priority":"high","window":"idle"},"${LOW_PAIR}":{"paused":true}}`)).toBe(
-      `{"intake":{"priority":"high","window":"idle"},"${LOW_PAIR}":{"paused":true}}`,
+    expect(normalizeBgSetting("bgKinds", `{"${LOW}":{"priority":"high","window":"idle"},"${LOW_PAIR}":{"paused":true}}`)).toBe(
+      `{"${LOW}":{"priority":"high","window":"idle"},"${LOW_PAIR}":{"paused":true}}`,
     );
     // BTL-315：老设置里还有自动接活这一种；改别的种类时原样带回来，不能因此存不进去。
-    expect(normalizeBgSetting("bgKinds", `{"intake":{"paused":true},"backtest":{"paused":true}}`)).toBe(`{"backtest":{"paused":true}}`);
+    expect(normalizeBgSetting("bgKinds", `{"intake":{"paused":true},"${LOW}":{"paused":true}}`)).toBe(`{"${LOW}":{"paused":true}}`);
     expect(() => normalizeBgSetting("bgKinds", `{"nope":{}}`)).toThrow(BgSettingError);
-    expect(() => normalizeBgSetting("bgKinds", `{"intake":{"priority":"urgent"}}`)).toThrow(BgSettingError);
+    expect(() => normalizeBgSetting("bgKinds", `{"${LOW}":{"priority":"urgent"}}`)).toThrow(BgSettingError);
     expect(normalizeBgSetting("bgKinds", `{"intake":{}}`)).toBe("");
   });
 

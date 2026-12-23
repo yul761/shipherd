@@ -66,7 +66,7 @@ describe("background scheduler gate", () => {
 
   it("does not hold high-priority or not-idle-eligible kinds to the window", () => {
     const t = setup({ settings: { bgWindow: "idle" }, idleSeconds: 0 });
-    expect(t.s.gate("pre_review")).toEqual({ run: true });
+    expect(t.s.gate(HIGH)).toEqual({ run: true });
     t.settings.bgKinds = JSON.stringify({ [LOW]: { priority: "high" } });
     expect(t.s.gate(LOW)).toEqual({ run: true });
   });
@@ -83,7 +83,7 @@ describe("background scheduler gate", () => {
     expect(t.s.gate(NORMAL)).toEqual({ run: true });
     t.setLevel("hard");
     expect(t.s.gate(NORMAL).run).toBe(false);
-    expect(t.s.gate("pre_review")).toEqual({ run: true });
+    expect(t.s.gate(HIGH)).toEqual({ run: true });
   });
 
   it("downgrade-first: soft stops nothing, hard stops only low priority", () => {

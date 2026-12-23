@@ -30,7 +30,7 @@ describe("settings › features", () => {
     const rows = patch("ci_triage", { state: "partial", on: 1, total: 2 });
     const html = renderToStaticMarkup(createElement(FeatureList, { rows, busyId: "fewer_interrupts", onToggle: () => undefined, onOpenAdvanced: () => undefined }));
     const controls = html.match(/<(input|button)[^>]*data-testid="feature-(toggle|all-on|all-off)-[^"]*"[^>]*>/g) ?? [];
-    expect(controls.length).toBeGreaterThanOrEqual(10);
+    expect(controls.length).toBeGreaterThanOrEqual(9);
     for (const c of controls) expect(c).toContain('disabled=""');
   });
 

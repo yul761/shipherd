@@ -331,7 +331,7 @@ Spend by model and by task, health per model and the fallback event log are on t
 
 **Settings → Advanced → Background work** says when background work may run. With nothing changed, it runs at any time.
 
-Background work (for now, [automatic intake](#automatic-intake)) comes after the sessions you are using. Each kind has a priority (`high`, `normal`, `low`) and may be limited to certain times. When it has to yield, nothing is lost: an interrupted item goes back to the queue and runs again later (kinds that save a checkpoint continue from it), also after a restart. Background work never wakes a hibernated session.
+No feature queues background work at present. Background work comes after the sessions you are using. Each kind has a priority (`high`, `normal`, `low`) and may be limited to certain times. When it has to yield, nothing is lost: an interrupted item goes back to the queue and runs again later (kinds that save a checkpoint continue from it), also after a restart. Background work never wakes a hibernated session.
 
 | Setting | Key | Default | Accepted values and notes |
 |---------|-----|---------|---------------------------|
