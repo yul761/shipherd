@@ -5,6 +5,8 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, parse, resolve } from "node:path";
 import { S, type UiStrings } from "../src/renderer/src/strings";
 import type { AdvancedGroupId, SettingsTabId } from "../src/shared/settings-layout";
+import { e2eExecutable } from "./desktop/electron-app";
+import { noteLaunched } from "./desktop/launched";
 
 export const ROOT = resolve(__dirname, "..");
 
@@ -304,7 +306,7 @@ export function sandboxEnv(s: Sandbox): Record<string, string> {
     env.FAKE_GH_FIXTURE = s.ghFixture;
     env.FAKE_GH_LOG = s.ghLog;
   }
-  // 窗口在后台打开，不抢焦点（用户反馈 2026-10-28：跑测试时正在别处打字被打断）。
+  // 后台运行（src/main/shell/background-window.ts）：窗口不上屏幕、不抢焦点（用户反馈 2026-10-28、BTL-321）。
   env.SHIPHERD_BACKGROUND_WINDOWS = "1";
   // e2e 读终端里的字（.xterm-rows）：用 DOM 画。WebGL 那条路另有一个测试（terminal-webgl.spec.ts）把它换回默认。
   env.SHIPHERD_TERMINAL_RENDERER = "dom";
@@ -376,9 +378,11 @@ async function launchShipherd(s: Sandbox, tracker: Tracker): Promise<Launched> {
   const env = sandboxEnv(s);
   assertOnlyFakeClaude(s, env);
   // 多带一个 Chromium 不认识的开关：Electron 主进程的命令行里就有沙盒目录，收尾时能按目录找到它。
-  const app = await electron.launch({ args: [ROOT, `--shipherd-e2e-sandbox=${s.dir}`], cwd: ROOT, env });
+  // executablePath：macOS 上起后台版的 Electron（BTL-321），不进 Dock。
+  const app = await electron.launch({ executablePath: e2eExecutable(ROOT), args: [ROOT, `--shipherd-e2e-sandbox=${s.dir}`], cwd: ROOT, env });
   // 先登记再等窗口（等窗口超时也能收尾）；进程对象要现在拿，app 关掉之后 app.process() 就不能用了。
   tracker.apps.push({ app, child: app.process() });
+  noteLaunched();
   const page = await app.firstWindow();
   const messages: string[] = [];
   page.on("console", (m) => messages.push(m.text()));

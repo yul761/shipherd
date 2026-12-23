@@ -10,6 +10,8 @@ export default defineConfig({
   timeout: 600_000,
   expect: { timeout: 60_000 },
   workers: 1,
+  // 整个运行期间盯着桌面：测试的 Electron 上了屏幕、进了 Dock、成了前台就失败（BTL-321）。
+  globalSetup: "./e2e/desktop/guard.ts",
   retries: 0,
   reporter: [["list"]],
   outputDir: "test-results/demo",

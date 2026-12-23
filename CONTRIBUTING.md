@@ -46,6 +46,14 @@ With a fresh `CLAUDE_CONFIG_DIR`, you may need to log in to `claude` once under 
 
 The E2E tests are sandboxed. Each test gets its own temporary `SHIPHERD_HOME`, `CLAUDE_CONFIG_DIR`, home folder and temp folder, and uses a fake `claude` (`e2e/fake-claude`). They never run a real `claude` or read your real data.
 
+### Running E2E and taking screenshots without disturbing anyone
+
+Someone may be working at the machine the tests run on. A run must not take focus, put a window on the screen or show a Dock icon.
+
+- **Start the app only through the `launch` fixture** (`e2e/fixtures.ts`), screenshot scripts included: write a temporary `*.spec.ts` that uses it and call `page.screenshot()`. Never start the app with `electron.launch`, `electron .` or `pnpm dev` for tests or screenshots. `e2e/desktop/desktop.test.ts` fails if another file imports Playwright's Electron launcher.
+- **What the fixture does.** It sets `SHIPHERD_BACKGROUND_WINDOWS=1`, so the window is fully transparent and ignores the mouse, system dialogs are answered as cancelled, `shell.openExternal` and friends do nothing, and Chromium uses a mock keychain (`src/main/shell/background-window.ts`). On macOS it also starts a copy of Electron with `LSUIElement` set (`node_modules/.cache/shipherd-e2e/`), so there is no Dock icon. To the page the window is still visible: `requestAnimationFrame`, `visibilityState` and screenshots behave as before. Packaged builds ignore the variable.
+- **Guard.** Every Playwright run samples the desktop the whole time (`e2e/desktop/guard.ts`) and fails if an Electron from this checkout becomes the frontmost app, or, on macOS, gets a Dock icon or an opaque window on screen. On Windows only the foreground window is checked. To look at a window while debugging, call `setOpacity(1)` on it from the test; the guard will fail that run, which is expected.
+
 ## CI and releases
 
 - `.github/workflows/ci.yml` runs typecheck, lint, unit tests, build, `build:hook` and the E2E tests on macOS and Windows for pull requests and pushes to `main`. Pushes to `main` also build packages (macOS ad-hoc signed, Windows unsigned) and check that the packaged macOS app starts.

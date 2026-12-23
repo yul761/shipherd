@@ -46,6 +46,14 @@ SHIPHERD_HOME=/tmp/shipherd-dev CLAUDE_CONFIG_DIR=/tmp/claude-dev pnpm dev
 
 E2E 测试是沙箱化的。每个测试都有自己的临时 `SHIPHERD_HOME`、`CLAUDE_CONFIG_DIR`、home 文件夹和临时文件夹，用的是假的 `claude`（`e2e/fake-claude`）。它们从不运行真实的 `claude`，也不读你的真实数据。
 
+### 跑 E2E 和截图时不打扰别人
+
+跑测试的机器上可能有人在干活。一次运行不能抢焦点、不能在屏幕上出现窗口、不能在 Dock 里出现图标。
+
+- **只通过 `launch` fixture 起应用**（`e2e/fixtures.ts`），截图脚本也一样：写一个用它的临时 `*.spec.ts`，再调 `page.screenshot()`。不要为了测试或截图用 `electron.launch`、`electron .` 或 `pnpm dev` 起应用。别的文件 import 了 Playwright 的 Electron 启动器时，`e2e/desktop/desktop.test.ts` 会失败。
+- **fixture 做了什么。** 它设置 `SHIPHERD_BACKGROUND_WINDOWS=1`：窗口全透明、不吃鼠标，系统对话框一律当取消，`shell.openExternal` 这些什么都不做，Chromium 用假钥匙串（`src/main/shell/background-window.ts`）。macOS 上还改用一份设了 `LSUIElement` 的 Electron 副本（`node_modules/.cache/shipherd-e2e/`），所以没有 Dock 图标。对页面来说窗口仍然看得见：`requestAnimationFrame`、`visibilityState` 和截图照旧。打包版不认这个变量。
+- **守卫。** 每次 Playwright 运行都全程采样桌面（`e2e/desktop/guard.ts`）：这个工作目录起的 Electron 成了最前面的应用，或者（macOS 上）有了 Dock 图标、屏幕上有不透明窗口，整次运行失败。Windows 上只查前台窗口。调试时想看窗口，在测试里对它调 `setOpacity(1)`；守卫会让那次运行失败，这是预期的。
+
 ## CI 和发布
 
 - `.github/workflows/ci.yml` 在 pull request 和推到 `main` 时，在 macOS 和 Windows 上跑 typecheck、lint、单元测试、build、`build:hook` 和 E2E 测试。推到 `main` 时还会构建安装包（macOS ad-hoc 签名，Windows 不签名），并检查打出来的 macOS app 能启动。

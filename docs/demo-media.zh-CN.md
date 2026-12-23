@@ -30,7 +30,7 @@ pnpm demo:record:only   # 不重新 build，直接再录
 
 ## 原理
 
-录制脚本是 `e2e/demo/record.demo.ts`，由 `playwright.demo.config.ts` 运行，它不是测试。
+录制脚本是 `e2e/demo/record.demo.ts`，由 `playwright.demo.config.ts` 运行，它不是测试。和测试一样，录制时窗口不上屏幕、不抢焦点（见 [CONTRIBUTING](../CONTRIBUTING.md#running-e2e-and-taking-screenshots-without-disturbing-anyone)）。
 
 - **沙盒。** 和 e2e 测试一样在沙盒里启动 Shipherd：假 `claude`、假 `gh`、临时的 HOME 和数据目录，碰不到真的 `~/.shipherd` 和 `~/.claude`。仓库放在沙盒 HOME 下，页头显示成 `~/code/fernleaf-notes-features/...`。
 - **演示数据。** `e2e/demo/demo-data.ts` 是一个虚构的笔记应用 Fernleaf，要做「离线模式」这个 epic：两个仓库（`web`、`sync-api`）、三个 feature、五个 ticket `FERN-101` 到 `FERN-105`、PR #42。名字全是编的。要改故事或文字就改这个文件，中英两份一起改。
