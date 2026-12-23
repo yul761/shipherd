@@ -10,7 +10,7 @@ import { perfParts, perfTick, type PerfParts } from "../diag/perf-stats";
  * 内容是这个角色的游标之后的决定、约定、限制、状态变化（fyi、status、note 只进账本）；送到了（信箱的送达回调）才把游标推到这份摘要算到的位置。
  * 游标在 brain.db 里，重启后接着送；没有游标的角色从它第一个总控建起来的那一刻开始收（不早于摘要起点，见 BrainStore.startDigests）。
  * - epic 总控（epic:<id>）：记在这个 epic 和它的 ticket 范围里的，加上在它的 ticket 里说的。
- * - 全局总控（shipherd）：epic、产品、全局范围的；从对话里抽的还要是重要的或者状态变化。
+ * - 全局总控（shipherd）：epic、产品、全局范围的，并且是状态变化、重要的，或者有人用 brain_remember 记的。
  * 同一件事只送一次：和最近记过的（换个说法也算）、和总控自己记的重复的不送（更正、撤回照样送）。
  * 一份最多列 DIGEST_MAX_ITEMS 条，两份之间至少隔 DIGEST_MIN_INTERVAL_MS。
  * 不推的还有：epic 存档回填的旧笔记；回填、对账读进来的、摘要起点以前就在 StateCore 里的历史（history）；汇报（信箱已经直接送给总控了）；
@@ -144,7 +144,8 @@ type Covered = { scope: string; sourceEpic: number | null; kind: BrainKind; orig
 function inRole(r: DigestRole, dir: BrainDirectory, e: Covered): boolean {
   if (r.featureId !== null) return e.scope === `epic:${r.featureId}` || e.sourceEpic === r.featureId || (e.scope.startsWith("ticket:") && dir.get(e.scope)?.epicId === r.featureId);
   if (e.scope.startsWith("ticket:")) return false;
-  return e.kind === "state_change" || e.origin !== "infoflow" || e.important;
+  // 全局总控：状态变化、重要的、有人特意用 brain_remember 记的；记忆里同步来的普通条目不推。
+  return e.kind === "state_change" || e.important || e.origin === "brain";
 }
 
 export function isDigestMeta(v: unknown): v is BrainDigestMeta {

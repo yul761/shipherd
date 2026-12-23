@@ -1,3 +1,4 @@
+import { restates } from "./dedupe";
 import { describe, expect, it } from "vitest";
 import type { Session } from "../../shared/types";
 import { BrainDigest, digestRoles, roleOfSession } from "../brain/brain-digest";
@@ -94,6 +95,27 @@ function world() {
   const inbox = (to: string) => db.prepare(`SELECT kind, body FROM session_messages WHERE to_session = ?`).all(to) as { kind: string; body: string }[];
   return { store, ledger, say, inbox, at: () => now };
 }
+
+describe("restates (BTL-316)", () => {
+  it.each([
+    ["用 npm 管理依赖", "用 pnpm 管理依赖"],
+    ["每周五发版", "每周四发版"],
+    ["BTL-12 已合并", "BTL-12 已关闭"],
+    ["界面文案默认用中文", "界面文案默认用英文"],
+    ["缓存只放在内存里面", "缓存只放在磁盘里面"],
+    ["The service uses PostgreSQL for storage", "The service uses MySQL for storage"],
+    ["We release every Friday afternoon", "We release every Thursday afternoon"],
+  ])("tells apart a changed value: %s → %s", (a, b) => {
+    expect(restates(a, b)).toBe(false);
+  });
+
+  it.each([
+    ["接口返回值统一用 camelCase 命名", "接口返回值一律用 camelCase 命名"],
+    ["BTL-310 这个 PR 不需要预审、也不用交证据，两个平台 CI 全绿后向总控 report done。", "BTL-310 的 PR 不需要预审，也不用交证据；两个平台 CI 全绿后向 epic 总控 report done。"],
+  ])("still counts a rephrasing as the same: %s", (a, b) => {
+    expect(restates(a, b)).toBe(true);
+  });
+});
 
 describe("information only goes up (BTL-316)", () => {
   it("records a ticket session's convention, sends nothing to sibling sessions, and tells the coordinator once", async () => {

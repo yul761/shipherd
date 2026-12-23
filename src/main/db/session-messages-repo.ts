@@ -253,6 +253,11 @@ export class SessionMessagesRepo {
     return Number(r.changes) > 0;
   }
 
+  /** BTL-316 去掉了约定广播和要点这两种横向推送：升级前排着还没送的撤掉（送达过的历史不动）。返回撤了几条。 */
+  withdrawSideways(): number {
+    return Number(this.db.prepare(`DELETE FROM session_messages WHERE status = 'queued' AND kind IN ('convention', 'fact')`).run().changes);
+  }
+
   /** 排队早于 before 的都删掉（还在排队的也删：目标一个月都没再打开）。返回删了几行。 */
   prune(before: number): number {
     return Number(this.db.prepare(`DELETE FROM session_messages WHERE queued_at < ?`).run(before).changes);

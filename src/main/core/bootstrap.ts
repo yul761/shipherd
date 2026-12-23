@@ -2263,6 +2263,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
   const mailboxName = (id: string | null): string =>
     sessionName({ head: (x) => sessions.head(x), featureName: (f) => features.get(f)?.name ?? null }, id);
   const messagesRepo = new SessionMessagesRepo(db);
+  messagesRepo.withdrawSideways();
   /** a 是不是 b 的总控（链上任何一个 id）。和 featureSend 同一个判断、同一份数据：epic 没归档、ticket 是 listByFeature 列出来的。 */
   const mailboxControls = (a: string | null, b: string): boolean => {
     const from = a === null ? null : sessions.head(a);

@@ -98,6 +98,17 @@ describe("SessionMessagesRepo", () => {
     expect(repo.get("m1")?.status).toBe("delivered");
   });
 
+  it("withdraws queued convention and fact messages from before BTL-316, keeping delivered ones and other kinds", () => {
+    const repo = new SessionMessagesRepo(memDb());
+    for (const [id, kind] of [["c", "convention"], ["f", "fact"], ["d", "convention"], ["b", "brain"]] as const) {
+      repo.enqueue({ id, kind, fromSession: null, toSession: "s", featureId: null, body: id, queuedAt: 1 });
+    }
+    repo.delivered("d", { at: 2, via: "hook", toSession: "s", baseReplyId: null });
+    expect(repo.withdrawSideways()).toBe(2);
+    expect(repo.queued().map((m) => m.id)).toEqual(["b"]);
+    expect(repo.get("d")?.status).toBe("delivered");
+  });
+
   it("lists recent messages by feature or by sessions, newest first, and prunes old ones", () => {
     const repo = new SessionMessagesRepo(memDb());
     repo.enqueue({ ...base, id: "a", queuedAt: 1 });

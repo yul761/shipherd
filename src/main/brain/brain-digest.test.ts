@@ -556,6 +556,8 @@ describe("BrainDigest upward only (BTL-316)", () => {
   it("gives the global coordinator only epic-level and wider changes, and extracted points only when important", () => {
     const w = world();
     w.add("ticket:A-1", "decision", "按钮改成蓝色");
+    w.add("epic:7", "convention", "同步来的普通记忆", { origin: "statecore" });
+    w.add("global", "convention", "提交信息用中文", { origin: "remember" });
     w.add("epic:7", "decision", "从对话抽出的小决定", { origin: "infoflow" });
     w.add("epic:7", "decision", "从对话抽出的大决定是砍掉注册", { origin: "infoflow", important: true });
     w.add("epic:7", "state_change", "Auth 这个 epic 暂停了", { origin: "infoflow" });
