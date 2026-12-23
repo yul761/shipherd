@@ -46,6 +46,8 @@ import { outsideSessionsOn } from "./outside-sessions";
 import { fixTaskMessage } from "./fix-task";
 import type { DeliverResult } from "./pty-manager";
 import type { PtyApi } from "../term-host/client";
+import { roleOfSession } from "../brain/brain-digest";
+import { currentCoordinator, type CoordinatorDeps } from "./coordinator-role";
 import { M } from "../strings";
 import { perfParts } from "../diag/perf-stats";
 
@@ -431,13 +433,32 @@ export class SessionService {
     return r;
   }
 
-  /** 正在运行的 Shipherd 总控的 head；没有在跑的是 null。 */
+  /** 正在运行的 Shipherd 总控的 head（开着好几个时是现任那个，BTL-313）；没有在跑的是 null。 */
   runningShipherd(): Session | null {
-    for (const [id] of this.openHeads()) {
-      const head = this.d.sessions.get(id);
-      if (head?.shipherd && head.ticketKey === null) return head;
-    }
-    return null;
+    return this.runningRole("shipherd");
+  }
+
+  /** 这个总控角色（`epic:<id>` 或 `shipherd`）现任的 head：开着或休眠着的优先（coordinator-role.ts）。寄给总控的东西用它。 */
+  currentCoordinator(role: string): Session | null {
+    const heads = this.openHeads();
+    return currentCoordinator(this.roleDeps(heads, (id) => !!this.d.sessions.get(id)?.hibernatedAt), role);
+  }
+
+  private runningRole(role: string): Session | null {
+    const heads = this.openHeads();
+    const c = currentCoordinator(this.roleDeps(heads, () => false), role);
+    return c && heads.has(c.id) ? c : null;
+  }
+
+  private roleDeps(heads: Map<string, string>, hibernated: (id: string) => boolean): CoordinatorDeps {
+    return { sessions: this.d.sessions, termOf: (id) => heads.get(id) ?? null, hibernated, lastUserInputAt: (t) => this.d.pty.lastUserInputAt(t) };
+  }
+
+  /** 开着两个以上的总控时，给现任那个打上标记（界面上显示）。 */
+  private markCurrent(sessions: SessionView[], role: string, heads: Map<string, string>): SessionView[] {
+    if (sessions.filter((s) => s.termId !== null && roleOfSession(s) === role).length < 2) return sessions;
+    const now = currentCoordinator(this.roleDeps(heads, () => false), role)?.id;
+    return sessions.map((s) => (s.id === now ? { ...s, current: true } : s));
   }
 
   /** 最近用过、没隐藏的 Shipherd 总控 session（巡检要开时恢复它）；没有是 null。 */
@@ -452,7 +473,7 @@ export class SessionService {
     const lessonRows = this.d.sessions.listLessonSessions();
     const roots = this.d.sessions.rootsOf(lessonRows.map((s) => s.id));
     const lessonSessions = lessonRows.map((s) => this.view(s, heads, roots));
-    return { workspaceDir: this.d.shipherdWorkspace ?? "", sessions, hiddenSessions, lessonSessions };
+    return { workspaceDir: this.d.shipherdWorkspace ?? "", sessions: this.markCurrent(sessions, "shipherd", heads), hiddenSessions, lessonSessions };
   }
 
   /**
@@ -571,10 +592,9 @@ export class SessionService {
     return null;
   }
 
-  /** 这个 feature 有终端在跑的总控（最近活动的那个）。 */
+  /** 这个 feature 有终端在跑的总控（开着好几个时是现任那个，BTL-313）。 */
   runningCoordinator(featureId: number): Session | null {
-    const heads = this.openHeads();
-    return this.d.sessions.listFeatureCoordinators(featureId).find((s) => s.coordinator && heads.has(s.id)) ?? null;
+    return this.runningRole(`epic:${featureId}`);
   }
 
   /** 在 feature 工作区里启动 claude，返回终端 id：恢复 head；没有 head 时新建一行，给了 fixes 就是修复 session，否则是总控。 */
@@ -869,7 +889,7 @@ export class SessionService {
           if (a) activity[t.key] = a;
         }
         return {
-          ...f, tickets: own, blocks: blocks.get(f.id) ?? [], sessions, hiddenSessions,
+          ...f, tickets: own, blocks: blocks.get(f.id) ?? [], sessions: this.markCurrent(sessions, `epic:${f.id}`, heads), hiddenSessions,
           waiting: sessions.some((s) => s.waitingForInput) || own.some((t) => t.waiting),
           summary: summaries.get(f.id) ?? null, ticketPrs, activity,
         };

@@ -225,6 +225,8 @@ export interface SessionView extends Session {
   wakeHold?: WakeHold | null;
   /** replaced_by 链的根 session id（第 4 层对话按它存）；换新、/clear 以后不变。没有更早的段时等于 id。 */
   rootId: string;
+  /** 现任总控（BTL-313）：同一个 epic（或全局）开着两个以上总控时才标，只标那一个。 */
+  current?: boolean;
 }
 
 export interface TicketView extends Ticket {

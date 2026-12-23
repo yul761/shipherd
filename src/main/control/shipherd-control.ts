@@ -355,11 +355,11 @@ export function shipherdControl(d: ControlHandlerDeps, h: ShipherdControlHelpers
       case "list_inbox":
         return ok({ ...b.inbox.view({ all: true }), messages: mailbox?.views({ shipherd: true }, b.shipherdSessions?.() ?? (self ? [self.id] : [])) ?? [] });
       case "refresh_session":
-        if (!fromOpenShipherd) return fail(M().ctlInboxNotYours);
+        if (!fromOpenShipherd) return fail(M().ctlNotOpenShipherd);
         return h.refreshSession(req, () => true);
       case "send_message": {
         // 只有开着的 Shipherd 总控自己能往别的终端里写。
-        if (!fromOpenShipherd) return fail(M().ctlInboxNotYours);
+        if (!fromOpenShipherd) return fail(M().ctlNotOpenShipherd);
         const target = resolveTarget(req);
         if ("error" in target) return fail(target.error);
         if (!mailbox) return fail(M().ctlStartUnavailable);
@@ -403,11 +403,11 @@ export function shipherdControl(d: ControlHandlerDeps, h: ShipherdControlHelpers
       case "stack_rebase":
       case "stack_layer_mode":
         // 改本地分支、可能推送：和 refresh_session 一样只接受开着的 Shipherd 总控自己发的。
-        if (!fromOpenShipherd) return fail(M().ctlInboxNotYours);
+        if (!fromOpenShipherd) return fail(M().ctlNotOpenShipherd);
         return d.stacks ? d.stacks.handle({ kind: "shipherd" }, req) : fail(M().ctlStacksOff);
       case "refresh_epic_summary": {
         // 会花额度：和 refresh_session 一样只接受开着的 Shipherd 总控自己发的。
-        if (!fromOpenShipherd) return fail(M().ctlInboxNotYours);
+        if (!fromOpenShipherd) return fail(M().ctlNotOpenShipherd);
         const s = b.summaries;
         if (!s) return fail(M().ctlSummaryUnavailable);
         const f = pickEpic(req.epic);

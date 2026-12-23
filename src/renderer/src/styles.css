@@ -185,6 +185,7 @@ button.link { border: none; background: transparent; padding: 0; color: inherit;
 .session { display: flex; gap: 6px; white-space: nowrap; }
 .session.active { border-color: var(--accent); }
 .session .action { color: var(--accent); }
+.session .current-coordinator { padding: 0 5px; border: 1px solid var(--accent); border-radius: 8px; color: var(--accent); font-size: 0.85em; }
 .session .label { max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
 .session.more { color: var(--muted); }
 .session-wrap { display: inline-flex; align-items: stretch; }

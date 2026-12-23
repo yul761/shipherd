@@ -21,6 +21,7 @@ interface HookPayload {
   cwd?: unknown;
   source?: unknown;
   prompt?: unknown;
+  transcript_path?: unknown;
 }
 
 /** 只有这些来源才是同一个终端里“换了 id 的延续”；其余视为嵌套的 claude 进程。 */
@@ -38,6 +39,8 @@ export function applyHookEnvelope(
     placement?: (ticketKey: string, cwd: string) => { repoId: number | null };
     /** cwd 恰好是哪个未归档 feature 的工作区：那里的 claude 是 feature 总控（设计文档 2026-10-26）。 */
     featureForCwd?: (cwd: string) => number | null;
+    /** 这个 transcript 是从哪些 session 接着来的（claude 写在开头的 derived-from，只认 /clear、compact）。 */
+    derivedFrom?: (transcriptPath: string) => string[];
   },
 ): HookEffect {
   // 晚间 handoff、早间刷新、MCP 探测这些 Shipherd 自己的 claude 进程也会触发用户级 hook，全部忽略。
@@ -78,6 +81,14 @@ export function applyHookEnvelope(
     if (key && cur && !cur.ticketKey && !cur.dismissed) sessions.setTicket(id, key, cwd ? (deps.placement?.(key, cwd).repoId ?? null) : null);
     if (!key && feature !== null && !fixes && cur && !cur.ticketKey && cur.featureId === null && !cur.dismissed) sessions.setFeature(id, feature);
   };
+
+  // /clear 的 SessionStart 丢了或者来晚了（BTL-313）：新对话的第一条输入、第一次停下时，按它的 transcript 补上接替链。
+  // 嵌套的 claude 的记录不会写着是从这个终端现在的 session 接来的。
+  const path = str(p.transcript_path);
+  if (prevHead && prevHead.id !== id && (event === "UserPromptSubmit" || event === "Stop") && path && deps.derivedFrom?.(path).includes(prevHead.id)) {
+    ensure();
+    if (sessions.get(id)) sessions.setReplacedBy(prevHead.id, id, "clear");
+  }
 
   switch (event) {
     case "SessionStart": {

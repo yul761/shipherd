@@ -404,3 +404,33 @@ describe("SessionsRepo.head (BTL-298)", () => {
     expect(spy).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("SessionsRepo coordinator role across /resume (BTL-313)", () => {
+  function withFeature() {
+    const w = setup();
+    w.db.prepare(`INSERT INTO features (id, name, workspace_dir, created_at) VALUES (1, 'f', '/w', 1)`).run();
+    const add = (id: string, o: { featureId?: number; coordinator?: boolean } = {}) =>
+      w.repo.insertIfAbsent({ id, ticketKey: null, cwd: "/w", origin: "shipherd", createdAt: 1, featureId: o.featureId ?? null, coordinator: o.coordinator });
+    return { ...w, add };
+  }
+
+  it("a plain conversation resumed in the coordinator's terminal becomes the coordinator", () => {
+    const { repo, add } = withFeature();
+    add("a", { featureId: 1, coordinator: true });
+    add("other");
+    repo.setReplacedBy("a", "other", "resume");
+    expect(repo.get("other")).toMatchObject({ coordinator: true, featureId: 1 });
+  });
+
+  it("resuming an earlier segment of the same chain does not make a cycle", () => {
+    const { repo, add } = withFeature();
+    add("a", { featureId: 1, coordinator: true });
+    add("b", { featureId: 1, coordinator: true });
+    repo.setReplacedBy("a", "b", "clear");
+    repo.setReplacedBy("b", "a", "resume");
+    expect(repo.head("b")?.id).toBe("a");
+    expect(repo.head("a")?.id).toBe("a");
+    expect(repo.get("a")?.replacedBy).toBeNull();
+    expect(repo.rootOf("a")).toBe("b");
+  });
+});

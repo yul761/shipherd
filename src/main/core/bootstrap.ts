@@ -142,6 +142,9 @@ import { HandoffRunner } from "../handoff/runner";
 import { hookCommand } from "../hooks/installer";
 import { HealthService } from "../hooks/health";
 import { applyHookEnvelope } from "../hooks/hook-events";
+import type { HookEnvelope } from "../../shared/hook-envelope";
+import { roleSuccessor } from "../sessions/coordinator-role";
+import { derivedFrom, findCleared } from "./transcript-origin";
 import { createFileLogger, type Logger } from "../logger";
 import { hubRoutes, memoryServers, pruneTerminalMcpConfigs, writeForkMcpConfig, removeFeatureMcpConfig, removeTerminalMcpConfig, removeTicketMcpConfigs, SESSIONS_AUTO_ALLOW, sessionsServer, type StdioServerSpec, writeShipherdMcpConfig, writeFeatureMcpConfig, writeTerminalMcpConfig, writeTicketMcpConfig } from "../memory/mcp-config";
 import { McpHub, spawnHub } from "../memory/mcp-hub";
@@ -2201,6 +2204,8 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
   // 上下文换新（计划 16）。它自己的两道 guard 不带 refreshing（R25），否则换新会挡住自己的下一步。
   // 自动换新还要等「需要你」的判断出结论：刚停下来问了问题的 session，结论出来之前不能当作不需要你。
   // 已经在换新的不等（R33）：/handoff 的回复还没判断完时照样往下走，真判断出需要你才停。
+  /** hook 事件的处理（下面 HookInbox 的 handle）；建好之前为 null。 */
+  let handleHook: ((env: HookEnvelope) => void) | null = null;
   const refresher = new SessionRefresher({
     guard: new DeliveryGuard({
       ...guardDeps,
@@ -2212,6 +2217,17 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     activity: (id) => activityMonitor.get(id),
     kindOf: (s) => refreshKindOf(s, gateTerm(s.id) !== null),
     contextOf,
+    // /clear 的 SessionStart 没到（BTL-313）：按磁盘上的 transcript 找到清出来的那段，当作一次迟到的 SessionStart 处理。
+    linkCleared: async (oldHeadId, termId, since) => {
+      const old = transcriptLocator.find(oldHeadId);
+      const id = old ? await findCleared(old, oldHeadId, since) : null;
+      if (id === null || !handleHook) return false;
+      handleHook({
+        v: 1, receivedAt: Date.now(), ticket: null, shipherdSession: termId,
+        payload: { hook_event_name: "SessionStart", source: "clear", session_id: id, cwd: sessions.get(oldHeadId)?.cwd ?? "" },
+      } as HookEnvelope);
+      return sessions.head(termId)?.id === id;
+    },
     threshold: () => refreshThreshold(settings),
     // 和 HealthService 装命令的是同一个文件；Shipherd 的旧版本也算（C1）。读不了当作不是 Shipherd 的（不换新）。
     handoffCommandReady: () =>
@@ -2334,19 +2350,8 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
       if (hibernator && isHibernated(id)) void hibernator.wake(id, o.byUser ? "user" : "delivery", { urgent: o.urgent });
       else if (resumer && hasSessionMail(id)) void resumer.request(id, "mail");
     },
-    // 关着的总控的角色由谁担着（BTL-279）：新开的全局总控、同一个 epic 开着的另一个总控。回复和汇报改投给它。
-    successor: (id) => {
-      // 担着哪个总控角色：和大脑摘要（roleOfSession）同一个判断。
-      const h = sessions.head(id);
-      const role = roleOfSession(h);
-      if (!h || role === null) return null;
-      if (role === "shipherd") {
-        const r = sessionService.runningShipherd();
-        return r && r.id !== h.id ? r.id : null;
-      }
-      if (h.featureId === null) return null;
-      return sessions.listFeatureCoordinators(h.featureId).find((x) => x.id !== h.id && x.coordinator && x.replacedBy === null && !x.dismissed && gateTerm(x.id) !== null)?.id ?? null;
-    },
+    // 寄给总控的东西按角色找现任（BTL-279、BTL-313）：新开的全局总控、同一个 epic 新开的总控。原来写给谁只决定是哪个角色。
+    successor: (to) => roleSuccessor(sessions, (role) => sessionService.currentCoordinator(role), to),
     delivered: (m) => {
       patrolTurns.messageDelivered(sessions.head(m.toSession)?.id ?? m.toSession, m);
       resumer?.delivered(m);
@@ -3529,7 +3534,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     dir: paths.inbox,
     badDir: paths.inboxBad,
     log: (m) => logger(m),
-    handle: (env) => {
+    handle: (handleHook = (env: HookEnvelope) => {
       // 信箱 hook 送完了（BTL-245）：马上清扫这个终端的 .done，记成送达。
       const mp = env.payload && typeof env.payload === "object" ? (env.payload as { hook_event_name?: unknown }) : null;
       if (mp?.hook_event_name === MAILBOX_EVENT) {
@@ -3550,7 +3555,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
       const effect = applyHookEnvelope(env, {
         sessions, tickets, transcriptState: (id) => transcriptLocator.state(id),
         placement: (key, cwd) => ticketService.placement(key, cwd),
-        featureForCwd,
+        featureForCwd, derivedFrom,
       });
       // Stop 之后看这一轮有没有 /handoff 的输出（异步；失败只记日志，不影响 hook 处理）。
       const stop = stopFromEnvelope(env);
@@ -3637,7 +3642,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
             .catch((e: unknown) => logger("reading a session's branch failed", e));
         }
       }
-    },
+    }),
   });
 
   // before-quit 里先停换新再关终端：终端关掉时正在等的换新不再输入、不再读库（will-quit 里数据库就关了），也不当作失败。

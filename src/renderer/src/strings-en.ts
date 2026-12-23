@@ -702,6 +702,8 @@ export const EN: UiStrings = {
   confirmRemove: "Remove",
   add: "Add",
   coordinator: "Coordinator",
+  currentCoordinator: "Current",
+  currentCoordinatorHint: "With more than one coordinator open, reports and replies go to the current one (last typed into, or newest opened)",
   newCoordinator: "Coordinator session",
   pickRepo: "Choose repo",
   spawnedByCoordinator: "Started by the coordinator",
