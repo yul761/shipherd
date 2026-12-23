@@ -507,7 +507,7 @@ export function registerIpc(d: IpcDeps): void {
   handle(IPC.workflowTicket, (key: unknown) => d.workflow?.ticket(key) ?? null);
   handle(IPC.workflowFeature, (id: unknown) => d.workflow?.feature(id) ?? null);
   handle(IPC.shipherdView, () => d.sessionService.shipherdView());
-  handle(IPC.dailyBrief, (_e, day: unknown) => d.dailyBrief(typeof day === "string" && /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : undefined));
+  handle(IPC.dailyBrief, (day: unknown) => d.dailyBrief(typeof day === "string" && /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : undefined));
   handle(IPC.messagesList, (raw: unknown): MessageView[] => d.messages(messageScopeArg(raw)));
   handle(IPC.messagesDeliverNow, async (raw: unknown): Promise<DeliverNowResult> => {
     const r = await d.deliverNow(messageIdArg(raw));

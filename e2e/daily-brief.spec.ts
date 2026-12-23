@@ -94,3 +94,24 @@ for (const lang of ["zh", "en"] as const) {
     }
   });
 }
+
+test("picking an earlier day shows that day's saved brief, not today's (BTL-319)", async ({ makeSandbox, launch }) => {
+  const s = makeSandbox();
+  const first = await launch(s);
+  await completeWizard(first.page, s);
+  await first.app.close();
+  const d = new Date(Date.now() - 24 * 3_600_000);
+  const day = [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
+  const saved = {
+    day, generatedAt: d.getTime(), since: d.getTime() - 3_600_000, attention: [], doing: [], unattended: [],
+    done: [{ ticketKey: "OLD-1", featureId: null, epic: null, title: "old work", target: null, how: "merged", what: "old work", prs: [], at: d.getTime() }],
+  };
+  const db = new DatabaseSync(join(s.shipherdHome, "app.db"));
+  db.prepare("INSERT OR REPLACE INTO daily_briefs (day, generated_at, payload) VALUES (?, ?, ?)").run(day, saved.generatedAt, JSON.stringify(saved));
+  db.close();
+  const { page } = await launch(s);
+  const brief = await openShipherd(page, S.shipherdNav);
+  await expect(brief).toContainText(S.brief.nothing);
+  await brief.getByRole("combobox", { name: S.brief.history }).selectOption(day);
+  await expect(brief.locator(".brief-done")).toContainText("OLD-1");
+});
