@@ -18,25 +18,23 @@ const make = () => {
 };
 
 describe("LoopPolicies", () => {
-  it("defaults to everything off", () => {
+  it("has no switch for the comment and CI loop: it is always on (BTL-320)", () => {
     const p = make();
-    expect(p.forSlug("o/r")["comments.enabled"]).toBe(false);
-    expect(p.forSlug(null)["ci.enabled"]).toBe(false);
-    expect(p.anyEnabled("ci.enabled")).toBe(false);
+    expect(p.forSlug("o/r")).not.toHaveProperty("comments.enabled");
+    expect(p.forSlug(null)).not.toHaveProperty("ci.enabled");
   });
 
   it("layers global, product and repo overrides", () => {
     const p = make();
-    p.setLayer({ kind: "global" }, { "ci.enabled": true, "ci.maxReruns": 1 });
-    p.setLayer({ kind: "product", productId: 1 }, { "ci.maxReruns": 3, "comments.enabled": true });
-    p.setLayer({ kind: "repo", slug: "o/s" }, { "comments.enabled": false, "ci.flakyTests": ["e2e"] });
-    expect(p.forSlug("o/r")).toMatchObject({ "ci.enabled": true, "ci.maxReruns": 3, "comments.enabled": true });
-    expect(p.forSlug("o/s")).toMatchObject({ "ci.maxReruns": 3, "comments.enabled": false, "ci.flakyTests": ["e2e"] });
-    expect(p.forSlug("x/y")).toMatchObject({ "ci.maxReruns": 1, "comments.enabled": false });
-    expect(p.anyEnabled("comments.enabled")).toBe(true);
+    p.setLayer({ kind: "global" }, { "ci.useModel": false, "ci.maxReruns": 1 });
+    p.setLayer({ kind: "product", productId: 1 }, { "ci.maxReruns": 3, "comments.reply": false });
+    p.setLayer({ kind: "repo", slug: "o/s" }, { "comments.reply": true, "ci.flakyTests": ["e2e"] });
+    expect(p.forSlug("o/r")).toMatchObject({ "ci.useModel": false, "ci.maxReruns": 3, "comments.reply": false });
+    expect(p.forSlug("o/s")).toMatchObject({ "ci.maxReruns": 3, "comments.reply": true, "ci.flakyTests": ["e2e"] });
+    expect(p.forSlug("x/y")).toMatchObject({ "ci.maxReruns": 1, "comments.reply": true });
     const v = p.view({ kind: "repo", slug: "o/s" });
     expect(v.keys.find((k) => k.key === "ci.maxReruns")).toMatchObject({ effective: 3, origin: { kind: "product", productId: 1, name: "Alpha" }, override: null });
-    expect(v.keys.find((k) => k.key === "comments.enabled")).toMatchObject({ effective: false, origin: { kind: "repo", slug: "o/s" }, override: false });
+    expect(v.keys.find((k) => k.key === "comments.reply")).toMatchObject({ effective: true, origin: { kind: "repo", slug: "o/s" }, override: true });
     expect(v.keys.find((k) => k.key === "comments.human")).toMatchObject({ effective: "review", origin: { kind: "default" } });
   });
 

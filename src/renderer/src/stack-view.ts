@@ -1,7 +1,7 @@
 import {
   parseStackOverrides, STACK_MERGE_METHODS, STACK_OVERVIEWS, STACK_POLICY_DEFAULTS, StackPolicyError, stackIntRange,
   type StackLayerView, type StackNoticeInfo, type StackPolicyKey, type StackPolicyKeyView, type StackPolicyOverrides, type StackPolicyValue,
-  type StackEpicNote, type StackPolicyView, type StackRunView, type StackView,
+  type StackPolicyView, type StackRunView, type StackView,
 } from "../../shared/stacks";
 import { resetClock } from "./availability-view";
 import type { UiStrings } from "./strings";
@@ -29,19 +29,9 @@ export function stackNoticeText(n: StackNoticeInfo, S: UiStrings): string {
   }
 }
 
-/** 栈卡片上 autoRebase 的那句话（BTL-278：epic 档位定的要说出来）；开着、按策略开的不说。 */
+/** 栈卡片上 autoRebase 的那句话；开着的不说。 */
 export function stackAutoRebaseNote(s: StackView, S: UiStrings): string | null {
-  if (s.autoRebaseBy === "explicit_off") return S.sk.autoRebaseExplicitOff;
-  if (s.autoRebaseBy === "epic") return s.autoRebase ? S.sk.autoRebaseEpicOn : S.sk.autoRebaseEpicOff;
   return s.autoRebase ? null : S.sk.autoRebaseOff;
-}
-
-/** 设置页：这个范围里被 epic 档位打开的栈、epic 要开却被明确关掉的栈。 */
-export function stackEpicLines(n: StackEpicNote | undefined, S: UiStrings): string[] {
-  const out: string[] = [];
-  if (n?.on.length) out.push(S.sk.epicOn(n.on.join(", ")));
-  if (n?.ignored.length) out.push(S.sk.epicIgnored(n.ignored.join(", ")));
-  return out;
 }
 
 /** 最近一次 rebase 的一行字（没有为 null），外加冲突和没推的分支。 */

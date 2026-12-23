@@ -42,9 +42,6 @@ describe("which tickets the stack service works for (BTL-278 review)", () => {
     const owned = block("const stackOwned = ", "\n  };");
     expect(owned).toContain("stackTicketLive(tickets.get(r.ticketKey))");
     expect(owned).not.toMatch(/archivedAt === null/);
-    const auto = block("autoRebaseRepos: () =>", "\n    ],");
-    expect(auto).toContain("stackTicketLive(t)");
-    expect(auto).not.toMatch(/archivedAt === null/);
   });
 });
 

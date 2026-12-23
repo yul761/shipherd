@@ -152,8 +152,6 @@ export interface StackPolicyKeyView {
 export interface StackPolicyView {
   scope: PolicyScope;
   keys: StackPolicyKeyView[];
-  /** 这个范围里 autoRebase 被 epic 档位盖过的栈（BTL-278；index.ts 从栈服务补上）。 */
-  epic?: StackEpicNote;
 }
 
 export interface StackPolicyLayer {
@@ -244,24 +242,11 @@ export interface StackView {
   mergeMethod: "squash" | "merge" | null;
   /** 生效的策略里最常看的几个。 */
   autoRebase: boolean;
-  /**
-   * autoRebase 是谁定的（BTL-278）：policy = 三层策略；epic = 层所在的 epic 选了档位（半自动打开、手动关掉）；
-   * explicit_off = epic 是半自动，但仓库或产品层明确关了，按关。
-   */
-  autoRebaseBy: StackAutoRebaseBy;
   overviewUrl: string | null;
   layers: StackLayerView[];
   lastRun: StackRunView | null;
   /** 最近一次留了备份的 run（「从备份恢复」用）。 */
   restorable: StackRunView | null;
-}
-
-export type StackAutoRebaseBy = "policy" | "epic" | "explicit_off";
-
-/** 设置页：这个范围里 autoRebase 被 epic 档位打开的栈，和 epic 想开、被明确关掉的栈（名字）。 */
-export interface StackEpicNote {
-  on: string[];
-  ignored: string[];
 }
 
 export interface StacksFilter {

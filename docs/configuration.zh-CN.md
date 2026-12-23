@@ -9,7 +9,7 @@ Shipherd 没有配置文件。所有设置都在 **设置** 页里改，存在 `
 设置页有六个标签：
 
 1. **基本**：[常规](#常规)和[记忆（StateCore）](#记忆statecore)，从对话里记决定的开关也在这里。
-2. **自动化**：见[自动化档位](#自动化档位)。
+2. **自动化**：可选功能的开关。
 3. **工作流程**：见[工作流程](#工作流程)。
 4. **高级**：十组，每组默认收起，点开才展开：**定时与状态**、**Session 与内存**、**模型路由**、**后台任务**、**评论与 CI**、**就绪和风险**、**栈**、**打断与通知** 和 **对外动作**。下面各节写的是这些组里的设置。
 5. **健康检查**：见[健康检查](#健康检查)；安装、卸载 hook 也在这里。
@@ -19,32 +19,16 @@ Shipherd 没有配置文件。所有设置都在 **设置** 页里改，存在 `
 
 对外动作仍然记在本地数据库里（`external_action_audit`），应用里没有单独的页面列它们。
 
-## 自动化档位
-
-设置页顶上的 **自动化** 标签决定 Shipherd 自己做多少事。
-
-| 设置 | 键 | 默认值 | 可填的值和说明 |
-|------|----|--------|----------------|
-| 自动化档位 | `automationLevel` | `manual` | `manual` 或 `semi`。**全自动（以后）** 会显示，但还不能选。选一档会把它管的开关（见下面）写成这一档的预设，别的都不动。再选一次同一档，会把这些开关恢复成预设。 |
-
-- **手动。** 受管的开关全关：评论、CI、栈都等你处理。
-- **半自动。** PR 评论转给 session，不回复、不标 resolved（`comments.enabled` 开，`comments.reply` 和 `comments.resolve` 关）。看起来不稳定的 CI 失败重跑一次（`ci.enabled` 开，`ci.maxReruns` 为 1，`externalCiRerun` 开）。栈自动 rebase，Shipherd 推送、强推并开 PR（`autoRebase` 开，`externalBranchPush`、`externalForcePush`、`externalPrOpen` 开）。
-- **Shipherd 自己从不合并**，哪一档都一样：合并由你或某个 session 来做，[工作流程](#工作流程)可以规定谁能合。对外动作照样记进[审计](#对外动作)。
-
-一个个开关收在默认折叠的 **高级：一个个开关** 里，和 **高级** 标签里对应的设置是同一个。只要有受管的开关和存的档位对不上（全局层，或者[评论与 CI](#评论与-ci)、[栈](#栈)的仓库层），档位就显示 **自定义**，并写着有几个开关不一样。点档位只改全局那一层，所以这个标签会列出自己的设置不一样的仓库；它们照旧在 **高级** 标签里改。
-
-**epic 档位。** epic 页标题旁边有 **epic 档位** 下拉框：**跟随全局**（默认）、**手动** 或 **半自动**。epic 自己选的档位只管它的 ticket，对这些 ticket 盖过受管开关在全局、仓库两层的设置。它存在 epic 上，不是一项设置。一个栈里每个 ticket 所在的 epic 都自己选了同一档时，这个栈才按那一档；档位混着的栈按原来的开关。
-
 ## 工作流程
 
-**工作流程** 标签设一个 ticket 要走哪些步骤；Shipherd 拿它们做什么，见 [Shipherd 是怎么工作的](how-it-works.zh-CN.md#工作流程)。工作流程单独存放，不算这里列出的设置项。一层都没设时，标签上写着「还没设任何一层，ticket 照原来的方式做。」
+**工作流程** 标签设一个 ticket 要走哪些步骤；Shipherd 拿它们做什么，见 [Shipherd 是怎么工作的](how-it-works.zh-CN.md#工作流程)。工作流程单独存放，不算这里列出的设置项。一层都没设时，标签上写着「还没设任何一层，ticket 按默认流程做。」默认流程是 **写代码**、**自我 review**、**开 PR**、**CI 通过**、**bot review**、**处理意见**、**人工 review**，合并由你来
 
 - **层。** **加一层**，选 **全局**、**仓库**、**epic** 或 **ticket**。对一个 ticket 生效的层里，最下面那层说了算，整个替换上面的层。**改** 和 **清掉** 修改或去掉一层。
 - **步骤。** 从预设（**快速** 或 **严格**）开始，改过步骤后显示 **自定义**；再 **加一步**、**上移**、**下移** 或 **去掉**。**开 PR** 可以选 **先开 draft**。**bot review** 和 **再请 review** 要选 **请谁**（Copilot 或 Codex），**再请 review** 还有 **最多几轮**（1 到 5，默认 2）。**合并** 选 **总控合** 或 **我自己合**，而且必须是最后一步。没有 **合并** 这一步时，session 都不能合，要你自己合。
 - **说明。** 每一步可以写 **这一步的要求**（最多 2000 字），整个流程可以写 **整体说明**（最多 4000 字）。它们原样发给 session，所以太长的流程存不了。
 - **用 Claude 设置** 打开 **全局总控**，输入框里已经填好「帮我设一下 ticket 的工作流程：」；把话说完，它会用 `set_workflow` 设好。
 
-流程走到 **bot review** 时，ticket 是 **半自动**、并且 **请 bot review**（`externalPrReviewRequest`，默认关，在[对外动作](#对外动作)里）开着，Shipherd 才按这一步的 **请谁** 自己去请：请 Copilot review，或者在 PR 上评论 `@codex review`。否则提醒 session 自己去请。流程里有 **bot review**、**处理意见**、**再请 review** 或 **人工 review** 时，它的 ticket 也会打开评论循环，review 评论会转给 session；回复要不要发到 GitHub，仍然看 **回复 review 评论** 这个开关。
+流程走到 **bot review** 时，**请 bot review**（`externalPrReviewRequest`，默认关，在[对外动作](#对外动作)里）开着，Shipherd 就按这一步的 **请谁** 自己去请：请 Copilot review，或者在 PR 上评论 `@codex review`。否则提醒 session 自己去请。review 评论一律转给 session；回复要不要发到 GitHub，看 **回复 review 评论** 这个开关。
 
 ## 健康检查
 
@@ -380,11 +364,11 @@ session 撞到某个模型的限额（提示里点名了 Fable、Opus、Sonnet�
 
 ## 评论与 CI
 
-**设置 → 高级 → 评论与 CI** 管两个闭环，让 PR 不用你来回传话也能往前走。两个都默认关；关着时 Shipherd 和以前一样。每个键都能在全局、仓库两层设置，按键合并（仓库自己的值，否则全局的，否则默认值）。
+**设置 → 高级 → 评论与 CI** 管两个闭环，让 PR 不用你来回传话也能往前走。两个都常开；要往 GitHub 上做的事，仍要打开[对外动作](#对外动作)里对应的开关。每个键都能在全局、仓库两层设置，按键合并（仓库自己的值，否则全局的，否则默认值）。
 
 ### 评论闭环
 
-`comments.enabled` 开着的仓库，PR 监视每读一次开着的 PR，Shipherd 就读它的 review thread、review 正文和 PR 评论，把每条新评论分成四类：
+PR 监视每读一次开着的 PR，Shipherd 就读它的 review thread、review 正文和 PR 评论，把每条新评论分成四类：
 
 - **要改**：要求改代码；
 - **提问**：reviewer 在问问题；
@@ -401,7 +385,6 @@ push 之后，Shipherd 在新的 head 上核对送出去的每条评论：行内
 
 | 键 | 默认值 | 取值 | 作用 |
 |----|--------|------|------|
-| `comments.enabled` | `false` | `true` / `false` | 启用评论闭环 |
 | `comments.copilot` | `auto` | `auto` / `review` / `off` | Copilot 的评论怎么办：送进 session、先给你看、不处理 |
 | `comments.human` | `review` | `auto` / `review` / `off` | 人的评论怎么办，同上 |
 | `comments.questions` | `user` | `user` / `session` | 提问等你回答，还是送进 session |
@@ -414,7 +397,7 @@ push 之后，Shipherd 在新的 head 上核对送出去的每条评论：行内
 
 ### CI 分类
 
-仓库的 `ci.enabled` 开着时，CI 失败的结论先分类再告诉 session。失败的检查按 workflow run 分组；不是 GitHub Actions run 的检查照旧送。先用规则：
+CI 失败的结论先分类再告诉 session。失败的检查按 workflow run 分组；不是 GitHub Actions run 的检查照旧送。先用规则：
 
 - **环境问题**：run 没分到 runner，或者在准备 job 时就失败了；日志匹配内置的环境类关键字（网络超时、DNS 错误、包仓库或限流错误、runner 被关、磁盘满）或 `ci.envPatterns`；或者失败的那一步在安装、checkout、下载，日志看着像网络问题；
 - **代码问题**：日志匹配内置的代码类关键字（类型错误、断言、测试失败、lint 或编译错误）或 `ci.codePatterns`。同时命中两类时按代码问题算；
@@ -430,7 +413,6 @@ push 之后，Shipherd 在新的 head 上核对送出去的每条评论：行内
 
 | 键 | 默认值 | 取值 | 作用 |
 |----|--------|------|------|
-| `ci.enabled` | `false` | `true` / `false` | 启用 CI 分类 |
 | `ci.maxReruns` | `2` | 整数 0–5 | 同一个失败最多自动重跑几次 |
 | `ci.useModel` | `true` | `true` / `false` | 规则判断不了时问模型 |
 | `ci.envPatterns` | 无 | 列表 | 额外的、算环境问题的日志模式 |

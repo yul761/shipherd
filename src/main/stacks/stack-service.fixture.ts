@@ -112,7 +112,7 @@ export function world(o: { mode?: StackRunMode; allow?: (k: ExternalActionKind, 
         if (!ran) return { ran: false as const, auditId: 1 };
         return { ran: true as const, value: await run(), auditId: 1 };
       },
-      allowed: (k, scope) => allow(k, scope),
+      allowed: (k) => allow(k),
     },
     workRoot: join(tempDir("shipherd-stackwork-"), "stack-work"),
     execPath: process.execPath,

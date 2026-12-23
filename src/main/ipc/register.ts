@@ -50,11 +50,10 @@ import type { workflowHandlers } from "../workflow/workflow-ipc";
 import type { DevSender } from "../conversation/dev-send";
 import { settingsHandlers } from "./settings-handlers";
 import { featurePolicyHandlers, featurePolicyLayers } from "./feature-policy-handlers";
-import { isAutomationLevel, type AutomationLevel, type AutomationState } from "../../shared/automation";
 import type { FeaturePolicyState } from "../../shared/feature-rows";
 import { interruptsActionArg, type InterruptsFacade } from "../interrupts/facade";
 import type { InterruptsActResult, InterruptsState, ProfileScan } from "../../shared/interrupts";
-import { addRepoArg, automationLevelArg, closeRetryArg, closeTicketArg, backgroundActionArg, commentActionArg, flakyActionArg, loopSetArg, routingActionArg, switchModelArg, boolArg, ciItemArg, turnFilterArg, turnSendArg, createFeatureArg, createTicketArg, dirArg, featureIdArg, featureNameArg, inboxAnswerArg, inboxBehalfArg, inboxIdArg, inboxScopeArg, messageScopeArg, prStagesScopeArg, prUrlArg, openShipherdArg, openFeatureArg, openFixArg, repoIdArg, sessionIdArg, sessionIdsArg, ticketKeyArg, updateRepoArg, updateTicketArg, policyScopeArg, versionArg, relayUrlArg, stacksFilterArg, stackIdArg, stackLayerModeArg, stackPolicySetArg, prPolicySetArg, reportsPageArg, feedbackOpenArg, linkUrlArg, messageIdArg, flowIdArg, flowActArg } from "./validate";
+import { addRepoArg, closeRetryArg, closeTicketArg, backgroundActionArg, commentActionArg, flakyActionArg, loopSetArg, routingActionArg, switchModelArg, boolArg, ciItemArg, turnFilterArg, turnSendArg, createFeatureArg, createTicketArg, dirArg, featureIdArg, featureNameArg, inboxAnswerArg, inboxBehalfArg, inboxIdArg, inboxScopeArg, messageScopeArg, prStagesScopeArg, prUrlArg, openShipherdArg, openFeatureArg, openFixArg, repoIdArg, sessionIdArg, sessionIdsArg, ticketKeyArg, updateRepoArg, updateTicketArg, policyScopeArg, versionArg, relayUrlArg, stacksFilterArg, stackIdArg, stackLayerModeArg, stackPolicySetArg, prPolicySetArg, reportsPageArg, feedbackOpenArg, linkUrlArg, messageIdArg, flowIdArg, flowActArg } from "./validate";
 import { M } from "../strings";
 import type { ClaudeAvailability } from "../claude/availability";
 import type { AvailabilityView } from "../../shared/availability";
@@ -219,12 +218,6 @@ export interface IpcDeps {
   detectTrackerTools: () => Promise<McpProbe>;
   /** 设置 › 功能：三张策略表各读一次（UI 重做第 6 层）。 */
   featurePolicy: () => FeaturePolicyState;
-  /** 自动化档位（BTL-247）：设置页的显示、套用全局预设、epic 自己选的档位。 */
-  automation: {
-    state(): AutomationState;
-    apply(level: AutomationLevel): void;
-    setFeatureLevel(featureId: number, level: AutomationLevel | null): void;
-  };
   /** 工作流程（BTL-273）：设置页的分层、ticket 和 epic 的流程条。 */
   workflow?: ReturnType<typeof workflowHandlers>;
   /** 渲染进程请求的入口（BTL-310：核心进程里是渲染进程 port 的路由表）。 */
@@ -406,12 +399,6 @@ export function registerIpc(d: IpcDeps): void {
     const r = await d.sessionService.openFeature(openFeatureArg(raw));
     d.notify();
     return r;
-  });
-  // 自动化档位（BTL-247）
-  handle(IPC.automationState, (): AutomationState => d.automation.state());
-  handle(IPC.featuresSetAutomationLevel, (id: unknown, level: unknown) => {
-    d.automation.setFeatureLevel(featureIdArg(id), automationLevelArg(level));
-    d.notify();
   });
   // 工作流程（BTL-273）：没接上时读到的是「没设」，改的话报错。
   handle(IPC.workflowState, () => d.workflow?.state() ?? { layers: [], targets: { products: [], repos: [], features: [], tickets: [] } });
@@ -665,9 +652,6 @@ export function registerIpc(d: IpcDeps): void {
 
   const settingsIpc = settingsHandlers({
     ...d,
-    applyAutomationLevel: (level) => {
-      if (isAutomationLevel(level)) d.automation.apply(level);
-    },
   });
   handle(IPC.settingsGet, settingsIpc.get);
   handle(IPC.settingsSet, settingsIpc.set);

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Db } from "../db/database";
 import { memDb } from "../test-utils";
-import { readFeaturePolicy, readGovernedLayers } from "./feature-policy";
+import { readFeaturePolicy } from "./feature-policy";
 
 type Table = "loop_policies" | "stack_policies" | "intake_policies";
 
@@ -20,25 +20,22 @@ describe("readFeaturePolicy", () => {
   it("reads the global value from the global layer and falls back to the default", () => {
     const db = memDb();
     let s = readFeaturePolicy(db, noName);
-    expect(s.globals).toEqual({ "loop:ci.enabled": false, "loop:comments.enabled": false, "stacks:autoRebase": false });
+    expect(s.globals).toEqual({ "stacks:autoRebase": false });
     expect(s.overrides).toEqual([]);
-    layer(db, "loop_policies", { kind: "global" }, { "ci.enabled": true });
     layer(db, "stack_policies", { kind: "global" }, { autoRebase: true });
     s = readFeaturePolicy(db, noName);
-    expect(s.globals["loop:ci.enabled"]).toBe(true);
-    expect(s.globals["loop:comments.enabled"]).toBe(false);
     expect(s.globals["stacks:autoRebase"]).toBe(true);
     expect(s.overrides).toEqual([]);
   });
 
   it("lists non-global layers that set a feature key, with labels", () => {
     const db = memDb();
-    layer(db, "loop_policies", { kind: "repo", slug: "acme/web" }, { "comments.enabled": true, "ci.maxReruns": 3 });
+    layer(db, "stack_policies", { kind: "repo", slug: "acme/web" }, { autoRebase: true, behindCommits: 3 });
     layer(db, "stack_policies", { kind: "product", id: 9 }, { autoRebase: false });
     const s = readFeaturePolicy(db, (id) => (id === 4 ? "Shop" : null));
     expect(s.overrides).toEqual(
       expect.arrayContaining([
-        { family: "loop", key: "comments.enabled", scope: { kind: "repo", slug: "acme/web" }, label: "acme/web", value: true },
+        { family: "stacks", key: "autoRebase", scope: { kind: "repo", slug: "acme/web" }, label: "acme/web", value: true },
         { family: "stacks", key: "autoRebase", scope: { kind: "product", productId: 9 }, label: "#9", value: false },
       ]),
     );
@@ -50,13 +47,12 @@ describe("readFeaturePolicy", () => {
     layer(db, "intake_policies", { kind: "global" }, { enabled: true, autoStart: true });
     layer(db, "intake_policies", { kind: "product", id: 4 }, "{not json");
     expect(readFeaturePolicy(db, noName).overrides).toEqual([]);
-    expect(readGovernedLayers(db, noName)).toEqual([]);
   });
 
   it("drops garbage in stored overrides instead of throwing", () => {
     const db = memDb();
-    layer(db, "loop_policies", { kind: "repo", slug: "a/bad" }, "{not json");
-    layer(db, "loop_policies", { kind: "repo", slug: "a/odd" }, { "ci.enabled": "yes", nonsense: true });
+    layer(db, "stack_policies", { kind: "repo", slug: "a/bad" }, "{not json");
+    layer(db, "stack_policies", { kind: "repo", slug: "a/odd" }, { autoRebase: "yes", nonsense: true });
     layer(db, "stack_policies", { kind: "global" }, "[]");
     const s = readFeaturePolicy(db, noName);
     expect(s.overrides).toEqual([]);
@@ -65,7 +61,7 @@ describe("readFeaturePolicy", () => {
 
   it("reads 500 repo layers with a single pass", () => {
     const db = memDb();
-    for (let i = 0; i < 500; i++) layer(db, "loop_policies", { kind: "repo", slug: `o/r${i}` }, { "ci.enabled": i % 2 === 0 });
+    for (let i = 0; i < 500; i++) layer(db, "stack_policies", { kind: "repo", slug: `o/r${i}` }, { autoRebase: i % 2 === 0 });
     const prepared: string[] = [];
     const counting = new Proxy(db, {
       get(target, prop) {
@@ -79,18 +75,8 @@ describe("readFeaturePolicy", () => {
     });
     const s = readFeaturePolicy(counting, noName);
     expect(s.overrides).toHaveLength(500);
-    expect(prepared).toHaveLength(2);
-    for (const t of ["loop_policies", "stack_policies"]) expect(prepared.filter((q) => q.includes(t))).toHaveLength(1);
+    expect(prepared).toHaveLength(1);
+    expect(prepared[0]).toContain("stack_policies");
   });
 });
 
-describe("readGovernedLayers", () => {
-  it("lists every layer that sets a governed key, with only the governed keys", () => {
-    const db = memDb();
-    layer(db, "loop_policies", { kind: "global" }, { "ci.maxReruns": 1, "ci.flakyTests": ["a"] });
-    layer(db, "loop_policies", { kind: "repo", slug: "acme/web" }, { "ci.useModel": false });
-    expect(readGovernedLayers(db, (id) => (id === 4 ? "Shop" : null))).toEqual([
-      { family: "loop", scope: "global", label: "", values: { "ci.maxReruns": 1 } },
-    ]);
-  });
-});

@@ -74,7 +74,7 @@ describe("StackService.define", () => {
     expect(await w.svc.detect(w.repo)).toEqual([]);
   });
 
-  it("detects stacks on tick in a repo of a semi epic even with autoRebase off everywhere (BTL-247)", async () => {
+  it("detects stacks on tick only once autoRebase is on somewhere", async () => {
     const w = world({ autoRebase: false });
     for (const [i, b] of BRANCHES.entries()) {
       fake.prs.set(10 + i, { number: 10 + i, url: `https://github.com/acme/app/pull/${10 + i}`, state: "OPEN", isDraft: i > 0, title: b, body: "", base: i ? BRANCHES[i - 1]! : "main", head: b, headSha: null, labels: [] });
@@ -82,7 +82,7 @@ describe("StackService.define", () => {
     w.deps.repos = () => [w.repo];
     await w.svc.tick();
     expect(w.repoT.list()).toEqual([]);
-    w.deps.autoRebaseRepos = () => [w.repo];
+    w.policy.setLayer({ kind: "global" }, { autoRebase: true });
     w.advance(24 * 3_600_000);
     await w.svc.tick();
     expect(w.repoT.list()).toHaveLength(1);
@@ -363,22 +363,6 @@ describe("StackService switches", () => {
     expect(w.external.filter((e) => e.kind === "force_push")).toEqual([]);
   });
 
-  it("lets an epic's own automation level decide autoRebase from the unmerged layers' tickets (BTL-247)", async () => {
-    const w = world({ autoRebase: false });
-    const id = await defineAll(w);
-    const seen: (string | null)[][] = [];
-    let level: "semi" | "manual" | null = "semi";
-    w.deps.overlay = (base, keys) => (seen.push(keys), level === null ? base : { ...base, autoRebase: level === "semi" });
-    expect(w.svc.policyOf(w.repoT.get(id)!).autoRebase).toBe(true);
-    expect(seen.at(-1)).toEqual(["A", "B", "C", "D"]);
-    level = "manual";
-    expect(w.svc.policyOf(w.repoT.get(id)!).autoRebase).toBe(false);
-    w.deps.overlay = () => {
-      throw new Error("boom");
-    };
-    expect(w.svc.policyOf(w.repoT.get(id)!).autoRebase).toBe(false);
-  });
-
   it("rebases locally but neither pushes nor opens PRs with the outward switches off, then catches up", async () => {
     let on = false;
     const w = world({ allow: () => on });
@@ -402,26 +386,6 @@ describe("StackService switches", () => {
     on = true;
     await w.svc.rebaseNow(id);
     await w.svc.tick();
-    expect(w.remoteTip("b")).toBe(w.tip("b"));
-    expect(fake.calls.filter((c) => c.fn === "prCreate")).toHaveLength(1);
-  });
-});
-
-describe("StackService per-ticket switches (BTL-247)", () => {
-  it("catches up pushes and the bottom PR when only the layers' tickets are allowed", async () => {
-    let on = false;
-    // 全局关着；只有带 ticket 的判断（epic 档位盖上去的）放行。
-    const w = world({ policy: { dailyRebase: false }, allow: (_k, scope) => on && !!scope?.ticketKey });
-    const id = await defineAll(w);
-    const oldRemote = w.remoteTip("b");
-    const head = w.mergeOnHub("a", "squash");
-    await w.svc.onMerged({ url: "u1", number: 1, headSha: head, headBranch: "a" }, w.repo);
-    expect(w.remoteTip("b")).toBe(oldRemote);
-    expect(fake.calls.filter((c) => c.fn === "prCreate")).toEqual([]);
-    on = true;
-    w.advance(10 * 60_000);
-    await w.svc.tick();
-    expect(w.repoT.lastRun(id)?.trigger).toBe("bottom_merged");
     expect(w.remoteTip("b")).toBe(w.tip("b"));
     expect(fake.calls.filter((c) => c.fn === "prCreate")).toHaveLength(1);
   });

@@ -20,7 +20,7 @@ function setup() {
     featureName: (id) => features.find((f) => f.id === id)?.name ?? null,
     productsOf: () => [], productName: () => null, slugOf: slug,
     prs: { byTicket: () => [] }, stages: { forTicket: () => [] },
-    level: () => "semi", mailbox: { send: () => {}, withdraw: () => false },
+    mailbox: { send: () => {}, withdraw: () => false },
     recipient: () => null, coordinator: () => null, session: () => null,
     requestBotReview: async () => ({ ok: true, via: "api" }), reviewCommentCount: async () => 0, ghCwd: () => null, now: () => 1, log: () => {}, onChange: () => {},
   });
@@ -51,11 +51,11 @@ describe("workflow IPC (BTL-273)", () => {
 
   it("gives the epic strip and the ticket strip", () => {
     const t = setup();
-    expect(t.h.feature(4)).toEqual({ featureId: 4, own: null, tickets: [] });
+    expect(t.h.feature(4)).toMatchObject({ own: null, tickets: [{ key: "A-1", current: "implement", done: 0, total: 7 }] });
     t.h.set({ kind: "feature", featureId: 4 }, { steps: ["implement", "self_review", "open_pr"] });
     expect(t.h.feature(4)).toMatchObject({ own: { steps: [{ id: "implement" }, { id: "self_review" }, { id: "open_pr" }] }, tickets: [{ key: "A-1", current: "implement", done: 0, total: 3 }] });
     expect(t.h.ticket("A-1")).toMatchObject({ current: "implement", source: { scope: { kind: "feature", featureId: 4 } } });
-    expect(t.h.ticket("B-1")).toMatchObject({ workflow: null });
+    expect(t.h.ticket("B-1")).toMatchObject({ source: { scope: { kind: "default" } } });
     expect(t.h.ticket("NOPE")).toBeNull();
     expect(t.h.feature("4")).toBeNull();
   });

@@ -3,8 +3,8 @@ import { LOOP_POLICY_DEFAULTS, LOOP_POLICY_KEYS, LoopPolicyError, checkLoopValue
 
 describe("loop policy", () => {
   it("is off by default and keeps the design defaults", () => {
-    expect(LOOP_POLICY_DEFAULTS["comments.enabled"]).toBe(false);
-    expect(LOOP_POLICY_DEFAULTS["ci.enabled"]).toBe(false);
+    expect(LOOP_POLICY_DEFAULTS).not.toHaveProperty("comments.enabled");
+    expect(LOOP_POLICY_DEFAULTS).not.toHaveProperty("ci.enabled");
     expect(LOOP_POLICY_DEFAULTS["comments.copilot"]).toBe("auto");
     expect(LOOP_POLICY_DEFAULTS["comments.human"]).toBe("review");
     expect(LOOP_POLICY_DEFAULTS["ci.maxReruns"]).toBe(2);
@@ -24,10 +24,10 @@ describe("loop policy", () => {
   });
 
   it("parses overrides strictly and sanitizes stored ones leniently", () => {
-    expect(parseLoopOverrides({ "ci.enabled": true, "ci.maxReruns": null })).toEqual({ "ci.enabled": true });
-    expect(() => parseLoopOverrides({ "ci.enabled": "yes" })).toThrow();
+    expect(parseLoopOverrides({ "ci.useModel": true, "ci.maxReruns": null })).toEqual({ "ci.useModel": true });
+    expect(() => parseLoopOverrides({ "ci.useModel": "yes" })).toThrow();
     expect(() => parseLoopOverrides([])).toThrow();
-    expect(sanitizeLoopOverrides({ "ci.enabled": "yes", "ci.maxReruns": 1, bogus: 2 })).toEqual({ "ci.maxReruns": 1 });
+    expect(sanitizeLoopOverrides({ "ci.useModel": "yes", "ci.maxReruns": 1, bogus: 2 })).toEqual({ "ci.maxReruns": 1 });
     expect(sanitizeLoopOverrides("x")).toEqual({});
   });
 

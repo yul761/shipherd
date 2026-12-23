@@ -179,9 +179,6 @@ export const IPC = {
   appKeepAwakeChanged: "app:keepAwakeChanged",
   clipboardRead: "clipboard:read",
   clipboardWrite: "clipboard:write",
-  // 自动化档位（BTL-247）：全局档位的显示（读）和 epic 自己选的档位（写）。全局档位本身走 settings:set。
-  automationState: "automation:state",
-  featuresSetAutomationLevel: "features:setAutomationLevel",
   // 更新提示（BTL-253）：状态（读）、手动检查、跳过这个版本、关闭提示条、在浏览器里打开 release 页。
   updateState: "update:state",
   updateCheck: "update:check",
@@ -231,7 +228,7 @@ export const INVOKE_CHANNELS: readonly string[] = [
   IPC.memoryView, IPC.memoryWhy, IPC.memUsageHistory, IPC.convList, IPC.convSearch,
   IPC.convSend, IPC.inboxReports,
   IPC.appAutostartGet, IPC.appAutostartSet, IPC.appKeepAwakeGet, IPC.appKeepAwakeSet, IPC.appLanguage, IPC.clipboardRead, IPC.clipboardWrite,
-  IPC.automationState, IPC.featuresSetAutomationLevel,
+ 
   IPC.updateState, IPC.updateCheck, IPC.updateSkip, IPC.updateDismiss, IPC.updateOpenRelease,
   IPC.diagSnapshot, IPC.diagExport,
   IPC.feedbackOpen, IPC.feedbackDiagPreview, IPC.feedbackDiagSave,

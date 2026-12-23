@@ -157,9 +157,7 @@ import { WebhookStore } from "../notify/webhook-store";
 import { PermissionProfileService } from "../permissions/profile-service";
 import { registerIpc } from "../ipc/register";
 import { prWatchListHandler } from "../ipc/prwatch-handlers";
-import { readFeaturePolicy, readGovernedLayers } from "../settings/feature-policy";
-import { AutomationLevels } from "../automation/levels";
-import { featurePolicyLayers, type FeaturePolicyDeps } from "../ipc/feature-policy-handlers";
+import { readFeaturePolicy } from "../settings/feature-policy";
 import type { EditableSettingKey } from "../../shared/settings";
 import type { LoopPolicyOverrides, LoopScope } from "../../shared/loop-policy";
 import type { StackPolicySetResult } from "../../shared/stacks";
@@ -282,7 +280,6 @@ import { routingSettings } from "../routing/routing-settings";
 import type { DiscoveryView } from "../../shared/model-routing";
 import { WorkflowRepo } from "../db/workflow-repo";
 import { requestBotReview, requestBotReviewGuarded, reviewCommentCount } from "../workflow/bot-review";
-import { loopWithWorkflow } from "../workflow/overrides";
 import { workflowControl } from "../workflow/workflow-control";
 import { workflowHandlers } from "../workflow/workflow-ipc";
 import { WorkflowService } from "../workflow/workflow-service";
@@ -934,38 +931,11 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
   });
   const productsRepo = new ProductsRepo(db);
   const registerRepos = () => registerKnownRepos({ db, products: productsRepo, identity: repoIdentity, now: Date.now });
-  // 自动化档位（BTL-247）：全局档位套用时写受管开关；epic 自己选了档位时盖在原来的开关上。
-  // 三族策略和「设置变了以后该跑的」在后面才建好，先占位，registerIpc 之前接上（只有选档位时才用到）。
-  const automationHooks: { policy: Pick<FeaturePolicyDeps, "globalLayer" | "writeLayer"> | null; settingChanged: (key: EditableSettingKey) => void } = {
-    policy: null,
-    settingChanged: () => {},
-  };
-  const automation = new AutomationLevels({
-    setting: (k) => settings.get(k),
-    writeSetting: (k, v) => {
-      settings.set(k, v);
-      automationHooks.settingChanged(k);
-    },
-    globalLayer: (f) => {
-      if (!automationHooks.policy) throw new Error("automation: policies are not ready");
-      return automationHooks.policy.globalLayer(f);
-    },
-    writeLayer: (f, l) => {
-      if (!automationHooks.policy) throw new Error("automation: policies are not ready");
-      automationHooks.policy.writeLayer(f, l);
-    },
-    layers: () => readGovernedLayers(db, (id) => productsRepo.product(id)?.name ?? null),
-    featureLevel: (id) => features.automationLevel(id),
-    ticketFeature: (k) => tickets.get(k)?.featureId ?? null,
-    log: logger,
-  });
   // 对外动作（契约 4.8，ws-b）：开关和审计的框架；接入的 workstream 用 externalActions.attempt（现在是导出成 lint 的推送分支和开 PR）。
   const externalAudit = new ExternalAuditRepo(db);
   const externalActions = new ExternalActions({
     repo: externalAudit,
     setting: (key) => settings.get(key),
-    // epic 自己选了档位：受管的对外开关按那一档（BTL-247）；其他照旧看全局设置。
-    layered: (key, scope) => automation.external(key, scope.ticketKey),
     now: Date.now,
     cutoff: (now) => auditCutoff(now, auditRetentionDays(settings)),
     log: logger,
@@ -996,7 +966,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
   // 工作流程（BTL-273）在后面才建好：评论闭环的策略在这之前就要定义，用到时才读它。
   const workflowHooks: { service: WorkflowService | null } = { service: null };
   /** 这个 ticket 生效的流程；没有、读坏了都是 null（按原来的开关）。 */
-  const workflowOf = (ticketKey?: string | null) => workflowHooks.service?.workflowFor(ticketKey) ?? null;
   const repoIdentity = new RepoIdentity();
   // 带 hash 的 session 说明文件内容一变就多一份，启动时清掉 30 天没用过的。
   pruneSessionGuides(paths.mcp, Date.now());
@@ -1159,7 +1128,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
       if (h?.userEndedAt != null) sessions.setUserEnded(h.id, null);
       resumer?.opened(termId);
       // 工作流程（BTL-273）：之前没有 session 收提醒的，现在有了。
-      if (h?.ticketKey && workflowHooks.service?.anyWorkflow()) void workflowHooks.service.evaluate(h.ticketKey);
+      if (h?.ticketKey) void workflowHooks.service?.evaluate(h.ticketKey);
       // epic 总控打开了：没有总控时绿了的 PR 现在告诉它（BTL-282；送过的按库里的记录不重送）。
       else if (h && h.ticketKey === null && h.featureId !== null && h.fixesSession === null && workflowHooks.service) {
         for (const t of tickets.list()) if (t.featureId === h.featureId && !ticketFinished(t)) void workflowHooks.service.evaluate(t.key);
@@ -1966,8 +1935,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
   };
   // 评论闭环和 CI 分类（工作流 I）：三层策略（契约 4.2），模型经路由（comment_classify / ci_classify），对外动作过 4.8 的开关。
   const loopPolicies = new LoopPolicies({ db, products: { productsOf: (slug) => productsRepo.productsOf(slug), product: (id) => productsRepo.product(id) }, now: Date.now });
-  /** 仓库的三层策略；给了 ticket 且它所在 epic 自己选了自动化档位时，受管的键按那一档（BTL-247）。 */
-  const loopPolicyFor = (slug: string | null, ticketKey?: string | null) => loopWithWorkflow(workflowOf(ticketKey), automation.loop(loopPolicies.forSlug(slug), ticketKey));
+  const loopPolicyFor = (slug: string | null) => loopPolicies.forSlug(slug);
   const ciTriageRepo = new CiTriageRepo(db);
   const commentItems = new CommentItemsRepo(db);
   const loopStats = new LoopStats({ comments: commentItems, triage: ciTriageRepo });
@@ -2067,11 +2035,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
   const stackService = new StackService({
     repo: new StacksRepo(db, Date.now),
     policy: stackPolicy,
-    // 自动化档位（BTL-247）：栈里各层 ticket 所在 epic 自己选的档位盖在三层策略上；「半自动」epic 的仓库也做栈检测。
-    overlay: (base, keys) => automation.stack(base, keys),
-    autoRebaseRepos: () => [
-      ...new Set(tickets.list().filter((t) => stackTicketLive(t) && automation.overrideForTicket(t.key) === "semi").flatMap((t) => t.repos.map((r) => r.repoPath))),
-    ],
     external: externalActions,
     // 工作流程（BTL-273）：自动开栈底的 PR 不经过 hook，照样用 hook 的判断（工作流程服务在下面才建好）。
     workflowGate: async (i) => (await workflowHooks.service?.prOpenMode(i)) ?? { mode: "open" as const },
@@ -2149,7 +2112,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     policy: prPolicyFor,
     openCommentItems: (prId) => {
       const pr = ticketPrs.get(prId);
-      if (!pr || !loopPolicyFor(pr.slug, pr.ticketKey)["comments.enabled"]) return null;
+      if (!pr) return null;
       return commentItems.byPr(prId).filter((c) => c.state === "pending" || c.state === "review" || c.state === "queued" || c.state === "delivered").length;
     },
     waitingOnGate: (pr) =>
@@ -2177,7 +2140,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     slugOf: (path) => repoIdentity.slugOf(path),
     prs: ticketPrs,
     stages: prStages,
-    level: (key) => automation.levelForTicket(key),
     mailbox: { send: (x) => mailbox.send({ ...x, body: sanitizeTask(x.body) }), withdraw: (ref) => mailbox.withdraw(ref) },
     // 和 CI 结论、评论同一个收件人判断（分支的主人、ticket 分支上的 session、休眠的）：ticket 的每个仓库依次看。
     recipient: (key) => {
@@ -2216,12 +2178,9 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
   });
   workflowHooks.service = workflow;
   workflow.recoverInterrupted();
-  // 启动时把有流程的进行中 ticket 过一遍：上次关着时 PR、CI 变了的补上进度；提醒按库里记的那条，不重复送。
+  // 启动时把进行中的 ticket 过一遍：上次关着时 PR、CI 变了的补上进度；提醒按库里记的那条，不重复送。
   void workflow.evaluateAll();
-  /**
-   * PR 读到了、合并了：ticket 重新判断一次（只读库；串行，提醒按库里记的那条去重）。
-   * 没设流程的也要判断：CI 绿了要告诉 epic 总控可以合（BTL-282）。
-   */
+  /** PR 读到了、合并了：ticket 重新判断一次（只读库；串行，提醒按库里记的那条去重）。 */
   const workflowSoon = (key: string | null | undefined): void => {
     if (key) void workflow.evaluate(key);
   };
@@ -2283,8 +2242,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
       // PR 之前交的证据（当时还没有 PR）挂到它上面。
       for (const r of rows) if (r.headSha && r.headBranch) evidenceRepo.attachPr(r.id, { repoSlug: r.slug, branch: r.headBranch, headSha: r.headSha });
       void assessment.observe(rows, pr).catch((e: unknown) => logger("assess: observing a PR failed", e));
-      // 没设流程的 ticket 只在 PR 行变了时才判断（prRead），每一轮的空闲读不重算、不写库。
-      for (const key of new Set(rows.map((r) => r.ticketKey))) if (key) void workflow.prRead(key);
+      for (const key of new Set(rows.map((r) => r.ticketKey))) workflowSoon(key);
       return commentLoop.observe(rows, pr, where);
     },
     onHumanComment: (ticketKey, prNumber, count) => {
@@ -2865,7 +2823,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
       workflow: (key) => workflow.summary(key),
     }),
   });
-  // 设置变了以后该跑的：设置页保存、套用自动化档位预设都走这里（BTL-247 抽出来给档位用）。
+  // 设置变了以后该跑的：设置页保存走这里。
   const onSettingChanged = (key: EditableSettingKey): void => {
     // 后台调度的设置（工作流 L）：马上按新的时段、空闲、额度重算，该让路的让路。
     if (key.startsWith("bg")) bgScheduler.tick();
@@ -2879,15 +2837,13 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
       notify();
     }
   };
-  automationHooks.settingChanged = onSettingChanged;
-  // 两族策略的读写入口：设置 › 自动化的开关、套用档位预设、register 的 loop / stacks 用同一份。
+  // 两族策略的读写入口：设置 › 自动化的开关、register 的 loop / stacks 用同一份。
   const loopPolicyIo = {
     policyView: (scope: LoopScope) => loopPolicies.view(scope),
     policySet: (scope: LoopScope, overrides: LoopPolicyOverrides) => loopPolicies.setLayer(scope, overrides),
   };
   const stackPolicyIo = {
-    // BTL-278：被 epic 档位盖过的栈在设置页说出来
-    policyView: (scope: PolicyScope) => ({ ...stackPolicy.view(scope), epic: stackService.epicNote(scope) }),
+    policyView: (scope: PolicyScope) => stackPolicy.view(scope),
     policySet: (scope: PolicyScope, overrides: Record<string, unknown>): StackPolicySetResult => {
       try {
         stackPolicy.setLayer(scope, overrides);
@@ -2898,7 +2854,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
       }
     },
   };
-  automationHooks.policy = featurePolicyLayers({ loop: loopPolicyIo, stacks: stackPolicyIo });
   const keepAwakeSwitch = keepAwake;
   // 「发送反馈」（BTL-254）：链接只开 github.com/yul761/shipherd；诊断脱敏后先给用户看，确认了再存进下载目录。
   const feedback = new FeedbackService({
@@ -3211,14 +3166,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
       features, tickets,
       slugOf: (path) => repoIdentity.slugOf(path),
     }),
-    automation: {
-      state: () => automation.state(),
-      apply: (level) => automation.apply(level),
-      // epic 档位改了（在跑的 session 的说明要下次打开才换）。
-      setFeatureLevel: (id, level) => {
-        features.setAutomationLevel(id, level);
-      },
-    },
     router: hub,
     now: Date.now,
     notify,

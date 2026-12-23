@@ -3,8 +3,7 @@
  *
  * - 步骤从固定词表里选，每步可以带一段自由文字的要求（note）和少量选项。
  * - 分层：全局（用户个人）→ 产品 → 仓库 → epic → 单个 ticket，下层整份覆盖上层（不逐步合并）。
- * - 没有任何一层设过流程：没有流程，Shipherd 的行为和以前一样。
- * - 流程决定这个 ticket 走哪些步骤；自动化档位只当总开关：决定对外动作（请求 bot review）由 Shipherd 自己做还是让 session 做。
+ * - 没有任何一层设过流程：走默认流程（BTL-320）：写代码、自审、开 PR、CI、bot review、处理意见，做到 PR 能给用户看为止。
  */
 
 export const WORKFLOW_STEPS = [
@@ -58,11 +57,16 @@ export type WorkflowScope =
 export type WorkflowScopeKind = WorkflowScope["kind"];
 export const WORKFLOW_SCOPE_KINDS: readonly WorkflowScopeKind[] = ["global", "product", "repo", "feature", "ticket"];
 
+/** 生效的流程来自哪：设过的某一层，或者什么都没设时的默认流程。 */
+export type WorkflowSourceScope = WorkflowScope | { kind: "default" };
+
 export const sameWorkflowScope = (a: WorkflowScope, b: WorkflowScope): boolean => scopeKey(a) === scopeKey(b);
 
 /** 一层的唯一键（日志、去重用）。 */
-export function scopeKey(s: WorkflowScope): string {
+export function scopeKey(s: WorkflowSourceScope): string {
   switch (s.kind) {
+    case "default":
+      return "default";
     case "global":
       return "global";
     case "product":
@@ -104,6 +108,23 @@ export const WORKFLOW_PRESET_STEPS: Record<WorkflowPresetId, WorkflowStep[]> = {
 };
 
 export const presetWorkflow = (id: WorkflowPresetId): Workflow => ({ steps: structuredClone(WORKFLOW_PRESET_STEPS[id]), notes: "" });
+
+/**
+ * 默认流程（BTL-320）：没有任何一层设过流程时走这个。做到 CI 过、请过 bot review、意见处理完，PR 停在那等用户看；
+ * 没有合并这一步，合并由用户自己来。
+ */
+export const defaultWorkflow = (): Workflow => ({
+  steps: [
+    { id: "implement" },
+    { id: "self_review" },
+    { id: "open_pr" },
+    { id: "ci_green" },
+    { id: "bot_review", bot: "copilot" },
+    { id: "address_comments" },
+    { id: "human_review" },
+  ],
+  notes: "",
+});
 
 /** 要 PR 已经开了才谈得上的步骤：必须排在 open_pr 后面。 */
 const AFTER_PR: readonly WorkflowStepId[] = ["ci_green", "bot_review", "address_comments", "re_review", "human_review", "merge"];
@@ -223,10 +244,6 @@ export const mergeByOf = (w: Workflow): MergeBy => stepOf(w, "merge")?.mergeBy ?
 export const botOf = (s: WorkflowStep | null): ReviewBot => s?.bot ?? "copilot";
 export const maxRoundsOf = (s: WorkflowStep | null): number => s?.maxRounds ?? RE_REVIEW_DEFAULT_ROUNDS;
 
-/** 有了流程以后，评论要不要转给 session：流程里有 bot review、处理评论、人工 review 任何一步就要。 */
-export const workflowWantsComments = (w: Workflow | null): boolean =>
-  w !== null && w.steps.some((s) => s.id === "bot_review" || s.id === "address_comments" || s.id === "re_review" || s.id === "human_review");
-
 // ------------------------------------------------------------------ 进度
 
 export type WorkflowStepState = "done" | "current" | "todo";
@@ -253,10 +270,10 @@ export interface WorkflowLayerView {
 
 export interface TicketWorkflowView {
   ticketKey: string;
-  /** null：没有流程（照旧）。 */
+  /** null：没有这个 ticket。 */
   workflow: Workflow | null;
-  /** 生效的那一层；没有流程为 null。 */
-  source: { scope: WorkflowScope; label: string } | null;
+  /** 生效的那一层（什么都没设是默认流程）；没有这个 ticket 为 null。 */
+  source: { scope: WorkflowSourceScope; label: string } | null;
   preset: WorkflowPresetId | null;
   steps: WorkflowStepProgress[];
   /** 当前这一步；都做完了为 null。 */

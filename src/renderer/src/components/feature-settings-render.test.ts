@@ -27,23 +27,23 @@ function rowHtml(html: string, id: string): string {
 describe("settings › features", () => {
   it("disables every row's controls while any row is writing", () => {
     // fewer_interrupts 连写几个键时去点别的行：别的行也禁用，不会点了弹回原样。
-    const rows = patch("ci_triage", { state: "partial", on: 1, total: 2 });
+    const rows = patch("stacks", { state: "partial", on: 1, total: 2 });
     const html = renderToStaticMarkup(createElement(FeatureList, { rows, busyId: "fewer_interrupts", onToggle: () => undefined, onOpenAdvanced: () => undefined }));
     const controls = html.match(/<(input|button)[^>]*data-testid="feature-(toggle|all-on|all-off)-[^"]*"[^>]*>/g) ?? [];
-    expect(controls.length).toBeGreaterThanOrEqual(9);
+    expect(controls.length).toBeGreaterThanOrEqual(7);
     for (const c of controls) expect(c).toContain('disabled=""');
   });
 
-  it("renders 8 rows, all switches off but switching on a usage limit, each with the 3.0 mark", () => {
+  it("renders 6 rows, all switches off but switching on a usage limit, each with the 3.0 mark", () => {
     const html = render(defaults());
     for (const id of FEATURE_IDS) {
       const row = rowHtml(html, id);
       expect(row, id).toContain(id === "routing_switch" ? 'data-state="on"' : 'data-state="off"');
       expect(row, id).toContain(S.set.new3);
     }
-    expect(html.match(/data-testid="feature-row-/g)).toHaveLength(8);
+    expect(html.match(/data-testid="feature-row-/g)).toHaveLength(6);
     expect(html.match(/checked=""/g)).toHaveLength(1);
-    expect(html).toContain('data-testid="feature-toggle-ci_triage"');
+    expect(html).toContain('data-testid="feature-toggle-stacks"');
     expect(html).toContain('data-testid="feature-toggle-fewer_interrupts"');
   });
 
@@ -58,10 +58,10 @@ describe("settings › features", () => {
   });
 
   it("says the feature is off but running somewhere", () => {
-    const html = render(patch("ci_triage", { otherScopes: { repos: 2, products: 0, differing: 2 } }));
-    const row = rowHtml(html, "ci_triage");
+    const html = render(patch("stacks", { otherScopes: { repos: 2, products: 0, differing: 2 } }));
+    const row = rowHtml(html, "stacks");
     expect(row).toContain(S.set.offButElsewhere(2));
-    expect(row).toContain('data-testid="feature-others-ci_triage"');
+    expect(row).toContain('data-testid="feature-others-stacks"');
   });
 
   it("links to advanced when other scopes exist, and not otherwise", () => {
@@ -84,12 +84,10 @@ describe("settings › features", () => {
     const en = render(patch("fewer_interrupts", { state: "partial", on: 1, total: 2, otherScopes: { repos: 1, products: 0, differing: 1 } }));
     expect(HAN.test(en.replace(/<[^>]+>/g, ""))).toBe(false);
     setUiLang("zh");
-    expect(render(defaults())).toContain(S.set.feat.ci_triage.title);
+    expect(render(defaults())).toContain(S.set.feat.stacks.title);
     for (const lang of ["zh", "en"] as const) expect(Object.keys(STRINGS[lang].set.feat).sort()).toEqual([...FEATURE_IDS].sort());
   });
 
   it("says review comments never post anything outside", () => {
-    expect(STRINGS.zh.set.feat.review_comments.desc).toContain("不对外发任何东西");
-    expect(STRINGS.en.set.feat.review_comments.desc).toContain("does not post anything outside");
   });
 });

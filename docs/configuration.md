@@ -9,7 +9,7 @@ The UI comes in English and Chinese (see `language` below). This page quotes the
 The Settings page has six tabs:
 
 1. **Basics**: [General](#general) and [Memory (StateCore)](#memory-statecore), which includes the switches for picking decisions out of conversations.
-2. **Automation**: see [Automation level](#automation-level).
+2. **Automation**: the on/off switches for optional features.
 3. **Workflow**: see [Workflow](#workflow).
 4. **Advanced**: ten groups, each collapsed until you open it: **Schedule & status**, **Sessions & memory**, **Model routing**, **Background work**, **Comments & CI**, **Readiness & risk**, **Stacks**, **Interruptions & notifications** and **Outward actions**. The sections below describe their settings.
 5. **Health check**: see [Health check](#health-check); you also install or uninstall the hooks there.
@@ -19,32 +19,16 @@ The merge coordinator and the `end_session` tool for epic coordinators are descr
 
 Outward actions are still recorded in the local database (`external_action_audit`); no page in the app lists them.
 
-## Automation level
-
-The **Automation** tab at the top of the Settings page chooses how much Shipherd does on its own.
-
-| Setting | Key | Default | Accepted values and notes |
-|---------|-----|---------|---------------------------|
-| Automation level | `automationLevel` | `manual` | `manual` or `semi`. **Fully automatic (later)** is shown but can't be picked yet. Picking a level writes its preset into the switches it manages, listed below; nothing else changes. Picking the same level again puts those switches back to the preset. |
-
-- **Manual.** Every managed switch is off: comments, CI and stacks wait for you.
-- **Semi-automatic.** PR comments go to the session, without replies and without resolving threads (`comments.enabled` on, `comments.reply` and `comments.resolve` off). A CI failure that looks flaky is rerun once (`ci.enabled` on, `ci.maxReruns` 1, `externalCiRerun` on). Stacks rebase on their own, and Shipherd pushes, force-pushes and opens their PRs (`autoRebase` on, `externalBranchPush`, `externalForcePush` and `externalPrOpen` on).
-- **Shipherd itself never merges**, at any level: a merge is run by you or by a session, and a [workflow](#workflow) can say who may merge. Every outward action is still recorded in the [audit](#outward-actions).
-
-The individual switches sit under **Advanced: switch by switch**, collapsed by default; they are the same settings as on the **Advanced** tab. When any managed switch no longer matches the saved level, in the global layer or in a repo layer of [Comments and CI](#comments-and-ci) or [Stacks](#stacks), the level shows **Custom** with how many switches differ. Picking a level rewrites only the global layer, so the tab lists the repos whose own settings differ; those are still edited on the **Advanced** tab, as before.
-
-**Epic level.** The header of an epic's page has an **Epic level** menu: **Follow global** (the default), **Manual** or **Semi-automatic**. An epic's own level applies only to its tickets and overrides the global and repo settings of the managed switches for them. It is stored with the epic, not as a setting. A stack follows an epic level only when every ticket in it is in an epic with that same level of its own; a stack that mixes levels keeps the normal switches.
-
 ## Workflow
 
-The **Workflow** tab sets the steps a ticket goes through; [How Shipherd works](how-it-works.md#workflows) describes what Shipherd does with them. Workflows are stored on their own, not as settings in this list. With no layer set, the tab says "No layer is set yet, so tickets work as before."
+The **Workflow** tab sets the steps a ticket goes through; [How Shipherd works](how-it-works.md#workflows) describes what Shipherd does with them. Workflows are stored on their own, not as settings in this list. With no layer set, the tab says "No layer is set, so tickets follow the default workflow." The default is **Write the code**, **Self-review**, **Open the PR**, **CI passes**, **Bot review**, **Address comments** and **Human review**; you merge
 
 - **Layers.** **Add a layer** for **Global**, a **Repo**, an **Epic** or a **Ticket**. The lowest layer that applies to a ticket wins and replaces the ones above it as a whole. **Edit** and **Clear** change or remove a layer.
 - **Steps.** Start from a preset (**Fast** or **Strict**); once you change the steps it shows **Custom**. Then **Add a step**, **Move up**, **Move down** or **Remove**. **Open the PR** has **Open as draft**. **Bot review** and **Review again** have a **Reviewer** (Copilot or Codex), and **Review again** has **Max rounds** (1 to 5, 2 by default). **Merge** has **Coordinator merges** or **I merge**; it must be the last step. Without a **Merge** step no session may merge, and you merge yourself.
 - **Notes.** Each step can have **What this step needs** (up to 2,000 characters), and the workflow can have **Notes for the whole workflow** (up to 4,000). They are sent to the session as they are, so a workflow that is too long can't be saved.
 - **Set it up with Claude** opens the **Global control** with "Help me set up the ticket workflow: " already typed in; finish the sentence and it sets the workflow up with `set_workflow`.
 
-When a workflow reaches **Bot review** on a ticket at **Semi-automatic** and **Ask a bot to review** (`externalPrReviewRequest`, off by default, under [Outward actions](#outward-actions)) is on, Shipherd asks the step's **Reviewer** itself: it requests a Copilot review or comments `@codex review` on the PR. Otherwise the session is told to ask. A workflow with **Bot review**, **Address comments**, **Review again** or **Human review** also turns the comment loop on for its tickets, so review comments go to the session; whether replies go to GitHub still follows the **Reply to review comments** switch.
+When a workflow reaches **Bot review** and **Ask a bot to review** (`externalPrReviewRequest`, off by default, under [Outward actions](#outward-actions)) is on, Shipherd asks the step's **Reviewer** itself: it requests a Copilot review or comments `@codex review` on the PR. Otherwise the session is told to ask. Review comments always go to the session; whether replies go to GitHub follows the **Reply to review comments** switch.
 
 ## Health check
 
@@ -380,11 +364,11 @@ Each switch is `1` or `0`.
 
 ## Comments and CI
 
-**Settings → Advanced → Comments & CI** controls two loops that keep a PR moving without you relaying messages. Both are off by default; with them off Shipherd behaves as before. Each key can be set on the global and repository layers, merged key by key (a repository's own value, else global, else the default).
+**Settings → Advanced → Comments & CI** controls two loops that keep a PR moving without you relaying messages. Both are always on; anything they do on GitHub still needs its switch under [Outward actions](#outward-actions). Each key can be set on the global and repository layers, merged key by key (a repository's own value, else global, else the default).
 
 ### Comment loop
 
-Each time the PR watcher reads an open PR of a repo where `comments.enabled` is on, Shipherd reads its review threads, review bodies and PR comments and puts each new comment in one of four categories:
+Each time the PR watcher reads an open PR, Shipherd reads its review threads, review bodies and PR comments and puts each new comment in one of four categories:
 
 - **fix**: a change is asked for;
 - **question**: the reviewer asks something;
@@ -401,7 +385,6 @@ On the ticket's **Comments** tab you can send a comment to the session, change i
 
 | Key | Default | Values | What it does |
 |-----|---------|--------|--------------|
-| `comments.enabled` | `false` | `true` / `false` | Turn the comment loop on |
 | `comments.copilot` | `auto` | `auto` / `review` / `off` | What happens to Copilot's comments: send to the session, show you first, or leave alone |
 | `comments.human` | `review` | `auto` / `review` / `off` | The same for comments from people |
 | `comments.questions` | `user` | `user` / `session` | Whether questions wait for you or go to the session |
@@ -414,7 +397,7 @@ On the ticket's **Comments** tab you can send a comment to the session, change i
 
 ### CI triage
 
-When `ci.enabled` is on for a repo, Shipherd classifies a failed CI result before telling the session. Failed checks are grouped by workflow run; checks that don't come from a GitHub Actions run are delivered as before. Rules run first:
+Shipherd classifies a failed CI result before telling the session. Failed checks are grouped by workflow run; checks that don't come from a GitHub Actions run are delivered as before. Rules run first:
 
 - **env**: the run never got a runner or failed while setting up the job; the log matches a built-in environment keyword (network timeouts, DNS errors, registry or rate-limit errors, a runner shutdown, a full disk) or `ci.envPatterns`; or the failed step installs, checks out or downloads something and the log looks like a network problem;
 - **code**: the log matches a built-in code keyword (type errors, assertions, failed tests, lint or compile errors) or `ci.codePatterns`. Code keywords win over environment keywords;
@@ -430,7 +413,6 @@ Lists take one entry per line in the editor. An entry wrapped in `/…/` is a re
 
 | Key | Default | Values | What it does |
 |-----|---------|--------|--------------|
-| `ci.enabled` | `false` | `true` / `false` | Turn CI triage on |
 | `ci.maxReruns` | `2` | whole number 0–5 | Most automatic reruns of one failure |
 | `ci.useModel` | `true` | `true` / `false` | Ask a model when the rules can't decide |
 | `ci.envPatterns` | none | list | Extra log patterns that mean an environment problem |

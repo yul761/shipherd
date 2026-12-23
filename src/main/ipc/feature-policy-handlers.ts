@@ -1,6 +1,5 @@
 import type { PolicyScope } from "../../shared/policy-scope";
 import { FEATURE_POLICY_KEYS, type FeaturePolicyState, type PolicyFamily } from "../../shared/feature-rows";
-import type { LoopPolicyOverrides, LoopPolicyView, LoopScope } from "../../shared/loop-policy";
 import type { StackPolicySetResult, StackPolicyView } from "../../shared/stacks";
 import { SettingError } from "../settings/settings-values";
 
@@ -13,31 +12,20 @@ export interface FeaturePolicyDeps {
   notify(): void;
 }
 
-/** 三族策略现有的读写入口（和 register 的 deps 同形）。 */
+/** 策略现有的读写入口（和 register 的 deps 同形）。 */
 export interface FeaturePolicyServices {
-  loop: { policyView(scope: LoopScope): LoopPolicyView; policySet(scope: LoopScope, overrides: LoopPolicyOverrides): void };
   stacks: { policyView(scope: PolicyScope): StackPolicyView; policySet(scope: PolicyScope, overrides: Record<string, unknown>): StackPolicySetResult };
 }
 
 const GLOBAL = { kind: "global" } as const;
 
 /**
- * 全局层的读和整层写。loop 的视图里没覆盖的键 override 是 null；stacks 用 set 标出本层设过的键。
- * 读错了一种，写回时就会把同层的其他覆盖（ci.maxReruns 等）冲掉，所以单独导出来测。
+ * 全局层的读和整层写。stacks 的视图用 set 标出本层设过的键：读错了，写回时就会把同层的其他覆盖冲掉，所以单独导出来测。
  */
 export function featurePolicyLayers(s: FeaturePolicyServices): Pick<FeaturePolicyDeps, "globalLayer" | "writeLayer"> {
-  const own = (keys: { key: string; override: unknown; set?: boolean }[], useSet: boolean): Record<string, unknown> =>
-    Object.fromEntries(keys.filter((k) => (useSet ? k.set === true : k.override !== null)).map((k) => [k.key, k.override]));
   return {
-    globalLayer: (family) =>
-      family === "loop"
-        ? own(s.loop.policyView(GLOBAL).keys, false)
-        : own(s.stacks.policyView(GLOBAL).keys, true),
+    globalLayer: () => Object.fromEntries(s.stacks.policyView(GLOBAL).keys.filter((k) => k.set === true).map((k) => [k.key, k.override])),
     writeLayer: (family, layer) => {
-      if (family === "loop") {
-        s.loop.policySet(GLOBAL, layer as LoopPolicyOverrides);
-        return;
-      }
       const r = s.stacks.policySet(GLOBAL, layer);
       if (!r.ok) throw new SettingError(`${family}.${r.key}: ${r.message}`);
     },
@@ -57,7 +45,7 @@ function patchArg(raw: unknown): { family: PolicyFamily; key: string; value: boo
 
 /**
  * 设置 › 功能页的策略开关。现有的 policySet 是把一层整个换掉，所以这里先取全局层现有的覆盖，
- * 只改这一个键再写回，同层的其他覆盖（ci.maxReruns 等）原样保留。
+ * 只改这一个键再写回，同层的其他覆盖（behindCommits 等）原样保留。
  */
 export function featurePolicyHandlers(d: FeaturePolicyDeps): { get(): FeaturePolicyState; patch(raw: unknown): void } {
   return {

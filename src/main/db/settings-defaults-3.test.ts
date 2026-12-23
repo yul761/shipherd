@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import { EXTERNAL_ACTION_SETTINGS } from "../../shared/external";
-import { LOOP_POLICY_DEFAULTS } from "../../shared/loop-policy";
 import { STACK_POLICY_DEFAULTS } from "../../shared/stacks";
 import { SETTING_DEFAULTS } from "./settings-repo";
 import { FLOW_DAILY_ASKS } from "../../shared/infoflow";
@@ -24,7 +23,6 @@ describe("3.0.0 defaults: nothing new acts on its own", () => {
     expect(SETTING_DEFAULTS.routingQuotas).toBe("");
     expect(SETTING_DEFAULTS.bgWindow).toBe("anytime");
     // 4.0（BTL-247）：全局档位默认手动。
-    expect(SETTING_DEFAULTS.automationLevel).toBe("manual");
     // 唯一的例外（BTL-253，计划 BTL-250 第 2 条）：更新检查默认开。它只读（gh api …/releases/latest），不在 GitHub 上留下任何东西。
     expect(SETTING_DEFAULTS.updateCheckEnabled).toBe("1");
     // BTL-312：额度用完自动换下一档接着做，按用户要求默认开。只换这个 session 的模型，每次都留记录。
@@ -35,9 +33,7 @@ describe("3.0.0 defaults: nothing new acts on its own", () => {
     expect(SETTING_DEFAULTS.flowDailyAsks).toBe(String(FLOW_DAILY_ASKS));
   });
 
-  it("keeps every new policy's own switch off", () => {
-    expect(LOOP_POLICY_DEFAULTS["comments.enabled"]).toBe(false);
-    expect(LOOP_POLICY_DEFAULTS["ci.enabled"]).toBe(false);
+  it("keeps stack auto-rebase off", () => {
     expect(STACK_POLICY_DEFAULTS.autoRebase).toBe(false);
   });
 });

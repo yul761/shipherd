@@ -4,7 +4,7 @@ import type { Page } from "@playwright/test";
 import { STRINGS } from "../src/renderer/src/strings";
 import { EXTERNAL_ACTIONS } from "../src/shared/external";
 import { FEATURE_IDS } from "../src/shared/feature-rows";
-import { completeWizard, expect, openAutomationAdvanced, openSettingsGroup, openSettingsTab, test, type Sandbox } from "./fixtures";
+import { completeWizard, expect, openSettingsGroup, openSettingsTab, test, type Sandbox } from "./fixtures";
 
 /**
  * UI 重做第 6 层：新装时「设置 › 自动化 › 高级」每一行都关着；打开一行只写那一行的开关（不连带对外动作），
@@ -39,19 +39,19 @@ test("turning on a feature writes the setting, leaves outward actions off, and s
   const s = makeSandbox();
   const { app, page } = await launch(s);
   await completeWizard(page, s);
-  await openAutomationAdvanced(page);
+  await openSettingsTab(page, "features");
 
   await page.getByTestId("feature-toggle-hibernate").click();
   await expect(row(page, "hibernate")).toHaveAttribute("data-state", "on");
   await page.reload();
-  await openAutomationAdvanced(page);
+  await openSettingsTab(page, "features");
   await expect(row(page, "hibernate")).toHaveAttribute("data-state", "on");
   expect(settingValues(s, ["hibernateEnabled"])).toEqual({ hibernateEnabled: "1" });
 
-  // 打开「PR 评论转给 session」：对外动作一个都不跟着开。
-  await openAutomationAdvanced(page);
-  await page.getByTestId("feature-toggle-review_comments").click();
-  await expect(row(page, "review_comments")).toHaveAttribute("data-state", "on");
+  // 打开「栈自动 rebase」：对外动作一个都不跟着开。
+  await openSettingsTab(page, "features");
+  await page.getByTestId("feature-toggle-stacks").click();
+  await expect(row(page, "stacks")).toHaveAttribute("data-state", "on");
   await openSettingsGroup(page, "external");
   const block = page.getByTestId("external-actions");
   for (const kind of EXTERNAL_ACTIONS) await expect(block.getByTestId(`external-${kind}`)).not.toBeChecked();
@@ -69,5 +69,5 @@ test("turning on a feature writes the setting, leaves outward actions off, and s
   await en.getByTestId("settings-tab-features").click();
   await expect(row(en, "hibernate")).toHaveAttribute("data-state", "on");
   await expect(row(en, "hibernate")).toContainText(STRINGS.en.set.feat.hibernate.title);
-  await expect(row(en, "review_comments")).toHaveAttribute("data-state", "on");
+  await expect(row(en, "stacks")).toHaveAttribute("data-state", "on");
 });

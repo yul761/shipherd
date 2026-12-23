@@ -122,8 +122,6 @@ export interface MergeGateDeps {
 
 /** 工作流程对闸门的回答：返回拦下的原因，放行返回 null。 */
 export interface WorkflowGate {
-  /** 有没有任何一层设过流程（都没有时开 PR 不用找目录、不用查）。 */
-  anyWorkflow(): boolean;
   /** 开 PR。 */
   prCreate(i: { ticketKey: string; draft: boolean; sessionId: string | null }): string | null;
   /** 合并这个 ticket 的分支：谁合（sessionId）、流程里合并前的步骤做完没有。 */
@@ -511,7 +509,7 @@ export class MergeGate {
    */
   private workflowMerge(req: GateRequest, m: Merge, clock: Clock): GateResult | null {
     const wf = this.d.workflow;
-    if (!wf || !wf.anyWorkflow()) return null;
+    if (!wf) return null;
     const own = this.ticketOf(m.repo, m.branch);
     if (own === null) return null;
     const reason = wf.merge({ ticketKey: own, sessionId: req.session, prUrl: m.prUrl });
@@ -525,8 +523,7 @@ export class MergeGate {
    * 目录写成变量、不在仓库里时用 session 自己的 ticket。认不出 ticket 就不管。
    */
   private async checkPrCreate(req: GateRequest, a: Extract<GateAction, { kind: "pr_create" }>, clock: Clock): Promise<GateResult> {
-    const wf = this.d.workflow?.anyWorkflow() ? this.d.workflow : null;
-    // 没设流程：不用碰 git（git 出错也不会因为用不上的功能拦一次）。
+    const wf = this.d.workflow;
     if (!wf) return ALLOW;
     let repo: string | null = null;
     let dir: string | null = null;

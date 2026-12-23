@@ -60,7 +60,6 @@ function feature(id: number, tickets: TicketView[], sessions: SessionView[] = []
     createdAt: 0,
     archivedAt: null,
     brief: null,
-    automationLevel: null,
     tickets,
     blocks: [],
     sessions,

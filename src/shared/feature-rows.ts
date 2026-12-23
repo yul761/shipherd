@@ -8,12 +8,12 @@ import type { EditableSettingKey, EditableSettings } from "./settings";
 import type { AdvancedGroupId } from "./settings-layout";
 
 export const FEATURE_IDS = [
-  "ci_triage", "review_comments", "stacks", "fewer_interrupts", "hibernate", "routing_switch", "mem_relief", "shared_mcp",
+  "stacks", "fewer_interrupts", "hibernate", "routing_switch", "mem_relief", "shared_mcp",
 ] as const;
 export type FeatureId = (typeof FEATURE_IDS)[number];
 
-export type PolicyFamily = "loop" | "stacks";
-export const POLICY_FAMILIES: readonly PolicyFamily[] = ["loop", "stacks"];
+export type PolicyFamily = "stacks";
+export const POLICY_FAMILIES: readonly PolicyFamily[] = ["stacks"];
 
 export type FeatureSwitch = { kind: "setting"; key: EditableSettingKey } | { kind: "policy"; family: PolicyFamily; key: string };
 
@@ -21,8 +21,6 @@ const set = (key: EditableSettingKey): FeatureSwitch => ({ kind: "setting", key 
 const pol = (family: PolicyFamily, key: string): FeatureSwitch => ({ kind: "policy", family, key });
 
 export const FEATURES: Record<FeatureId, { switches: readonly FeatureSwitch[]; group: AdvancedGroupId }> = {
-  ci_triage: { switches: [pol("loop", "ci.enabled")], group: "loop" },
-  review_comments: { switches: [pol("loop", "comments.enabled")], group: "loop" },
   stacks: { switches: [pol("stacks", "autoRebase")], group: "stacks" },
   // interruptChoiceDefaults（按你设的默认答案替你答）不进这一行，留在高级。
   fewer_interrupts: { switches: [set("interruptChoiceRule"), set("interruptSelfServe")], group: "interrupts" },
@@ -34,7 +32,6 @@ export const FEATURES: Record<FeatureId, { switches: readonly FeatureSwitch[]; g
 
 /** 每个策略家族里，哪些键是功能页的开关（主进程只为这些键读覆盖、只允许改这些键）。 */
 export const FEATURE_POLICY_KEYS: Record<PolicyFamily, readonly string[]> = {
-  loop: ["ci.enabled", "comments.enabled"],
   stacks: ["autoRebase"],
 };
 

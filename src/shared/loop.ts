@@ -49,7 +49,6 @@ export interface PrCommentsView {
   prId: number;
   number: number;
   url: string;
-  enabled: boolean;
   items: CommentItemView[];
 }
 

@@ -1,5 +1,4 @@
 import type { FlowLeftovers } from "./infoflow";
-import type { AutomationLevel } from "./automation";
 import type { CommentsWaiting } from "./loop";
 import type { StackNoticeInfo } from "./stacks";
 import type { MemorySnapshot, SessionMemory } from "./mem-usage";
@@ -100,8 +99,6 @@ export interface Feature {
   archivedAt: number | null;
   /** 规划（null：没有）：以前 epic session 建 feature 时给的，和旧 epic 的规划（BTL-246 迁移并进来）。 */
   brief: string | null;
-  /** 自动化档位（BTL-247）：这个 epic 自己选的；null = 跟随全局。 */
-  automationLevel: AutomationLevel | null;
 }
 
 export type FeatureStatus = "stuck" | "waiting" | "not_started" | "active" | "archived";

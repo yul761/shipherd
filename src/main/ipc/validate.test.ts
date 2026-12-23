@@ -205,8 +205,8 @@ describe("background IPC args (workstream L)", () => {
 
 describe("comment and CI loop arguments", () => {
   it("validates a loop policy change", () => {
-    expect(loopSetArg({ scope: { kind: "repo", slug: "o/r" }, overrides: { "ci.maxReruns": 1, "comments.enabled": true } }))
-      .toEqual({ scope: { kind: "repo", slug: "o/r" }, overrides: { "ci.maxReruns": 1, "comments.enabled": true } });
+    expect(loopSetArg({ scope: { kind: "repo", slug: "o/r" }, overrides: { "ci.maxReruns": 1, "comments.reply": true } }))
+      .toEqual({ scope: { kind: "repo", slug: "o/r" }, overrides: { "ci.maxReruns": 1, "comments.reply": true } });
     expect(() => loopSetArg({ scope: { kind: "global" }, overrides: { "ci.maxReruns": 9 } })).toThrow();
     expect(() => loopSetArg({ scope: { kind: "global" }, overrides: { nope: true } })).toThrow();
     expect(() => loopSetArg({ scope: { kind: "global" }, overrides: { "ci.envPatterns": ["/(/"] } })).toThrow();

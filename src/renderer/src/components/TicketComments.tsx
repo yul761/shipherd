@@ -22,7 +22,6 @@ export function TicketComments({ ticketKey }: { ticketKey: string }) {
       {prs.map((pr) => (
         <div key={pr.prId} data-testid={`comments-pr-${pr.number}`}>
           <h4 className="policy-group">{S.lp.pr(pr.number)}</h4>
-          {!pr.enabled && <p className="muted">{S.lp.commentsOff}</p>}
           {pr.items.length === 0 ? <p className="empty">{S.lp.commentsNone}</p> : (
             <table className="policy-table">
               <tbody>

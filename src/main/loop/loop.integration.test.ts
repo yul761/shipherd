@@ -37,7 +37,7 @@ function world() {
   const deliver = vi.fn<(to: string, body: string) => void>();
   const box: { ci: CiDelivery | null } = { ci: null };
   const triage = new CiTriage({
-    repo, policy: () => ({ ...LOOP_POLICY_DEFAULTS, "ci.enabled": true }),
+    repo, policy: () => ({ ...LOOP_POLICY_DEFAULTS }),
     external: { attempt: (async (_k: string, _d: unknown, f: () => Promise<unknown>) => ({ ran: true, value: await f(), auditId: 1 })) as never },
     gh: { runInfo: async () => info, failedLog: async () => NET, rerunFailed: async (_c, id) => (reruns.push(id), { ok: true, url: null }) },
     model: async () => null,

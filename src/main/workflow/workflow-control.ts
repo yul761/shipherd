@@ -77,7 +77,7 @@ export function workflowControl(d: WorkflowControlDeps) {
     return {
       ticket: key,
       workflow: v.workflow,
-      from: v.source ? scopeText(v.source.scope) : null,
+      from: !v.source ? null : v.source.scope.kind === "default" ? "default" : scopeText(v.source.scope),
       preset: v.preset,
       current: v.current,
       steps: v.steps.map((s) => ({ step: s.id, state: s.state, doneAt: s.doneAt, ...(s.rounds !== undefined && { rounds: s.rounds }) })),

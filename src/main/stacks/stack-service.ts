@@ -1,10 +1,9 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import type { ExternalActionKind } from "../../shared/external";
-import type { PolicyScope } from "../../shared/policy-scope";
 import {
   isSettledOutcome,
-  type ConflictLease, type StackActionResult, type StackActor, type StackAutoRebaseBy, type StackConfirmWhy, type StackEpicNote, type StackLayerMode, type StackLayerView, type StackMarkersWhere, type StackNoticeInfo,
+  type ConflictLease, type StackActionResult, type StackActor, type StackConfirmWhy, type StackLayerMode, type StackLayerView, type StackMarkersWhere, type StackNoticeInfo,
   type StackPolicy, type StackRunMode, type StackRunView, type StackTrigger, type StackView, type StacksFilter, type StacksView,
 } from "../../shared/stacks";
 import { JOB_STACKS_DAILY, type JobsRepo } from "../db/jobs-repo";
@@ -42,16 +41,9 @@ export type WorkflowPrGate = { mode: "open" } | { mode: "draft" } | { mode: "blo
 export interface StackServiceDeps {
   repo: StacksRepo;
   policy: StackPolicyService;
-  /**
-   * 自动化档位（BTL-247）：栈里各层 ticket（还没合并的）所在的 epic 自己选了档位时，盖在三层策略上。
-   * 不给就是原来的三层策略。
-   */
-  overlay?(base: StackPolicy, ticketKeys: (string | null)[]): StackPolicy;
-  /** 有 ticket 在「半自动」epic 里的仓库：三层策略没开 autoRebase 也要做栈检测。 */
-  autoRebaseRepos?(): string[];
   external: {
     attempt<T>(kind: ExternalActionKind, detail: ExternalDetail, run: () => Promise<T>): Promise<AttemptResult<T>>;
-    allowed(kind: ExternalActionKind, scope?: ExternalDetail["scope"]): boolean;
+    allowed(kind: ExternalActionKind): boolean;
   };
   /**
    * 工作流程（BTL-273）：这一层的 ticket 现在能不能开 PR，和 gh pr create 的 hook 用同一个判断。
@@ -836,8 +828,7 @@ export class StackService {
       this.d.repo.finishRun(prev.id, { outcome: "needs_confirm", reason, detail: { ...prev.detail, inputs, repeats: (prev.detail.repeats ?? 1) + 1 } });
       return this.d.repo.run(prev.id);
     }
-    const layers = this.d.repo.layers(stack.id);
-    const push = branches.some((b) => this.d.external.allowed("force_push", { repoSlug: stack.repoSlug, ticketKey: layers.find((l) => l.branch === b)?.ticketKey ?? null }));
+    const push = this.d.external.allowed("force_push");
     this.d.repo.finishRun(runId, { outcome: "needs_confirm", reason, detail: { confirm: { why, branches, push, toSession: this.policyOf(stack).conflictToSession }, inputs, autosquash: o.autosquash || undefined } });
     this.d.log(`stacks: stack ${stack.id}: not rewriting ${branches.join(", ")} without a confirm (${why})`);
     return this.d.repo.run(runId);
@@ -1058,7 +1049,7 @@ export class StackService {
       return false;
     }
     const scope = { repoSlug: stack.repoSlug, ticketKey: row.ticketKey };
-    if (this.d.external.allowed("force_push", scope)) {
+    if (this.d.external.allowed("force_push")) {
       const files = await this.markersVsRemote(stack, row, l.newTip, l.remoteTip, newBase);
       if (files === null) throw new Error(`not pushing ${l.branch}: checking for conflict markers failed`);
       if (files.length > 0) throw new Error(`not pushing ${l.branch}: conflict markers in ${files.join(", ")}`);
@@ -1138,7 +1129,7 @@ export class StackService {
     // 强推命令锁的是 run 时记下的远端完整 sha（BTL-278）：补送时不重读跟踪 ref（那时它可能已经是 reviewer 推的提交）。
     // 旧版记的 run 没有 lease：现在算一次，同样核对是不是本地的祖先。远端有本地没有的提交、认不出推到哪里，都不给推送命令。
     const lease = c.lease ?? (await this.conflictLease(stack, layer));
-    const push = lease.remote !== null && !lease.ahead && this.d.external.allowed("force_push", { repoSlug: stack.repoSlug, ticketKey: layer.ticketKey });
+    const push = lease.remote !== null && !lease.ahead && this.d.external.allowed("force_push");
     const text = T().conflict({
       branch: c.branch, files: c.files, onto: c.onto, upstream: c.upstream, above, push, remote: lease.remote ?? stack.remote, remoteSha: lease.sha, remoteAhead: lease.ahead,
       noRemote: lease.remote === null,
@@ -1541,16 +1532,13 @@ export class StackService {
       const stacks = this.d.repo.list();
       const repos = new Map<string, StackRow[]>();
       for (const s of stacks) repos.set(s.repoPath, [...(repos.get(s.repoPath) ?? []), s]);
-      const epicRepos = new Set(this.epicAutoRebaseRepos());
-      if (now - this.lastDetect >= DETECT_EVERY_MS && this.d.repos && (this.d.policy.anyAutoRebase() || epicRepos.size > 0)) {
+      if (now - this.lastDetect >= DETECT_EVERY_MS && this.d.repos && this.d.policy.anyAutoRebase()) {
         this.lastDetect = now;
-        // 自动检测只在开了 autoRebase 的仓库（或有「半自动」epic 的 ticket 的仓库）里做（gh 调用不白跑）
+        // 自动检测只在开了 autoRebase 的仓库里做（gh 调用不白跑）
         for (const r of this.d.repos()) {
           if (!existsSync(r)) continue;
-          if (!epicRepos.has(r)) {
-            const slug = await this.d.slugOf(r).catch(() => null);
-            if (!this.d.policy.forSlug(slug).autoRebase) continue;
-          }
+          const slug = await this.d.slugOf(r).catch(() => null);
+          if (!this.d.policy.forSlug(slug).autoRebase) continue;
           await this.detect(r).catch((e) => this.d.log(`stacks: detect in ${r}`, e));
         }
       }
@@ -1697,18 +1685,16 @@ export class StackService {
   private async retryPending(s: StackRow, p: StackPolicy): Promise<void> {
     // 这个栈正在跑（手动 rebase 停在读 PR、等锁上）：它会自己推，这里补推会和它抢（BTL-278）
     if (this.running.has(s.id)) return;
-    const scope = { repoSlug: s.repoSlug };
     const lr = this.d.repo.lastRun(s.id);
     const settled = !lr || isSettledOutcome(lr.outcome);
-    // 开关按层的 ticket 判断：epic 自己选了档位时（BTL-247），那一层的推送、开 PR 按它的档位。
     if (settled) await this.pushPending(s);
     const bottom = settled && p.autoOpenBottomPr ? this.needsPromotion(s) : null;
     // 不再要提升（autoOpenBottomPr 关了、栈底已经 ready、换了栈底）：「认不出推到哪个 remote」的提醒也不用了（BTL-278）
     if (settled && !bottom) this.noPushRemote.delete(s.id);
-    if (bottom && this.d.external.allowed("pr_open", { ...scope, ticketKey: bottom.ticketKey })) await this.promoteBottom(s);
+    if (bottom && this.d.external.allowed("pr_open")) await this.promoteBottom(s);
     // pr_open 关着、promoteBottom 不来：人已经指定了推到哪个 remote 的话，提醒也该撤（不然一直说「认不出」）
     else if (bottom && this.noPushRemote.get(s.id)?.layerId === bottom.id && (await this.pushRemote(s, bottom.branch))) this.noPushRemote.delete(s.id);
-    if (p.overview === "issue" && this.d.external.allowed("issue_post", scope)) await this.syncOverview(s);
+    if (p.overview === "issue" && this.d.external.allowed("issue_post")) await this.syncOverview(s);
   }
 
   /**
@@ -1724,7 +1710,7 @@ export class StackService {
       // ticket 关掉、归档了（或者分支不归它了）：forcePush 反正不推，不用每轮查标记、读 PR（BTL-278 复核 N4）
       if (!this.live(s.repoPath, l)) continue;
       if (!confirmed && (l.state === "ready" || l.conflictKey)) continue;
-      if (!this.d.external.allowed("force_push", { repoSlug: s.repoSlug, ticketKey: l.ticketKey })) continue;
+      if (!this.d.external.allowed("force_push")) continue;
       const local = await revParse(s.repoPath, `refs/heads/${l.branch}`);
       const remote = await this.layerRemoteTip(s, l.branch);
       if (remote === local) {
@@ -2327,7 +2313,7 @@ export class StackService {
     const stacks: StackView[] = [];
     for (const s of this.d.repo.list()) {
       if (filter.featureId !== null && s.featureId !== filter.featureId) continue;
-      const { policy: p, by } = this.policyWhy(s);
+      const p = this.policyOf(s);
       const lr = this.d.repo.lastRun(s.id);
       const restorable = this.d.repo.lastRestorable(s.id);
       const b = this.behindCache.get(s.id);
@@ -2340,7 +2326,7 @@ export class StackService {
       }));
       stacks.push({
         id: s.id, name: s.name, repoPath: s.repoPath, repoSlug: s.repoSlug, trunk: s.trunk, featureId: s.featureId, source: s.source,
-        mergeMethod: s.mergeMethod, autoRebase: p.autoRebase, autoRebaseBy: by, overviewUrl: s.overviewUrl, layers, lastRun: lr ? runView(lr) : null, restorable: restorable ? runView(restorable) : null,
+        mergeMethod: s.mergeMethod, autoRebase: p.autoRebase, overviewUrl: s.overviewUrl, layers, lastRun: lr ? runView(lr) : null, restorable: restorable ? runView(restorable) : null,
       });
     }
     return { stacks, updateRefs: supportsUpdateRefs(await gitVersion()) };
@@ -2349,50 +2335,7 @@ export class StackService {
   // ---------------------------------------------------------------- 小工具
 
   policyOf(s: StackRow): StackPolicy {
-    return this.policyWhy(s).policy;
-  }
-
-  /**
-   * 生效的策略和 autoRebase 是谁定的（BTL-278）。epic 的档位盖在三层上；但半自动要打开时，仓库或产品层明确关着就按关：
-   * 那是用户专门为这个仓库做的决定，全局层不算（全局档位写的就是全局层）。手动档照样关。
-   */
-  private policyWhy(s: StackRow): { policy: StackPolicy; by: StackAutoRebaseBy } {
-    const base = this.d.policy.forSlug(s.repoSlug);
-    if (!this.d.overlay) return { policy: base, by: "policy" };
-    let p: StackPolicy;
-    try {
-      p = this.d.overlay(base, this.d.repo.layers(s.id).filter((l) => l.mergedAt === null).map((l) => l.ticketKey));
-    } catch (e) {
-      this.d.log(`stacks: automation level for stack ${s.id}`, e);
-      return { policy: base, by: "policy" };
-    }
-    if (p.autoRebase === base.autoRebase) return { policy: p, by: "policy" };
-    if (p.autoRebase && this.d.policy.autoRebaseExplicitOff(s.repoSlug)) return { policy: { ...p, autoRebase: false }, by: "explicit_off" };
-    return { policy: p, by: "epic" };
-  }
-
-  /** 设置页（BTL-278）：这个范围里 autoRebase 被 epic 打开的栈，和 epic 要开、被明确关掉的栈。 */
-  epicNote(scope: PolicyScope): StackEpicNote {
-    const out: StackEpicNote = { on: [], ignored: [] };
-    for (const s of this.d.repo.list()) {
-      const inScope = scope.kind === "global"
-        || (scope.kind === "repo" && s.repoSlug?.toLowerCase() === scope.slug.toLowerCase())
-        || (scope.kind === "product" && this.d.policy.inProduct(s.repoSlug, scope.productId));
-      if (!inScope) continue;
-      const w = this.policyWhy(s);
-      if (w.by === "epic" && w.policy.autoRebase) out.on.push(s.name);
-      if (w.by === "explicit_off") out.ignored.push(s.name);
-    }
-    return out;
-  }
-
-  private epicAutoRebaseRepos(): string[] {
-    try {
-      return this.d.autoRebaseRepos?.() ?? [];
-    } catch (e) {
-      this.d.log("stacks: repos of semi epics", e);
-      return [];
-    }
+    return this.d.policy.forSlug(s.repoSlug);
   }
 
   private isManaged(repo: string, branch: string, path: string): boolean {
