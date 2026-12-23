@@ -1,5 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { openDatabase } from "../db/database";
+import { TableWatch } from "../db/table-watch";
+import { PageReads } from "../diag/page-reads";
+import { tableChangePusher } from "../diag/table-push";
 import { DailyBriefRepo } from "../db/brief-repo";
 import { JobsRepo } from "../db/jobs-repo";
 import { DailyBriefService, type DailyBriefDeps } from "./brief-service";
@@ -18,13 +21,13 @@ function setup(o: Partial<DailyBriefDeps> = {}) {
     time: () => "08:00",
     notifyOn: () => state.notify,
     notify,
-    board: () => ({ items: [{ ticketKey: "A-1", pr: null, featureId: null, others: 0, since: state.now, turn: { owner: "you", kind: "merge", risk: null } }] }),
+    items: () => [{ ticketKey: "A-1", pr: null, featureId: null, others: 0, since: state.now, turn: { owner: "you", kind: "merge", risk: null } }],
     features: () => [],
     tickets: () => [],
     asks: () => [],
     merged: () => [],
     sessions: () => [],
-    prInfo: () => null,
+    prLookup: () => () => null,
     workflow: () => null,
     ...o,
   });
@@ -84,4 +87,33 @@ describe("DailyBriefService", () => {
     expect(first).toBe(new Date(2026, 11, 9).getTime());
     expect(service.view().brief?.since).toBe(first);
   });
+
+  it("通知和谁生成的无关：页面先算过也照发；设定时间之前不发", () => {
+    const { service, state, notify } = setup();
+    state.notify = true;
+    state.now = at(23, 0);
+    service.tick();
+    expect(notify).not.toHaveBeenCalled();
+    state.now = at(23, 8) + 1000;
+    service.view();
+    service.tick();
+    expect(notify).toHaveBeenCalledTimes(1);
+  });
+});
+
+it("现算并存档不会推界面：页面取一次不能引出下一次（BTL-319）", async () => {
+  let changed: ReturnType<typeof tableChangePusher> = () => {};
+  const watch = new TableWatch((t, i) => changed(t, i));
+  const db = openDatabase(":memory:", { watch });
+  const pages = new PageReads(watch);
+  const push = vi.fn();
+  changed = tableChangePusher({ cache: { invalidateTables: () => [] }, pages, push }) ;
+  const service = new DailyBriefService({
+    repo: new DailyBriefRepo(db), jobs: new JobsRepo(db), now: () => at(23, 9), time: () => "", notifyOn: () => false, notify: () => {},
+    items: () => [], features: () => [], tickets: () => [], asks: () => [], merged: () => [], sessions: () => [], prLookup: () => () => null, workflow: () => null,
+  });
+  pages.run("brief:view", () => service.view());
+  pages.run("brief:view", () => service.view());
+  await new Promise((r) => setTimeout(r, 1200));
+  expect(push).not.toHaveBeenCalled();
 });

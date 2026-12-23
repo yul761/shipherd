@@ -8,8 +8,8 @@ import { S } from "../strings";
 import { shortTime } from "../time-text";
 import { turnSentence } from "../turn-text";
 
-/** 写库的事件一来一串，合并成一次重读。 */
-const DEBOUNCE_MS = 1000;
+/** 事件一来一串（session 在干活时更密）：最多这么久重读一次。 */
+const THROTTLE_MS = 5000;
 
 interface Actions {
   onOpen: (t: NowTarget) => void;
@@ -27,17 +27,18 @@ export function DailyBriefPanel({ onOpen }: { onOpen: (t: NowTarget) => void }) 
     let timer: ReturnType<typeof setTimeout> | null = null;
     const load = () => api.dailyBrief(day ?? undefined).then((v) => live && setView(v), reportError);
     void load();
-    // 只跟着存下来的东西变（回答了提问、PR 状态变了）；session 在干什么变得太勤，不跟。
-    const off = day === null
-      ? api.onStateChanged(() => {
-          if (timer) clearTimeout(timer);
-          timer = setTimeout(load, DEBOUNCE_MS);
-        }, ["data"])
-      : null;
+    const later = () => {
+      timer ??= setTimeout(() => {
+        timer = null;
+        void load();
+      }, THROTTLE_MS);
+    };
+    // 回答了提问、PR 变了是 data / views；撞额度、卡住看的是看板（turn:changed）。
+    const offs = day === null ? [api.onStateChanged(later, ["data", "views"]), api.onTurnChanged(later)] : [];
     return () => {
       live = false;
       if (timer) clearTimeout(timer);
-      off?.();
+      for (const off of offs) off();
     };
   }, [day, round]);
 

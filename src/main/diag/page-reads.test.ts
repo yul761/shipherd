@@ -92,21 +92,21 @@ describe("page reads cannot be bypassed (BTL-298 follow-up 7)", () => {
   });
 
   it("the cached view channels are exactly the ones the live store and the boards fetch, and nothing else in the renderer fetches them", () => {
-    expect([...VIEW_CHANNELS].sort()).toEqual([IPC.featuresList, IPC.nowView, IPC.ticketsList, IPC.turnBoard].sort());
+    expect([...VIEW_CHANNELS].sort()).toEqual([IPC.dailyBrief, IPC.featuresList, IPC.nowView, IPC.ticketsList, IPC.turnBoard].sort());
     const renderer = join(__dirname, "..", "..", "renderer", "src");
     const api = readFileSync(join(renderer, "api.ts"), "utf8");
     // api 里取这些通道的方法名。
     const methods = [...api.matchAll(/^\s+(\w+): \([^)]*\) => call<[^>]*>\(IPC\.(\w+)/gm)]
       .filter((m) => VIEW_CHANNELS.has(IPC[m[2] as keyof typeof IPC]))
       .map((m) => m[1]);
-    expect(methods.sort()).toEqual(["listFeatures", "listTickets", "nowView", "turnBoard"]);
+    expect(methods.sort()).toEqual(["dailyBrief", "listFeatures", "listTickets", "nowView", "turnBoard"]);
     const callers = new Set<string>();
     for (const f of sources(renderer, /\.tsx?$/)) {
       const text = readFileSync(f, "utf8");
       if (methods.some((m) => new RegExp(String.raw`api\.${m}\b`).test(text))) callers.add(rel(f));
     }
-    // live store 听 CACHED_VIEW_SCOPES（含 views），看板听 turn:changed（views 也触发，见 turnChangedBy）。
-    expect([...callers].sort()).toEqual(["src/renderer/src/components/useTurnBoard.ts", "src/renderer/src/live-store.ts"]);
+    // live store 听 CACHED_VIEW_SCOPES（含 views），看板听 turn:changed（views 也触发，见 turnChangedBy），简报两样都听（BTL-319）。
+    expect([...callers].sort()).toEqual(["src/renderer/src/components/DailyBriefPanel.tsx", "src/renderer/src/components/useTurnBoard.ts", "src/renderer/src/live-store.ts"]);
   });
 
   it("every renderer subscription with its own scopes still listens to data, so a page-table push reaches it", () => {

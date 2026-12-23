@@ -18,7 +18,7 @@ export interface BriefSourceDeps {
   workflow: DailyBriefDeps["workflow"];
 }
 
-export function briefSources(d: BriefSourceDeps): Pick<DailyBriefDeps, "features" | "tickets" | "asks" | "merged" | "sessions" | "prInfo" | "workflow"> {
+export function briefSources(d: BriefSourceDeps): Pick<DailyBriefDeps, "features" | "tickets" | "asks" | "merged" | "sessions" | "prLookup" | "workflow"> {
   const title = (p: TicketPr) => p.title ?? `#${p.number}`;
   return {
     features: () => d.features().map((f) => ({ id: f.id, name: f.name })),
@@ -54,14 +54,16 @@ export function briefSources(d: BriefSourceDeps): Pick<DailyBriefDeps, "features
       p.state === "merged" && p.mergedAt !== null && p.mergedAt >= since
         ? [{ ticketKey: p.ticketKey, repo: p.slug, number: p.number, title: title(p), url: p.url, mergedAt: p.mergedAt }]
         : []),
-    // 全局总控自己不算。
-    sessions: () => d.liveHeads().filter((s) => !s.shipherd).map((s) => ({
+    // 总控（全局和 epic 的）闲着是常态，不算没人管。
+    sessions: () => d.liveHeads().filter((s) => !s.shipherd && !s.coordinator).map((s) => ({
       sessionId: s.id, ticketKey: s.ticketKey, featureId: s.featureId ?? null, title: null, lastActivityAt: s.lastActivityAt ?? s.createdAt,
     })),
-    prInfo: (url) => {
-      const u = url.toLowerCase();
-      const p = d.prs().find((x) => x.url.toLowerCase() === u);
-      return p ? { ci: p.ci, evidence: d.evidence(p.id, p.slug, p.headBranch) } : null;
+    prLookup: () => {
+      const byUrl = new Map(d.prs().map((p) => [p.url.toLowerCase(), p]));
+      return (url) => {
+        const p = byUrl.get(url.toLowerCase());
+        return p ? { ci: p.ci, evidence: d.evidence(p.id, p.slug, p.headBranch) } : null;
+      };
     },
     workflow: d.workflow,
   };

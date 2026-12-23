@@ -5,7 +5,9 @@ import { JOB_BRIEF_NOTIFY, type JobsRepo } from "../db/jobs-repo";
 import { addDays, atTime, dayStart, localDate } from "../schedule/calendar";
 import { briefSince, buildDailyBrief, type BriefInput } from "./daily-brief";
 
-export interface DailyBriefDeps extends Pick<BriefInput, "prInfo" | "workflow"> {
+export interface DailyBriefDeps extends Pick<BriefInput, "workflow"> {
+  /** 一次生成里 PR 只读一遍。 */
+  prLookup(): BriefInput["prInfo"];
   repo: DailyBriefRepo;
   jobs: Pick<JobsRepo, "get" | "record">;
   now(): number;
@@ -14,7 +16,8 @@ export interface DailyBriefDeps extends Pick<BriefInput, "prInfo" | "workflow"> 
   notifyOn(): boolean;
   /** 发一条系统通知：有几件要你处理。 */
   notify(attention: number): void;
-  board(): Pick<{ items: BriefInput["items"] }, "items">;
+  /** 不按 ticket 折起来的看板条目（TurnService.allItems）。 */
+  items(): BriefInput["items"];
   features(): BriefInput["features"];
   tickets(): BriefInput["tickets"];
   asks(): BriefInput["asks"];
@@ -34,13 +37,14 @@ export class DailyBriefService {
     const since = this.d.repo.get(day)?.since ?? briefSince(now, previous?.generatedAt ?? null);
     const brief = buildDailyBrief({
       day, now, since, previous,
+      current: this.d.repo.get(day),
       features: this.d.features(),
       tickets: this.d.tickets(),
-      items: this.d.board().items,
+      items: this.d.items(),
       asks: this.d.asks(),
       merged: this.d.merged(since),
       sessions: this.d.sessions(),
-      prInfo: this.d.prInfo,
+      prInfo: this.d.prLookup(),
       workflow: this.d.workflow,
     });
     this.d.repo.save(brief);
@@ -61,11 +65,18 @@ export class DailyBriefService {
     const stored = this.d.repo.get(day);
     const m = /^(\d{2}):(\d{2})$/.exec(this.d.time());
     const slot = m ? atTime(day, Number(m[1]), Number(m[2])) : null;
-    if (stored && !(slot !== null && now >= slot && stored.generatedAt < slot)) return;
-    const brief = this.today();
-    if (!this.d.notifyOn() || brief.attention.length === 0) return;
+    if (!stored || (slot !== null && now >= slot && stored.generatedAt < slot)) this.today();
+    this.maybeNotify(day, slot);
+  }
+
+  /** 和谁生成的无关（页面、工具都会先算一份）：到了设定时间、今天还没通知过、有要处理的就发一条。 */
+  private maybeNotify(day: string, slot: number | null): void {
+    const now = this.d.now();
+    if (!this.d.notifyOn() || (slot !== null && now < slot)) return;
     if ((this.d.jobs.get(JOB_BRIEF_NOTIFY).lastRunAt ?? 0) >= dayStart(day)) return;
+    const attention = this.d.repo.get(day)?.attention.length ?? 0;
+    if (attention === 0) return;
     this.d.jobs.record(JOB_BRIEF_NOTIFY, now, "ok", null);
-    this.d.notify(brief.attention.length);
+    this.d.notify(attention);
   }
 }

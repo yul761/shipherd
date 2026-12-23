@@ -4057,7 +4057,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     time: () => settings.get("dailyBriefTime"),
     notifyOn: () => settings.get("dailyBriefNotify") === "1",
     notify: (n) => host.notifyUser(M().notifyBriefTitle, M().notifyBriefBody(n)),
-    board: () => turnService.board(null),
+    items: () => turnService.allItems(),
     ...briefSources({
       tickets: () => tickets.list({ includeArchived: true }),
       features: () => features.list(),

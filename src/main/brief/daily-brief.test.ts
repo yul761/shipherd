@@ -107,6 +107,38 @@ describe("buildDailyBrief", () => {
     expect(keys(b.unattended)).not.toContain("M-1");
   });
 
+  it("一个 ticket 的几个 PR 各列一条；有 PR 时「session 停着」那条不另列", () => {
+    const i = demo();
+    i.tickets.push(ticket("P-1", null));
+    i.items.push(
+      item("P-1", null, { owner: "you", kind: "merge", risk: null }, { pr: pr(71) }),
+      item("P-1", null, { owner: "you", kind: "merge", risk: null }, { pr: pr(72) }),
+      item("P-1", null, { owner: "you", kind: "unattended", why: "agent_stopped", canSend: false, sessionId: "p1" }, { since: NOW - 5 * HOUR }),
+    );
+    const b = buildDailyBrief(i);
+    expect(b.attention.filter((a) => a.ticketKey === "P-1").map((a) => a.pr?.number)).toEqual([71, 72]);
+    expect(keys(b.unattended)).not.toContain("P-1");
+  });
+
+  it("停下的时间拿不到时（休眠、重启后）用最后一次活动", () => {
+    const i = demo();
+    i.tickets.push(ticket("H-1", null));
+    i.items.push(item("H-1", null, { owner: "you", kind: "unattended", why: "agent_stopped", canSend: false, sessionId: "h1" }, { since: NOW }));
+    i.sessions.push({ sessionId: "h1", ticketKey: "H-1", featureId: null, title: null, lastActivityAt: NOW - 30 * HOUR });
+    expect(buildDailyBrief(i).unattended).toContainEqual(expect.objectContaining({ ticketKey: "H-1", why: "stopped", since: NOW - 30 * HOUR }));
+  });
+
+  it("昨天认出来的手动完成，今天还列着，时间不变", () => {
+    const i = demo();
+    i.tickets.push(ticket("D-1", null, { finished: true }));
+    const at = NOW - 20 * HOUR;
+    i.previous = {
+      day: "2026-12-22", generatedAt: at, since: at - HOUR, attention: [], doing: [], unattended: [],
+      done: [{ ticketKey: "D-1", featureId: null, epic: null, title: "D-1", target: null, how: "done", what: "D-1", prs: [], at }],
+    };
+    expect(buildDailyBrief(i).done).toContainEqual(expect.objectContaining({ ticketKey: "D-1", at }));
+  });
+
   it("刚停下的算正在做，不算没人管", () => {
     const i = demo();
     i.items = [item("T1-2", 1, { owner: "you", kind: "unattended", why: "agent_stopped", canSend: false, sessionId: "s" })];

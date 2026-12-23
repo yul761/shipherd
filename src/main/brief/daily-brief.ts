@@ -45,6 +45,8 @@ export interface BriefInput {
   sessions: { sessionId: string; ticketKey: string | null; featureId: number | null; title: string | null; lastActivityAt: number }[];
   prInfo(url: string): { ci: WatchedPr["ci"]; evidence: number } | null;
   workflow(ticketKey: string): { current: WorkflowStepId | null; done: number; total: number } | null;
+  /** 今天已经存下的那份（重算时接着它）。 */
+  current?: DailyBrief | null;
   /** 更早一天的最后一份简报。 */
   previous: DailyBrief | null;
 }
@@ -102,30 +104,47 @@ export function buildDailyBrief(i: BriefInput): DailyBrief {
   const unattended: BriefUnattended[] = [];
   const onBoard = new Set<string>();
   const sessionsOnBoard = new Set<string>();
-  const prevDoing = new Map((i.previous?.doing ?? []).map((d) => [d.ticketKey, d]));
+  const prevDoing = new Map((i.previous?.doing ?? []).map((d) => [`${d.ticketKey}\n${d.pr?.url ?? ""}`, d]));
   for (const a of attention) {
     if (a.ticketKey !== null) onBoard.add(a.ticketKey);
     const s = sessionOf(a.turn);
     if (s !== null) sessionsOnBoard.add(s);
   }
+  // 条目是逐项的：ticket 上有 PR 或别的在动的条目时，「session 停着」那条不另列；有 PR 条目时，只说「agent 在干活」的那条也不另列。
+  const busy = new Set(i.items.filter((x) => !stoppedOnly(x.turn)).map((x) => x.ticketKey));
+  const withPr = new Set(i.items.filter((x) => x.pr !== null).map((x) => x.ticketKey));
+  const lastActivity = new Map(i.sessions.map((s) => [s.sessionId, s.lastActivityAt]));
+  const rows = new Set<string>();
   for (const it of i.items) {
     const stopped = stoppedOnly(it.turn);
+    if (it.ticketKey !== null && it.pr === null) {
+      if (stopped && busy.has(it.ticketKey)) continue;
+      if (it.turn.owner === "agent" && withPr.has(it.ticketKey)) continue;
+    }
+    // 总控自己停着不算在做什么，也不算没人管。
+    if (stopped && it.ticketKey === null) continue;
     if (it.turn.owner !== "agent" && it.turn.owner !== "external" && !stopped) continue;
     const s = sessionOf(it.turn);
     if (it.ticketKey !== null) onBoard.add(it.ticketKey);
     if (s !== null) sessionsOnBoard.add(s);
     const b = base(it.ticketKey, it.featureId, s);
-    if (stopped && i.now - it.since >= STOPPED_UNATTENDED_MS) {
-      unattended.push({ ...b, why: "stopped", sessionId: s, since: it.since });
+    // 休眠的、重启后没开终端的拿不到「最后一次回话」，停下的时间会是现在：用 session 最后一次活动兜底。
+    const stoppedAt = stopped ? Math.min(it.since, (s !== null ? lastActivity.get(s) : undefined) ?? it.since) : it.since;
+    if (stopped && i.now - stoppedAt >= STOPPED_UNATTENDED_MS) {
+      unattended.push({ ...b, why: "stopped", sessionId: s, since: stoppedAt });
       continue;
     }
-    // 总控自己停着不算在做什么。
+    // 总控自己在干活不列。
     if (it.ticketKey === null) continue;
+    const row = `${it.ticketKey}\n${it.pr?.url ?? ""}`;
+    if (rows.has(row)) continue;
+    rows.add(row);
     const w = i.workflow(it.ticketKey);
     const step = w?.current ?? null;
-    const prev = prevDoing.get(it.ticketKey);
-    const since = prev && stepKey(prev.turn) === stepKey(it.turn) && prev.step === step ? Math.min(prev.since, it.since) : it.since;
+    const prev = prevDoing.get(row);
     const fast = it.turn.owner === "external" && (it.turn.kind === "ci_running" || it.turn.kind === "merge_queue");
+    // CI、合并队列每一轮都是新的：不沿用昨天的时间。
+    const since = !fast && prev && stepKey(prev.turn) === stepKey(it.turn) && prev.step === step ? Math.min(prev.since, it.since) : it.since;
     doing.push({
       ...b, pr: it.pr, turn: it.turn, since, step, stepsDone: w?.done ?? null, stepsTotal: w?.total ?? null,
       slow: i.now - since >= (fast ? SLOW_FAST_STEP_MS : SLOW_MS),
@@ -162,8 +181,13 @@ export function buildDailyBrief(i: BriefInput): DailyBrief {
     if (done.has(t.key) || !t.closure || !inWindow(t.closure.at)) continue;
     done.set(t.key, { ...base(t.key, t.featureId, null), how: "closed", what: t.closure.reason, prs: [], at: t.closure.at });
   }
-  const before = i.previous;
-  if (before) {
+  // 手动标完成的没有时间戳：之前认出来过的接着列，时间不变。
+  for (const d of [...(i.previous?.done ?? []), ...(i.current?.done ?? [])]) {
+    if (d.how !== "done" || d.ticketKey === null || done.has(d.ticketKey) || !inWindow(d.at) || !tickets.get(d.ticketKey)?.finished) continue;
+    done.set(d.ticketKey, d);
+  }
+  for (const before of [i.previous, i.current]) {
+    if (!before) continue;
     for (const x of [...before.attention, ...before.doing, ...before.unattended]) {
       const t = x.ticketKey !== null ? tickets.get(x.ticketKey) : undefined;
       if (!t || !t.finished || t.closure || done.has(t.key)) continue;

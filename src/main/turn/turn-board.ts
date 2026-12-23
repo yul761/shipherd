@@ -170,3 +170,21 @@ function row(kind: ScopeTurnRow["kind"], id: number | string, name: string, memb
   const closed = members.filter((m) => m.closed).length;
   return { kind, id, name, total: members.length, merged: bar.done - closed, closed, bar, youCount, slowest: slowestOf(members) };
 }
+
+/**
+ * 每日简报（BTL-319）要逐项列：看板一个 ticket 只出最急的一条，这里每个 PR、每个 session 和 ticket 级的候选、每个提问各出一条。
+ */
+export function allTurnItems(input: BoardInput): TurnItem[] {
+  const items: TurnItem[] = [];
+  const base = { others: 0 };
+  for (const t of input.tickets) {
+    const at = { ticketKey: t.key, featureId: t.featureId, ...base };
+    for (const p of t.prs) items.push({ ...at, pr: prRef(p), turn: p.turn, since: p.since });
+    for (const o of [...t.others, ...t.moreAsks]) items.push({ ...at, pr: null, turn: o.turn, since: o.since });
+  }
+  for (const l of input.loose) items.push({ ticketKey: null, pr: null, featureId: l.featureId, turn: l.turn, since: l.since, ...base });
+  for (const r of input.reviews) {
+    items.push({ ticketKey: null, pr: prRef(r), featureId: null, turn: { owner: "you", kind: "review", author: r.author, title: r.title, url: r.url }, since: r.since, ...base });
+  }
+  return items.filter((i) => live(i.turn.owner));
+}

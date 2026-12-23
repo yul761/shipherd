@@ -5,7 +5,7 @@ import type { ReportKind } from "../../shared/control";
 import type { InterruptCategory } from "../../shared/metrics";
 import {
   noticeNeedsYou, prTurn, sessionTurn,
-  type CiSendSkip, type PrTurnInput, type TimedTurn, type Turn, type TurnBoard, type TurnFilter, type TurnSendReason,
+  type CiSendSkip, type PrTurnInput, type TimedTurn, type Turn, type TurnBoard, type TurnFilter, type TurnItem, type TurnSendReason,
 } from "../../shared/turn";
 import type { CiItemRef, CiUndelivered, FeatureView, NowNotice, NowTarget, Session, SessionView, TicketView, WatchedPr } from "../../shared/types";
 import { awaitsDecision } from "../../shared/types";
@@ -17,7 +17,7 @@ import { deliveryKey, type Recipient } from "../prwatch/ci-delivery";
 import { scopeReviews, type ReviewRequestScope } from "../prwatch/review-requests";
 import { perfOp, perfParts, type PerfParts } from "../diag/perf-stats";
 import { VIEW_KEYS } from "../diag/view-scopes";
-import { buildTurnBoard, type BoardInput, type BoardPr, type BoardTicket, type LooseItem } from "./turn-board";
+import { allTurnItems, buildTurnBoard, type BoardInput, type BoardPr, type BoardTicket, type LooseItem } from "./turn-board";
 
 export type { TurnSendReason } from "../../shared/turn";
 
@@ -143,6 +143,11 @@ export class TurnService {
       const input = this.cachedInput();
       return perfOp("turn.build", () => buildTurnBoard(input, filter));
     });
+  }
+
+  /** 不按 ticket 折起来的全部条目（每日简报用，BTL-319）。 */
+  allItems(): TurnItem[] {
+    return allTurnItems(this.cachedInput());
   }
 
   /**
