@@ -22,13 +22,15 @@ export function prepareBackgroundApp(app: BackgroundApp, platform: NodeJS.Platfo
   if (platform === "darwin") app.setActivationPolicy?.("accessory");
 }
 
-export type ConcealableWindow = Pick<BrowserWindow, "setOpacity" | "setIgnoreMouseEvents" | "setSkipTaskbar"> & Partial<Pick<BrowserWindow, "setHiddenInMissionControl">>;
+export type ConcealableWindow = Pick<BrowserWindow, "setOpacity" | "setIgnoreMouseEvents" | "setSkipTaskbar" | "setFocusable"> & Partial<Pick<BrowserWindow, "setHiddenInMissionControl">>;
 
 /**
  * 在第一次 show 之前调。不用屏幕外坐标：macOS 会把带标题栏的窗口拉回屏幕里。透明 + 点击穿透，窗口仍然是 visible，
- * 用户看不见也点不到。
+ * 用户看不见也点不到。Windows 上 showInactive 不够（CI 实测，测试窗口两次成了前台窗口）：再让它根本不能被激活。
+ * 页面里的焦点和 Playwright 的键盘输入不经过系统焦点，照常。
  */
-export function concealWindow(w: ConcealableWindow): void {
+export function concealWindow(w: ConcealableWindow, platform: NodeJS.Platform): void {
+  if (platform === "win32") w.setFocusable(false);
   w.setOpacity(0);
   w.setIgnoreMouseEvents(true);
   w.setSkipTaskbar(true);

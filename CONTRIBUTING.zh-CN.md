@@ -52,7 +52,7 @@ E2E 测试是沙箱化的。每个测试都有自己的临时 `SHIPHERD_HOME`、
 
 - **只通过 `launch` fixture 起应用**（`e2e/fixtures.ts`），截图脚本也一样：写一个用它的临时 `*.spec.ts`，再调 `page.screenshot()`。不要为了测试或截图用 `electron.launch`、`electron .` 或 `pnpm dev` 起应用。别的文件 import 了 Playwright 的 Electron 启动器时，`e2e/desktop/desktop.test.ts` 会失败。
 - **fixture 做了什么。** 它设置 `SHIPHERD_BACKGROUND_WINDOWS=1`：窗口全透明、不吃鼠标，系统对话框一律当取消，`shell.openExternal` 这些什么都不做，Chromium 用假钥匙串（`src/main/shell/background-window.ts`）。macOS 上还改用一份设了 `LSUIElement` 的 Electron 副本（`node_modules/.cache/shipherd-e2e/`），所以没有 Dock 图标。对页面来说窗口仍然看得见：`requestAnimationFrame`、`visibilityState` 和截图照旧。打包版不认这个变量。
-- **守卫。** 每次 Playwright 运行都全程采样桌面（`e2e/desktop/guard.ts`）：这个工作目录起的 Electron 成了最前面的应用，或者（macOS 上）有了 Dock 图标、屏幕上有不透明窗口，整次运行失败。Windows 上只查前台窗口。调试时想看窗口，在测试里对它调 `setOpacity(1)`；守卫会让那次运行失败，这是预期的。
+- **守卫。** 每次 Playwright 运行都全程采样桌面（`e2e/desktop/guard.ts`）：这个工作目录起的 Electron 成了最前面的应用，或者（macOS 上）有了 Dock 图标、屏幕上有不透明窗口，整次运行失败。Windows 上窗口还设成不能激活，守卫只查前台窗口。调试时想看窗口，在测试里对它调 `setOpacity(1)`；守卫会让那次运行失败，这是预期的。
 
 ## CI 和发布
 

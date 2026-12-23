@@ -18,10 +18,12 @@ while ($true) {
   $id = [uint32]0
   [void][Shipherd.Desktop]::GetWindowThreadProcessId($window, [ref]$id)
   if ($id -ne 0 -and -not $seen.ContainsKey($id)) {
-    $path = (Get-Process -Id $id -ErrorAction SilentlyContinue).Path
+    $process = Get-Process -Id $id -ErrorAction SilentlyContinue
+    $path = $process.Path
     if ($path -and $path.StartsWith($Marker, [System.StringComparison]::OrdinalIgnoreCase) -and $path.EndsWith("electron.exe", [System.StringComparison]::OrdinalIgnoreCase)) {
       $seen[$id] = $true
-      [Console]::Out.WriteLine("V front $id became the foreground window")
+      # 时间和标题用来对上是哪个用例。
+      [Console]::Out.WriteLine("V front $id became the foreground window at $([DateTime]::UtcNow.ToString('HH:mm:ss.fff'))Z '$($process.MainWindowTitle)'")
     }
   }
   $n++

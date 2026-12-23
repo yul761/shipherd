@@ -195,7 +195,7 @@ function createWindow(): BrowserWindow {
     },
   });
   const contentsId = w.webContents.id;
-  if (BACKGROUND_WINDOWS) concealWindow(w);
+  if (BACKGROUND_WINDOWS) concealWindow(w, process.platform);
   w.on("ready-to-show", () => (BACKGROUND_WINDOWS ? w.showInactive() : w.show()));
   w.on("closed", () => {
     supervisor.forgetRenderer(contentsId);

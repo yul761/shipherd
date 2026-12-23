@@ -32,8 +32,19 @@ describe("background window (BTL-321)", () => {
   it("makes a window invisible and click-through without hiding it", () => {
     const calls: unknown[][] = [];
     const rec = (name: string) => (...a: unknown[]) => void calls.push([name, ...a]);
-    concealWindow({ setOpacity: rec("opacity"), setIgnoreMouseEvents: rec("ignoreMouse"), setSkipTaskbar: rec("skipTaskbar"), setHiddenInMissionControl: rec("missionControl") });
+    concealWindow({ setOpacity: rec("opacity"), setIgnoreMouseEvents: rec("ignoreMouse"), setSkipTaskbar: rec("skipTaskbar"), setHiddenInMissionControl: rec("missionControl"), setFocusable: rec("focusable") }, "darwin");
     expect(calls).toEqual([["opacity", 0], ["ignoreMouse", true], ["skipTaskbar", true], ["missionControl", true]]);
+  });
+
+  it("on Windows also makes the window impossible to activate (CI saw test windows take the foreground)", () => {
+    const calls: unknown[][] = [];
+    const rec = (name: string) => (...a: unknown[]) => void calls.push([name, ...a]);
+    const window = { setOpacity: rec("opacity"), setIgnoreMouseEvents: rec("ignoreMouse"), setSkipTaskbar: rec("skipTaskbar"), setFocusable: rec("focusable") };
+    concealWindow(window, "win32");
+    expect(calls).toContainEqual(["focusable", false]);
+    calls.length = 0;
+    concealWindow(window, "darwin");
+    expect(calls.map((c) => c[0])).not.toContain("focusable");
   });
 
   it("answers every dialog as cancelled and opens nothing outside the app", async () => {
