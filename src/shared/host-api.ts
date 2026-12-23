@@ -79,6 +79,8 @@ export interface HostNotices {
   "tray.state": { keepAwake: boolean; costPaused: number };
   /** 界面语言（核心按设置定好的）：主进程的托盘、菜单、对话框跟着换。 */
   lang: { lang: string };
+  /** 系统通知（BTL-312：额度用完要马上让人知道）。 */
+  "notify.system": { title: string; body: string };
   /** 启动做完了（handler 都装好了）。 */
   ready: null;
 }

@@ -309,7 +309,7 @@ handoff 和 epic 汇总沿用 session 自己的模型（换模型会让 prompt �
 
 总控的 `start_session` 接受档位（`high`、`mid`、`low`）或模型名，旧的 `opus`、`sonnet` 照旧能用。Shipherd 挑这一档里健康的模型，返回实际用的模型。不认识的名字在开终端之前就拒绝。你的 `claude` 不支持 `--model` 时，session 不带它打开。
 
-session 撞到限额时，它那一行显示限额和**换下一档继续**按钮：结束终端，用 `--resume` 加下一个模型的 `--model` 接着同一段对话。打开 `routingAutoSwitch` 后 Shipherd 直接换。
+session 撞到某个模型的限额（提示里点名了 Fable、Opus、Sonnet、Haiku，或者花费、credit 上限）时，Shipherd 结束终端，用 `--resume` 加下一个模型的 `--model` 接着同一段对话，并让它接着做。没配模型注册表也一样（fable → opus → sonnet → haiku），之后重开这个 session 继续用新模型。没点名模型的限额只降一次。整个账号的限额（5 小时、本周）不换模型：发一次系统通知，**轮到你**上出一张卡片，ticket session 撞限时给 epic 总控发一条消息。关掉 `routingAutoSwitch` 后改为在那一行显示**换下一档继续**按钮。
 
 ### 花费
 
@@ -320,7 +320,7 @@ session 撞到限额时，它那一行显示限额和**换下一档继续**按�
 | 周期开始日 | `routingPeriodStartDay` | `1` | 1 到 28，每月从哪天开始算配额（本地时间）。 |
 | 思考强度 | `routingEffort` | 空 | JSON 对象，键是任务 id 或档位，值是 `low`、`medium`、`high`、`xhigh` 或 `max`；你的 `claude` 支持时作为 `--effort` 传。任务的设置优先于它档位的。 |
 | 并发上限 | `routingMaxConcurrent` | 空 | JSON 对象，键是档位，值是同时最多跑几个后台调用的整数，比如 `{"high": 1}`。 |
-| session 自动切换 | `routingAutoSwitch` | `0`（关） | `1` 或 `0`。打开时撞限的 session 马上换下一档，不再显示按钮。 |
+| session 自动切换 | `routingAutoSwitch` | `1`（开） | `1` 或 `0`。打开时撞到模型限额的 session 马上换下一档，不再显示按钮。 |
 
 同一页上还有按模型和按任务的花费、每个模型的健康状态和降级事件记录。**轮到你**页在模型撞限或降级期间显示提示。
 

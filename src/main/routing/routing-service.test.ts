@@ -273,4 +273,20 @@ describe("RoutingService.plan minLevel (workstream L)", () => {
     const { s } = setup([reg("L1", "low")]);
     expect(s.plan("needs_you", { minLevel: "soft" })).toMatchObject({ mode: "routed", candidates: [{ model: "L1" }] });
   });
+  it("without a registry: full model names step down the ladder, skipping limited ones (BTL-312)", () => {
+    const { s } = setup();
+    expect(s.nextModel("claude-opus-5-6")).toBe("sonnet");
+    expect(s.nextModel("claude-fable-5-2")).toBe("opus");
+    expect(s.nextModel(null)).toBe("sonnet");
+    expect(s.nextModel("some-gateway-model")).toBeNull();
+    s.onSessionLimit("claude-sonnet-5-6", { kind: "usage_limit", resetsAt: null, message: "You've hit your Sonnet limit" }, false);
+    expect(s.nextModel("claude-opus-5-6")).toBe("haiku");
+    s.onSessionLimit("haiku", { kind: "usage_limit", resetsAt: null, message: "You've hit your Haiku limit" }, false);
+    expect(s.nextModel("claude-opus-5-6")).toBeNull();
+  });
+
+  it("with a registry: a full name is matched to its entry before stepping down (BTL-312)", () => {
+    const { s } = setup([reg("opus", "high"), reg("sonnet", "mid")]);
+    expect(s.nextModel("claude-opus-5-6")).toBe("sonnet");
+  });
 });

@@ -26,7 +26,7 @@ export type Turn =
   | { owner: "you"; kind: "shipherd"; notice: NowNotice }
   | { owner: "agent"; kind: "fixing_ci" | "addressing_review" | "rebasing" | "working"; sessionId: string }
   // stack_below：Shipherd 管的栈里、下面一层还没合的 draft（names 是下面那层的分支），等它合了 Shipherd 自己 rebase 并改成 ready。
-  | { owner: "external"; kind: "ci_running" | "awaiting_review" | "merge_queue" | "stack_below"; names: string[] }
+  | { owner: "external"; kind: "ci_running" | "awaiting_review" | "merge_queue" | "stack_below" | "limit_wait"; names: string[] }
   // closed：ticket 关了、不做了（BTL-270），和合了一样算结束。
   | { owner: "done"; kind: "merged" | "closed" }
   | { owner: "idle"; kind: "not_started" };
@@ -145,11 +145,13 @@ export function noticeNeedsYou(n: NowNotice): boolean {
     case "claude_limited":
     case "model_unavailable":
     case "session_limited":
+    case "limit_blocked":
     case "approval":
     case "ci_undelivered":
     case "comments_waiting":
       return true;
     case "cost": return n.breaker.state === "paused";
+    case "model_switched": return n.coordinator;
     // no_push_remote：要你配 branch.<b>.pushRemote（BTL-278）。held_below 不算：拦它的那层自己有一条 markers
     // ticket_closed：要你把关掉的 ticket 的层移出栈（不然整个栈一直不 rebase）
     case "stack": return ["conflict", "stuck", "confirm", "prs_unreadable", "markers", "no_push_remote", "ticket_closed"].includes(n.stack.reason);
@@ -257,6 +259,8 @@ export interface SessionTurnInput {
   refreshing: boolean;
   stoppedAt: number | null;
   now: number;
+  /** 这个 session 在那张「额度用完」的卡片里（BTL-312）：自己这行只说在等额度恢复，不再单独要你处理。 */
+  limitWaiting?: boolean;
 }
 
 /** R3 + R7。「卡住了」只有 needs-you 的 stuck / missing_info、长时间没动静、停在 blocked 汇报上（加上 ticket 级的 ticket_blocked）。 */
@@ -270,6 +274,7 @@ export function sessionTurn(i: SessionTurnInput): TimedTurn {
     const startup = a?.kind === "approval" && a.prompt === "startup";
     return { turn: { owner: "you", kind: "shipherd", notice: { kind: "approval", target: i.target, title: i.title, ...(startup && { startup: true }) } }, since: i.now };
   }
+  if (i.limitWaiting) return { turn: { owner: "external", kind: "limit_wait", names: [] }, since: i.stoppedAt ?? i.now };
   if (i.refreshing) return { turn: { owner: "agent", kind: "working", sessionId }, since: a?.startedAt ?? i.now };
   if (i.needsYou && (i.needsYou.category === "stuck" || i.needsYou.category === "missing_info")) {
     return { turn: { owner: "you", kind: "stuck", source: "needs_you", detail: i.needsYou.reason, sessionId }, since: stopped };

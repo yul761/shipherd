@@ -3,7 +3,7 @@
 // 核心要用 Electron 的能力（对话框、剪贴板、空闲时间……）经 RPC 回来问这里（shell/host-service.ts）。
 // 核心崩了自动重启（shell/core-supervisor.ts），窗口重新加载、重新拿 port。终端现在还在核心进程里（node-pty），
 // 核心崩了 session 会跟着结束；BTL-300 把终端搬进独立的终端宿主进程以后才不受影响。
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, MessageChannelMain, nativeImage, powerMonitor, powerSaveBlocker, shell, Tray, utilityProcess } from "electron";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, MessageChannelMain, nativeImage, Notification, powerMonitor, powerSaveBlocker, shell, Tray, utilityProcess } from "electron";
 import { appendFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -472,6 +472,14 @@ function reviveTermHost(): void {
 supervisor.onNotice("tray.state", (s) => {
   trayState = s;
   refreshTray();
+});
+supervisor.onNotice("notify.system", ({ title, body }) => {
+  logger(`system notification: ${title} | ${body}`);
+  // 测试里后台跑窗口：不往桌面上弹。
+  if (BACKGROUND_WINDOWS || !Notification.isSupported()) return;
+  const n = new Notification({ title, body });
+  n.on("click", () => showWindow());
+  n.show();
 });
 supervisor.onNotice("lang", ({ lang }) => setLang(lang as Parameters<typeof setLang>[0]));
 

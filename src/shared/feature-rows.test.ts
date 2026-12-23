@@ -57,12 +57,13 @@ describe("feature rows", () => {
     }
   });
 
-  it("shows every row off for a user who changed nothing", () => {
+  it("shows every row off for a user who changed nothing, except switching on a usage limit (BTL-312)", () => {
     const rows = featureRows(defaults(), empty);
     expect(rows.map((r) => r.id)).toEqual([...FEATURE_IDS]);
     for (const r of rows) {
-      expect(r.state, r.id).toBe("off");
-      expect(r.on, r.id).toBe(0);
+      const byDefault = r.id === "routing_switch";
+      expect(r.state, r.id).toBe(byDefault ? "on" : "off");
+      expect(r.on, r.id).toBe(byDefault ? 1 : 0);
       expect(r.otherScopes, r.id).toEqual({ repos: 0, products: 0, differing: 0 });
       expect(r.needsSetup, r.id).toBeNull();
     }

@@ -37,15 +37,15 @@ describe("settings › features", () => {
     for (const c of controls) expect(c).toContain('disabled=""');
   });
 
-  it("renders 11 rows, all switches off, each with the 3.0 mark", () => {
+  it("renders 11 rows, all switches off but switching on a usage limit, each with the 3.0 mark", () => {
     const html = render(defaults());
     for (const id of FEATURE_IDS) {
       const row = rowHtml(html, id);
-      expect(row, id).toContain('data-state="off"');
+      expect(row, id).toContain(id === "routing_switch" ? 'data-state="on"' : 'data-state="off"');
       expect(row, id).toContain(S.set.new3);
     }
     expect(html.match(/data-testid="feature-row-/g)).toHaveLength(11);
-    expect(html).not.toMatch(/checked=""/);
+    expect(html.match(/checked=""/g)).toHaveLength(1);
     expect(html).toContain('data-testid="feature-toggle-ci_triage"');
     expect(html).toContain('data-testid="feature-toggle-lessons_auto"');
   });

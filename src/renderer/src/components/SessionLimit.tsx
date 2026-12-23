@@ -1,6 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import type { SessionLimitView, SwitchModelResult } from "../../../shared/model-routing";
 import { api } from "../api";
+import { resetClock } from "../availability-view";
 import { reportError } from "../errors";
 import { S } from "../strings";
 import { LIVE_SCOPES } from "../state-bus";
@@ -58,6 +59,14 @@ export function SessionLimit({ sessionId }: { sessionId: string }) {
     return () => clearTimeout(t);
   }, [failed]);
   if (!l) return null;
+  if (l.switched) {
+    return (
+      <span className="session-limit" data-testid="session-switched">
+        <span className="muted">{S.rt.switched(l.model, l.switched.to, resetClock(l.switched.at, Date.now()))}</span>
+        <button className="session-hide" title={S.rt.dismissLimit} aria-label={S.rt.dismissLimit} onClick={() => void api.dismissSessionLimit(sessionId).catch(reportError)}>×</button>
+      </span>
+    );
+  }
   const sw = () =>
     api.switchModel(sessionId).then((r: SwitchModelResult) => {
       if (!r.ok) setFailed(r.reason);

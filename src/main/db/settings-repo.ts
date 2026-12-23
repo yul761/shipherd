@@ -86,7 +86,7 @@ export const SETTING_DEFAULTS = {
   /** 每档同时最多几个后台调用：JSON 对象 { "high": 1 }；空 = 不限。 */
   routingMaxConcurrent: "",
   /** 交互 session 撞限时自动切到下一档并继续：1 开 0 关（默认关，只在 session 行上给按钮）。 */
-  routingAutoSwitch: "0",
+  routingAutoSwitch: "1",
   /** 每分钟采样一次每个 session 的进程树内存（WS-M A）：1 开 0 关。只读，不改任何进程。 */
   memoryMonitor: "1",
   /** 看不见又停着的 session 的进程树降到后台优先级（WS-M E）：1 开 0 关（默认关，先观察）。 */

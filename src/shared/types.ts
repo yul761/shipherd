@@ -710,6 +710,10 @@ export type NowNotice =
   /** 共享 MCP（WS-M H）开着但 hub 起不来：新开的 session 退回各自的 MCP 进程，Shipherd 按退避在重试。 */
   | { kind: "shared_mcp_failed"; error: string }
   | { kind: "session_limited"; target: NowTarget; title: string | null; limit: LimitHit }
+  /** 额度用完、换不了（BTL-312）：一次限额一张，列出模型、受影响的 session、恢复时间。 */
+  | { kind: "limit_blocked"; models: string[]; titles: string[]; sessionIds: string[]; resetsAt: number | null; at: number; target: NowTarget }
+  /** 额度用完、自动换了模型。coordinator（总控自己）的要你看一眼，别的只是记一条。 */
+  | { kind: "model_switched"; sessionId: string; title: string; from: string | null; to: string; at: number; coordinator: boolean; target: NowTarget }
   /** 终端停在权限确认上（第 1 层的 you/shipherd 用）。 */
   /** startup：等的是启动对话框（信任文件夹、新的 MCP server），不是权限确认（BTL-262 审查）。 */
   | { kind: "approval"; target: NowTarget; title: string | null; startup?: boolean }
@@ -770,7 +774,7 @@ export interface NowView {
  * brain：大脑账本给总控的变化摘要（BTL-280）。
  */
 export type MessageKind = "instruction" | "report" | "answer" | "shipherd" | "reply" | "review" | "comments" | "convention"
-  | "ci" | "merge" | "stack" | "patrol" | "cost" | "refresh" | "user" | "fact" | "brain";
+  | "ci" | "merge" | "stack" | "patrol" | "cost" | "refresh" | "user" | "fact" | "brain" | "limit";
 /** 信箱消息的状态：已排队、已送达、已回复。 */
 export type MessageStatus = "queued" | "delivered" | "replied";
 

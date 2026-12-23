@@ -1,4 +1,5 @@
 import type { LimitHit, LimitKind } from "../../shared/availability";
+import { FAMILIES, modelFamily, type ModelFamily } from "./limit-scope";
 import {
   EFFORT_LEVELS, LEGACY_TIER_ALIAS, TASK_IDS, isModelName, isTaskId, isTier, routingConfigured, tierRank,
   type DiscoveryView, type EffortLevel, type LimitRule, type RegistryModel, type RouteEventKind, type RoutingAction,
@@ -461,26 +462,37 @@ export class RoutingService {
   nextModel(current: string | null): string | null {
     const config = this.config();
     if (!this.configured()) {
-      // 没配置：opus → sonnet → haiku。
-      const order = ["opus", "sonnet", "haiku"];
-      const i = current ? order.indexOf(current) : -1;
-      return i >= 0 && i < order.length - 1 ? order[i + 1]! : current === null ? "sonnet" : null;
+      // 没配置：fable → opus → sonnet → haiku，撞限中的跳过。没记模型的按默认（opus）算。
+      const family = modelFamily(current);
+      if (current !== null && family === null) return null;
+      const order: readonly ModelFamily[] = FAMILIES.slice(FAMILIES.indexOf(family ?? "opus") + 1);
+      return order.find((m) => this.health.usable(m)) ?? null;
     }
-    const tier: Tier = (current ? registryTier(config, current) : null) ?? "high";
+    const name = current === null ? null : this.registryName(current);
+    const tier: Tier = (name ? registryTier(config, name) : null) ?? "high";
     const chain = candidatesFor(config, tier, "low").map((c) => c.model);
-    const start = current ? chain.indexOf(current) + 1 : 0;
-    return chain.slice(start).find((m) => m !== current && this.health.usable(m)) ?? null;
+    const start = name ? chain.indexOf(name) + 1 : 0;
+    return chain.slice(start).find((m) => m !== name && this.health.usable(m)) ?? null;
+  }
+
+  /** 完整型号名对到注册表里登记的那一项；对不上原样返回。 */
+  private registryName(model: string): string {
+    return this.config().registry.find((m) => m.name === model || model.includes(`-${m.name}-`))?.name ?? model;
   }
 
   autoSwitch(): boolean {
     return this.d.settings().autoSwitch;
   }
 
-  /** 交互 session 里看到的撞限：配置了路由就标 session 的模型（账号级的按规则）。 */
+  /** 交互 session 里看到的撞限：记到 session 的模型上（账号级的整组标记）。没配置注册表时只记单个模型那一档。 */
   onSessionLimit(model: string | null, hit: LimitHit, accountLevel: boolean): void {
-    if (!this.configured() || !model) return;
-    const name = this.config().registry.find((m) => m.name === model || model.includes(`-${m.name}-`))?.name ?? model;
-    this.onLimit(name, hit, { task: null, accountLevel });
+    if (!model) return;
+    if (this.configured()) {
+      this.onLimit(this.registryName(model), hit, { task: null, accountLevel });
+      return;
+    }
+    const family = modelFamily(model);
+    if (family && !accountLevel && (hit.kind === "usage_limit" || hit.kind === "model_unavailable")) this.onLimit(family, hit, { task: null, accountLevel: false });
   }
 
   // ---- 设置页 ----

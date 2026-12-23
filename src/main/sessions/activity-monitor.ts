@@ -1,3 +1,5 @@
+import { modelFamily } from "../routing/limit-scope";
+import { limitDialog } from "./limit-dialog";
 import { stat } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -102,6 +104,8 @@ export interface ActivityDeps {
     permissionShowing(termId: string): boolean;
     /** 当前屏幕上有启动对话框（PtyManager.startupDialogShowing：信任文件夹、新的 MCP server）。 */
     startupDialogShowing(termId: string): boolean;
+    /** 当前这一屏的文字：认只停在终端对话框里的限额提示。没给就不认。 */
+    screenLines?(termId: string): string[];
   };
   /** session 的 transcript 文件；还没有时返回 null。 */
   transcriptFile: (sessionId: string) => string | null;
@@ -125,7 +129,11 @@ export interface ActivityDeps {
    * 现场写入的 transcript 里出现了限额（用量、频率、过载、模型不可用）：同一个 head 的同一条记录只调一次，
    * 记录时间离现在超过 LIVE_LIMIT_WINDOW_MS（重放旧 transcript）的不调。
    */
-  onLimit?: (headId: string, hit: LimitHit, at: number) => void;
+  onLimit?: (headId: string, hit: LimitHit, at: number, model: string | null) => void;
+  /** 撞限之后又有了新回复：接着干上了。 */
+  onRecovered?: (headId: string) => void;
+  /** 卡住判断的后台调用失败时（额度、网络、超时），不靠模型的结论；没给时照旧下一轮再试。 */
+  unconfirmedStuck?: (quietMinutes: number) => StuckVerdict;
   /** 盯 transcript 的 fs.watch；测试注入假的，null 不盯（只靠 tick）。默认用真的 fs.watch。 */
   watch?: WatchFn | null;
   /** 默认 300ms。 */
@@ -240,6 +248,9 @@ interface Tracked {
   restarts: number;
   /** 已经报过的限额记录的时间（apiErrorAt）：每个 head 只记最近一条，不会越攒越多。 */
   limitReportedAt: number | null;
+  /** 认不出的 API 报错记过日志的时间；终端里的限额对话框已经报过、还开着。 */
+  unknownLoggedAt: number | null;
+  limitDialogOpen: boolean;
   /** UserPromptSubmit 到的时间：transcript 动之前先当它在想；没有为 null。 */
   promptAt: number | null;
   /** 那时读到的 transcript 大小。 */
@@ -260,6 +271,8 @@ type Probe = () => Promise<ProcSample>;
  * 键是 sessions.head() 的 id：/clear 后新 id 接替旧 id，旧 id 的记录清掉。全部只存内存。
  */
 export class ActivityMonitor {
+  /** 撞限后还没见到新回复的 head → 撞限时间。不放在 Tracked 里：终端关了重开也要认得出「接着干上了」。 */
+  private readonly openLimits = new Map<string, number>();
   private readonly tickMs: number;
   private readonly stuckCheckMs: number;
   private readonly tracker: StuckTracker;
@@ -497,12 +510,44 @@ export class ActivityMonitor {
     return fresh ? "visible" : activityChange(prev, next, recentChanged);
   }
 
-  /** 新出现的限额记录报给 onLimit：同一条只报一次，太旧的（重放）不报。 */
+  /**
+   * 新出现的限额记录报给 onLimit：同一条只报一次。太旧的（重放）不报，除非说的恢复时间还没到（重启、睡眠后还停在限额上）
+   * 而且 session 没换过别的模型。
+   */
   private reportLimit(t: Tracked, state: TranscriptState, now: number): void {
+    if (this.stopped) return;
+    const openAt = this.openLimits.get(t.id);
+    if (openAt !== undefined && !state.apiError && state.lastReplyAt !== null && state.lastReplyAt > openAt) {
+      this.openLimits.delete(t.id);
+      this.d.onRecovered?.(t.id);
+    }
+    this.reportLimitDialog(t, state, now);
     const at = state.apiErrorAt;
-    if (!state.apiError || !state.apiLimit || at === null || at === t.limitReportedAt) return;
+    if (!state.apiError || at === null) return;
+    if (!state.apiLimit) {
+      if (at !== t.unknownLoggedAt && now - at <= LIVE_LIMIT_WINDOW_MS) {
+        this.d.log?.(`limit: unrecognized API error in session ${t.id}: ${(state.apiErrorText ?? "").slice(0, 300)}`);
+      }
+      t.unknownLoggedAt = at;
+      return;
+    }
+    if (at === t.limitReportedAt) return;
     t.limitReportedAt = at;
-    if (now - at <= LIVE_LIMIT_WINDOW_MS && !this.stopped) this.d.onLimit?.(t.id, state.apiLimit, at);
+    const mine = modelFamily(this.d.sessions.head(t.id)?.model);
+    const stillAhead = (state.apiLimit.resetsAt ?? 0) > now && (mine === null || mine === modelFamily(state.lastModel));
+    if (now - at > LIVE_LIMIT_WINDOW_MS && !stillAhead) return;
+    this.openLimits.set(t.id, at);
+    this.d.onLimit?.(t.id, state.apiLimit, at, state.lastModel);
+  }
+
+  /** 对话记录里没有报错、只在终端里弹了限额菜单。 */
+  private reportLimitDialog(t: Tracked, state: TranscriptState, now: number): void {
+    const hit = this.d.pty.screenLines ? limitDialog(this.d.pty.screenLines(t.termId), now) : null;
+    if (hit && !t.limitDialogOpen && !state.apiError) {
+      this.openLimits.set(t.id, now);
+      this.d.onLimit?.(t.id, hit, now, state.lastModel);
+    }
+    t.limitDialogOpen = hit !== null;
   }
 
   /** 找到 transcript 以后挂上 fs.watch（已经挂着就什么也不做；文件被换掉后在这里重新挂）。 */
@@ -568,7 +613,7 @@ export class ActivityMonitor {
       id, termId, cwd: "", scope: null, file: null, tail: null, transcriptSize: 0, outputSize: 0, fileSizes: new Map(), outputText: "", lastOutputAt: null, turnSize: 0, turnOutputAt: null,
       eligible: false, lastSampleAt: Number.NEGATIVE_INFINITY, childCpuMs: null, childCpuQuiet: null, activity: null, lastReply: null, lastReplyId: null, lastReplyAt: null,
       shellKey: "", shellCommands: [], shellAlive: null, shellCheckedAt: Number.NEGATIVE_INFINITY,
-      watch: null, recent: [], eventsSince: this.d.now() - EVENT_SLACK_MS, restarts: 0, limitReportedAt: null, promptAt: null, promptSize: 0, turnStartAt: null, hooklessEndAt: null, turnOpen: null,
+      watch: null, recent: [], eventsSince: this.d.now() - EVENT_SLACK_MS, restarts: 0, limitReportedAt: null, unknownLoggedAt: null, limitDialogOpen: false, promptAt: null, promptSize: 0, turnStartAt: null, hooklessEndAt: null, turnOpen: null,
     };
     this.tracked.set(id, t);
     return t;
@@ -721,6 +766,10 @@ export class ActivityMonitor {
       this.d.log?.(`stuck judge of session ${t.id} failed`, e);
     } finally {
       this.judging.delete(t.id);
+    }
+    // 判断没做成（额度、网络、超时）不能哑着：按「多久没输出」算，理由里写明没经模型确认（BTL-312）。
+    if (!verdict && this.d.unconfirmedStuck && !this.stopped) {
+      verdict = this.d.unconfirmedStuck(Math.max(1, Math.round((this.d.now() - (quietSince ?? now)) / 60_000)));
     }
     // 判断期间 session 退出或者 /clear：这个结论和现在的 session 无关了。
     if (this.stopped || this.tracked.get(t.id) !== t) return;

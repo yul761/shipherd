@@ -46,6 +46,12 @@ export function Notice({ notice: n, now, onOpen, onGo }: { notice: NowNotice; no
       else if (a === "open") onOpen(n.target);
       return;
     }
+    // 「额度用完」「换了模型」的两条（BTL-312）：知道了 = 把这几个 session 的记录清掉。
+    if ((n.kind === "limit_blocked" || n.kind === "model_switched") && a !== "health") {
+      if (a === "open") onOpen(n.target);
+      else for (const id of n.kind === "limit_blocked" ? n.sessionIds : [n.sessionId]) void api.dismissSessionLimit(id).catch(reportError);
+      return;
+    }
     if (a === "resume" || a === "retry") void api.availabilityAct({ op: "resumeLessons" }).catch(reportError);
     else if (a === "health") onGo({ page: "settings", section: "health" });
     else if (a === "lessons") onGo({ page: "lessons" });

@@ -55,10 +55,14 @@ export interface TranscriptState {
   apiLimit: LimitHit | null;
   /** apiError 那条记录的时间；没有 apiError 时为 null。 */
   apiErrorAt: number | null;
+  /** apiError 那条记录的文字（认不出是哪种限额时记进日志，方便补规则）。 */
+  apiErrorText: string | null;
+  /** 最后一次真正回复用的模型（合成的报错不算）；session 没记模型时撞限靠它。 */
+  lastModel: string | null;
 }
 
 export function newTranscriptState(): TranscriptState {
-  return { running: new Map(), background: new Map(), turnOpen: false, lastReply: null, lastReplyId: null, lastReplyAt: null, events: [], apiError: false, apiLimit: null, apiErrorAt: null };
+  return { running: new Map(), background: new Map(), turnOpen: false, lastReply: null, lastReplyId: null, lastReplyAt: null, events: [], apiError: false, apiLimit: null, apiErrorAt: null, apiErrorText: null, lastModel: null };
 }
 
 function pushEvent(s: TranscriptState, e: TranscriptEvent): void {
@@ -76,12 +80,14 @@ function clearApiError(s: TranscriptState): void {
   s.apiError = false;
   s.apiLimit = null;
   s.apiErrorAt = null;
+  s.apiErrorText = null;
 }
 
 function setApiLimit(s: TranscriptState, entry: Obj, text: string): void {
   const at = entryTime(entry);
   s.apiErrorAt = at;
-  s.apiLimit = classifyLimit({ text, apiStatus: null, now: at });
+  s.apiErrorText = text;
+  s.apiLimit = classifyLimit({ text, apiStatus: typeof entry.apiErrorStatus === "number" ? entry.apiErrorStatus : null, now: at });
 }
 
 /** 用户按 Esc 打断时 Claude Code 写的文字（也有 for tool use 的说法）；它后面不会再有结束这一轮的记录。 */
@@ -156,6 +162,7 @@ export function applyEntry(s: TranscriptState, entry: unknown): void {
 
   if (entry.type === "assistant" && message) {
     s.apiError = entry.isApiErrorMessage === true || message.model === "<synthetic>";
+    if (!s.apiError && typeof message.model === "string" && message.model) s.lastModel = message.model;
     // 后台任务靠通知或 TaskStop 清，没拿到结果的前台工具（被打断）在轮次结束时清掉
     if (message.stop_reason === "end_turn") {
       setTurn(s, false, entryTime(entry), s.apiError);

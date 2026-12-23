@@ -11,7 +11,7 @@ const MESSAGE_MAX = 300;
  */
 export const BUILTIN_RULES: readonly LimitRule[] = [
   rule("builtin:model_unavailable", "regex", "issue with the selected model|may not exist or you may not have access|model_not_found|^(?=.*not_found_error)(?=.*model)", "model_unavailable", false),
-  rule("builtin:usage_limit", "regex", "usage limit reached|usage credit limit reached|spend limit reached|(?:5-hour|weekly|opus|session) limit reached|hit your (?:[\\w/-]+ )?limit|out of extra usage|credit balance (?:is )?too low|billing_error|usage limit is set to \\$0", "usage_limit", true),
+  rule("builtin:usage_limit", "regex", "usage limit reached|usage credit limit reached|spend limit reached|(?:5-hour|weekly|opus(?: weekly)?|session) limit reached|hit your (?!fast limit)(?:[\\w/'’-]+ ){0,4}limit|reached your (?:fable|opus|sonnet|haiku)(?: [\\d.]+)?(?: weekly)? limit|out of (?:extra )?usage|credit balance (?:is )?too low|billing_error|usage limit is set to \\$0", "usage_limit", true),
   rule("builtin:overloaded", "regex", "overloaded_error|\\boverloaded\\b", "overloaded", false),
   rule("builtin:rate_limit", "regex", "rate_limit_error|rate.?limit|too many requests|ThrottlingException|too many tokens|quota", "rate_limit", false),
   rule("builtin:status_429", "status", "429", "rate_limit", false),

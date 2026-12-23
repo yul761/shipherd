@@ -62,6 +62,8 @@ export interface TurnServiceDeps {
   comments: Pick<CommentLoop, "deliveredAt" | "sendable" | "sendAll">;
   /** 现有的 ciResend：ciDelivery.resend + ciStuckChanged */
   ciResend(item: CiItemRef): Promise<"sent" | CiSendSkip>;
+  /** 这个 session 在「额度用完」那张卡片里（BTL-312）。 */
+  limitWaiting?(sessionId: string): boolean;
   /** 和 nowView 同一份提醒（不含 session_limited）。 */
   notices(): NowNotice[];
   reviews(): ReviewRequestRow[];
@@ -373,6 +375,7 @@ export class TurnService {
       needsYou: reason === undefined ? null : { reason, category: snap.categories.get(s.id) ?? "question" },
       lastReport: report,
       refreshing: this.d.refreshing(s.id),
+      limitWaiting: this.d.limitWaiting?.(s.id) ?? false,
       stoppedAt: this.d.lastReplyAt(s.id),
       now: snap.now,
     });
