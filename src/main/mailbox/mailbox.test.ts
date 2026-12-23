@@ -1347,7 +1347,7 @@ describe("Mailbox: getting into an idle session (BTL-269)", () => {
     w.successors.set("old", "new");
     // Record：新加一种类型（BTL-312 的 limit）不在这里写明去哪，类型检查不过。answer 另有单独的测试。
     const expected: Record<Exclude<MessageKind, "answer">, "old" | "new"> = {
-      reply: "new", report: "new", brain: "new", ci: "new", merge: "new", stack: "new", comments: "new", shipherd: "new", fact: "new", review: "new", patrol: "new",
+      reply: "new", report: "new", brain: "new", ci: "new", merge: "new", stack: "new", comments: "new", shipherd: "new", fact: "new", review: "new", patrol: "new", limit: "new",
       user: "old", refresh: "old", instruction: "old", convention: "old", cost: "old",
     };
     const got = Object.fromEntries(Object.keys(expected).map((kind) => [
