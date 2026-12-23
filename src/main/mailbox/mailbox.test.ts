@@ -1340,15 +1340,20 @@ describe("Mailbox: getting into an idle session (BTL-269)", () => {
     expect(w.delivered).toEqual([]);
   });
 
-  it("a kind nobody listed follows the role by default; the ones that belong to a conversation stay (BTL-313)", () => {
+  it("every kind follows the role except the ones that belong to a conversation (BTL-313)", () => {
     const w = world();
     w.add("old", false);
     w.add("new", true);
     w.successors.set("old", "new");
-    const to = (kind: string) => w.repo.get(w.mb.send({ kind: kind as MessageKind, from: "t1", to: "old", featureId: 1, body: kind }).id)!.toSession;
-    // limit 是 BTL-312 要加的类型。
-    expect(to("limit")).toBe("new");
-    expect(["user", "refresh", "instruction", "convention", "cost"].map(to)).toEqual(["old", "old", "old", "old", "old"]);
+    // Record：新加一种类型（BTL-312 的 limit）不在这里写明去哪，类型检查不过。answer 另有单独的测试。
+    const expected: Record<Exclude<MessageKind, "answer">, "old" | "new"> = {
+      reply: "new", report: "new", brain: "new", ci: "new", merge: "new", stack: "new", comments: "new", shipherd: "new", fact: "new", review: "new", patrol: "new",
+      user: "old", refresh: "old", instruction: "old", convention: "old", cost: "old",
+    };
+    const got = Object.fromEntries(Object.keys(expected).map((kind) => [
+      kind, w.repo.get(w.mb.send({ kind: kind as MessageKind, from: "t1", to: "old", featureId: 1, body: kind }).id)!.toSession,
+    ]));
+    expect(got).toEqual(expected);
   });
 
   it("an answer stays with the conversation that asked while it is open, and follows the role once it is closed (BTL-313)", async () => {
