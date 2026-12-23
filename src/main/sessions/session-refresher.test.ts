@@ -1048,3 +1048,25 @@ describe("SessionRefresher and the default model (BTL-311)", () => {
     expect(t.texts()).not.toContain("/clear");
   });
 });
+
+describe("SessionRefresher never reopens a terminal in use (BTL-311)", () => {
+  it("leaves the terminal alone when the user typed after /handoff", async () => {
+    let calls = 0;
+    const t = setup({ relaunch: async () => (calls++, null) });
+    const term = t.addTerm("s1");
+    const stored = term.reactions["/handoff"]!;
+    term.reactions["/handoff"] = { ms: stored.ms, run: () => { term.typedAt = t.state.now; stored.run(); } };
+    expect(await t.r.refresh("s1", "manual")).toBe("failed");
+    expect(calls).toBe(0);
+  });
+
+  it("does not reopen while background tasks run", async () => {
+    let calls = 0;
+    const t = setup({ relaunch: async () => (calls++, null) });
+    const term = t.addTerm("s1");
+    const stored = term.reactions["/handoff"]!;
+    term.reactions["/handoff"] = { ms: stored.ms, run: () => { term.background = true; stored.run(); } };
+    await t.r.refresh("s1", "manual");
+    expect(calls).toBe(0);
+  });
+});

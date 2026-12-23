@@ -1,4 +1,4 @@
-import { capModel } from "../../shared/default-model";
+import { capModel, capModelArgs, nextUnderDefault } from "../../shared/default-model";
 import { METRICS_DAYS_DEFAULT, type MetricsOverview } from "../../shared/metrics";
 import { execFile } from "node:child_process";
 import type { CoreHost } from "./host";
@@ -64,7 +64,7 @@ import { runHeadless } from "../claude/headless";
 import { probeMcpTools } from "../claude/mcp-probe";
 import { projectMcpApprovalSettings, projectMcpConfigs } from "../claude/project-mcp";
 import { MAILBOX_EVENT, mailboxHookCommand } from "../../shared/mailbox";
-import { headlessEnv } from "../claude/spawn";
+import { headlessEnv, SUBAGENT_MODEL_DEFAULT } from "../claude/spawn";
 import { openDatabase, peekSetting, schemaVersion, withTransaction } from "../db/database";
 import { FollowupsRepo } from "../db/followups-repo";
 import { HandoffsRepo } from "../db/handoffs-repo";
@@ -1572,10 +1572,12 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
         // 换模型之前的那条报错（恢复后又被读到）不再记到新模型上。
         if (switcher.staleHit(id, at)) return;
         const head = sessions.head(id);
-        routing.onSessionLimit(switcher.hitModel(id, hit.message, transcriptModel), hit, account);
+        // 对话记录里没读到模型时，按它实际跑的算：库里存的是当初要的，可能被默认模型压下来了。
+        const ran = transcriptModel ?? (head ? sessionService.modelFor(head) : null);
+        routing.onSessionLimit(switcher.hitModel(id, hit.message, ran), hit, account);
         // 复盘之类的后台 session 重开不了，不换。
         if (!head || !(head.shipherd || head.ticketKey || head.featureId !== null)) return;
-        void switcher.noteLimit(id, hit, at, transcriptModel)
+        void switcher.noteLimit(id, hit, at, ran)
           .then((outcome) => limits.report(head.id, hit, outcome))
           .catch((e: unknown) => logger("routing: handling a session limit failed", e));
       } catch (e) {
@@ -1722,14 +1724,14 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     termIdOf: (id) => sessionService.termIdOf(id),
     kill: (termId) => pty.kill(termId),
     running: (termId) => pty.isOpen(termId),
-    reopen: (h) => {
+    reopen: (h, o) => {
       if (h.shipherd) return sessionService.openShipherd({ sessionId: h.id });
-      if (h.ticketKey) return sessionService.open({ ticketKey: h.ticketKey, sessionId: h.id });
+      if (h.ticketKey) return sessionService.open({ ticketKey: h.ticketKey, sessionId: h.id, ...(o?.force && { force: true }) });
       if (h.featureId !== null) return sessionService.openFeature({ featureId: h.featureId, sessionId: h.id });
       return Promise.resolve({ ok: false, reason: "no_session" } as const);
     },
     // 没记模型的 session 跑的是默认模型，下一档从它往下找。
-    nextModel: (m) => routing.nextModel(capToDefault(m)),
+    nextModel: (m) => nextUnderDefault(m, (x) => routing.nextModel(x), settings.get("defaultModel")),
     autoSwitch: () => routing.autoSwitch(),
     now: Date.now, onChange: () => notify(), log: logger,
     onSwitched: (id, from, to, reason) => {
@@ -2323,7 +2325,12 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     sessions: openShipherdHeads,
     lastUserInputAt: (termId) => pty.lastUserInputAt(termId),
     openedAt: (termId) => pty.openedAt(termId),
-    relaunch: async (headId) => (sessionService.modelStale(headId, activityMonitor.get(headId)?.model) ? switcher.restart(headId) : null),
+    relaunch: async (headId) => {
+      // ticket 正在修改时重开会被拒：这次不换，别把开着的终端关掉。
+      const key = sessions.head(headId)?.ticketKey;
+      if (key && ticketService.updating(key)) return null;
+      return sessionService.modelStale(headId, activityMonitor.get(headId)?.model) ? switcher.restart(headId) : null;
+    },
     // SHIPHERD_REFRESH_OPEN_QUIET_MS 只给 e2e 用（后台窗口模式下才算数）：它刚打开终端就要看自动换新，不想多等 1 分钟。
     openQuietMs: process.env.SHIPHERD_BACKGROUND_WINDOWS === "1" ? Number(process.env.SHIPHERD_REFRESH_OPEN_QUIET_MS) || undefined : undefined,
     // handoff 收进来时 ingest 已经把记忆同步排进队列（syncTicket / syncFeature）：/clear 之前等它写完（BTL-190 第 6 点）。
@@ -2568,6 +2575,8 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     // 下面三个 ForkService 都用链上现在的 head id 调。
     devLaunchOf: (id) => sessionService.devLaunchOf(id),
     modelFor: (head) => sessionService.modelFor(head),
+    capArgs: (head, args) => (head?.modelByUser ? [...args] : capModelArgs(args, settings.get("defaultModel"))),
+    subagentModel: () => capModel(SUBAGENT_MODEL_DEFAULT, settings.get("defaultModel")),
     transcriptExists,
     // 分叉第一轮的准数：被分叉的开发 session 存下的累计（BTL-239）。
     costBase,

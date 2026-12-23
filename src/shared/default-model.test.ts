@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { capModel, chosenModel } from "./default-model";
+import { capModel, capModelArgs, nextUnderDefault, chosenModel } from "./default-model";
 
 describe("capModel", () => {
   it("keeps the request when there is no default", () => {
@@ -36,5 +36,27 @@ describe("chosenModel", () => {
   it("ignores everything else", () => {
     expect(chosenModel("Kept model as `Opus 5.5`")).toBeNull();
     expect(chosenModel("Set model to something we cannot read!")).toBeNull();
+  });
+});
+
+describe("default model: forks, limit switches and versions", () => {
+  it("caps the model in arguments copied from another launch", () => {
+    expect(capModelArgs(["--resume", "a"], "sonnet")).toEqual(["--model", "sonnet", "--resume", "a"]);
+    expect(capModelArgs(["--model", "opus", "-p"], "sonnet")).toEqual(["--model", "sonnet", "-p"]);
+    expect(capModelArgs(["--model", "opus"], "")).toEqual(["--model", "opus"]);
+    expect(capModelArgs(["-p"], "")).toEqual(["-p"]);
+  });
+
+  it("never switches above the default after a limit", () => {
+    const chain: Record<string, string | null> = { sonnet: "opus", opus: "haiku", haiku: null };
+    const next = (m: string | null) => chain[m ?? "sonnet"] ?? null;
+    expect(nextUnderDefault("sonnet", next, "sonnet")).toBe("haiku");
+    expect(nextUnderDefault("sonnet", next, "")).toBe("opus");
+    expect(nextUnderDefault("haiku", next, "sonnet")).toBeNull();
+  });
+
+  it("uses the named version for the same family, and keeps the 1M window of a /model pick", () => {
+    expect(capModel("sonnet", "claude-sonnet-5-5")).toBe("claude-sonnet-5-5");
+    expect(chosenModel("Set model to Sonnet 5.6 (1M context)")).toEqual({ model: "sonnet[1m]" });
   });
 });

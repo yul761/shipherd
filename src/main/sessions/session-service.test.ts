@@ -974,6 +974,19 @@ describe("default model (BTL-311)", () => {
     expect(argModel(spawned[0].args)).toBe("opus");
   });
 
+  it("keeps a session's lower model (a limit switch) instead of replacing it with the default", async () => {
+    const { service, sessions, settings, spawned, pty } = await setup();
+    settings.set("defaultModel", "sonnet");
+    await service.open({ ticketKey: "PROJ-1" });
+    sessions.setModel("new-1", "haiku");
+    expect(service.modelStale("new-1")).toBe(true);
+    pty.kill("new-1");
+    service.handleExit("new-1");
+    await service.open({ ticketKey: "PROJ-1", sessionId: "new-1" });
+    expect(argModel(spawned[1].args)).toBe("haiku");
+    expect(service.modelStale("new-1")).toBe(false);
+  });
+
   it("says whether an open terminal runs on something else than the setting asks for", async () => {
     const { service, settings } = await setup();
     await service.open({ ticketKey: "PROJ-1" });

@@ -30,7 +30,7 @@ export interface SessionSwitchDeps {
   /** 终端还开着吗。 */
   running: (termId: string) => boolean;
   /** 按 session 的种类（ticket / feature / Shipherd）用 --resume 重新打开。 */
-  reopen: (head: Session) => Promise<OpenSessionResult>;
+  reopen: (head: Session, o?: { force?: boolean }) => Promise<OpenSessionResult>;
   /** 这个模型之后用哪个（RoutingService.nextModel）；没有为 null。 */
   nextModel: (current: string | null) => string | null;
   /** 设置里的「撞限自动换下一档」（默认开，BTL-312）。 */
@@ -113,7 +113,7 @@ export class SessionModelSwitcher {
     if (scope === "model" && hit.kind === "usage_limit" && limitedFamily(hit.message) === null && this.switches().some((r) => r.sessionId === head.id)) return blocked;
     const target = this.d.nextModel(model);
     if (target === null) return blocked;
-    const r = await this.switch(head.id, target, model);
+    const r = await this.switch(head.id, target, model, "limit", false);
     if (r.ok) return { kind: "switched", from: model, to: r.model };
     if (r.reason === "busy") return { kind: "ignored" };
     this.d.log?.(`routing: auto-switching ${head.id} failed (${r.reason})`);
@@ -172,7 +172,8 @@ export class SessionModelSwitcher {
     this.switching.add(head.id);
     try {
       if (!(await this.stop(head.id))) return false;
-      const r = await this.d.reopen(head);
+      // 终端本来就开在那个目录里：不再因为分支对不上拒绝重开。
+      const r = await this.d.reopen(head, { force: true });
       if (r.ok) return r.termId;
       this.d.log?.(`routing: reopening ${head.id} failed (${r.reason})`);
       return false;
@@ -182,7 +183,7 @@ export class SessionModelSwitcher {
   }
 
   /** 换成 model（省略时用下一档），用 --resume 接着。 */
-  async switch(sessionId: string, model?: string, current?: string | null, reason: SwitchReason = "limit"): Promise<SwitchResult> {
+  async switch(sessionId: string, model?: string, current?: string | null, reason: SwitchReason = "limit", byUser = model !== undefined && reason === "limit"): Promise<SwitchResult> {
     const head = this.d.head(sessionId);
     if (!head) return { ok: false, reason: "no_session" };
     const from = current ?? this.limited.get(head.id)?.model ?? head.model;
@@ -194,7 +195,8 @@ export class SessionModelSwitcher {
     this.d.onChange?.();
     try {
       if (!(await this.stop(head.id))) return { ok: false, reason: "still_running" };
-      this.d.setModel(head.id, target, true);
+      // 只有用户点名换的算「自己选的」；自动挑的下一档照样受默认模型限制。
+      this.d.setModel(head.id, target, byUser);
       const r = await this.d.reopen({ ...head, model: target });
       if (!r.ok) {
         // 没开起来：记下的模型改回原来的，下次手动重开还是原模型。

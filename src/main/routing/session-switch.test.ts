@@ -83,6 +83,16 @@ describe("SessionModelSwitcher", () => {
     expect(sw.views()).toEqual([]);
   });
 
+  it("only a model the user named counts as the user's pick", async () => {
+    const picks: boolean[] = [];
+    const setModel = (_id: string, _m: string | null, byUser: boolean) => void picks.push(byUser);
+    await setup({ setModel }).sw.switch("s1", "M1");
+    await setup({ setModel }).sw.switch("s1");
+    await setup({ setModel }).sw.switch("s1", "M1", undefined, "cost");
+    await setup({ setModel, autoSwitch: () => true }).sw.noteLimit("s1", opusLimit, 1_000);
+    expect(picks).toEqual([true, false, false, false]);
+  });
+
   it("marks the model named in the message, not the stored one", async () => {
     const { sw } = setup();
     expect(await sw.noteLimit("s1", opusLimit, 1_000, "claude-sonnet-5-6")).toMatchObject({ kind: "blocked", model: "opus" });

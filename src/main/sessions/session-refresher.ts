@@ -367,7 +367,12 @@ export class SessionRefresher {
     // 清空之前：等记忆写完（recall 要拿到刚收进来的这份），再把换新前的最近对话存下来（清空之后旧 transcript 还在，但新 session 不知道它）。
     await this.waitForMemory(run);
     const tailPath = await this.saveTail(run);
-    if (this.d.relaunch) {
+    // 重开会结束终端和它的后台任务：先确认停着、用户没动过；有后台任务就这次不换模型。
+    if (this.d.relaunch && this.d.activity(run.headId)?.background !== true) {
+      const quiet = await this.untilQuiet(run);
+      if (typeof quiet === "string") return this.fail(run, `before reopening: ${quiet}`);
+      this.alive();
+      if (!quiet()) return this.fail(run, "before reopening: the session is no longer idle");
       const term = await this.d.relaunch(this.d.head(run.termId)?.id ?? run.headId);
       if (term === false) return this.fail(run, "reopening with the default model failed");
       if (term !== null) run.termId = term;

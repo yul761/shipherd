@@ -522,7 +522,7 @@ export class ActivityMonitor {
     const c = state.modelChosen;
     if (!c || c.at === t.modelReportedAt) return;
     t.modelReportedAt = c.at;
-    if (now - c.at <= LIVE_LIMIT_WINDOW_MS && !this.stopped) this.d.onModelChosen?.(t.id, c.model);
+    if (now - c.at <= LIVE_LIMIT_WINDOW_MS && c.at >= t.eventsSince && !this.stopped) this.d.onModelChosen?.(t.id, c.model);
   }
 
   /**
