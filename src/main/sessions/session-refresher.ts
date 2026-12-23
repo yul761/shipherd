@@ -83,6 +83,11 @@ export interface SessionRefresherDeps {
   /** 修复 session、headless、非 Shipherd 的返回 null。 */
   kindOf(s: Session): RefreshKind | null;
   contextOf(sessionId: string): number | null;
+  /**
+   * /clear 之后一分钟还没看到新 session（SessionStart hook 没到或来晚了，BTL-313）：从磁盘上找它清出来的那段对话并接上。
+   * since 是输入 /clear 的时间。接上了返回 true。不给就照旧算失败。
+   */
+  linkCleared?: (oldHeadId: string, termId: string, since: number) => Promise<boolean>;
   /** 设置 refreshThresholdTokens，0 = 关。 */
   threshold(): number;
   /** ticket session 和 feature 总控的 /handoff 是 Shipherd 自己的命令（handoffCommandUsable：当前版本或旧版本都算）。 */
@@ -361,13 +366,15 @@ export class SessionRefresher {
     if (typeof beforeClear === "string") return this.fail(run, `before /clear: ${beforeClear}`);
     this.alive();
     const oldHead = this.d.head(run.termId)?.id ?? run.headId;
+    const clearedAt = this.d.now();
     const typedClear = await this.type(run, CLEAR_COMMAND, beforeClear);
     if (typedClear) return this.fail(run, `typing /clear: ${typedClear}`);
     const cleared = await this.until(() => {
       const h = this.d.head(run.termId);
       return h !== null && h.id !== oldHead;
     }, REFRESH_CLEAR_MS, POLL_MS);
-    if (!cleared) return this.fail(run, `no new session id within ${REFRESH_CLEAR_MS / 1000} seconds after /clear`);
+    const linked = cleared || (await this.d.linkCleared?.(oldHead, run.termId, clearedAt).catch((e: unknown) => (this.d.log(`${run.mode} ${run.headId}: looking for the cleared transcript failed`, e), false))) === true;
+    if (!linked) return this.fail(run, `no new session id within ${REFRESH_CLEAR_MS / 1000} seconds after /clear`);
 
     // 第三步：调回 handoff、读对话尾巴，接着做换新前在做的事（BTL-190 第 6 点）。BTL-248 起排进新 head 的信箱（换新结束时，
     // 见 release）：用户刚好在打字也不算失败，信箱等能送的时候再送。它的回复照常判断「需要你」。

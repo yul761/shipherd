@@ -184,3 +184,41 @@ test("a coordinator messages its ticket session, and its convention reaches the 
   await page.waitForTimeout(800);
   expect(contexts(s).join("\n")).not.toContain("金额一律用分");
 });
+
+/**
+ * BTL-313：epic 开着两个总控时标出现任（最近打过字或最新开的那个），寄给总控的消息按它解析。
+ * 设了 SHIPHERD_E2E_SHOTS_DIR 时截图（CI 不设）。
+ */
+test("with two coordinators open, the current one is marked and follows where the user types", { tag: "@smoke" }, async ({ makeSandbox, launch }) => {
+  test.setTimeout(180_000);
+  const s = makeSandbox();
+  const shop = join(s.dir, "shop");
+  const { page } = await launch(s);
+  await completeWizard(page, s);
+  makeGitRepo(join(shop, "frontend"));
+  makeGitRepo(join(shop, "backend"));
+  await create(page, await newButton(page, "newFeature"), S.featureName, "payment", shop);
+  const workspace = join(s.dir, "shop-features", "payment");
+  await openTab(page, S.lay.tabControl);
+  const feature = page.locator(".feature-page");
+  const open = feature.getByRole("button", { name: `+ ${S.newCoordinator}`, exact: true });
+  const marked = feature.locator(".session:has(.current-coordinator)");
+  await open.click();
+  await expect.poll(() => sessionsIn(s, workspace).length).toBe(1);
+  await expect.poll(() => terminalText(page)).toContain("fake claude ready");
+  await expect(marked).toHaveCount(0);
+  await typeLine(page, "第一个总控");
+
+  await open.click();
+  await expect.poll(() => sessionsIn(s, workspace).length).toBe(2);
+  await expect(marked).toHaveCount(1);
+  await expect(marked).toHaveClass(/active/);
+  await typeLine(page, "第二个总控");
+  if (process.env.SHIPHERD_E2E_SHOTS_DIR) await page.screenshot({ path: join(process.env.SHIPHERD_E2E_SHOTS_DIR, "two-coordinators.png") });
+
+  // 回到第一个打字：现任跟着过去。
+  await feature.locator(".session").first().click();
+  await typeLine(page, "还是用第一个");
+  await expect(feature.locator(".session").first().locator(".current-coordinator")).toHaveText(S.currentCoordinator);
+  await expect(marked).toHaveCount(1);
+});

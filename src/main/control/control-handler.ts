@@ -38,7 +38,7 @@ export interface ControlHandlerDeps {
   tickets: TicketsRepo;
   sessions: SessionsRepo;
   ticketService: Pick<TicketService, "workDir" | "create">;
-  sessionService: Pick<SessionService, "open" | "openTerminalCount" | "isRunning" | "termIdOf"> & Partial<Pick<SessionService, "featureTerminalCount" | "openFeature" | "runningCoordinator">>;
+  sessionService: Pick<SessionService, "open" | "openTerminalCount" | "isRunning" | "termIdOf"> & Partial<Pick<SessionService, "featureTerminalCount" | "openFeature" | "runningCoordinator" | "currentCoordinator">>;
   /** feature 总控的请求（设计文档 2026-10-26）；不给就拒绝。 */
   features?: FeaturesRepo;
   /** epic 里的 feature（BTL-246，内部叫 block）：list_features、create_feature、reorder_features、set_ticket_feature 和 create_ticket 的 feature。不给就拒绝。 */
@@ -453,7 +453,10 @@ export function controlHandler(d: ControlHandlerDeps): (req: ControlRequest, met
   const featureSend = async (f: Feature, own: Ticket[], req: Extract<FeatureControlRequest, { op: "send_message" }>, meta: ControlMeta): Promise<ControlResult> => {
     if (!d.mailbox) return fail(M().ctlStartUnavailable);
     const h = req.from ? d.sessions.head(req.from) : null;
-    if (!h || h.featureId !== f.id || !h.coordinator || !d.sessionService.termIdOf(h.id)) return fail(M().ctlInboxNotYours);
+    // 说清是哪种发不了、该怎么办（BTL-313）。
+    if (!h) return fail(M().ctlCallerUnknown);
+    if (h.featureId !== f.id || !h.coordinator) return fail(M().ctlNotThisEpicCoordinator(f.name));
+    if (!d.sessionService.termIdOf(h.id)) return fail(M().ctlCoordinatorNoTerminal(f.name));
     const keys = new Set(own.map((t) => t.key));
     const t = d.sessions.head(req.session);
     const belongs = !!t && !t.dismissed && featureOwns(f.id, keys, t);

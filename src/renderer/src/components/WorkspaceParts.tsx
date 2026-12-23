@@ -187,6 +187,7 @@ export function SessionButton({ s, panes, place }: { s: SessionView; panes: Sess
       >
         {s.waitingForInput && <span className="badge">●</span>}
         <span className="place">{place}</span>
+        {s.current && <span className="current-coordinator" title={S.currentCoordinatorHint}>{S.currentCoordinator}</span>}
         <span className="label">{label}</span>
         <NoChecksMark reason={s.checksAbsent} />
         <SessionPreReviewChip sessionId={s.id} />

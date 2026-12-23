@@ -716,6 +716,8 @@ const ZH = {
   confirmRemove: "确认移除",
   add: "添加",
   coordinator: "总控",
+  currentCoordinator: "现任",
+  currentCoordinatorHint: "开着不止一个总控时，汇报和回复都寄给现任这个（最近打过字或最新开的）",
   newCoordinator: "总控 session",
   pickRepo: "选择仓库",
   spawnedByCoordinator: "总控开启",

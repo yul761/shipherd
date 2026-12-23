@@ -38,7 +38,7 @@ interface Term {
   recheckFails: boolean;
 }
 
-function setup(o: { threshold?: number; commandReady?: boolean; noEndTerminal?: boolean } = {}) {
+function setup(o: { threshold?: number; commandReady?: boolean; noEndTerminal?: boolean; linkCleared?: SessionRefresherDeps["linkCleared"] } = {}) {
   const state = {
     now: 1_000_000,
     threshold: o.threshold ?? 150_000,
@@ -168,7 +168,7 @@ function setup(o: { threshold?: number; commandReady?: boolean; noEndTerminal?: 
     },
     endTerminal: o.noEndTerminal ? undefined : (termId, headId) => void ended.push({ termId, headId, at: state.now }),
   };
-  const r = new SessionRefresher(deps);
+  const r = new SessionRefresher({ ...deps, linkCleared: o.linkCleared });
 
   /** 加一个终端；默认是一个停着、上下文很长的 ticket session，/handoff 30 秒后收进来，/clear 2 秒后接上新 id。 */
   const addTerm = (id: string, over: Partial<Term> = {}): Term => {
@@ -479,6 +479,21 @@ describe("SessionRefresher (plan 16)", () => {
     expect(await t2.r.refresh("s1", "manual")).toBe("failed");
     expect(t2.texts()).toEqual(["/handoff", "/clear"]);
     expect(await t2.r.refresh("s1", "coordinator")).toBe("cooldown");
+  });
+
+  it("when the SessionStart after /clear never arrives, links the cleared transcript from disk instead of failing (BTL-313)", async () => {
+    let asked: unknown[] | null = null;
+    const t = setup({
+      linkCleared: async (old, term, since) => {
+        asked = [old, term, since > 0];
+        t.terms[0].chain.push("s1-new");
+        return true;
+      },
+    });
+    t.addTerm("s1", { reactions: { "/clear": undefined } });
+    expect(await t.r.refresh("s1", "manual")).toBe("done");
+    expect(asked).toEqual(["s1", "s1", true]);
+    expect(t.texts()).toEqual(["/handoff", "/clear", M().refreshResume("ticket", "DMS-1", tailOf("s1"))]);
   });
 
   it("autoCheck only picks sessions over the threshold and not in cooldown", async () => {

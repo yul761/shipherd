@@ -482,7 +482,7 @@ describe("Shipherd 总控 sessions (BTL-190 item 5)", () => {
     expect(repo.listUnclaimed(0).map((s) => s.id)).toEqual(["loose"]);
   });
 
-  it("hands the role on to the /clear successor, but not on /resume", () => {
+  it("hands the role on to the /clear successor, and to a plain conversation resumed in its terminal (BTL-313)", () => {
     const repo = new SessionsRepo(memDb());
     shipherdRow(repo, "a");
     repo.insertIfAbsent({ id: "b", ticketKey: null, cwd: "/b/_shipherd", origin: "shipherd", createdAt: 2 });
@@ -492,7 +492,7 @@ describe("Shipherd 总控 sessions (BTL-190 item 5)", () => {
     shipherdRow(repo, "c");
     repo.insertIfAbsent({ id: "d", ticketKey: null, cwd: "/b/_shipherd", origin: "shipherd", createdAt: 2 });
     repo.setReplacedBy("c", "d", "resume");
-    expect(repo.get("d")?.shipherd).toBe(false);
+    expect(repo.get("d")?.shipherd).toBe(true);
   });
 
   it("gives sessions from before the migration no shipherd flag", () => {

@@ -372,3 +372,31 @@ describe("hook sessions and a legacy epic session (BTL-246)", () => {
     expect(sessions.listUnclaimed(0).map((x) => x.id)).not.toContain("e2");
   });
 });
+
+describe("applyHookEnvelope when the SessionStart after /clear is late or lost (BTL-313)", () => {
+  function setup(derived: (path: string) => string[]) {
+    const db = memDb();
+    db.prepare(`INSERT INTO features (id, name, workspace_dir, created_at) VALUES (1, 'f', '/w', 1)`).run();
+    const sessions = new SessionsRepo(db);
+    sessions.insertIfAbsent({ id: "old", ticketKey: null, cwd: "/w", origin: "shipherd", createdAt: 1, featureId: 1, coordinator: true });
+    const fire = (event: string, id: string) =>
+      applyHookEnvelope(
+        { receivedAt: 100, shipherdSession: "old", payload: { hook_event_name: event, session_id: id, cwd: "/w", transcript_path: `/t/${id}.jsonl`, prompt: "hi" } } as HookEnvelope,
+        { sessions, tickets: new TicketsRepo(db), derivedFrom: derived },
+      );
+    return { sessions, fire };
+  }
+
+  it("the first prompt of a new transcript that says it was derived from the current session links the chain", () => {
+    const w = setup((p) => (p === "/t/new.jsonl" ? ["old"] : []));
+    w.fire("UserPromptSubmit", "new");
+    expect(w.sessions.head("old")?.id).toBe("new");
+    expect(w.sessions.get("new")).toMatchObject({ coordinator: true, featureId: 1 });
+  });
+
+  it("a claude nested in the terminal (no such origin in its transcript) is not linked", () => {
+    const w = setup(() => []);
+    w.fire("UserPromptSubmit", "nested");
+    expect(w.sessions.head("old")?.id).toBe("old");
+  });
+});

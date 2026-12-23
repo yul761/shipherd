@@ -373,7 +373,8 @@ export class SessionsRepo {
    * 修复 session 的新段不是总控：磁盘扫描可能先按目录把它记成了总控，这里清掉。
    * 以前的 epic session（BTL-246 去掉了）在 Shipherd 外面被 /clear 时，新段照旧记成它的 epic_id，不当总控、不归 feature：
    * 这样它和旧段一样不会作为没认领的 session 冒出来。新代码不写 epic_id，别的 session 的新段 epic_id 一直是 NULL。
-   * /resume（source 是 "resume"）接上的是已有的 session，不是新段：总控、feature、修复目标都留它自己的。resume 出来的新 id 由 hook 插入时继承。
+   * /resume（source 是 "resume"）接上的是已有的 session：它有自己的角色（修复、别的 epic）就留自己的；没有的话接过总控角色（BTL-313：
+   * 终端还是总控的终端）。接上的也可能是链上更早的一段：它现在是活着的那一段，原来指向后面的 replaced_by 要清掉，不然链成环。
    */
   setReplacedBy(id: string, newId: string, source?: string | null): void {
     const old = (column: string) => `(SELECT o.${column} FROM sessions o WHERE o.id = ?1)`;
@@ -383,8 +384,24 @@ export class SessionsRepo {
       epic_id = CASE WHEN ${old("feature_id")} IS NULL THEN COALESCE(epic_id, ${old("epic_id")}) END,
       fixes_session = COALESCE(fixes_session, ${old("fixes_session")}),
       shipherd = MAX(shipherd, ${old("shipherd")})`;
+    // 能接过总控角色的：不是修复 session，自己没有 epic 或者就是那个 epic。
+    const free = `fixes_session IS NULL AND (feature_id IS NULL OR feature_id = ${old("feature_id")})`;
+    const takes = `(${free} AND (${old("coordinator")} = 1 OR ${old("shipherd")} = 1))`;
+    const resumed = `,
+      coordinator = CASE WHEN ${free} THEN MAX(coordinator, ${old("coordinator")}) ELSE coordinator END,
+      feature_id = CASE WHEN ${free} AND ${old("coordinator")} = 1 THEN COALESCE(feature_id, ${old("feature_id")}) ELSE feature_id END,
+      shipherd = CASE WHEN fixes_session IS NULL AND feature_id IS NULL THEN MAX(shipherd, ${old("shipherd")}) ELSE shipherd END,
+      dismissed = CASE WHEN ${takes} THEN 0 ELSE dismissed END`;
     this.roots.clear();
+    // /resume 回到链上前面那一段：只有接上去会成环时才断开它原来的后继（别的终端的链不动）。
+    let cycle = false;
+    const seen = new Set<string>();
+    for (let cur: string | null = newId; cur !== null && !seen.has(cur); cur = this.get(cur)?.replacedBy ?? null) {
+      seen.add(cur);
+      if (cur === id) cycle = true;
+    }
     withTransaction(this.db, () => {
+      if (cycle) this.db.prepare(`UPDATE sessions SET replaced_by = NULL WHERE id = ?`).run(newId);
       this.db.prepare(`UPDATE sessions SET replaced_by = ?2 WHERE id = ?1`).run(id, newId);
       this.db
         .prepare(
@@ -394,7 +411,7 @@ export class SessionsRepo {
              model = COALESCE(model, ${old("model")}),
              lesson_run_id = COALESCE(lesson_run_id, ${old("lesson_run_id")}),
              checks_absent = COALESCE(checks_absent, ${old("checks_absent")}),
-             pinned = MAX(pinned, ${old("pinned")})${source === "resume" ? "" : role}
+             pinned = MAX(pinned, ${old("pinned")})${source === "resume" ? resumed : role}
            WHERE id = ?2 AND ticket_key IS ${old("ticket_key")}`,
         )
         .run(id, newId);

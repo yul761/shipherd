@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { runMailbox } from "../../../hook/mailbox";
-import type { Session } from "../../shared/types";
+import type { MessageKind, Session } from "../../shared/types";
 import { SessionMessagesRepo } from "../db/session-messages-repo";
 import type { DeliveryCheck } from "../sessions/delivery-guard";
 import type { DeliverResult } from "../sessions/pty-manager";
@@ -1204,11 +1204,10 @@ describe("Mailbox: getting into an idle session (BTL-269)", () => {
     expect(got).toContain(id);
     expect(w.repo.get(id)!.status).toBe("replied");
     expect(w.repo.queued()).toEqual([]);
-    // 只搬回复和汇报：发给旧总控的别的消息（CI 之类）留在它自己的信箱。
+    // CI 之类发给「总控」的通知也跟着走（BTL-313）。
     const ci = w.mb.send({ kind: "ci", from: null, to: "old", featureId: 1, body: "CI red" });
     await flushPromises();
-    expect(w.repo.get(ci.id)!.toSession).toBe("old");
-    expect(w.repo.get(ci.id)!.status).toBe("queued");
+    expect(w.repo.get(ci.id)!.toSession).toBe("new");
   });
 
   it("the reply keeps its requestId when the recipient was replaced (refresh, resume under a new id) and the sender too (BTL-279)", async () => {
@@ -1293,17 +1292,93 @@ describe("Mailbox: getting into an idle session (BTL-269)", () => {
     expect(w.woken).not.toContain("new");
   });
 
-  it("a reply to a hibernated control stays its own even when another control of the epic is open: it is woken, not readdressed (BTL-279 review)", async () => {
+  it("a reply to a hibernated control that is still the current one stays its own: it is woken, not readdressed (BTL-279 review)", async () => {
     const w = world();
     w.add("old", false, false);
     w.add("new", true);
     w.hibernated.add("old");
-    w.successors.set("old", "new");
     const { id } = w.mb.send({ kind: "reply", from: "t1", to: "old", featureId: 1, body: "【回复】x" });
     await flushPromises();
     expect(w.repo.get(id)).toMatchObject({ status: "queued", toSession: "old", blockedReason: "hibernated" });
     expect(w.woken).toContain("old");
     expect(w.delivered).toEqual([]);
+  });
+
+  it("when another control takes over while the old one is still open, mail to the old one goes to the new one (BTL-313)", async () => {
+    const w = world();
+    w.add("old", false);
+    w.add("new", true);
+    const report = w.mb.send({ kind: "report", from: "t1", to: "old", featureId: 1, body: "done" });
+    const user = w.mb.send({ kind: "user", from: null, to: "old", featureId: 1, body: "typed in the old conversation" });
+    await flushPromises();
+    w.successors.set("old", "new");
+    await w.mb.flush("old");
+    expect(w.repo.get(report.id)).toMatchObject({ status: "delivered", toSession: "new" });
+    // 用户在旧对话里说的话还是旧对话的。
+    expect(w.repo.get(user.id)).toMatchObject({ status: "queued", toSession: "old" });
+    // 之后发来的直接寄给现任。
+    const later = w.mb.send({ kind: "report", from: "t1", to: "old", featureId: 1, body: "done again" });
+    expect(w.repo.get(later.id)!.toSession).toBe("new");
+  });
+
+  it("a message the old control's hook takes while the successor is being looked up is not readdressed (BTL-313 review)", async () => {
+    const w = world();
+    w.add("old", false);
+    w.add("new", true);
+    const { id } = w.mb.send({ kind: "report", from: "t1", to: "old", featureId: 1, body: "done" });
+    await flushPromises();
+    let out = "";
+    w.successors.set("old", "new");
+    const get = w.successors.get.bind(w.successors);
+    w.successors.get = (h) => {
+      out ||= w.hook("old").out;
+      return get(h);
+    };
+    await w.mb.flush("old");
+    expect(out).toContain("done");
+    expect(w.repo.get(id)).toMatchObject({ status: "queued", toSession: "old" });
+    expect(w.delivered).toEqual([]);
+  });
+
+  it("every kind follows the role except the ones that belong to a conversation (BTL-313)", () => {
+    const w = world();
+    w.add("old", false);
+    w.add("new", true);
+    w.successors.set("old", "new");
+    // Record：新加一种类型（BTL-312 的 limit）不在这里写明去哪，类型检查不过。answer 另有单独的测试。
+    const expected: Record<Exclude<MessageKind, "answer">, "old" | "new"> = {
+      reply: "new", report: "new", brain: "new", ci: "new", merge: "new", stack: "new", comments: "new", shipherd: "new", fact: "new", review: "new", patrol: "new",
+      user: "old", refresh: "old", instruction: "old", convention: "old", cost: "old",
+    };
+    const got = Object.fromEntries(Object.keys(expected).map((kind) => [
+      kind, w.repo.get(w.mb.send({ kind: kind as MessageKind, from: "t1", to: "old", featureId: 1, body: kind }).id)!.toSession,
+    ]));
+    expect(got).toEqual(expected);
+  });
+
+  it("an answer stays with the conversation that asked while it is open, and follows the role once it is closed (BTL-313)", async () => {
+    const w = world();
+    w.add("old", false);
+    w.add("new", true);
+    w.successors.set("old", "new");
+    const open = w.mb.send({ kind: "answer", from: null, to: "old", featureId: 1, body: "yes" });
+    expect(w.repo.get(open.id)!.toSession).toBe("old");
+    await flushPromises();
+    w.terms.delete("old");
+    await w.mb.flush("old");
+    expect(w.repo.get(open.id)).toMatchObject({ status: "delivered", toSession: "new" });
+  });
+
+  it("an answer for a hibernated control that asked is not handed to another one: the asker is woken (BTL-313)", async () => {
+    const w = world();
+    w.add("old", false, false);
+    w.add("new", true);
+    w.hibernated.add("old");
+    w.successors.set("old", "new");
+    const { id } = w.mb.send({ kind: "answer", from: null, to: "old", featureId: 1, body: "yes" });
+    await flushPromises();
+    expect(w.repo.get(id)).toMatchObject({ status: "queued", toSession: "old" });
+    expect(w.woken).toContain("old");
   });
 
   it("a reply to a closed control with no one taking over waits for it and asks to wake it (BTL-279)", async () => {

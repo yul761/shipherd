@@ -42,8 +42,13 @@ export const PROBE_DENSE_MS = 10 * 60_000;
 /** 退避的第一个间隔，每看一次翻一倍，最长 PROBE_MAX_GAP_MS。 */
 export const PROBE_FIRST_GAP_MS = 20_000;
 export const PROBE_MAX_GAP_MS = 5 * 60_000;
-/** 跟着角色走、不跟着对话走的消息（BTL-279）：收件的总控关了、另一个接替了它，就改投给接替的那个。brain 是给总控角色的账本摘要（BTL-280）。 */
-const FOLLOWS_ROLE = new Set<string>(["reply", "report", "brain"]);
+/**
+ * 寄给总控的消息默认寄给的是「总控」这个角色，不是某一段对话（BTL-279、BTL-313）：收件的总控不是现任了（另一个接替了它），改投给现任。
+ * 这里只列不跟着走的，新加的类型默认跟着走：user（用户在那段对话里说的话）、refresh（换新后接着做）、instruction、
+ * convention（广播，各收各的）、cost（那段对话的花费）。
+ * answer 虽然跟着走，但它是某段对话问出来的：那段对话还开着就照样给它（successorOf）。
+ */
+const STAYS_PUT: ReadonlySet<string> = new Set<MessageKind>(["user", "refresh", "instruction", "convention", "cost"]);
 /**
  * 「在确认」（unsure：记录说在干活、屏幕上画着空输入框、没有转圈和确认框，只是还没安静够久）挡了这么久就送进去（BTL-279）：
  * 判断不准时倾向送达。安静够 45 秒的早就放行了，挡这么久的是输出一直有点动静（状态栏、后台日志）的。
@@ -183,10 +188,11 @@ export interface MailboxDeps {
    */
   wake?(headId: string, o: { urgent: boolean; byUser?: boolean }): void;
   /**
-   * 这个关着的 head 的角色现在由另一个开着的 session 担着（新开的全局总控、同一个 epic 新开的总控）；没有为 null（BTL-279）。
-   * 发给它的回复和汇报改投给那个：不然用户换了一个总控对话，回复就一直等着旧的那个。
+   * 寄给这个地址（原来写的收件人 id）的总控角色现在是谁担着（新开的全局总控、同一个 epic 新开的总控）；它不是总控、
+   * 或者现任就是它，返回 null（BTL-279、BTL-313）。跟着角色走的消息改投给现任：不然用户换了一个总控对话，
+   * 回复和汇报就一直寄到旧的那个。
    */
-  successor?(headId: string): string | null;
+  successor?(addresseeId: string): string | null;
   /**
    * 正在换新的 session（head）：不往磁盘上投影（BTL-248）。换新的 /handoff 那一轮里 hook 送进去的消息会被紧接着的 /clear 清掉；
    * 直接输入本来就被 guard 的 refreshing 挡着。换新结束后调用方 syncTerm 再 flush。
@@ -288,6 +294,8 @@ export class Mailbox {
    * 都直接写 head 的 id（send、readdress），queuedFor 总会带上 head 自己，所以不会漏；消息本身照旧按收件人实时读。
    */
   private recipientsMemo: string[] | null = null;
+  /** 和 headMemo 一样只在 tick 的同步部分用：收件人 → 现任总控（null = 不改投）。 */
+  private successorMemo: Map<string, string | null> | null = null;
   private readonly fs: MailboxFs;
   /** 正在直接输入的终端：同一个终端不同时送两段。 */
   private readonly inputting = new Set<string>();
@@ -315,18 +323,61 @@ export class Mailbox {
     this.handlers.set(prefix, fn);
   }
 
-  private successorOf(head: string): string | null {
+  /** 这条该改投给谁（head）；不用改投为 null。只交给开着或休眠着的，免得在两个关着的之间来回改投。 */
+  private successorOf(kind: string, to: string, memo: Map<string, string | null> | null = null): string | null {
+    if (STAYS_PUT.has(kind)) return null;
     try {
-      // 休眠是 Shipherd 为了省内存关的，不是用户换了一个（BTL-279 review）：叫醒它自己收，不改投。
-      if (this.d.hibernated?.(head)) return null;
-      const next = this.d.successor?.(head) ?? null;
-      // 只交给开着的：接替的也关着就照样排在原来的信箱里，免得在两个关着的之间来回改投。
-      const to = next === null ? null : this.headOf(next);
-      return to === null || to === head || this.d.termOf(to) === null ? null : to;
+      const head = this.headOf(to);
+      // 回答留给提问的对话：它开着或休眠着（会被叫醒）就不挪。
+      if (kind === "answer" && (this.d.termOf(head) !== null || this.d.hibernated?.(head))) return null;
+      const known = memo?.get(to);
+      if (known !== undefined) return known;
+      const found = this.d.successor?.(to) ?? null;
+      const next = found === null ? null : this.headOf(found);
+      const result = next === null || next === head || (this.d.termOf(next) === null && !this.d.hibernated?.(next)) ? null : next;
+      memo?.set(to, result);
+      return result;
     } catch (e) {
-      this.d.log(`mailbox: successor of ${head} failed`, e);
+      this.d.log(`mailbox: successor of ${to} failed`, e);
       return null;
     }
+  }
+
+  /** head 排着的（queued）里面该交给现任总控的改投过去；返回接手的 head 和留下的。 */
+  private handOver(head: string, queued: SessionMessage[]): { takers: string[]; kept: SessionMessage[] } {
+    const moves = new Map<string, SessionMessage[]>();
+    const moved = new Set<string>();
+    // 找现任要查好几次库：一个收件人只找一次（tick 里所有 head 共用）。
+    const memo = this.successorMemo ?? new Map<string, string | null>();
+    for (const m of queued) {
+      if (this.inFlight.has(m.id) || this.interrupting.has(m.id)) continue;
+      const next = this.successorOf(m.kind, m.toSession, memo);
+      if (next === null) continue;
+      const list = moves.get(next);
+      if (list) list.push(m);
+      else moves.set(next, [m]);
+    }
+    const term = moves.size > 0 ? this.d.termOf(head) : null;
+    for (const [next, list] of moves) {
+      // 旧终端的 hook 随时会拿走投影：先逐个改名认领（原子的），只改投认领到的，不然两边都会收到。
+      const { mine, files } = term === null ? { mine: list, files: new Map<string, string>() } : this.claim(term, list);
+      if (mine.length === 0) {
+        moves.delete(next);
+        continue;
+      }
+      const ids = mine.map((m) => m.id);
+      try {
+        this.d.repo.readdress(ids, next);
+      } catch (e) {
+        if (term !== null) this.release(term, files, new Set());
+        throw e;
+      }
+      if (term !== null) this.release(term, files, new Set(ids));
+      for (const id of ids) moved.add(id);
+      this.d.log(`mailbox: ${next} took over the role of ${head}; readdressing ${ids.length} message(s)`);
+    }
+    if (moves.size > 0) this.d.notify();
+    return { takers: [...moves.keys()], kept: moved.size === 0 ? queued : queued.filter((m) => !moved.has(m.id)) };
   }
 
   private headOf(id: string): string {
@@ -340,7 +391,7 @@ export class Mailbox {
 
   /** 排一条，马上试着送。永不抛（排队本身失败除外：那是库坏了）。 */
   send(input: SendInput): { id: string; state: TargetState } {
-    const to = this.headOf(input.to);
+    const to = this.successorOf(input.kind, input.to) ?? this.headOf(input.to);
     const msg: NewSessionMessage = {
       id: this.d.newId?.() ?? randomUUID(), kind: input.kind, fromSession: input.from === null ? null : this.headOf(input.from), toSession: to,
       featureId: input.featureId ?? this.d.featureOf?.(to) ?? null, body: input.body.slice(0, MAILBOX_BODY_LIMIT), queuedAt: (this.lastQueuedAt = Math.max(this.d.now(), this.lastQueuedAt + 1)),
@@ -795,27 +846,24 @@ export class Mailbox {
    */
   async flush(sessionId: string, o: { byUser?: boolean } = {}): Promise<void> {
     const head = this.headOf(sessionId);
+    const { takers, kept } = this.handOver(head, this.queuedFor(head));
+    await this.flushOwn(head, kept, o);
+    // 改投的那几条放到最后再送（BTL-279 review）：往接手的里贴最多要一分钟，等完再按之前读的状态挡 head、叫醒它就过时了。
+    for (const next of takers) await this.flushOwn(next, this.queuedFor(next), {});
+  }
+
+  private async flushOwn(head: string, mine: SessionMessage[], o: { byUser?: boolean }): Promise<void> {
     const term = this.d.termOf(head);
     if (term === null) {
-      let queued = this.queuedFor(head);
-      const next = queued.some((m) => FOLLOWS_ROLE.has(m.kind)) ? this.successorOf(head) : null;
-      if (next !== null) {
-        const moved = queued.filter((m) => FOLLOWS_ROLE.has(m.kind));
-        this.d.repo.readdress(moved.map((m) => m.id), next);
-        this.d.log(`mailbox: ${head} is closed and ${next} took over its role; readdressing ${moved.length} replies/reports`);
-        queued = queued.filter((m) => !FOLLOWS_ROLE.has(m.kind));
-        this.d.notify();
-      }
+      const queued = mine;
       if (queued.length > 0) {
         this.block(head, queued, this.d.hibernated?.(head) ? "hibernated" : "closed");
         const urgent = queued.some((m) => wakesUrgently(m, (x) => this.fromController(x, head)));
         if (this.d.wake && (o.byUser || queued.some(wakesTarget))) this.d.wake(head, { urgent, ...(o.byUser && { byUser: true }) });
       }
-      // 改投的那几条放到最后再送（BTL-279 review）：往 next 里贴最多要一分钟，等完再按之前读的状态挡 head、叫醒它就过时了。
-      if (next !== null) await this.flush(next);
       return;
     }
-    const queued = this.queuedFor(head).filter((m) => !this.interrupting.has(m.id));
+    const queued = mine.filter((m) => !this.interrupting.has(m.id));
     if (queued.length === 0) return;
     // 只剩不叫醒的大脑摘要（wake=false，BTL-280）：不为它单独直接输入、让停着的总控开一轮（ticket 每存一条笔记就会来一份）。
     // 留在磁盘上，等它下一次发话、开始、恢复、调用工具时由 hook 带进去；有别的消息要贴时一起带上，有更正、重要的（wake）照常送。
@@ -1107,6 +1155,7 @@ export class Mailbox {
       let list: string[];
       let flushing: Promise<void>[];
       this.headMemo = new Map();
+      this.successorMemo = new Map();
       try {
         // 只读收件人（BTL-305）：不再为了找 head 把全部排着的正文读一遍。
         this.recipientsMemo = this.d.repo.queuedRecipients();
@@ -1117,6 +1166,7 @@ export class Mailbox {
         // 各个 flush 第一次 await 之后的部分可能在 hook 接替了链以后才跑：从那里起不用记住的。
         this.headMemo = null;
         this.recipientsMemo = null;
+        this.successorMemo = null;
       }
       const done = await Promise.allSettled(flushing);
       done.forEach((r, i) => {

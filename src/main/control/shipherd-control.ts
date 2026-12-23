@@ -225,7 +225,9 @@ export function shipherdControl(d: ControlHandlerDeps, h: ShipherdControlHelpers
       const key = `f${f.id}`;
       if (!svc.openFeature) return fail(M().ctlStartUnavailable);
       const given = target.session && target.session.coordinator && target.session.replacedBy === null ? target.session : undefined;
-      const resume = given ?? d.sessions.listFeatureCoordinators(f.id).find((x) => x.coordinator && x.replacedBy === null && !x.dismissed);
+      // 休眠着的现任优先：信箱会把总控邮件改投给现任，接着别的那个它就收不到这条。
+      const current = svc.currentCoordinator?.(`epic:${f.id}`);
+      const resume = given ?? (current?.coordinator ? current : undefined) ?? d.sessions.listFeatureCoordinators(f.id).find((x) => x.coordinator && x.replacedBy === null && !x.dismissed);
       // 巡检那一轮发的（BTL-279 复核建议 3）：用户点 × 关掉的不拉起来。消息排着，用户打开它时送到（信箱去叫它时 Resumer 也不认这条）。
       if (resume && resume.userEndedAt != null && self !== null && b.patrolling?.(self.id) === true) {
         return queued(enqueue(resume.id, text, featureId, false, false, meta), resume.id, { wake: "ended_by_user", waitNote: M().mailboxWakeNote("ended_by_user") });
@@ -355,11 +357,11 @@ export function shipherdControl(d: ControlHandlerDeps, h: ShipherdControlHelpers
       case "list_inbox":
         return ok({ ...b.inbox.view({ all: true }), messages: mailbox?.views({ shipherd: true }, b.shipherdSessions?.() ?? (self ? [self.id] : [])) ?? [] });
       case "refresh_session":
-        if (!fromOpenShipherd) return fail(M().ctlInboxNotYours);
+        if (!fromOpenShipherd) return fail(M().ctlNotOpenShipherd);
         return h.refreshSession(req, () => true);
       case "send_message": {
         // 只有开着的 Shipherd 总控自己能往别的终端里写。
-        if (!fromOpenShipherd) return fail(M().ctlInboxNotYours);
+        if (!fromOpenShipherd) return fail(M().ctlNotOpenShipherd);
         const target = resolveTarget(req);
         if ("error" in target) return fail(target.error);
         if (!mailbox) return fail(M().ctlStartUnavailable);
@@ -403,11 +405,11 @@ export function shipherdControl(d: ControlHandlerDeps, h: ShipherdControlHelpers
       case "stack_rebase":
       case "stack_layer_mode":
         // 改本地分支、可能推送：和 refresh_session 一样只接受开着的 Shipherd 总控自己发的。
-        if (!fromOpenShipherd) return fail(M().ctlInboxNotYours);
+        if (!fromOpenShipherd) return fail(M().ctlNotOpenShipherd);
         return d.stacks ? d.stacks.handle({ kind: "shipherd" }, req) : fail(M().ctlStacksOff);
       case "refresh_epic_summary": {
         // 会花额度：和 refresh_session 一样只接受开着的 Shipherd 总控自己发的。
-        if (!fromOpenShipherd) return fail(M().ctlInboxNotYours);
+        if (!fromOpenShipherd) return fail(M().ctlNotOpenShipherd);
         const s = b.summaries;
         if (!s) return fail(M().ctlSummaryUnavailable);
         const f = pickEpic(req.epic);

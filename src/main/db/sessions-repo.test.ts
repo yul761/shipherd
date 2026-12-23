@@ -197,6 +197,17 @@ describe("SessionsRepo.rootsOf memo (BTL-298)", () => {
   });
 });
 
+describe("SessionsRepo.setReplacedBy (BTL-313)", () => {
+  it("/resume of an earlier conversation in another terminal leaves the other terminal's chain alone", () => {
+    const { repo } = setup();
+    for (const [id, at] of [["a", 1], ["b", 2], ["c", 3]] as const) repo.insertIfAbsent({ id, ticketKey: null, cwd: "/w", origin: "shipherd", createdAt: at });
+    repo.setReplacedBy("a", "b", "clear");
+    // 另一个终端（c）里 /resume a：b 还在原来的终端里跑着，不能从链上拆下来。
+    repo.setReplacedBy("c", "a", "resume");
+    expect(repo.head("a")?.id).toBe("b");
+  });
+});
+
 describe("SessionsRepo.rootOf (workstream L)", () => {
   it("finds the oldest id of a chain from any id on it", () => {
     const { repo } = setup();
@@ -402,5 +413,35 @@ describe("SessionsRepo.head (BTL-298)", () => {
     const spy = vi.spyOn(db, "prepare");
     expect(repo.head("s0")?.id).toBe("s79");
     expect(spy).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("SessionsRepo coordinator role across /resume (BTL-313)", () => {
+  function withFeature() {
+    const w = setup();
+    w.db.prepare(`INSERT INTO features (id, name, workspace_dir, created_at) VALUES (1, 'f', '/w', 1)`).run();
+    const add = (id: string, o: { featureId?: number; coordinator?: boolean } = {}) =>
+      w.repo.insertIfAbsent({ id, ticketKey: null, cwd: "/w", origin: "shipherd", createdAt: 1, featureId: o.featureId ?? null, coordinator: o.coordinator });
+    return { ...w, add };
+  }
+
+  it("a plain conversation resumed in the coordinator's terminal becomes the coordinator", () => {
+    const { repo, add } = withFeature();
+    add("a", { featureId: 1, coordinator: true });
+    add("other");
+    repo.setReplacedBy("a", "other", "resume");
+    expect(repo.get("other")).toMatchObject({ coordinator: true, featureId: 1 });
+  });
+
+  it("resuming an earlier segment of the same chain does not make a cycle", () => {
+    const { repo, add } = withFeature();
+    add("a", { featureId: 1, coordinator: true });
+    add("b", { featureId: 1, coordinator: true });
+    repo.setReplacedBy("a", "b", "clear");
+    repo.setReplacedBy("b", "a", "resume");
+    expect(repo.head("b")?.id).toBe("a");
+    expect(repo.head("a")?.id).toBe("a");
+    expect(repo.get("a")?.replacedBy).toBeNull();
+    expect(repo.rootOf("a")).toBe("b");
   });
 });
