@@ -68,6 +68,14 @@ describe("SessionModelSwitcher", () => {
   });
 
   const opusLimit = { kind: "usage_limit" as const, resetsAt: null, message: "You've hit your Opus limit" };
+  it("after a switch, a failure naming no model belongs to the new one, not the transcript's last reply", async () => {
+    const { sw } = setup();
+    expect(sw.hitModel("s1", "model unavailable", "claude-opus-5-6")).toBe("claude-opus-5-6");
+    await sw.switch("s1", "sonnet");
+    expect(sw.hitModel("s1", "model unavailable", "claude-opus-5-6")).toBe("sonnet");
+    expect(sw.hitModel("s1", opusLimit.message, "claude-opus-5-6")).toBe("opus");
+  });
+
   it("a cost downgrade does not claim a usage limit or start work", async () => {
     const { sw, calls } = setup();
     expect(await sw.switch("s1", "M1", undefined, "cost")).toMatchObject({ ok: true });

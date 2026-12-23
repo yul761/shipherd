@@ -85,15 +85,22 @@ export class SessionModelSwitcher {
   }
 
   /**
-   * ActivityMonitor 看到 session 撞限。换模型之前的那条（恢复后又被读到）不算。
+   * 这条撞限或模型不可用算哪个模型的。换过以后对话记录里最后一次回复还是旧模型的，以记下的为准。
    * transcriptModel：对话记录里最后一次真正回复用的模型，session 没记模型（null）时靠它。
+   */
+  hitModel(sessionId: string, message: string, transcriptModel: string | null): string | null {
+    const head = this.d.head(sessionId);
+    const last = head && this.switchedAt.has(head.id) ? null : transcriptModel;
+    return limitedModel(message, last, head?.model ?? null);
+  }
+
+  /**
+   * ActivityMonitor 看到 session 撞限。换模型之前的那条（恢复后又被读到）不算。
    */
   async noteLimit(sessionId: string, hit: LimitHit, at: number, transcriptModel: string | null = null): Promise<LimitOutcome> {
     const head = this.d.head(sessionId);
     if (!head || this.staleHit(head.id, at)) return { kind: "ignored" };
-    // 换过以后对话记录里最后一次回复还是旧模型的，以记下的为准。
-    const last = this.switchedAt.has(head.id) ? null : transcriptModel;
-    const model = limitedModel(hit.message, last, head.model);
+    const model = this.hitModel(head.id, hit.message, transcriptModel);
     this.limited.set(head.id, { model, kind: hit.kind, message: hit.message, at, resetsAt: hit.resetsAt });
     this.d.onChange?.();
     // 限流、过载过一会儿自己好，不换模型。

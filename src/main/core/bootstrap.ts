@@ -233,7 +233,7 @@ import { deliveryNeedsYou, judgeNeedsYou, NeedsYouTracker, type NeedsYouHead } f
 import { buildNowView } from "../now/now-view";
 import { withLimitNotices } from "../now/limit-notices";
 import { LimitReporter } from "../routing/limit-reporter";
-import { limitedModel, limitScope } from "../routing/limit-scope";
+import { limitScope } from "../routing/limit-scope";
 import { clockText } from "../util/clock-text";
 import { nowSource, recentMerges } from "../now/now-source";
 import { TurnService } from "../turn/turn-service";
@@ -1558,7 +1558,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
         // 换模型之前的那条报错（恢复后又被读到）不再记到新模型上。
         if (switcher.staleHit(id, at)) return;
         const head = sessions.head(id);
-        routing.onSessionLimit(limitedModel(hit.message, transcriptModel, head?.model ?? null), hit, account);
+        routing.onSessionLimit(switcher.hitModel(id, hit.message, transcriptModel), hit, account);
         // 复盘之类的后台 session 重开不了，不换。
         if (!head || !(head.shipherd || head.ticketKey || head.featureId !== null)) return;
         void switcher.noteLimit(id, hit, at, transcriptModel)
