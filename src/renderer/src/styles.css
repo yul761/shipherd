@@ -391,6 +391,19 @@ p.inbox-reports { margin: 2px 0; }
 .inbox-kind.blocked { background: var(--pill-changes-bg); color: var(--pill-changes); }
 /* Shipherd 总控页（BTL-190 第 5 点）。 */
 .shipherd-intro { margin: 0; padding: 0 16px 8px; }
+/* 每日简报（BTL-319）：在分栏上面，自己滚，不把终端挤没。 */
+.daily-brief { flex: 0 0 auto; max-height: 40vh; overflow-y: auto; margin: 0 16px 8px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel); }
+.daily-brief header { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; }
+.daily-brief header button { margin-left: auto; }
+.daily-brief h3, .daily-brief h4, .daily-brief h5, .daily-brief p { margin: 0; }
+.daily-brief h4 { margin-top: 8px; font-size: 13px; }
+.daily-brief h5 { margin-top: 4px; font-size: 12px; color: var(--muted); }
+.daily-brief ul { list-style: none; margin: 2px 0 0; padding: 0; }
+.daily-brief li { display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; padding: 1px 0; overflow-wrap: anywhere; }
+.brief-who { font-weight: 600; }
+.brief-title { color: var(--muted); }
+.brief-slow { color: var(--danger); }
+.brief-empty { margin-top: 6px; }
 .messages-box { margin-top: 12px; }
 .messages-box > summary { cursor: pointer; color: var(--muted); }
 .lesson-sessions h3 { margin: 8px 16px 0; font-size: 12px; font-weight: 600; color: var(--muted); }

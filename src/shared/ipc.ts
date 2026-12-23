@@ -32,6 +32,7 @@ export const IPC = {
   featuresOpenSession: "features:openSession",
   /** Shipherd 总控（BTL-190 第 5 点）。 */
   shipherdView: "shipherd:view",
+  dailyBrief: "brief:view",
   shipherdOpenSession: "shipherd:openSession",
   reposScan: "repos:scan",
   ticketsRecheckCleanup: "tickets:recheckCleanup",
@@ -293,7 +294,7 @@ export const INVOKE_CHANNELS: readonly string[] = [
   IPC.ticketsUpdate, IPC.ticketsArchived, IPC.ticketsUnarchive, IPC.ticketsAddRepo, IPC.ticketsUpdateRepo, IPC.ticketsRemoveRepo,
   IPC.featuresList, IPC.featuresCreate, IPC.featuresRename, IPC.featuresAddRepo, IPC.featuresRemoveRepo, IPC.featuresArchive,
   IPC.featuresSummaryRun, IPC.featuresArchived, IPC.featuresUnarchive, IPC.featuresOpenSession, IPC.reposScan, IPC.ticketsRecheckCleanup,
-  IPC.shipherdView, IPC.shipherdOpenSession, IPC.messagesList, IPC.metricsView,
+  IPC.shipherdView, IPC.dailyBrief, IPC.shipherdOpenSession, IPC.messagesList, IPC.metricsView,
   IPC.sessionsOpen, IPC.sessionsUnclaimed, IPC.sessionsUnclaimedCount, IPC.sessionsClaim, IPC.sessionsDismiss, IPC.sessionsHide, IPC.sessionsUnhide, IPC.sessionsRefresh, IPC.sessionsCloseIdle, IPC.sessionsDeleteHidden, IPC.sessionsPin, IPC.sessionsWake, IPC.sessionOpenFix, IPC.activityDismiss, IPC.usageSummary,
   IPC.ptyKill, IPC.healthGet, IPC.healthInstallHooks, IPC.healthUninstallHooks, IPC.dialogPickDir,
   IPC.mergeEvents, IPC.prWatchList, IPC.prStages, IPC.prOpen, IPC.linkOpen, IPC.lessonsState, IPC.lessonsAct, IPC.lessonsRuns, IPC.lessonsRun, IPC.lessonsPending,

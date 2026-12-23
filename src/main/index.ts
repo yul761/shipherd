@@ -518,7 +518,7 @@ if (TEST_HOOKS) {
 }
 
 registerHostServices(mainEp, {
-  electron: () => ({ app, dialog, shell, clipboard, powerMonitor }) as unknown as ElectronLike,
+  electron: () => ({ app, dialog, shell, clipboard, powerMonitor, Notification }) as unknown as ElectronLike,
   window: () => (win && !win.isDestroyed() ? win : null),
   showWindow,
   quit: () => app.quit(),

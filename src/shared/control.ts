@@ -170,6 +170,8 @@ export type FeatureControlRequest =
   | ({ v: 1; featureId: number; from: string | null } & TicketStatusControlOp)
   | { v: 1; featureId: number; from: string | null; op: "list_tickets" }
   | { v: 1; featureId: number; from: string | null; op: "list_repos" }
+  /** 每日简报（BTL-319）：只看自己 epic 的那部分。只读。 */
+  | { v: 1; featureId: number; from: string | null; op: "daily_brief"; day?: string }
   | { v: 1; featureId: number; from: string | null; op: "create_ticket"; ticket: string; title?: string; repos?: string[]; branch?: string; stack_on?: string; feature?: string }
   /**
    * epic 里的 feature（BTL-246 层级 A′，内部叫 block）：feature 是名字或 id（统一成字符串）。
@@ -235,6 +237,8 @@ export type ShipherdControlRequest =
   | { v: 1; shipherd: true; from: string | null; op: "refresh_epic_summary"; epic: string }
   /** 进度总览（ws-b）：buildProgress 的聚合，PR 轮到谁和看板同一套算法，可以按 epic 过滤。只读。 */
   | { v: 1; shipherd: true; from: string | null; op: "progress_overview"; epic?: string }
+  /** 每日简报（BTL-319）：和全局总控页同一份 DailyBrief；day 不给是今天。只读。 */
+  | { v: 1; shipherd: true; from: string | null; op: "daily_brief"; day?: string }
   /** 效果总览（ws-h）：和「效果」页同一份 MetricsOverview。只读。 */
   | { v: 1; shipherd: true; from: string | null; op: "metrics_overview"; days?: number }
   /** 一个 PR 的就绪条件、风险理由、预审和简报（ws-g）。pr 是 ticket_prs 的 id 或 PR 链接。只读。 */
@@ -417,6 +421,8 @@ export function preReviewAtArg(args: { sha?: unknown; id?: unknown }): PreReview
   return { ...(sha && { sha }), ...(id !== undefined && { id }) };
 }
 
+const isDay = (v: unknown): v is string => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v);
+
 export function parseControlRequest(raw: unknown): ControlRequest | null {
   let o = raw as Record<string, unknown> | null;
   if (!o || typeof o !== "object" || o.v !== CONTROL_VERSION) return null;
@@ -439,6 +445,7 @@ export function parseControlRequest(raw: unknown): ControlRequest | null {
     if (o.op === "pr_assessment") return okName(o.pr, 500) ? { ...base, op: "pr_assessment", pr: o.pr } : null;
     if (o.op === "list_tickets") return { ...base, op: "list_tickets" };
     if (o.op === "list_repos") return { ...base, op: "list_repos" };
+    if (o.op === "daily_brief") return o.day === undefined ? { ...base, op: "daily_brief" } : isDay(o.day) ? { ...base, op: "daily_brief", day: o.day } : null;
     if (o.op === "list_sessions") return { ...base, op: "list_sessions" };
     if (o.op === "send_message") {
       if (!okName(o.session, 200) || typeof o.text !== "string" || !o.text.trim() || o.text.length > MESSAGE_LIMIT) return null;
@@ -544,6 +551,10 @@ function parseShipherdRequest(o: Record<string, unknown>, from: string | null): 
   }
   if (o.op === "list_epics" || o.op === "list_prs" || o.op === "list_sessions" || o.op === "list_inbox") {
     return { ...base, op: o.op };
+  }
+  if (o.op === "daily_brief") {
+    if (o.day !== undefined && !isDay(o.day)) return null;
+    return { ...base, op: "daily_brief", ...(o.day !== undefined && { day: o.day as string }) };
   }
   if (o.op === "list_features" || o.op === "list_tickets" || o.op === "progress_overview") {
     if (o.epic !== undefined && !okName(o.epic, 500)) return null;

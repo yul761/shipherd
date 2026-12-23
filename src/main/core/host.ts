@@ -154,6 +154,11 @@ export class CoreHost {
     showItemInFolder: (path: string): void => this.fire(this.call("shell.showItemInFolder", { path }), "showing the file"),
   };
 
+  /** 系统通知（BTL-319 每日简报）。 */
+  notifyUser(title: string, body: string): void {
+    this.fire(this.call("app.notify", { title, body }), "showing a notification");
+  }
+
   readonly clipboard = {
     readText: (): Promise<string> => this.call("clipboard.read", null),
     writeText: (text: string): void => this.fire(this.call("clipboard.write", { text }), "writing the clipboard"),

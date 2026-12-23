@@ -1,3 +1,4 @@
+import type { DailyBriefView } from "../../shared/daily-brief";
 import type { AutomationLevel, AutomationState } from "../../shared/automation";
 import type { TicketGlance } from "../../shared/ticket-glance";
 import type { CloseLeftoversResult, ClosePreview } from "./close-ticket-outcome";
@@ -140,6 +141,7 @@ export const api = {
   setFeatureAutomationLevel: (id: number, level: AutomationLevel | null) => call<void>(IPC.featuresSetAutomationLevel, id, level),
   automationState: () => call<AutomationState>(IPC.automationState),
   shipherdView: () => call<ShipherdView>(IPC.shipherdView),
+  dailyBrief: (day?: string) => call<DailyBriefView>(IPC.dailyBrief, day),
   messages: (scope: MessageScope) => call<MessageView[]>(IPC.messagesList, scope),
   /** 「现在送进去」（BTL-269）。 */
   deliverNow: (id: string) => call<DeliverNowResult>(IPC.messagesDeliverNow, id),

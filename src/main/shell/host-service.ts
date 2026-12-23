@@ -25,6 +25,11 @@ export interface ElectronLike {
     showItemInFolder(path: string): void;
   };
   clipboard: { readText(): string; writeText(text: string): void };
+  /** 系统通知（BTL-319）；测试里可以不给。 */
+  Notification?: {
+    isSupported(): boolean;
+    new (o: { title: string; body: string }): { on(e: "click", f: () => void): unknown; show(): void };
+  };
   powerMonitor: { getSystemIdleTime(): number; getSystemIdleState(threshold: number): string };
 }
 
@@ -61,6 +66,15 @@ export function registerHostServices(ep: RpcEndpoint, d: HostServiceDeps): void 
     const opts: OpenDialogOptions = { properties: [directory ? "openDirectory" : "openFile"], ...(filters ? { filters } : {}) };
     const r = await E().dialog.showOpenDialog(...withParent(d.window(), opts));
     return { path: r.canceled ? null : (r.filePaths[0] ?? null) };
+  });
+  handle("app.notify", ({ title, body }) => {
+    const N = E().Notification;
+    if (N?.isSupported()) {
+      const n = new N({ title, body });
+      n.on("click", () => d.showWindow());
+      n.show();
+    }
+    return null;
   });
   handle("shell.openExternal", async ({ url }) => {
     await E().shell.openExternal(url);

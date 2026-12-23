@@ -127,6 +127,9 @@ import { BlocksRepo } from "../db/blocks-repo";
 import { EpicArchiveRepo } from "../db/epic-archive-repo";
 import { FeaturesRepo } from "../db/features-repo";
 import { currentLang, setLang } from "../i18n";
+import { DailyBriefRepo } from "../db/brief-repo";
+import { DailyBriefService } from "../brief/brief-service";
+import { briefSources } from "../brief/brief-sources";
 import { pruneSessionGuides, writeSessionGuide } from "../claude/session-guide";
 import { planForSlug, safeGuidePlan } from "../lessons/select";
 import { lookupLessons } from "../lessons/lookup";
@@ -1924,6 +1927,9 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
    * 退出开始后不再发起新的调度任务。Shipherd 总控的每日巡检（BTL-190 第 5 点）用同样的触发时机，但不排进 Scheduler 的链：
    * 它可能要等 session 停下来，不能挡住晚间 handoff。shipherdPatrol 在下面才建好：调用时才用到。
    */
+  /** 每日简报（BTL-319）：要等看板建好，在下面赋值。 */
+  // eslint-disable-next-line prefer-const -- 下面的定时检查先用到它，构造要等 turn board 建好。
+  let dailyBriefs: DailyBriefService | undefined;
   /** 度量的每日 gh 任务（ws-h）：要等 ticketPrs 建好，在下面赋值。 */
   let metricsGhJob: MetricsGhJob | null = null;
   const upkeepKey = { regroup: "lessonsPrinciplesRegroupedAt", merge: "lessonsMergeSuggestedAt" } as const;
@@ -1945,6 +1951,11 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
   const checkSchedule = (trigger: ScheduleTrigger) => {
     if (headlessAbort.signal.aborted) return Promise.resolve();
     void shipherdPatrol.check();
+    try {
+      dailyBriefs?.tick();
+    } catch (e) {
+      logger("daily brief: tick failed", e);
+    }
     if (reviewLessons) void lessonRunner.daily().catch((e: unknown) => logger("lessons: daily pull failed", e));
     void metricsGhJob?.daily().catch((e: unknown) => logger("metrics: daily gh job failed", e));
     // 栈（工作流 K）：每分钟看一遍要不要 fetch、rebase；每天一次清备份、对总览。
@@ -4037,6 +4048,28 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     now: Date.now,
   });
   turnChanged = () => safeSend(IPC.turnChanged);
+  // 每日简报（BTL-319）：纯代码从看板、收件箱、PR 表里算，不起 claude。
+  const briefRepo = new DailyBriefRepo(db);
+  dailyBriefs = new DailyBriefService({
+    repo: briefRepo,
+    jobs,
+    now: Date.now,
+    time: () => settings.get("dailyBriefTime"),
+    notifyOn: () => settings.get("dailyBriefNotify") === "1",
+    notify: (n) => host.notifyUser(M().notifyBriefTitle, M().notifyBriefBody(n)),
+    items: () => turnService.allItems(),
+    ...briefSources({
+      tickets: () => tickets.list({ includeArchived: true }),
+      features: () => features.list(),
+      liveHeads: () => liveShipherdHeads(),
+      sessionsByTicket: (keys) => sessions.listByTickets(keys),
+      decisions: () => inboxRepo.pendingDecisions(),
+      headId: (id) => sessions.head(id)?.id ?? id,
+      prs: () => ticketPrs.all(),
+      evidence: (id, slug, branch) => briefRepo.evidenceCount(id, slug, branch),
+      workflow: (key) => workflow.summary(key),
+    }),
+  });
   // 设置变了以后该跑的：设置页保存、套用自动化档位预设都走这里（BTL-247 抽出来给档位用）。
   const onSettingChanged = (key: EditableSettingKey): void => {
     if (key === "checksEnabled" || key === "checksEditTimeoutSec" || key === "checksPushTimeoutSec" || key === "ticketPattern") checkSnapshots.schedule();
@@ -4480,6 +4513,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     viewsRefresh: () => invalidator.invalidateAll(),
     // 进视图缓存（BTL-275）：每种 notify 都作废它（view-scopes.ts），只省掉同一批变化之间重复的 now:view。
     nowView: currentNow,
+    dailyBrief: (day) => dailyBriefs!.view(day),
     rederive: (key) => {
       rederiveTicketStatus({ tickets, handoffs, followups, now: Date.now, linkedOpen, givenUpPrs, shipherdClosedPrs, foreignPr }, key);
       // followup 完成 / 忽略 / 恢复：StateCore 里对应的条目跟着 forget / 重写。
@@ -4570,6 +4604,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
       awaitingUser: (id) => awaitingUserOf(sessions.head(id)?.id ?? id),
       inbox: inboxService,
       mailbox,
+      dailyBrief: (day) => dailyBriefs!.view(day),
       // Shipherd 总控（BTL-190 第 5 点）的只读数据。
       shipherd: {
         shipherdSessions: () => sessions.listShipherd().map((x) => x.id),

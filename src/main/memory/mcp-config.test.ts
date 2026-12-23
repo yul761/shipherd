@@ -160,6 +160,7 @@ describe("sessions tools allowed without a prompt (BTL-190 2+3)", () => {
       "mcp__shipherd-sessions__list_prs", "mcp__shipherd-sessions__list_sessions", "mcp__shipherd-sessions__session_activity",
       "mcp__shipherd-sessions__list_inbox", "mcp__shipherd-sessions__progress_overview", "mcp__shipherd-sessions__metrics_overview",
       "mcp__shipherd-sessions__list_stacks",
+      "mcp__shipherd-sessions__daily_brief",
       "mcp__shipherd-sessions__reorder_features", "mcp__shipherd-sessions__set_ticket_feature",
       "mcp__shipherd-sessions__submit_evidence", "mcp__shipherd-sessions__pre_review_result", "mcp__shipherd-sessions__pr_assessment", "mcp__shipherd-sessions__lessons",
       "mcp__shipherd-sessions__pre_review_status", "mcp__shipherd-sessions__pre_review_queue",

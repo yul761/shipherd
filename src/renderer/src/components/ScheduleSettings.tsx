@@ -122,6 +122,17 @@ export function ScheduleSettings() {
         <input type="time" value={value("nightlyTime")} onChange={(e) => edit("nightlyTime", e.target.value)} onBlur={() => saveIfEdited("nightlyTime")} />
       </label>
 
+      {/* 每日简报（BTL-319）：纯代码汇总。空 = 不定时。 */}
+      <div className="field">
+        {S.dailyBriefTime}
+        <input type="time" aria-label={S.dailyBriefTime} value={value("dailyBriefTime")} onChange={(e) => edit("dailyBriefTime", e.target.value)} onBlur={() => saveIfEdited("dailyBriefTime")} />
+        <p className="muted">{S.dailyBriefTimeHelp}</p>
+        <label className="inline">
+          <input type="checkbox" checked={current.dailyBriefNotify === "1"} onChange={(e) => void save("dailyBriefNotify", e.target.checked ? "1" : "0")} />
+          {S.dailyBriefNotify}
+        </label>
+      </div>
+
       {/* Shipherd 总控的每日巡检（BTL-190 第 5 点）：空 = 关。 */}
       <div className="field">
         {S.shipherdPatrolTime}

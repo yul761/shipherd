@@ -16,9 +16,11 @@ export const JOB_CONFIG_BACKUP = "config_backup";
 export const JOB_METRICS_GH = "metrics_gh";
 /** 栈（ws-k）：每天一次删 30 天前的备份引用、清残留的临时 worktree。 */
 export const JOB_STACKS_DAILY = "stacks_daily";
+/** 每日简报（BTL-319）的系统通知：一天最多一条。 */
+export const JOB_BRIEF_NOTIFY = "daily_brief_notify";
 export type JobName =
   | typeof JOB_NIGHTLY | typeof JOB_MORNING | typeof JOB_PATROL | typeof JOB_LESSONS_DAILY | typeof JOB_PR_BACKFILL | typeof JOB_CONFIG_BACKUP | typeof JOB_METRICS_GH
-  | typeof JOB_STACKS_DAILY;
+  | typeof JOB_STACKS_DAILY | typeof JOB_BRIEF_NOTIFY;
 
 export type JobState = JobStateView;
 

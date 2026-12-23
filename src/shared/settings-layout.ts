@@ -79,6 +79,8 @@ export const SETTING_PLACEMENT: Record<EditableSettingKey, Placement> = {
   // 高级 › 定时与 handoff
   nightlyTime: adv("schedule"),
   workingDays: adv("schedule"),
+  dailyBriefTime: adv("schedule"),
+  dailyBriefNotify: adv("schedule"),
   shipherdPatrolTime: adv("schedule"),
   handoffPrompt: adv("schedule"),
   refreshPrompt: adv("schedule"),

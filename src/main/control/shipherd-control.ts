@@ -7,6 +7,7 @@ import type { Turn } from "../../shared/turn";
 import { effectiveStatus, type Block, type Feature, type FeatureStatusRow, type OpenSessionResult, type Session, type Ticket, type WatchedPr } from "../../shared/types";
 import { roleOf, type InboxService } from "../inbox/inbox-service";
 import { progressOverview } from "../progress/progress-view";
+import { briefForTool } from "../brief/brief-tool";
 import type { MetricsOverview } from "../../shared/metrics";
 import { noPreReview, type PrAssessmentView, type Readiness, type RiskLevel } from "../../shared/prereview";
 import { M } from "../strings";
@@ -377,6 +378,11 @@ export function shipherdControl(d: ControlHandlerDeps, h: ShipherdControlHelpers
         const meta = req.answers !== undefined ? { answers: req.answers, text: req.text } : null;
         if (running) return queued(enqueue(running.id, text, featureId, req.interrupt === true, false, meta), running.id, extra);
         return openAndSend(target, text, featureId, req.interrupt === true, meta);
+      }
+      case "daily_brief": {
+        const v = d.dailyBrief?.(req.day);
+        if (!v) return fail(M().ctlBriefUnavailable);
+        return ok(briefForTool(v.brief, v.days));
       }
       case "progress_overview": {
         if (!b.progress) return fail(M().ctlProgressUnavailable);

@@ -17,6 +17,8 @@ export const EDITABLE_SETTINGS = [
   "sessionMemoryEstimateMb",
   "sessionMaxRunning",
   "shipherdPatrolTime",
+  "dailyBriefTime",
+  "dailyBriefNotify",
   "onboardingDone",
   "language",
   "reviewRequestScope",

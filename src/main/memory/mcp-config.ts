@@ -26,6 +26,8 @@ export const SESSIONS_SERVER = "shipherd-sessions";
 export const SESSIONS_AUTO_ALLOW: readonly string[] = [
   "ask_user", "report",
   "list_epics", "list_features", "list_tickets", "list_prs", "list_sessions", "session_activity", "list_inbox", "progress_overview", "metrics_overview", "list_stacks",
+  // BTL-319：每日简报（只读）。
+  "daily_brief",
   "reorder_features", "set_ticket_feature",
   // 工作流 G：交证据（只在 Shipherd 里排一次预审）、取预审结果、看一个 PR 的评估。
   "submit_evidence", "pre_review_result", "pr_assessment",

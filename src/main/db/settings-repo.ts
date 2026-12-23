@@ -47,6 +47,10 @@ export const SETTING_DEFAULTS = {
   sessionMaxRunning: "0",
   /** 每天几点让 Shipherd 总控巡检一次（BTL-190 第 5 点），HH:MM；空 = 关（默认）。 */
   shipherdPatrolTime: "",
+  /** 每日简报（BTL-319）每天几点生成，HH:MM；空 = 不定时（打开时照样生成）。纯代码汇总，不花额度。 */
+  dailyBriefTime: "08:00",
+  /** "1" = 简报里有要你处理的事时发一条系统通知（默认关）。 */
+  dailyBriefNotify: "0",
   /** 界面和提示词的语言：auto | zh | en（设计文档 2026-10-26）。迁移 7 给老用户写 zh。 */
   language: "auto",
   /** 请你 review 的查询：all = 账号能看到的所有仓库，registered = 只看 Shipherd 登记过的（UI 重做第 1 层）。 */
