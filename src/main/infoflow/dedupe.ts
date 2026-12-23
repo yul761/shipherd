@@ -429,3 +429,59 @@ export function findDuplicate(text: string, existing: readonly string[]): string
   }
   return null;
 }
+
+/** 总控摘要认「同一件事换了个说法」用的门槛（BTL-316）：比记忆去重松，只影响发不发通知，账本照记。 */
+export const RESTATE_SIMILARITY = 0.5;
+/** 只有一处不一样、两边这一处都不超过这么长，当成换了值。 */
+const VALUE_SPOT_MAX = 6;
+const SAME_WORDS = /一律|统一|全部|全都/g;
+const EN_FILLERS = new Set("the and for with that this these those are was were will should must can all from into our its now then also use used uses using".split(" "));
+
+/**
+ * 换了值（周五 → 周四、内存 → 磁盘、PostgreSQL → MySQL）：门槛低了以后，字面像、值换了的不能当成同一件事，不然新决定总控永远收不到。
+ * 两边各有对方没有的实词（中文句子看拉丁词；英文句子看去掉虚词以后的词干），或者中文句子里只有一处短的地方两边写得不一样。
+ */
+function valueSwapped(a: string, b: string): boolean {
+  const han = HAN.test(stripNote(a)) || HAN.test(stripNote(b));
+  const words = (s: string) => new Set(latin(s).filter((w) => han || (w.length >= 3 && !EN_FILLERS.has(w))).map(stem));
+  if (numbersClash(words(a), words(b))) return true;
+  if (!han) return false;
+  const x = factKey(a).replace(SAME_WORDS, "都");
+  const y = factKey(b).replace(SAME_WORDS, "都");
+  let head = 0;
+  while (head < x.length && x[head] === y[head]) head++;
+  let tail = 0;
+  while (tail < x.length - head && tail < y.length - head && x[x.length - 1 - tail] === y[y.length - 1 - tail]) tail++;
+  const [mx, my] = [x.length - head - tail, y.length - head - tail];
+  return mx > 0 && my > 0 && mx <= VALUE_SPOT_MAX && my <= VALUE_SPOT_MAX;
+}
+
+/** 新的比旧的长、又多出这么多个实词（中文一个字算一个），就是加了内容，不是换个说法。 */
+const ADDED_MIN = 3;
+
+/**
+ * a 比 b 多说了东西（「部署要复核」→「部署要复核，还要备份数据库」）：更长，而且多出几个实词。只多一两个字（「方式」「epic」）的还算换个说法。
+ * 反过来（a 比 b 说得少）不算。
+ */
+function addsTo(a: string, b: string): boolean {
+  const [x, y] = [factKey(a).replace(SAME_WORDS, "都"), factKey(b).replace(SAME_WORDS, "都")];
+  if (x.length <= y.length) return false;
+  const han = HAN.test(stripNote(a)) || HAN.test(stripNote(b));
+  const units = (s: string) => [
+    ...latin(s).filter((w) => han || (w.length >= 3 && !EN_FILLERS.has(w))).map(stem),
+    ...[...factKey(s).replace(SAME_WORDS, "都")].filter((c) => HAN.test(c)),
+  ];
+  const left = units(b);
+  let added = 0;
+  for (const u of units(a)) {
+    const i = left.indexOf(u);
+    if (i < 0) added++;
+    else left.splice(i, 1);
+  }
+  return added >= ADDED_MIN;
+}
+
+/** 新的一条 a 只是把旧的 b 换了个说法：字面够像，数字对得上，没有改主意（polarityClash）、没有换值、没有加内容。拿不准就算两件：多发一遍比吞掉强。 */
+export function restates(a: string, b: string): boolean {
+  return similarity(a, b) >= RESTATE_SIMILARITY && !numbersClash(numbersOf(a), numbersOf(b)) && !polarityClash(a, b) && !valueSwapped(a, b) && !addsTo(a, b);
+}

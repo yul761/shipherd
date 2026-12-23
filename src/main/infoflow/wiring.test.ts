@@ -1,8 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { CloseResult, RetryCloseOptions, RetryCloseResult } from "../tickets/ticket-close";
 import type { FlowLeftovers } from "../../shared/infoflow";
-import type { Session, Ticket } from "../../shared/types";
-import { recipients } from "./targets";
+import type { Session } from "../../shared/types";
 import { closeStep, infoflowLookups, infoflowTicketActions, type InfoflowLookupDeps } from "./wiring";
 
 const closed = (over: Partial<Extract<CloseResult, { ok: true }>> = {}): Extract<CloseResult, { ok: true }> => ({
@@ -109,67 +108,29 @@ describe("infoflowTicketActions.retryClose (BTL-272 on BTL-270's retryRequest)",
   });
 });
 
-describe("infoflowLookups recipients (BTL-272: closed / done tickets get nothing)", () => {
+describe("infoflowLookups coordinators (BTL-316)", () => {
   const s = (id: string, o: Partial<Session> = {}): Session => ({
     id, ticketKey: null, cwd: "/", origin: "shipherd", gitBranch: null, firstPrompt: null, lastActivityAt: 0, waitingForInput: false, replacedBy: null,
     dismissed: false, createdAt: 0, repoId: null, coordinator: false, spawnedBy: null, featureId: null, fixesSession: null, model: null, shipherd: false,
     lessonRunId: null, ...o,
   });
-  const tk = (key: string, o: Partial<Ticket> = {}): Ticket => ({ key, featureId: 4, blockId: null, title: null, status: "active", statusManual: null, archivedAt: null, ...o }) as Ticket;
 
-  function lookups(live: Set<string>, extra: Session[] = []) {
-    const tickets = new Map([
-      ["BTL-12", tk("BTL-12")],
-      ["BTL-13", tk("BTL-13", { statusManual: "closed" })],
-      ["BTL-14", tk("BTL-14", { status: "done" })],
-    ]);
-    const sessions = [
-      s("t12", { ticketKey: "BTL-12" }), s("t13", { ticketKey: "BTL-13" }), s("t14", { ticketKey: "BTL-14" }),
-      s("c4", { featureId: 4, coordinator: true }), s("fix13", { featureId: 4, ticketKey: "BTL-13" }), ...extra,
-    ];
-    const deps: InfoflowLookupDeps = {
-      tickets: { get: (k) => tickets.get(k) ?? null, listByFeature: (f) => [...tickets.values()].filter((t) => t.featureId === f) },
+  it("finds the epic coordinator (not its fix sessions) and the global one", () => {
+    const sessions = [s("c4", { featureId: 4, coordinator: true }), s("fix4", { featureId: 4, coordinator: true, fixesSession: "t" }), s("g", { shipherd: true })];
+    const { coordinators } = infoflowLookups({
+      tickets: { get: () => null, listByFeature: () => [] },
       features: { get: () => null, list: () => [] },
       blocks: { list: () => [], get: () => null },
       sessions: {
         head: (id) => sessions.find((x) => x.id === id) ?? null,
-        listByTicket: (k) => sessions.filter((x) => x.ticketKey === k),
-        listByFeature: (f) => sessions.filter((x) => x.featureId === f),
         listFeatureCoordinators: (f) => sessions.filter((x) => x.featureId === f && x.coordinator),
-        listShipherd: () => [],
-        listByTickets: (keys) => new Map(keys.map((k) => [k, sessions.filter((x) => x.ticketKey === k)])),
+        listShipherd: () => sessions.filter((x) => x.shipherd),
       } as InfoflowLookupDeps["sessions"],
-      live: (id) => live.has(id),
-      closed: (t) => (t.statusManual ?? t.status) === "closed",
-    };
-    return lookups2(deps);
-  }
-  const lookups2 = (deps: InfoflowLookupDeps) => Object.assign(infoflowLookups(deps).recipients, { finished: infoflowLookups(deps).finished });
-
-  it("sends nothing to the sessions of a closed or done ticket, open or not; open tickets still get it", () => {
-    const all = new Set(["t12", "t13", "t14", "c4", "fix13"]);
-    for (const live of [all, new Set<string>()]) {
-      const r = lookups(live);
-      expect(recipients([{ kind: "ticket", key: "BTL-13" }], r, "x")).toEqual([]);
-      expect(recipients([{ kind: "ticket", key: "BTL-14" }], r, "x")).toEqual([]);
-      expect(recipients([{ kind: "ticket", key: "BTL-12" }], r, "x")).toEqual(["t12"]);
-    }
-    // epic：只发开着的、还在做的 ticket 的 session 和总控；关掉的 ticket 的修复 session 也不发。
-    expect(recipients([{ kind: "epic", featureId: 4 }], lookups(all), "x").sort()).toEqual(["c4", "t12"]);
-  });
-
-  it("counts a session as finished when its ticket is closed or done, or when the user hid it; the same sessions get nothing new (BTL-305)", () => {
-    const hidden = s("h12", { ticketKey: "BTL-12", dismissed: true });
-    const hiddenCoordinator = s("hc4", { featureId: 4, coordinator: true, dismissed: true });
-    const r = lookups(new Set(["t12", "t13", "t14", "c4", "fix13", "h12", "hc4"]), [hidden, hiddenCoordinator]);
-    expect(r.finished("t12")).toBe(false);
-    expect(r.finished("c4")).toBe(false);
-    expect(r.finished("t13")).toBe(true);
-    expect(r.finished("t14")).toBe(true);
-    expect(r.finished("h12")).toBe(true);
-    expect(r.finished("hc4")).toBe(true);
-    // 和发要点时挑收件人同一个判断：隐藏的不在收件人里。
-    expect(recipients([{ kind: "ticket", key: "BTL-12" }], r, "x")).toEqual(["t12"]);
-    expect(recipients([{ kind: "epic", featureId: 4 }], r, "x").sort()).toEqual(["c4", "t12"]);
+      live: () => false,
+      closed: () => false,
+    });
+    expect(coordinators.coordinator(4)?.id).toBe("c4");
+    expect(coordinators.coordinator(5)).toBeNull();
+    expect(coordinators.shipherd()?.id).toBe("g");
   });
 });

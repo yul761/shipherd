@@ -1,15 +1,14 @@
 import type { BrainService } from "../brain/brain-service";
 import { plainNoteBody, sameBody, stripVariant, truncateUnits } from "../../shared/memory";
 import {
-  FLOW_DAILY_ASKS, FLOW_DAY_MS, FLOW_MIN_CONFIDENCE, FLOW_SOURCE_NAME_LIMIT, type FlowActionState, type FlowActionView, type FlowChange, type FlowItemView, type FlowLeftovers, type FlowMemoryState,
-  type FlowScope, type FlowTarget, type FlowTurnText,
+  FLOW_DAILY_ASKS, FLOW_DAY_MS, FLOW_MIN_CONFIDENCE, FLOW_SOURCE_NAME_LIMIT, type FlowActionState, type FlowChange, type FlowLeftovers, type FlowMemoryState, type FlowTarget,
 } from "../../shared/infoflow";
 import { isTaskMessage } from "../../shared/control";
 import { retryRequest } from "../../shared/close-ticket-outcome";
 import type { RememberWriteResult } from "../../shared/fork";
 import type { NowNotice, Session } from "../../shared/types";
 import type { ConvRepo, ConvTurn, TurnKind } from "../db/conv-repo";
-import type { FlowActionRow, FlowDeliveryRow, FlowItemRow, InfoflowRepo } from "../db/infoflow-repo";
+import type { FlowActionRow, FlowItemRow, InfoflowRepo } from "../db/infoflow-repo";
 import {
   alreadyDone, applyChange, undoFor, autoEligible, changeSignature, parseChange, parseUndo, resolveChange, stillValid, undoChange,
   type ActionWorld, type CloseStep, type TicketActions,
@@ -19,40 +18,29 @@ import type { ExtractContext, ExtractedItem, ExtractOutcome, RawChange } from ".
 import { prefilterTurn } from "./prefilter";
 import { maskSecrets } from "./secrets";
 import {
-  coveringScopes, narrowestScope, parseTargetLabel, recipients, resolveTargets, targetLabel, wakeRecipients, withinSource, type RecipientLookup,
-  type SourceInfo, type TargetLookup,
+  coveringScopes, narrowestScope, resolveTargets, targetLabel, withinSource, type SourceInfo, type TargetLookup,
 } from "./targets";
 
 /**
- * 信息流转（BTL-272）：每个 session 每轮说完以后——
- * 1. 预筛（太短、没有决定的不问模型）；2. 低档模型抽要点；3. 和同一范围（及盖住它的）最近的要点去重；
- * 4. 先把这一轮和它的要点记进库（一个事务），再一条条「跟进」（follow）：状态变化先处理（用户亲口说的、把握大、能撤销的直接同步，
- *    其余等你确认，确认前不记不发）；然后写进覆盖目标的最小一级记忆；最后先告诉总控（同步了什么），再把要点发给目标的 session。
- *    同一条对同一个 session 只发一条（ref 是 flow:<要点>:<session>），撤销时按 ref 撤回还在排队的。
+ * 信息流（BTL-272，BTL-316 起只往上走）：每个 session 每轮说完以后——
+ * 1. 预筛（太短、没有决定的不问模型）；2. 低档模型抽要点（已经记下的决定告诉它，别换个说法再抽一遍）；
+ * 3. 和同一范围（及盖住它的）最近的要点去重；4. 先把这一轮和它的要点记进库（一个事务），再一条条「跟进」（follow）：
+ *    状态变化先处理（用户亲口说的、把握大、能撤销的直接同步，其余等你确认，确认前不记），然后写进覆盖目标的最小一级记忆和大脑账本。
+ * 不发给任何 session：别人要查用 brain_search，总控从大脑摘要里看到（brain-digest）。
  * 跟进只按库里那一行做：中途退出，下一遍从没跟进完的接着做。只处理最近结束的轮，不补历史；一轮只处理一次（infoflow_turns）。
  */
 
 /** 结束超过这么久的轮不再处理（不补历史；模型一直没空时最多等这么久）。 */
 export const FLOW_MAX_AGE_MS = 2 * 3600_000;
-/**
- * 一个 session（按 head 算）最多排着这么多条要点（BTL-305）：休眠着、关着的 session 一直不读，要点越积越多
- * （Windows 上 44 个 session 积了 757 条，信箱每个 tick 都要过一遍）。要点也写进了记忆，醒来以后 recall 得到；
- * 排着的只留最新的这些，更早的撤回。
- */
-export const FACT_BACKLOG_KEEP = 20;
-/** 一遍最多撤回几条排着的要点（BTL-305 review）：升级后第一遍要清掉几百条，每条都要查库、删、通知，分几遍做，不一口气卡住主线程。 */
-export const FLOW_WITHDRAW_PER_PASS = 100;
 /** 最后一句话之后等这么久再处理：agent 停下来又接着说的，等它说完。 */
 export const FLOW_SETTLE_MS = 20_000;
 /** 去重看最近这么久抽出来的要点。 */
 export const FLOW_DEDUPE_WINDOW_MS = 7 * 24 * 3600_000;
 /** 同一个状态变化这么久里只提一次。 */
 export const FLOW_SIGNATURE_WINDOW_MS = 7 * 24 * 3600_000;
-/** 「已替你同步」的提示显示这么久，过后只在信息流转页里看得到。 */
+/** 「已替你同步」的提示显示这么久。 */
 export const FLOW_SYNCED_NOTICE_MS = 3 * 24 * 3600_000;
-/** 这一轮开始前这么久之内送到的 fact 也算这一轮收到的（直接粘进去的消息，送到时间略早于这一轮开始）。 */
-export const FLOW_FACT_SLACK_MS = 60_000;
-/** 信息流转的记录（轮、要点、递送、状态变化）留多久；和信箱留消息一样长。还在等你的不删。 */
+/** 信息流的记录（轮、要点、状态变化）留多久。还在等你的不删。 */
 export const FLOW_KEEP_MS = 30 * 24 * 3600_000;
 /** 多久清一次旧记录。 */
 export const FLOW_PRUNE_EVERY_MS = 10 * 60_000;
@@ -82,9 +70,8 @@ const MAX_PAGES = 8;
 /** 一遍最多接着跟进这么多条没做完的。 */
 const RESUME = 50;
 const RECENT_LIMIT = 300;
-const LIST_LIMIT = 200;
 
-/** 只有这几种写进记忆；fyi 只发不记。 */
+/** 只有这几种写进记忆；fyi 只记账本。 */
 const REMEMBERED = new Set(["decision", "convention", "constraint", "state_change"]);
 
 export interface InfoflowDeps {
@@ -102,7 +89,8 @@ export interface InfoflowDeps {
   context(src: SourceInfo, sourceName: string, text: string): ExtractContext;
   targets: TargetLookup;
   epicOfTicket(key: string): number | null;
-  recipients: RecipientLookup;
+  /** 账本里这个范围最近记下的决定、约定、限制（给模型看，别换个说法再抽一遍）。 */
+  known(src: SourceInfo): string[];
   extract(ctx: ExtractContext, turn: { userText: string; agentText: string }, o: { cwd: string; ticketKey: string | null }): Promise<ExtractOutcome>;
   cwdOf(s: Session): string;
   /** 熔断压着这个 session 的后台活：先不处理，等放开。 */
@@ -112,21 +100,10 @@ export interface InfoflowDeps {
   forget(scope: string, match: (text: string) => boolean): Promise<number | null>;
   /** 大脑账本（BTL-280）：跟进完的要点记进去，撤销的撤回。 */
   brain?: Pick<BrainService, "flow" | "flowRetracted">;
-  /** 发进信箱（fact）。epic 由信箱按收件人算，不从来源带。 */
-  send(m: { from: string; to: string; body: string; ref: string; meta: { item: number; wake: boolean } }): { id: string };
-  /** 撤回这个 ref 还在排队的那一条。 */
-  withdraw(ref: string): void;
-  /** 这个 session 挂的 ticket 已经关了、做完了（或者归档了），或者 session 被隐藏了：排队给它的要点不再送。 */
-  finished(sessionId: string): boolean;
   world: ActionWorld;
   act: TicketActions;
   strings(): {
-    fact: (who: string, kind: string, text: string) => string;
-    synced: (who: string, label: string) => string;
-    confirmed: (who: string, label: string) => string;
-    undone: (who: string, label: string) => string;
     source: (who: string) => string;
-    kinds: Record<string, string>;
     closeTicket: (key: string, reason: string) => string;
     /** prs 是要关的（#41），cannot 是关不了的（#43：原因）。 */
     closeTicketPrs: (key: string, reason: string, prs: string[], cannot: string[]) => string;
@@ -172,10 +149,6 @@ const prName = (url: string): string => {
   const m = /\/pull\/(\d+)/.exec(url);
   return m ? `#${m[1]}` : url;
 };
-
-const iso = (ms: number | null): string | null => (ms === null ? null : new Date(ms).toISOString());
-export const flowRef = (itemId: number, to: string): string => `flow:${itemId}:${to}`;
-const undoRef = (itemId: number, to: string): string => `flowundo:${itemId}:${to}`;
 
 function parseRaw(json: string | null): RawChange | null {
   if (!json) return null;
@@ -249,11 +222,9 @@ export class InfoflowService {
 
   private async drain(): Promise<void> {
     const d = this.d;
-    // 收拾已有的（过时的提议作废；结果被改回去的撤回还在排队的消息）不花模型的钱，关掉「自动抽要点」也照样做：
-    // 不然排着的旧要点、「已替用户同步」照样会送出去。
+    // 收拾已有的（过时的提议作废；结果被改回去的记成作废、忘掉记忆）不花模型的钱，关掉「自动抽要点」也照样做。
     this.proposals(true);
     await this.recheckApplied();
-    this.withdrawStale();
     this.prune();
     // 等上限等到老化了的轮：记成丢掉了（「现在」页上说丢了几轮）。
     if (this.d.repo.expireCapped(d.now() - FLOW_MAX_AGE_MS, d.now()) > 0) d.notify();
@@ -264,16 +235,12 @@ export class InfoflowService {
       d.notify();
     }
     // 执行到一半退出的状态变化：不管开没开「自动抽要点」都先了结（不花模型的钱）。做成了的算执行了；被人改回去的记成作废，
-    // 不然关着的这段时间里你手动重开的 ticket，打开以后会被再关一次。记忆、消息仍由下面的跟进（开着时）接着做。
+    // 不然关着的这段时间里你手动重开的 ticket，打开以后会被再关一次。记忆仍由下面的跟进（开着时）接着做。
     for (const a of d.repo.interruptedActions(RESUME)) {
       const change = parseChange(a.change);
       if (change) await this.run(a.id, change);
     }
-    // 关掉了「自动抽要点」：还在排队的要点一条都不送出去（关掉以前正在跟进的那条送出的，下一遍也撤回）。
-    if (!d.enabled()) {
-      this.withdrawAllQueued();
-      return;
-    }
+    if (!d.enabled()) return;
     // 先把没跟进完的做完（不花模型的钱），再看新的轮。
     for (const it of d.repo.unfollowed(RESUME)) {
       if (!d.enabled()) return;
@@ -340,13 +307,6 @@ export class InfoflowService {
       mark("skipped", pre.reason);
       return "skipped";
     }
-    // 这一轮收到过别人发来的要点：agent 的回应（「收到，BTL-12 取消了」）只记不发，免得要点在 session 之间来回转。
-    const gotFact = d.repo.factDelivered([...new Set([turn.sessionId, head.id])], turn.startedAt - FLOW_FACT_SLACK_MS, turn.lastAt);
-    // 后台轮里只是收到了要点、用户什么也没说：agent 的话就是在复述它，不再花一次模型去抽。
-    if (gotFact && turn.kind === "silent" && !pre.userText) {
-      mark("skipped", "got_fact");
-      return "skipped";
-    }
     // 今天问够了：这一轮记成等着（还算没处理），等额度回来再问；等太久老化了记成丢掉。
     if (this.capped()) {
       d.repo.holdCapped({ turnId: turn.id, sessionId: turn.sessionId, at: d.now() });
@@ -354,7 +314,7 @@ export class InfoflowService {
     }
     const src = d.sourceOf(head);
     const sourceName = d.nameOf(head.id);
-    const ctx = d.context(src, sourceName, `${pre.userText}\n${pre.agentText}`);
+    const ctx = { ...d.context(src, sourceName, `${pre.userText}\n${pre.agentText}`), known: d.known(src) };
     const out = await d.extract(ctx, { userText: pre.userText, agentText: pre.agentText }, { cwd: d.cwdOf(head), ticketKey: src.ticketKey });
     // 模型这会儿忙（熔断、限流，没真的跑）不算一次；超时、被中止的真跑了，算一次（花了钱，计进每天的上限）。
     const ran = out.ok || !out.later || RAN_LATER.has(out.error);
@@ -378,12 +338,12 @@ export class InfoflowService {
       return out.later ? "later" : "asked";
     }
     const kept = out.items.filter((i) => i.confidence >= FLOW_MIN_CONFIDENCE);
-    // 先记下这一轮和它的要点（一个事务），再去写记忆、发消息：中途退出，下一遍从没跟进完的接着做。
+    // 先记下这一轮和它的要点（一个事务），再去写记忆：中途退出，下一遍从没跟进完的接着做。
     const ids = d.repo.transaction(() => {
       if (!d.repo.markTurn({ turnId: turn.id, sessionId: turn.sessionId, state: "done", reason: null, items: kept.length, at: d.now() })) return null;
       const fresh: { text: string; area: string }[] = [];
       return kept.flatMap((it, idx) => {
-        const id = this.insertItem(turn, src, it, idx, fresh, !gotFact || (it.speaker === "user" && sp.fromUser));
+        const id = this.insertItem(turn, src, it, idx, fresh);
         return id === null ? [] : [id];
       });
     });
@@ -394,10 +354,10 @@ export class InfoflowService {
     return "asked";
   }
 
-  private insertItem(turn: ConvTurn, src: SourceInfo, it: ExtractedItem, idx: number, fresh: { text: string; area: string }[], routable: boolean): number | null {
+  private insertItem(turn: ConvTurn, src: SourceInfo, it: ExtractedItem, idx: number, fresh: { text: string; area: string }[]): number | null {
     const d = this.d;
     const resolved = resolveTargets(it.targets, d.targets, src);
-    // agent 说的只在来源自己的范围里流转、不叫醒别人（agent 的话里可能有网页、文件里的内容）。
+    // agent 说的只记在来源自己的范围里（agent 的话里可能有网页、文件里的内容）。
     const agent = it.speaker === "agent";
     const targets = agent ? withinSource(resolved, src, (k) => d.epicOfTicket(k)) : resolved;
     // 出了来源范围的 agent 的话落回来源自己的 ticket / epic；来源没有 ticket 也没有 epic（workspace、全局）：丢掉，不落回 workspace。
@@ -412,14 +372,14 @@ export class InfoflowService {
     const dupOf = findDuplicate(it.text, recent);
     fresh.push({ text: it.text, area });
     const remembered = REMEMBERED.has(it.kind);
-    // 后台轮（信箱送来的指示、汇报之后 agent 自己的话）、agent 说的不叫醒别人。
+    // 后台轮（信箱送来的指示、汇报之后 agent 自己的话）、agent 说的不算重要。
     const importance = (turn.kind === "silent" || agent) && it.importance === "high" ? "normal" : it.importance;
     const memory: FlowMemoryState = dupOf !== null ? "dup" : remembered ? "pending" : "skipped";
     const changeRaw = it.kind === "state_change" && it.change ? JSON.stringify(it.change) : null;
     const id = d.repo.addItem({
       turnId: turn.id, idx, sessionId: turn.sessionId, rootSessionId: turn.rootSessionId, featureId: src.featureId,
       targetFeatures: [...new Set(targets.flatMap((t) => this.featuresOf(t)))], text: it.text, kind: it.kind, speaker: it.speaker, quote: it.quote,
-      targets: targets.map(targetLabel), importance, confidence: it.confidence, scope: remembered ? area : null, memory, dupOf, area, routable, changeRaw,
+      targets: targets.map(targetLabel), importance, confidence: it.confidence, scope: remembered ? area : null, memory, dupOf, area, changeRaw,
       createdAt: d.now(),
     });
     // 重复的、又没有状态变化要处理的：没什么可做了。
@@ -437,7 +397,7 @@ export class InfoflowService {
     return [];
   }
 
-  /** 不记不发了（被拒、作废、执行失败、别处已经提过）：还没写的记忆标成 dropped（重复的保持 dup），跟进完。 */
+  /** 不记了（被拒、作废、执行失败、别处已经提过）：还没写的记忆标成 dropped（重复的保持 dup），跟进完。 */
   private settle(itemId: number, memory: "dropped" | "dup"): void {
     const it = this.d.repo.item(itemId);
     if (!it) return;
@@ -447,7 +407,7 @@ export class InfoflowService {
 
   /**
    * 跟进一条要点，只按库里那一行做（中途退出、重启后、你点了确认以后都从这里接着做）：
-   * 状态变化 → 写记忆 → 告诉总控同步了什么 → 发要点。每一步都能重做：记忆按原文去重，发送按（要点，session）只记一次。
+   * 状态变化 → 写记忆 → 记账本。每一步都能重做：记忆按原文去重。
    */
   async follow(itemId: number): Promise<void> {
     const d = this.d;
@@ -479,10 +439,10 @@ export class InfoflowService {
         const scope = item.scope ?? item.area;
         d.repo.setNote(itemId, note);
         const r = await d.remember(scope, note, (existing) => findDuplicate(text, existing));
-        // 对上的是这一条自己上次写的（写完记忆、还没记下结果就退出了）：算写进去了，接着发。
+        // 对上的是这一条自己上次写的（写完记忆、还没记下结果就退出了）：算写进去了，接着记账本。
         const own = r.result === "dup" && r.dupOf !== null && stripVariant(r.dupOf) === note;
         const result = own ? "written" : r.result;
-        // 等记忆的时候你可能点了撤销、情况变了：重新读这一行，还在等记才写结果；已经不要了的，刚写进去的那条忘掉，也不再发。
+        // 等记忆的时候你可能点了撤销、情况变了：重新读这一行，还在等记才写结果；已经不要了的，刚写进去的那条忘掉。
         if (!this.stillWanted(itemId) || !d.repo.setMemoryFrom(itemId, ["pending", "held"], result)) {
           if (result === "written") {
             d.brain?.flowRetracted({ ...item, note });
@@ -495,11 +455,6 @@ export class InfoflowService {
         }
         dup = r.result === "dup" && !own;
       }
-      // 同步了就告诉总控（同步了什么），不管这句话是不是和以前的重复：Shipherd 确实改了东西。先告诉总控，再发要点：同一个人只收一条。
-      const a = d.repo.actionForItem(itemId);
-      const change = a?.state === "applied" ? parseChange(a.change) : null;
-      if (a && change) this.tellCoordinators(item, a, change, sourceName);
-      if (!dup && item.routable && item.importance !== "low") this.route(item, sourceName);
       if (!dup) {
         // 记进大脑账本：写进了记忆的带上那一条原文，账本按它和 StateCore 对上（重新读：上面刚写了结果）。
         const fresh = d.repo.item(itemId) ?? item;
@@ -514,7 +469,7 @@ export class InfoflowService {
     }
   }
 
-  /** 这条要点还要记、要发：还在等记，带着的状态变化（有的话）也还是执行了、本来就是这样。 */
+  /** 这条要点还要记：还在等记，带着的状态变化（有的话）也还是执行了、本来就是这样。 */
   private stillWanted(itemId: number): boolean {
     const it = this.d.repo.item(itemId);
     if (!it || (it.memory !== "pending" && it.memory !== "held")) return false;
@@ -522,14 +477,14 @@ export class InfoflowService {
     return a === null || a.state === "applied" || a.state === "already";
   }
 
-  /** 状态变化：第一次来提出来（能自动的直接执行），之后按它现在的状态决定这条要点记不记、发不发。 */
+  /** 状态变化：第一次来提出来（能自动的直接执行），之后按它现在的状态决定这条要点记不记。 */
   private async gate(item: FlowItemRow): Promise<Gate> {
     const d = this.d;
     let a = d.repo.actionForItem(item.id);
     if (!a) {
       const raw = parseRaw(item.changeRaw);
       const resolved = raw ? resolveChange(raw, d.world, item.featureId) : null;
-      // 对不上 Shipherd 里的东西：当普通要点记、发。
+      // 对不上 Shipherd 里的东西：当普通要点记。
       if (!resolved) return "go";
       // 要连 PR 一起关：先列出现在能关的、关不了的，写在卡片上，确认后只关列出来的这些（BTL-270：路由关 PR 必须点名）。
       const change = await this.withPrs(resolved);
@@ -565,7 +520,7 @@ export class InfoflowService {
     return { ...c, prUrls: p?.closable ?? [], unclosable: p?.unclosable ?? [] };
   }
 
-  /** 已经有了这条要点的状态变化：自动的接着执行，再按它现在的状态决定记不记、发不发。 */
+  /** 已经有了这条要点的状态变化：自动的接着执行，再按它现在的状态决定记不记。 */
   private async gateOn(row: FlowActionRow): Promise<Gate> {
     const d = this.d;
     let a = row;
@@ -581,7 +536,7 @@ export class InfoflowService {
         return "go";
       case "pending":
         return a.mode === "confirm" ? "hold" : "drop";
-      // 关了、还有 PR 没关上：不算完成，等你重试或者「就这样」再记、再发。
+      // 关了、还有 PR 没关上：不算完成，等你重试或者「就这样」再记。
       case "partial":
         return "hold";
       default:
@@ -589,37 +544,7 @@ export class InfoflowService {
     }
   }
 
-  private route(item: FlowItemRow, sourceName: string): void {
-    const d = this.d;
-    const str = d.strings();
-    const targets = item.targets.flatMap((l) => {
-      const t = parseTargetLabel(l);
-      return t ? [t] : [];
-    });
-    const body = maskSecrets(str.fact(sourceName, str.kinds[item.kind] ?? item.kind, item.text));
-    const source = this.sourceHead(item);
-    // 重要的只叫醒被直接点名的（wakeRecipients，BTL-290）；发给整个 epic 的，别的休眠着的排在信箱里等醒来。
-    const wake = item.importance === "high" ? wakeRecipients(targets, d.recipients, source) : new Set<string>();
-    for (const to of recipients(targets, d.recipients, source)) this.deliver(item, to, body, wake.has(to));
-  }
-
-  private sourceHead(item: FlowItemRow): string {
-    return this.d.head(item.sessionId)?.id ?? item.sessionId;
-  }
-
-  /** 发一条，记进 infoflow_deliveries；这条已经发给过这个 session 就不发。 */
-  private deliver(item: FlowItemRow, to: string, body: string, wake: boolean): void {
-    const d = this.d;
-    if (d.repo.delivered(item.id, to)) return;
-    try {
-      const m = d.send({ from: this.sourceHead(item), to, body, ref: flowRef(item.id, to), meta: { item: item.id, wake } });
-      d.repo.addDelivery(item.id, to, m.id, d.now());
-    } catch (e) {
-      d.log(`infoflow: send item ${item.id} to ${to} failed`, e);
-    }
-  }
-
-  /** 执行一条（自动的、确认的）：执行前再看一遍现状。只改状态；记、发由 follow 接着做。 */
+  /** 执行一条（自动的、确认的）：执行前再看一遍现状。只改状态；记由 follow 接着做。 */
   private async run(id: number, change: FlowChange): Promise<boolean> {
     const d = this.d;
     if (this.acting.has(id)) return false;
@@ -640,10 +565,7 @@ export class InfoflowService {
       // 先存撤销再动手；存不进去（已经不是 pending 了：拒绝了、作废了）就不执行。
       if (!d.repo.setUndo(id, undo)) return false;
       try {
-        const ok = this.record(id, ["pending"], await applyChange(change, d.world, d.act, d.strings().closeReason), undo);
-        // 关了 ticket：排队发给它的 session 的要点马上撤回，不等下一遍。
-        if (ok && change.op === "close_ticket") this.withdrawStale();
-        return ok;
+        return this.record(id, ["pending"], await applyChange(change, d.world, d.act, d.strings().closeReason), undo);
       } catch (e) {
         d.log(`infoflow: apply action ${id} failed`, e);
         d.repo.transition(id, ["pending"], "failed", { at: d.now(), error: (e instanceof Error ? e.message : String(e)).slice(0, 300) });
@@ -738,7 +660,7 @@ export class InfoflowService {
 
   /**
    * 执行了的（或者本来就是这样的），结果后来被改掉了（ticket 手动重新打开、挪走了、feature 重新排了）：「已同步」和这条要点都不成立了。
-   * 先撤回还在排队的，再记 stale，记忆里那条也忘掉。
+   * 记 stale，记忆里那条也忘掉。
    */
   private async recheckApplied(): Promise<void> {
     const d = this.d;
@@ -750,26 +672,14 @@ export class InfoflowService {
     }
   }
 
-  /** 结果已经不在了：撤回还在排队的消息（不管还找不找得到接收者），再记 stale、忘掉记忆。 */
+  /** 结果已经不在了：记 stale、忘掉记忆。 */
   private async supersede(a: FlowActionRow): Promise<void> {
     const d = this.d;
-    this.withdrawQueued(a.itemId);
     if (d.repo.transition(a.id, ["applied", "partial", "already"], "stale", { at: d.now(), error: "changed since" })) {
       await this.unremember(a.itemId);
       this.settle(a.itemId, "dropped");
       d.notify();
     }
-  }
-
-  /** 同步了以后告诉相关的总控（全局的，和 ticket 所在 epic 的）。关掉的、归档的 ticket 也照样找得到它的 epic。 */
-  private tellCoordinators(item: FlowItemRow, a: FlowActionRow, change: FlowChange, sourceName: string): void {
-    const d = this.d;
-    const featureId = change.op === "prioritize_feature" ? change.featureId : (d.world.ticket(change.ticket)?.featureId ?? null);
-    const targets: FlowTarget[] = [{ kind: "coordinator", featureId: null }];
-    if (featureId !== null) targets.push({ kind: "coordinator", featureId });
-    const str = d.strings();
-    const body = maskSecrets((a.mode === "auto" ? str.synced : str.confirmed)(sourceName, this.label(change)));
-    for (const to of recipients(targets, d.recipients, this.sourceHead(item))) this.deliver(item, to, body, false);
   }
 
   /** 撤销以后：这条要点写进记忆的那一条也忘掉（不然之后的 session 还读到「BTL-12 不做了」，去重也拿它当还有效）。 */
@@ -788,89 +698,7 @@ export class InfoflowService {
     else d.log(`infoflow: forget item ${itemId} from memory ${n === null ? "failed" : "found nothing"}`);
   }
 
-  /** 所有还在排队的要点消息都撤回（关掉了「自动抽要点」）。「已撤销」的更正照送。 */
-  private withdrawAllQueued(): void {
-    const d = this.d;
-    for (const ref of d.repo.queuedFlowRefs()) {
-      try {
-        d.withdraw(ref);
-      } catch (e) {
-        d.log(`infoflow: withdraw ${ref} failed`, e);
-      }
-    }
-  }
-
-  /**
-   * 排着的要点里不该再送的都撤回（关 ticket 的时候、后台每一遍核对时；升级以后第一遍就把积下的清掉）：
-   * - 发给已经结束的 session 的：ticket 关了、做完了、归档了，或者 session 被隐藏了（ticket 是排上以后才关的）；
-   * - 一个 head 排着超过 FACT_BACKLOG_KEEP 条的，更早的那些（BTL-305）。
-   * 「已撤销」的更正（flowundo:）不算：那是更正已经送到的话。
-   */
-  private withdrawStale(): void {
-    const d = this.d;
-    const refs = d.repo.queuedFlowRefs();
-    const perHead = new Map<string, number>();
-    const stale: string[] = [];
-    let backlog = 0;
-    // 从最新的往前数。
-    for (let i = refs.length - 1; i >= 0; i--) {
-      const ref = refs[i];
-      const to = ref.split(":").slice(2).join(":");
-      if (!to) continue;
-      if (d.finished(to)) {
-        stale.push(ref);
-        continue;
-      }
-      const h = d.head(to)?.id ?? to;
-      const n = (perHead.get(h) ?? 0) + 1;
-      perHead.set(h, n);
-      if (n > FACT_BACKLOG_KEEP) {
-        stale.push(ref);
-        backlog++;
-      }
-    }
-    for (const ref of stale.slice(0, FLOW_WITHDRAW_PER_PASS)) {
-      try {
-        d.withdraw(ref);
-      } catch (e) {
-        d.log(`infoflow: withdraw ${ref} failed`, e);
-      }
-    }
-    if (backlog > 0) d.log(`infoflow: ${backlog} older queued fact(s) past ${FACT_BACKLOG_KEEP} per session to withdraw`);
-    if (stale.length > FLOW_WITHDRAW_PER_PASS) d.log(`infoflow: withdrew ${FLOW_WITHDRAW_PER_PASS} of ${stale.length} stale queued fact(s); the rest on the next pass`);
-  }
-
-  /** 这条要点还在排队的消息（要点、同步通知）都撤回：按记下的发送记录撤，不看接收者现在还在不在。 */
-  private withdrawQueued(itemId: number): void {
-    const d = this.d;
-    for (const r of d.repo.deliveries([itemId])) {
-      try {
-        d.withdraw(flowRef(itemId, r.toSession));
-      } catch (e) {
-        d.log(`infoflow: withdraw item ${itemId} for ${r.toSession} failed`, e);
-      }
-    }
-  }
-
-  /** 撤销以后：还在排队的（要点、同步通知）先撤回，已经送到的补发一条「已撤销」。 */
-  private retract(itemId: number, label: string): void {
-    const d = this.d;
-    const item = d.repo.item(itemId);
-    this.withdrawQueued(itemId);
-    if (!item) return;
-    const body = maskSecrets(d.strings().undone(d.nameOf(item.sessionId), label));
-    // 撤回以后还在的：已经送到了（或者已经被 hook 取走、照样会送到）。
-    for (const r of d.repo.deliveries([itemId])) {
-      if (r.status === null) continue;
-      try {
-        d.send({ from: this.sourceHead(item), to: r.toSession, body, ref: undoRef(itemId, r.toSession), meta: { item: itemId, wake: false } });
-      } catch (e) {
-        d.log(`infoflow: tell ${r.toSession} about undo of item ${itemId} failed`, e);
-      }
-    }
-  }
-
-  /** 卡片、提醒、发给总控的那一句。原因、feature 名字是模型给的、用户起的：打一遍码。 */
+  /** 卡片、提醒上的那一句。原因、feature 名字是模型给的、用户起的：打一遍码。 */
   label(change: FlowChange): string {
     return maskSecrets(this.rawLabel(change));
   }
@@ -889,7 +717,7 @@ export class InfoflowService {
 
   /**
    * 用户在卡片上点的：apply 照做、reject 不用、undo 撤销、dismiss 收起「已替你同步」。返回做没做成。
-   * 正在执行的不能点「不用」（点了也不算数：执行完了状态会和实际对不上）。确认、拒绝以后接着跟进这条要点（记、发，或者不记不发）。
+   * 正在执行的不能点「不用」（点了也不算数：执行完了状态会和实际对不上）。确认、拒绝以后接着跟进这条要点（记，或者不记）。
    */
   async act(id: number, what: FlowAct): Promise<boolean> {
     const d = this.d;
@@ -911,7 +739,7 @@ export class InfoflowService {
     }
     if (what === "retry") return this.retry(a);
     if (what === "accept") {
-      // 「就这样」：剩下的 PR 不关了，算同步完了（提醒留在 error 里），接着记、发。
+      // 「就这样」：剩下的 PR 不关了，算同步完了（提醒留在 error 里），接着记。
       if (this.acting.has(id)) return false;
       const ok = d.repo.transition(id, ["partial"], "applied", { at: d.now() });
       if (ok) {
@@ -936,7 +764,7 @@ export class InfoflowService {
     const undo = parseUndo(a.undo);
     if ((a.state !== "applied" && a.state !== "partial") || !undo || this.acting.has(a.id)) return false;
     // 之后又被改过了（ticket 挪走了、又打开了、feature 重新排了）：撤销会把那次改动盖掉，不撤。
-    // 旧的「已同步」、要点已经不成立：先撤回还在排队的（接收者找不找得到都撤），再记 stale。
+    // 旧的「已同步」、要点已经不成立：记 stale。
     if (!alreadyDone(change, d.world)) {
       await this.supersede(a);
       return false;
@@ -946,9 +774,8 @@ export class InfoflowService {
       await undoChange(undo, d.world, d.act);
       const ok = d.repo.transition(a.id, ["applied", "partial"], "undone", { at: d.now() });
       if (ok) {
-        this.retract(a.itemId, this.label(change));
         await this.unremember(a.itemId);
-        // 还没跟进完的（partial 时等着、或者正在写记忆）：不再记、不再发。
+        // 还没跟进完的（partial 时等着、或者正在写记忆）：不再记。
         this.settle(a.itemId, "dropped");
       }
       return ok;
@@ -963,7 +790,7 @@ export class InfoflowService {
 
   /**
    * 等你确认的（轮到你）。自动执行的（正在执行、或者中途退出等下一遍接着执行的）和正在执行的不算。
-   * sweep：情况变了的顺手作废，这条要点不记不发（拼「现在」页时不写库，只跳过；后台那一遍再作废）。
+   * sweep：情况变了的顺手作废，这条要点不记（拼「现在」页时不写库，只跳过；后台那一遍再作废）。
    */
   proposals(sweep = true): { id: number; label: string; source: string; text: string; at: number }[] {
     const d = this.d;
@@ -1045,40 +872,5 @@ export class InfoflowService {
       ...this.partials().map((p): NowNotice => ({ kind: "flow_partial", actionId: p.id, label: p.label, source: p.source, leftovers: p.leftovers, at: p.at })),
       ...this.synced().map((s): NowNotice => ({ kind: "flow_synced", actionId: s.id, label: s.label, source: s.source, at: s.at })),
     ];
-  }
-
-  list(scope: FlowScope): FlowItemView[] {
-    const d = this.d;
-    const rows = d.repo.items(scope, LIST_LIMIT);
-    const ids = rows.map((r) => r.id);
-    const deliveries = d.repo.deliveries(ids);
-    const actions = new Map(d.repo.actionsFor(ids).map((a) => [a.itemId, a]));
-    // 每个 session 的名字一次列表里只算一次（BTL-298）：算名字要沿链找最新的 session、再找它的 ticket 和 epic，
-    // 两百条里大多是同几个 session 说的、发给同几个 session 的，原来每条、每次发送各算一遍。
-    const names = new Map<string, string>();
-    const nameOf = (id: string): string => names.get(id) ?? names.set(id, d.nameOf(id)).get(id)!;
-    const byItem = new Map<number, FlowDeliveryRow[]>();
-    for (const x of deliveries) (byItem.get(x.itemId) ?? byItem.set(x.itemId, []).get(x.itemId)!).push(x);
-    return rows.map((r) => ({
-      id: r.id, text: r.text, kind: r.kind, speaker: r.speaker, importance: r.importance, confidence: r.confidence,
-      sourceSession: r.sessionId, source: nameOf(r.sessionId), turnId: r.turnId, targets: r.targets, scope: r.scope, memory: r.memory,
-      deliveries: (byItem.get(r.id) ?? []).map((x) => ({ toSession: x.toSession, to: nameOf(x.toSession), status: x.status, deliveredAt: iso(x.deliveredAt) })),
-      action: this.actionView(actions.get(r.id) ?? null),
-      createdAt: new Date(r.createdAt).toISOString(),
-    }));
-  }
-
-  private actionView(a: FlowActionRow | null): FlowActionView | null {
-    const change = a ? parseChange(a.change) : null;
-    if (!a || !change) return null;
-    return {
-      id: a.id, change, label: this.label(change), mode: a.mode, state: a.state, error: a.error, leftovers: a.state === "partial" ? parseLeftovers(a.leftovers) : null,
-      undoable: (a.state === "applied" || a.state === "partial") && parseUndo(a.undo) !== null,
-      decidedAt: iso(a.decidedAt),
-    };
-  }
-
-  turnText(turnId: number): FlowTurnText {
-    return { turnId, messages: this.d.conv.turnMessages(turnId).map((m) => ({ role: m.role, text: m.text, at: new Date(m.at).toISOString() })) };
   }
 }

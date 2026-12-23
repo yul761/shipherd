@@ -38,6 +38,9 @@ export interface NewBrainEntry {
   history?: boolean;
 }
 
+/** recentActive 的一行。 */
+export type RecentEntry = Pick<BrainEntry, "id" | "scope" | "kind" | "origin" | "text" | "sourceSession" | "sourceEpic"> & { important: boolean; seq: number; history: boolean };
+
 export interface BrainEntry {
   id: number;
   scope: string;
@@ -308,6 +311,18 @@ export class BrainStore {
   }
 
   // ---- 总控的游标（第 3 步）----
+
+  /** since 以后记下、现在还有效的这几种条目（去重用）。history：回填读到的历史（摘要从不推）。 */
+  recentActive(since: number, kinds: readonly BrainKind[]): RecentEntry[] {
+    const rows = this.db
+      .prepare(`SELECT id, scope, kind, origin, text, source_session, source_epic, important, seq, history_seq FROM entries WHERE status = 'active' AND stored_at >= ? AND kind IN (${kinds.map(() => "?").join(",")})`)
+      .all(since, ...kinds) as unknown as { id: number; scope: string; kind: BrainKind; origin: BrainOrigin; text: string; source_session: string | null; source_epic: number | null; important: number; seq: number; history_seq: number | null }[];
+    return rows.map((r) => ({
+      id: Number(r.id), scope: r.scope, kind: r.kind, origin: r.origin, text: r.text, sourceSession: r.source_session,
+      sourceEpic: r.source_epic === null ? null : Number(r.source_epic), important: Number(r.important) === 1,
+      seq: Number(r.seq), history: r.history_seq !== null && Number(r.history_seq) === Number(r.seq),
+    }));
+  }
 
   /** 现在最大的变化序号（没有条目为 0）。 */
   maxSeq(): number {

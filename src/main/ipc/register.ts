@@ -89,7 +89,7 @@ import type { InterruptsActResult, InterruptsState, ProfileScan } from "../../sh
 import {
   addRepoArg, automationLevelArg, closeRetryArg, closeTicketArg, backgroundActionArg, costSetArg, costSubjectArg, commentActionArg, flakyActionArg, loopSetArg, routingActionArg, switchModelArg, availabilityActionArg, boolArg, ciItemArg, turnFilterArg, turnSendArg, createFeatureArg, createTicketArg, dirArg, featureIdArg, featureNameArg, inboxAnswerArg, inboxBehalfArg, inboxIdArg, inboxScopeArg, messageScopeArg, lessonActionArg, lessonRunIdArg, lessonSlugArg, prStagesScopeArg, prUrlArg,
   openShipherdArg, openFeatureArg, openFixArg, repoIdArg, sessionIdArg, sessionIdsArg, ticketKeyArg, updateRepoArg, updateTicketArg, batchIdArg, batchListArg, exportRequestArg, importApplyArg, importRetargetArg, policyScopeArg, policySetArg, checkScopeArg, checkKeyArg, checksActionArg, checkLessonIdArg, admissionScopeArg, wizardActionArg, calibrationSinceArg, calibrationActionArg, baselinesActionArg, legacyActionArg, legacyViolationsArg, checkExportActionArg,
-  versionArg, relayUrlArg, stacksFilterArg, stackIdArg, stackLayerModeArg, stackPolicySetArg, backtestActionArg, prIdArg, prPolicySetArg, intakeActionArg, intakeClassifyArg, intakePolicySetArg, reportsPageArg, feedbackOpenArg, linkUrlArg, preReviewStatusArg, preReviewQueueActionArg, messageIdArg, flowScopeArg, flowIdArg, flowActArg } from "./validate";
+  versionArg, relayUrlArg, stacksFilterArg, stackIdArg, stackLayerModeArg, stackPolicySetArg, backtestActionArg, prIdArg, prPolicySetArg, intakeActionArg, intakeClassifyArg, intakePolicySetArg, reportsPageArg, feedbackOpenArg, linkUrlArg, preReviewStatusArg, preReviewQueueActionArg, messageIdArg, flowIdArg, flowActArg } from "./validate";
 import type { BaselineSummary, BaselinesAction, BaselinesActResult, BaselinesView, CheckExportAction, CheckExportResult, CheckExportView, LegacyScanView, LegacyViolation, RuleRowView } from "../../shared/baselines";
 import { M } from "../strings";
 import type { ClaudeAvailability } from "../claude/availability";
@@ -99,7 +99,6 @@ import type { SwitchResult } from "../routing/session-switch";
 import type { DiagService } from "../diag/diag-service";
 import type { FeedbackService } from "../feedback/feedback-service";
 import type { InfoflowService } from "../infoflow/infoflow-service";
-import type { FlowItemView, FlowTurnText } from "../../shared/infoflow";
 import { ipcHandler } from "./handle";
 import type { UpdateCheckResult, UpdateView } from "../../shared/update";
 import { MOBILE_OFF_VIEW, type MobileBridgeView, type PairStartResult, type SetRelayResult } from "../../shared/mobile-bridge";
@@ -213,7 +212,7 @@ export interface IpcDeps {
   /** 「发送反馈」（BTL-254）。 */
   feedback?: Pick<FeedbackService, "open" | "previewDiagnostics" | "saveDiagnostics">;
   /** 信息流转（BTL-272）。 */
-  infoflow?: Pick<InfoflowService, "list" | "turnText" | "act">;
+  infoflow?: Pick<InfoflowService, "act">;
   /** 写操作的 invoke 前后调（作废视图缓存）。 */
   onWrite?: () => void;
   /** 缓存过的视图（BTL-242）；不给就直接调 sessionService。 */
@@ -589,11 +588,6 @@ export function registerIpc(d: IpcDeps): void {
   handle(IPC.feedbackDiagPreview, () => {
     if (!d.feedback) throw new Error("feedback unavailable");
     return d.feedback.previewDiagnostics();
-  });
-  handle(IPC.infoflowList, (raw: unknown): FlowItemView[] => d.infoflow?.list(flowScopeArg(raw)) ?? []);
-  handle(IPC.infoflowTurn, (raw: unknown): FlowTurnText => {
-    const id = flowIdArg(raw);
-    return d.infoflow?.turnText(id) ?? { turnId: id, messages: [] };
   });
   handle(IPC.infoflowAct, async (rawId: unknown, rawWhat: unknown): Promise<boolean> => {
     if (!d.infoflow) return false;

@@ -2,7 +2,7 @@ import type { FlowActionMode, FlowActionState, FlowImportance, FlowKind, FlowMem
 import type { ConvTurn } from "./conv-repo";
 import { withTransaction, type Db } from "./database";
 
-/** 信息流转（BTL-272，迁移 62）的表。时间都是毫秒。 */
+/** 信息流（BTL-272，迁移 62）的表。时间都是毫秒。infoflow_deliveries 和 items.routable 是以前往别的 session 发要点时用的，现在只在清旧记录时碰一下。 */
 
 /** 一轮处理到哪了：retry 是执行出错（不是模型给的东西不对），过一会儿再试，试够次数记 failed。 */
 /** capped：今天问模型的次数到上限了，这一轮等着（额度回来再问；等太久老化了记 skipped / capped）。retry、capped 都还没处理完。 */
@@ -33,22 +33,11 @@ export interface FlowItemRow {
   dupOf: string | null;
   /** 去重比较的范围（narrowestScope，不论写不写记忆）。 */
   area: string;
-  /** false：只记不发（回应别人发来的要点时，免得来回转）。 */
-  routable: boolean;
   /** 模型给的状态变化（RawChange 的 JSON）；没有为 null。 */
   changeRaw: string | null;
   /** 记完、发完（或者定了不记不发）的时间；为空的还没做完，重启后接着做。 */
   followedAt: number | null;
   createdAt: number;
-}
-
-export interface FlowDeliveryRow {
-  itemId: number;
-  toSession: string;
-  messageId: string;
-  /** 信箱里的状态；消息已经删掉为 null。 */
-  status: "queued" | "delivered" | "replied" | null;
-  deliveredAt: number | null;
 }
 
 export interface FlowActionRow {
@@ -87,7 +76,7 @@ const toItem = (r: Raw): FlowItemRow => ({
   featureId: numOrNull(r.feature_id), targetFeatures: jsonArr(r.target_features, isNum), text: String(r.text), kind: r.kind as FlowKind,
   speaker: r.speaker as FlowSpeaker, quote: String(r.quote), targets: jsonArr(r.targets, isStr), importance: r.importance as FlowImportance,
   confidence: Number(r.confidence), scope: strOrNull(r.scope), memory: r.memory as FlowMemoryState, note: strOrNull(r.note), dupOf: strOrNull(r.dup_of), area: String(r.area),
-  routable: num(r.routable) === 1, changeRaw: strOrNull(r.change_raw), followedAt: numOrNull(r.followed_at), createdAt: num(r.created_at),
+  changeRaw: strOrNull(r.change_raw), followedAt: numOrNull(r.followed_at), createdAt: num(r.created_at),
 });
 
 const toAction = (r: Raw): FlowActionRow => ({
@@ -129,18 +118,6 @@ export class InfoflowRepo {
       )
       .all(since, settledBefore, a.endedAt, a.endedAt, a.id, limit) as Raw[];
     return rows.map(turnFromRow);
-  }
-
-  /** 这些 session 在 [from, to] 里收到过信息流转发的要点或大脑摘要（回应它的话不再转发，BTL-280：摘要里的也是别处来的）。 */
-  factDelivered(sessionIds: readonly string[], from: number, to: number): boolean {
-    if (sessionIds.length === 0) return false;
-    return (
-      this.db
-        .prepare(
-          `SELECT 1 FROM session_messages WHERE kind IN ('fact', 'brain') AND to_session IN (${sessionIds.map(() => "?").join(", ")}) AND delivered_at >= ? AND delivered_at <= ? LIMIT 1`,
-        )
-        .get(...sessionIds, from, to) !== undefined
-    );
   }
 
   turnHandled(turnId: number): boolean {
@@ -234,11 +211,11 @@ export class InfoflowRepo {
     const r = this.db
       .prepare(
         `INSERT OR IGNORE INTO infoflow_items (turn_id, idx, session_id, root_session_id, feature_id, target_features, text, kind, speaker, quote, targets,
-           importance, confidence, scope, memory, dup_of, area, routable, change_raw, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           importance, confidence, scope, memory, dup_of, area, change_raw, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         i.turnId, i.idx, i.sessionId, i.rootSessionId, i.featureId, JSON.stringify(i.targetFeatures), i.text, i.kind, i.speaker, i.quote, JSON.stringify(i.targets),
-        i.importance, i.confidence, i.scope, i.memory, i.dupOf, i.area, i.routable ? 1 : 0, i.changeRaw, i.createdAt,
+        i.importance, i.confidence, i.scope, i.memory, i.dupOf, i.area, i.changeRaw, i.createdAt,
       );
     return r.changes > 0 ? Number(r.lastInsertRowid) : null;
   }
@@ -304,49 +281,6 @@ export class InfoflowRepo {
     ).map((r) => String(r.text));
   }
 
-  /** 列表：全部，或者来源在这个 epic、目标涉及这个 epic 的。新的在前。 */
-  items(scope: { all: true } | { featureId: number }, limit: number): FlowItemRow[] {
-    const rows = (
-      "all" in scope
-        ? this.db.prepare(`SELECT * FROM infoflow_items ORDER BY created_at DESC, id DESC LIMIT ?`).all(limit)
-        : this.db
-            .prepare(
-              `SELECT * FROM infoflow_items WHERE feature_id = ? OR EXISTS (SELECT 1 FROM json_each(target_features) j WHERE j.value = ?)
-                 ORDER BY created_at DESC, id DESC LIMIT ?`,
-            )
-            .all(scope.featureId, scope.featureId, limit)
-    ) as Raw[];
-    return rows.map(toItem);
-  }
-
-  // ---- 发送 ----
-
-  /** 记一次发送；这条已经发给过这个 session 返回 false（同一条不发两次）。 */
-  addDelivery(itemId: number, toSession: string, messageId: string, at: number): boolean {
-    return (
-      this.db.prepare(`INSERT OR IGNORE INTO infoflow_deliveries (item_id, to_session, message_id, created_at) VALUES (?, ?, ?, ?)`).run(itemId, toSession, messageId, at)
-        .changes > 0
-    );
-  }
-
-  delivered(itemId: number, toSession: string): boolean {
-    return this.db.prepare(`SELECT 1 FROM infoflow_deliveries WHERE item_id = ? AND to_session = ?`).get(itemId, toSession) !== undefined;
-  }
-
-  deliveries(itemIds: readonly number[]): FlowDeliveryRow[] {
-    if (itemIds.length === 0) return [];
-    const rows = this.db
-      .prepare(
-        `SELECT d.item_id, d.to_session, d.message_id, m.status, m.delivered_at FROM infoflow_deliveries d LEFT JOIN session_messages m ON m.id = d.message_id
-           WHERE d.item_id IN (${itemIds.map(() => "?").join(", ")}) ORDER BY d.created_at, d.rowid`,
-      )
-      .all(...itemIds) as Raw[];
-    return rows.map((r) => ({
-      itemId: num(r.item_id), toSession: String(r.to_session), messageId: String(r.message_id),
-      status: (r.status ?? null) as FlowDeliveryRow["status"], deliveredAt: numOrNull(r.delivered_at),
-    }));
-  }
-
   // ---- 状态变化 ----
 
   addAction(a: { itemId: number; change: string; signature: string; mode: FlowActionMode; state: FlowActionState; createdAt: number }): number | null {
@@ -366,11 +300,6 @@ export class InfoflowRepo {
     return (
       this.db.prepare(`SELECT * FROM infoflow_actions WHERE state = 'pending' AND undo IS NOT NULL ORDER BY id LIMIT ?`).all(limit) as Raw[]
     ).map(toAction);
-  }
-
-  actionsFor(itemIds: readonly number[]): FlowActionRow[] {
-    if (itemIds.length === 0) return [];
-    return (this.db.prepare(`SELECT * FROM infoflow_actions WHERE item_id IN (${itemIds.map(() => "?").join(", ")})`).all(...itemIds) as Raw[]).map(toAction);
   }
 
   /**
@@ -442,37 +371,28 @@ export class InfoflowRepo {
   }
 
   /**
-   * 后台要核对结果还在不在的（被手动改回去了就撤回还在排队的消息、记 stale）：since 以后执行了的（applied）；
-   * partial（ticket 关了、PR 还没关上：「轮到你」里一直挂着）；还有消息在排队的 applied、already
-   * （wake=false 的要点一直排到对方下次打开）。后两种看得久一些，到 keepSince 为止（信箱和这些记录都只留这么久）。
+   * 后台要核对结果还在不在的（被手动改回去了就记 stale）：since 以后执行了的（applied）；
+   * partial（ticket 关了、PR 还没关上：「轮到你」里一直挂着），到 keepSince 为止。
    */
   toRecheck(since: number, keepSince: number): FlowActionRow[] {
     return (
       this.db
         .prepare(
-          `SELECT * FROM infoflow_actions a WHERE (a.state = 'applied' AND a.decided_at >= ?)
-             OR (COALESCE(a.decided_at, a.created_at) >= ? AND (a.state = 'partial' OR (a.state IN ('applied', 'already') AND EXISTS (
-               SELECT 1 FROM infoflow_deliveries d JOIN session_messages m ON m.id = d.message_id WHERE d.item_id = a.item_id AND m.status = 'queued'))))
-           ORDER BY a.decided_at, a.id`,
+          `SELECT * FROM infoflow_actions a WHERE (a.state = 'applied' AND a.decided_at >= ?) OR (a.state = 'partial' AND COALESCE(a.decided_at, a.created_at) >= ?)
+             ORDER BY a.decided_at, a.id`,
         )
         .all(since, keepSince) as Raw[]
     ).map(toAction);
   }
 
-  /** 还在排队的要点消息（ref 是 flow:…；「已撤销」那种 flowundo:… 不算：那是更正已经送到的话）。 */
-  queuedFlowRefs(): string[] {
-    return (this.db.prepare(`SELECT ref FROM session_messages WHERE status = 'queued' AND ref LIKE 'flow:%' ORDER BY queued_at, rowid`).all() as { ref: string }[]).map((r) => r.ref);
-  }
-
   /**
    * 删掉旧记录：before 以前的轮、要点（连同它的递送、状态变化），asksBefore 以前问模型的记录。
-   * 还在等你的（等确认、关了一半）和还有消息在排队的要点留着。返回删了几行。
+   * 还在等你的（等确认、关了一半）留着。返回删了几行。
    */
   prune(before: number, asksBefore: number): number {
     return withTransaction(this.db, () => {
       const old = `SELECT i.id FROM infoflow_items i WHERE i.created_at < ?
-        AND NOT EXISTS (SELECT 1 FROM infoflow_actions a WHERE a.item_id = i.id AND a.state IN ('pending', 'partial'))
-        AND NOT EXISTS (SELECT 1 FROM infoflow_deliveries d JOIN session_messages m ON m.id = d.message_id WHERE d.item_id = i.id AND m.status = 'queued')`;
+        AND NOT EXISTS (SELECT 1 FROM infoflow_actions a WHERE a.item_id = i.id AND a.state IN ('pending', 'partial'))`;
       let n = 0;
       // 不靠外键级联：先删子表，再删要点。
       n += Number(this.db.prepare(`DELETE FROM infoflow_deliveries WHERE item_id IN (${old})`).run(before).changes);

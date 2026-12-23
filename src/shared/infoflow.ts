@@ -1,7 +1,7 @@
 import { NOTE_BODY_LIMIT } from "./memory";
 /**
- * 信息流转（BTL-272）：每个 session 每轮结束后从对话里抽出要点，写进记忆、发给需要知道的 session，
- * 对话里说的状态变化（ticket 不做了、换 feature、先做哪个）同步到 Shipherd。渲染进程也 import：这里不能 import Node 模块或 zod。
+ * 从对话里记决定（BTL-272，BTL-316 改成只往上走）：每个 session 每轮结束后从对话里抽出要点，写进记忆和大脑账本，
+ * 对话里说的状态变化（ticket 不做了、换 feature、先做哪个）同步到 Shipherd。不发给别的 session。渲染进程也 import：这里不能 import Node 模块或 zod。
  */
 import type { ClosePrErrorKind } from "./types";
 
@@ -9,7 +9,7 @@ import type { ClosePrErrorKind } from "./types";
 export const FLOW_KINDS = ["decision", "convention", "constraint", "state_change", "fyi"] as const;
 export type FlowKind = (typeof FLOW_KINDS)[number];
 
-/** 重要程度：high 叫醒休眠的 session；normal 排队等打开；low 只写记忆，不发。 */
+/** 重要程度：high 的记到账本里算重要，全局总控的摘要会收。 */
 export const FLOW_IMPORTANCE = ["high", "normal", "low"] as const;
 export type FlowImportance = (typeof FLOW_IMPORTANCE)[number];
 
@@ -17,7 +17,7 @@ export type FlowImportance = (typeof FLOW_IMPORTANCE)[number];
 export type FlowSpeaker = "user" | "agent";
 
 /**
- * 发给谁（解析好的）：某个 ticket、某个 epic（内部叫 feature）、整个 workspace、某个 epic 的总控或全局总控（featureId 为 null）。
+ * 这条要点归谁（解析好的，决定记到哪一层）：某个 ticket、某个 epic（内部叫 feature）、整个 workspace、某个 epic 的总控或全局总控（featureId 为 null）。
  */
 export type FlowTarget =
   | { kind: "ticket"; key: string }
@@ -46,7 +46,7 @@ export type FlowActionMode = "auto" | "confirm";
  * undone 撤销了；failed 执行出错；stale 等确认的时候情况变了（ticket 没了之类）。
  */
 /**
- * partial：ticket 关了，但有 PR 没关上（或 session 没结束），不算完成：要点先不记不发，等你重试或者「就这样」（BTL-270 的同一个判断）。
+ * partial：ticket 关了，但有 PR 没关上（或 session 没结束），不算完成：要点先不记，等你重试或者「就这样」（BTL-270 的同一个判断）。
  */
 export type FlowActionState = "pending" | "applied" | "partial" | "already" | "rejected" | "undone" | "failed" | "stale";
 
@@ -59,65 +59,10 @@ export interface FlowLeftovers {
 }
 
 /**
- * 写记忆的结果：written 写了；dup 已经有了（不写、不发）；full 没空位；failed 出错；skipped 这种不写（fyi）；disabled 记忆关着；
- * pending 还没写完（重启后接着写）；held 状态变化等你确认，确认了再记、再发；dropped 你没要、或者情况变了，不记不发。
+ * 写记忆的结果：written 写了；dup 已经有了（不写）；full 没空位；failed 出错；skipped 这种不写（fyi）；disabled 记忆关着；
+ * pending 还没写完（重启后接着写）；held 状态变化等你确认，确认了再记；dropped 你没要、或者情况变了，不记。
  */
 export type FlowMemoryState = "written" | "dup" | "full" | "failed" | "skipped" | "disabled" | "pending" | "held" | "dropped" | "retracted";
-
-export interface FlowDeliveryView {
-  toSession: string;
-  /** 给人看的接收方。 */
-  to: string;
-  /** 信箱里的状态；消息已经过期删掉为 null。 */
-  status: "queued" | "delivered" | "replied" | null;
-  deliveredAt: string | null;
-}
-
-export interface FlowActionView {
-  id: number;
-  change: FlowChange;
-  /** 给人看的一句话：「关掉 BTL-12」。 */
-  label: string;
-  mode: FlowActionMode;
-  state: FlowActionState;
-  error: string | null;
-  /** partial 时没处理完的；别的状态为 null。 */
-  leftovers: FlowLeftovers | null;
-  /** 能撤销：执行了，而且有撤销的办法。 */
-  undoable: boolean;
-  decidedAt: string | null;
-}
-
-/** 界面上的一条要点。时间是 ISO 字符串。 */
-export interface FlowItemView {
-  id: number;
-  text: string;
-  kind: FlowKind;
-  speaker: FlowSpeaker;
-  importance: FlowImportance;
-  confidence: number;
-  /** 来源 session（head 那一刻的 id）和它给人看的名字。 */
-  sourceSession: string;
-  source: string;
-  /** 对话里的那一轮（conv_turns.id），点进去看原话用。 */
-  turnId: number;
-  targets: string[];
-  /** 写进了哪一级记忆（"ticket:BTL-12" 之类）；没写为 null。 */
-  scope: string | null;
-  memory: FlowMemoryState;
-  deliveries: FlowDeliveryView[];
-  action: FlowActionView | null;
-  createdAt: string;
-}
-
-/** 列表范围：全部（全局总控页），或者一个 epic 的。 */
-export type FlowScope = { all: true } | { featureId: number };
-
-/** 原话：那一轮双方说的话。 */
-export interface FlowTurnText {
-  turnId: number;
-  messages: { role: "user" | "assistant"; text: string; at: string }[];
-}
 
 /** 每轮抽多少条最多。 */
 export const FLOW_MAX_ITEMS = 8;

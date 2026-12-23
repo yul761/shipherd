@@ -97,7 +97,7 @@ function noticeTextAll(n: NowNotice, S: UiStrings, now: number, reviewLessons: b
     case "intake": return { text: intakeNoticeText(n.item, S), actions: intakeNoticeActions(n.item) };
     // 总控替你答了（BTL-269 A2）：显示答案；可以改、打开那个 session、知道了。
     case "behalf_answered": return { text: S.noticeBehalf(n.by, n.question, n.answer, n.title), actions: ["correct", "open", "dismiss"] };
-    // 信息流转（BTL-272）：等确认的照做 / 不用；替你同步了的撤销 / 知道了。
+    // 对话里的状态变化（BTL-272）：等确认的照做 / 不用；替你同步了的撤销 / 知道了。
     case "flow_proposal": return { text: S.infoflow.proposal(n.source, n.label), actions: ["flowApply", "flowReject"] };
     case "flow_synced": return { text: S.infoflow.synced(n.label), actions: ["undo", "dismiss"] };
     // 今天问模型的次数到上限了：先停着，到点自己接着。

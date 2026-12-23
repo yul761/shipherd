@@ -10,7 +10,7 @@
 
 - **它来拆活。** 你把一个 epic 讲给它的总控听。总控是一个能看到这个 epic 所有 ticket 的 Claude Code session。它建好 ticket，分进 feature 按顺序推进，在每个 ticket 里开一个 session，每个 session 有自己的 worktree，再把任务派下去。
 - **合并不撞车。** 总控按要求一次推一个 feature，互不依赖的 feature 同时推。Shipherd 开的 session 要合并时（`gh pr merge`、`git merge` 或推到目标分支），Shipherd 用 git 检查它和同一个仓库里别的 ticket 的分支冲不冲突：先合的放行，另一个 ticket 会被告知要 rebase；和一个正在进行的合并冲突时，要等那个合完。你在 GitHub 网页上点的合并、在自己开的终端里跑的合并，都不经过这道检查。叠在一起的分支按栈来管。[工作流程](how-it-works.zh-CN.md#工作流程)还能规定开 PR、合并之前要走哪几步，以及由谁来合。
-- **session 共享记忆。** 一个 session 记下的约定，比如前后端之间的 API 约定，存进 epic 的记忆，这个 epic 里其他正在跑的 session 会在信箱里收到。决定和约定还会记进同一个[共用大脑](how-it-works.zh-CN.md#共用大脑)，哪个 session 都能查。session 的上下文太长时，Shipherd 让它先写交接、清空，再从记忆里接着做。
+- **session 共享记忆。** 一个 session 记下的约定，比如前后端之间的 API 约定，存进 epic 的记忆，这个 epic 里别的 session 都读得到。决定和约定还会记进同一个[共用大脑](how-it-works.zh-CN.md#共用大脑)，哪个 session 都能查。session 的上下文太长时，Shipherd 让它先写交接、清空，再从记忆里接着做。
 - **轮到你才叫你。** 用 `ask_user` 问你的问题、权限确认、可以合并的 PR、请你 review 的 PR、真的卡住了的 session：每一件都是 **轮到你** 页上的一张卡片。"要我继续吗？"这种回复不算。
 - **它替你记着进度。** 每个 ticket 都显示现在轮到谁（你、agent，还是 CI 或某位 reviewer）、它的 PR 走到了哪个阶段，以及你自己的 `claude` 每个工作日写的一份状态。
 

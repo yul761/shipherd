@@ -1,4 +1,5 @@
-import { effectiveStatus, type Block, type Feature, type Session, type Ticket } from "../../shared/types";
+import type { RecentEntry } from "../brain/brain-store";
+import { type Block, type Feature, type Session, type Ticket } from "../../shared/types";
 import type { BlocksRepo } from "../db/blocks-repo";
 import type { FeaturesRepo } from "../db/features-repo";
 import type { SessionsRepo } from "../db/sessions-repo";
@@ -7,10 +8,10 @@ import { closedMeanwhile, closeOutcome, retryRequest } from "../../shared/close-
 import type { ClosePreview, CloseResult, ReopenResult, RetryCloseOptions, RetryCloseResult } from "../tickets/ticket-close";
 import type { ActionWorld, CloseStep, TicketActions } from "./actions";
 import type { ExtractContext } from "./extract";
-import type { RecipientLookup, SourceInfo, TargetLookup } from "./targets";
+import type { CoordinatorLookup, SourceInfo, TargetLookup } from "./targets";
 
 /**
- * 信息流转（BTL-272）要的查询，按 Shipherd 的库实现：放在这里而不是 index.ts，免得和别的 ticket 抢同一段。
+ * 信息流（BTL-272）要的查询，按 Shipherd 的库实现：放在这里而不是 index.ts，免得和别的 ticket 抢同一段。
  * ticket 号一律按大写找（和 control-handler 的 set_ticket_feature 一样）。
  */
 
@@ -18,7 +19,7 @@ export interface InfoflowLookupDeps {
   tickets: Pick<TicketsRepo, "get" | "listByFeature">;
   features: Pick<FeaturesRepo, "get" | "list">;
   blocks: Pick<BlocksRepo, "list" | "get">;
-  sessions: Pick<SessionsRepo, "head" | "listByTicket" | "listByFeature" | "listFeatureCoordinators" | "listShipherd" | "listByTickets">;
+  sessions: Pick<SessionsRepo, "head" | "listFeatureCoordinators" | "listShipherd">;
   /** 开着终端，或者休眠着。 */
   live(headId: string): boolean;
   /** ticket 已经关掉了（BTL-270 的 closed：effectiveStatus 是 closed）。 */
@@ -31,7 +32,7 @@ const CONTEXT_EPICS = 40;
 
 const norm = (s: string): string => s.trim().toLowerCase();
 
-/** 这个 head 收要点：没被隐藏、不是复盘分析的。挑收件人（heads）和撤回排着的（finished）同一个判断。 */
+/** 这个 head 能当总控收件人：没被隐藏、不是复盘分析的。 */
 const receives = (h: Session): boolean => !h.dismissed && h.lessonRunId === null;
 
 /** head 去重，不要隐藏的和复盘分析的。 */
@@ -49,10 +50,9 @@ export function infoflowLookups(d: InfoflowLookupDeps): {
   context: (src: SourceInfo, sourceName: string, text: string) => ExtractContext;
   targets: TargetLookup;
   epicOfTicket: (key: string) => number | null;
-  recipients: RecipientLookup;
+  coordinators: CoordinatorLookup;
   world: ActionWorld;
   blockName: (id: number) => string | null;
-  finished: (sessionId: string) => boolean;
 } {
   const head = (id: string) => d.sessions.head(id);
   const ticket = (key: string): Ticket | null => {
@@ -74,14 +74,6 @@ export function infoflowLookups(d: InfoflowLookupDeps): {
     const asId = typeof ref === "number" ? ref : /^\d+$/.test(ref.trim()) ? Number(ref.trim()) : null;
     const hits = pool.filter((b) => (asId !== null && b.id === asId) || (typeof ref === "string" && norm(b.name) === norm(ref)));
     return hits.length === 1 ? hits[0] : null;
-  };
-  /**
-   * 还在做的 ticket：没归档、没关、没做完。关掉的、做完的 ticket 的 session 不再收要点（不叫醒、不排队等它打开），
-   * 要点照样写进记忆。
-   */
-  const working = (key: string): boolean => {
-    const t = ticket(key);
-    return t !== null && !d.closed(t) && effectiveStatus(t) !== "done";
   };
   /** 最近活动的一个（总控关着也发：信箱排队）。开着的优先。 */
   const pick = (list: Session[]): Session | null => list.find((s) => d.live(s.id)) ?? list[0] ?? null;
@@ -126,23 +118,9 @@ export function infoflowLookups(d: InfoflowLookupDeps): {
       epic,
     },
     epicOfTicket: (k) => ticket(k)?.featureId ?? null,
-    recipients: {
-      ticketHeads: (k) => (working(k) ? heads(d.sessions.listByTicket(k), head) : []),
-      epicHeads: (f) => {
-        const own = d.tickets.listByFeature(f).map((t) => t.key).filter(working);
-        // epic 自己名下的 session 里也可能有挂在 ticket 上的（修复 session）：那个 ticket 关了、做完了也不发。
-        return heads([...d.sessions.listByFeature(f), ...[...d.sessions.listByTickets(own).values()].flat()], head).filter(
-          (s) => s.ticketKey === null || working(s.ticketKey),
-        );
-      },
+    coordinators: {
       coordinator: (f) => pick(heads(d.sessions.listFeatureCoordinators(f), head).filter((s) => s.ticketKey === null && s.fixesSession === null)),
       shipherd: () => pick(heads(d.sessions.listShipherd(), head)),
-      coordinators: () =>
-        d.features.list().flatMap((f) => {
-          const c = pick(heads(d.sessions.listFeatureCoordinators(f.id), head).filter((s) => s.fixesSession === null));
-          return c ? [c] : [];
-        }),
-      live: (id) => d.live(id),
     },
     world: {
       // 关掉的、归档的也要找得到：判断「已经关了」、撤销时重新打开、找它所在的 epic 告诉总控都靠它。
@@ -157,13 +135,21 @@ export function infoflowLookups(d: InfoflowLookupDeps): {
       blockOrder: (f) => d.blocks.list(f).map((b) => b.id),
     },
     blockName: (id) => d.blocks.get(id)?.name ?? null,
-    // 和 recipients 同一个判断（receives、working）：被隐藏了，或者挂的 ticket 关了、做完了、归档了（BTL-305：隐藏的也算，
-    // 挑收件人时本来就不挑它，排着的却一直留着）。换新过的按最新那个算；不挂 ticket 的总控只看隐藏没有。
-    finished: (id) => {
-      const h = head(id);
-      return h !== null && (!receives(h) || (h.ticketKey !== null && !working(h.ticketKey)));
-    },
   };
+}
+
+/**
+ * 抽取时给模型看的「已经记下的」：全局和产品层的，加上来源所在 epic 的（它的 ticket 里记的也算）；
+ * 不在 epic 里的来源（全局总控）看各 epic 层的，不看 ticket 层的。新的在前。
+ */
+export function knownDecisions(entries: readonly RecentEntry[], src: SourceInfo): string[] {
+  const mine = (e: RecentEntry): boolean => {
+    if (e.scope === "global" || e.scope.startsWith("product:")) return true;
+    if (src.ticketKey !== null && e.scope === `ticket:${src.ticketKey}`) return true;
+    if (src.featureId !== null) return e.scope === `epic:${src.featureId}` || e.sourceEpic === src.featureId;
+    return e.scope.startsWith("epic:");
+  };
+  return entries.filter(mine).sort((a, b) => b.id - a.id).map((e) => e.text);
 }
 
 /** ticket 的关闭 / 重试剩下的 / 重新打开：BTL-270 的 closeTicket / retryClose / reopenTicket（index.ts 里的 ticketClose）。 */

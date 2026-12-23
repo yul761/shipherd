@@ -2,11 +2,10 @@ import { describe, expect, it } from "vitest";
 import { memDb } from "../test-utils";
 import { ConvRepo } from "./conv-repo";
 import { InfoflowRepo, type NewFlowItem } from "./infoflow-repo";
-import { SessionMessagesRepo } from "./session-messages-repo";
 
 const item = (o: Partial<NewFlowItem>): NewFlowItem => ({
   turnId: 1, idx: 0, sessionId: "s", rootSessionId: "s", featureId: null, targetFeatures: [], text: "x", kind: "decision", speaker: "user", quote: "",
-  targets: ["workspace"], importance: "normal", confidence: 0.9, scope: "workspace", memory: "written", dupOf: null, area: "workspace", routable: true,
+  targets: ["workspace"], importance: "normal", confidence: 0.9, scope: "workspace", memory: "written", dupOf: null, area: "workspace",
   changeRaw: null, createdAt: 1000, ...o,
 });
 
@@ -34,20 +33,18 @@ describe("InfoflowRepo (BTL-272)", () => {
     expect([old, fresh]).toHaveLength(2);
   });
 
-  it("filters the list by source epic or target epic, and keeps one item per turn position", () => {
+  it("keeps one item per turn position and dedupes against recorded items", () => {
     const repo = new InfoflowRepo(memDb());
     const a = repo.addItem(item({ turnId: 1, idx: 0, featureId: 4, text: "a" }));
     const b = repo.addItem(item({ turnId: 1, idx: 1, featureId: null, targetFeatures: [5, 4], text: "b", createdAt: 2000 }));
     repo.addItem(item({ turnId: 2, idx: 0, featureId: 5, targetFeatures: [5], text: "c" }));
     expect(repo.addItem(item({ turnId: 1, idx: 0, text: "again" }))).toBeNull();
-    expect(repo.items({ featureId: 4 }, 10).map((i) => i.id)).toEqual([b, a]);
-    expect(repo.items({ all: true }, 10)).toHaveLength(3);
     expect(repo.item(b!)?.targetFeatures).toEqual([5, 4]);
     repo.setMemory(a!, "dup");
     expect(repo.recentTexts(0, ["workspace"], 10)).toEqual(["b", "c"]);
   });
 
-  it("dedupes only against the given scopes, and not against what is not written or sent yet", () => {
+  it("dedupes only against the given scopes, and not against what is not written yet", () => {
     const repo = new InfoflowRepo(memDb());
     repo.addItem(item({ idx: 0, area: "feature:4", text: "epic 4" }));
     repo.addItem(item({ idx: 1, area: "feature:5", text: "epic 5" }));
@@ -171,37 +168,6 @@ describe("InfoflowRepo (BTL-272)", () => {
     expect(repo.pendingTurns(0, 100, 10)).toEqual([]);
   });
 
-  it("knows whether a session got a routed fact during a turn", () => {
-    const db = memDb();
-    const repo = new InfoflowRepo(db);
-    const msgs = new SessionMessagesRepo(db);
-    msgs.enqueue({ id: "f1", kind: "fact", fromSession: "a", toSession: "t", featureId: null, body: "x", queuedAt: 1 });
-    msgs.enqueue({ id: "r1", kind: "reply", fromSession: "a", toSession: "u", featureId: null, body: "x", queuedAt: 1 });
-    msgs.delivered("f1", { at: 50, via: "input", toSession: "t", baseReplyId: null });
-    msgs.delivered("r1", { at: 50, via: "input", toSession: "u", baseReplyId: null });
-    expect(repo.factDelivered(["t"], 40, 60)).toBe(true);
-    expect(repo.factDelivered(["t"], 51, 60)).toBe(false);
-    expect(repo.factDelivered(["u"], 40, 60)).toBe(false);
-    expect(repo.factDelivered([], 0, 100)).toBe(false);
-    // 大脑摘要（BTL-280）也是别处来的要点：回应它的那一轮同样不再转发。
-    msgs.enqueue({ id: "b1", kind: "brain", fromSession: null, toSession: "u", featureId: null, body: "x", queuedAt: 1 });
-    msgs.delivered("b1", { at: 55, via: "input", toSession: "u", baseReplyId: null });
-    expect(repo.factDelivered(["u"], 40, 60)).toBe(true);
-  });
-
-  it("records each delivery once and reads its mailbox status", () => {
-    const db = memDb();
-    const repo = new InfoflowRepo(db);
-    const msgs = new SessionMessagesRepo(db);
-    const id = repo.addItem(item({}))!;
-    msgs.enqueue({ id: "m1", kind: "fact", fromSession: "s", toSession: "t", featureId: null, body: "x", queuedAt: 1 });
-    expect(repo.addDelivery(id, "t", "m1", 1)).toBe(true);
-    expect(repo.addDelivery(id, "t", "m2", 2)).toBe(false);
-    expect(repo.addDelivery(id, "u", "gone", 3)).toBe(true);
-    msgs.delivered("m1", { at: 5, via: "hook", toSession: "t", baseReplyId: null });
-    expect(repo.deliveries([id]).map((d) => [d.toSession, d.status, d.deliveredAt])).toEqual([["t", "delivered", 5], ["u", null, null]]);
-  });
-
   it("moves an action only from the expected state, and finds a live one by signature", () => {
     const repo = new InfoflowRepo(memDb());
     const i1 = repo.addItem(item({ idx: 0 }))!;
@@ -226,25 +192,18 @@ describe("InfoflowRepo (BTL-272)", () => {
     expect(repo.synced(0)).toEqual([]);
   });
 
-  it("prunes old turns, items, deliveries, actions and asks, but keeps what still waits on you or still has mail queued", () => {
+  it("prunes old turns, items, actions and asks, but keeps what still waits on you", () => {
     const db = memDb();
     const conv = new ConvRepo(db);
     const repo = new InfoflowRepo(db);
-    const msgs = new SessionMessagesRepo(db);
     const old = (idx: number) => repo.addItem(item({ idx, createdAt: 100 }))!;
     const done = old(0);
     const pending = old(1);
     const partial = old(2);
-    const queued = old(3);
     const fresh = repo.addItem(item({ idx: 4, createdAt: 5000 }))!;
     repo.addAction({ itemId: done, change: "{}", signature: "a", mode: "auto", state: "applied", createdAt: 100 });
     repo.addAction({ itemId: pending, change: "{}", signature: "b", mode: "confirm", state: "pending", createdAt: 100 });
     repo.addAction({ itemId: partial, change: "{}", signature: "c", mode: "auto", state: "partial", createdAt: 100 });
-    msgs.enqueue({ id: "m-done", kind: "fact", fromSession: "s", toSession: "t", featureId: null, body: "x", queuedAt: 100 });
-    msgs.delivered("m-done", { at: 110, via: "hook", toSession: "t", baseReplyId: null });
-    repo.addDelivery(done, "t", "m-done", 100);
-    msgs.enqueue({ id: "m-q", kind: "fact", fromSession: "s", toSession: "u", featureId: null, body: "x", queuedAt: 100 });
-    repo.addDelivery(queued, "u", "m-q", 100);
     const t1 = conv.openTurn({ rootSessionId: "r", sessionId: "s", sourceKey: "k1", forkId: null, kind: "user", at: 1, asked: false });
     const t2 = conv.openTurn({ rootSessionId: "r", sessionId: "s", sourceKey: "k2", forkId: null, kind: "user", at: 1, asked: false });
     repo.markTurn({ turnId: t1, sessionId: "s", state: "done", reason: null, items: 1, at: 100 });
@@ -253,10 +212,7 @@ describe("InfoflowRepo (BTL-272)", () => {
     repo.recordAsk(4000);
 
     expect(repo.prune(1000, 3000)).toBeGreaterThan(0);
-    const left = repo.items({ all: true }, 10).map((i) => i.id).sort((a, b) => a - b);
-    expect(left).toEqual([pending, partial, queued, fresh]);
-    expect(repo.deliveries([done])).toEqual([]);
-    expect(repo.deliveries([queued])).toHaveLength(1);
+    expect([done, pending, partial, fresh].map((id) => repo.item(id) !== null)).toEqual([false, true, true, true]);
     expect(repo.pending()).toHaveLength(1);
     expect(repo.partial()).toHaveLength(1);
     expect(repo.turnHandled(t1)).toBe(false);
@@ -266,30 +222,20 @@ describe("InfoflowRepo (BTL-272)", () => {
     expect(repo.prune(1000, 3000)).toBe(0);
   });
 
-  it("rechecks applied actions in the short window, and partial or still-queued ones only within the keep window", () => {
-    const db = memDb();
-    const repo = new InfoflowRepo(db);
-    const msgs = new SessionMessagesRepo(db);
+  it("rechecks applied actions in the short window, and partial ones only within the keep window", () => {
+    const repo = new InfoflowRepo(memDb());
     const act = (idx: number, state: "applied" | "partial" | "already", at: number) => {
       const it = repo.addItem(item({ idx, createdAt: at }))!;
       const id = repo.addAction({ itemId: it, change: "{}", signature: `s${idx}`, mode: "auto", state: "pending", createdAt: at })!;
       repo.transition(id, ["pending"], state, { at });
-      return { it, id };
+      return id;
     };
     const recent = act(0, "applied", 900);
-    const oldApplied = act(1, "applied", 300);
+    act(1, "applied", 300);
     const partialIn = act(2, "partial", 300);
-    const partialOut = act(3, "partial", 50);
-    const queuedIn = act(4, "already", 300);
-    const queuedOut = act(5, "already", 50);
-    for (const [q, m] of [[queuedIn, "q-in"], [queuedOut, "q-out"]] as const) {
-      msgs.enqueue({ id: m, kind: "fact", fromSession: "s", toSession: "t", featureId: null, body: "x", queuedAt: 1 });
-      repo.addDelivery(q.it, "t", m, 1);
-    }
+    act(3, "partial", 50);
+    act(4, "already", 900);
     const ids = repo.toRecheck(800, 100).map((a) => a.id).sort((a, b) => a - b);
-    expect(ids).toEqual([recent.id, partialIn.id, queuedIn.id].sort((a, b) => a - b));
-    expect(ids).not.toContain(oldApplied.id);
-    expect(ids).not.toContain(partialOut.id);
-    expect(ids).not.toContain(queuedOut.id);
+    expect(ids).toEqual([recent, partialIn].sort((a, b) => a - b));
   });
 });

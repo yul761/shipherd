@@ -1,4 +1,4 @@
-// 关闭结果的判断（closeOutcome、closedMeanwhile、retryRequest 和结果类型）放在 shared：信息流转在主进程里用同一个判断（BTL-272）。
+// 关闭结果的判断（closeOutcome、closedMeanwhile、retryRequest 和结果类型）放在 shared：同步状态变化在主进程里用同一个判断（BTL-272）。
 // 这里是界面才用的：预览里能勾哪些、「关掉剩下的 PR」的预览缓存、提交时要关哪些。
 import { RETRYABLE_CLOSE_PR_ERRORS } from "../../shared/types";
 import type { ClosePreview, ClosePrError } from "../../shared/close-ticket-outcome";

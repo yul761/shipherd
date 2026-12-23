@@ -518,7 +518,7 @@ export interface BrainChangesOutput {
 
 /** 一条变化（摘要要看来源和存进来的时间，所以带着原始的行）。 */
 export interface BrainChangeRow {
-  row: { seq: number; storedAt: number; sourceSession: string | null; origin: BrainEntry["origin"]; originRef: string };
+  row: { seq: number; storedAt: number; sourceSession: string | null; sourceEpic: number | null; origin: BrainEntry["origin"]; originRef: string };
   change: BrainChange;
 }
 
@@ -558,7 +558,7 @@ export function brainChangeRows(
     top,
     head,
     rows: rows.slice(0, FETCH_LIMIT).map((r) => ({
-      row: { seq: Number(r.seq), storedAt: Number(r.stored_at), sourceSession: r.source_session, origin: r.origin, originRef: r.origin_ref },
+      row: { seq: Number(r.seq), storedAt: Number(r.stored_at), sourceSession: r.source_session, sourceEpic: r.source_epic === null ? null : Number(r.source_epic), origin: r.origin, originRef: r.origin_ref },
       change: { ...toResult(db, dir, vis, r, o), changedAt: iso(Number(r.seq_at)), ...(Number(r.important) === 1 && { important: true as const }) },
     })),
   };

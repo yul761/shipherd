@@ -488,6 +488,7 @@ export const BRAIN_SEARCH_TOOL = {
   name: "brain_search",
   description:
     "查 Shipherd 的大脑账本：所有 session 说过的决定、约定、限制、状态变化、交接和笔记，跨 ticket、epic、产品，带说出口的时间和谁说的。" +
+    "别的 session 的决定不会推给你，要知道就用它查。" +
     "做决定之前先查一下有没有更新的说法（别的 ticket 改过接口、用户改过主意）。query 是关键词或一句话（中英文都行），不给就按时间倒序；" +
     "scopes 不给就是你能看的全部；超出你权限的范围会被去掉，结果里的 scopesSearched 是实际查了哪些，notSearched 是没查的和原因。" +
     "默认只返回还有效的；被取代、撤回的用 include 要，取代它的那条在 supersededBy 里。一条的全文和作废链用 brain_why 看。只读。",
@@ -509,6 +510,7 @@ export const BRAIN_SEARCH_TOOL_EN = {
   ...BRAIN_SEARCH_TOOL,
   description:
     "Search Shipherd's brain ledger: the decisions, conventions, constraints, state changes, handoffs and notes every session has recorded, across tickets, epics and products, with when they were said and by whom. " +
+    "What other sessions decide is not pushed to you, so look it up here. " +
     "Before you make a decision, check whether there is a newer word on it (another ticket changed the interface, the user changed their mind). query is keywords or a sentence (Chinese or English); without it, newest first. " +
     "Without scopes, everything you can see; scopes beyond what you may see are dropped, scopesSearched says what was actually searched and notSearched what wasn't and why. " +
     "Only entries still in effect come back by default; ask for superseded or retracted ones with include, and supersededBy names the entry that replaced one. Use brain_why for an entry's full text and its chain. Read-only.",

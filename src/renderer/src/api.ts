@@ -1,4 +1,3 @@
-import type { FlowItemView, FlowScope, FlowTurnText } from "../../shared/infoflow";
 import type { AutomationLevel, AutomationState } from "../../shared/automation";
 import type { TicketGlance } from "../../shared/ticket-glance";
 import type { CloseLeftoversResult, ClosePreview } from "./close-ticket-outcome";
@@ -361,9 +360,7 @@ export const api = {
   /** 总控对话区的汇报分页：before 是上一页最早一条汇报的 id（不是时间），不给是最新一页。 */
   inboxReports: (scope: InboxScope, o: { before?: number; limit: number }) => call<{ reports: InboxItemView[]; hasMore: boolean }>(IPC.inboxReports, scope, o),
   onForkChanged: (cb: (rootSessionId: string) => void) => window.shipherd.on(IPC.forkChanged, cb),
-  /** 信息流转（BTL-272）：要点列表、那一轮的原话、对同步的状态变化照做 / 不用 / 撤销 / 知道了。 */
-  infoflowList: (scope: FlowScope) => call<FlowItemView[]>(IPC.infoflowList, scope),
-  infoflowTurn: (turnId: number) => call<FlowTurnText>(IPC.infoflowTurn, turnId),
+  /** 对话里说的状态变化（BTL-272）：照做 / 不用 / 撤销 / 知道了。 */
   infoflowAct: (actionId: number, what: "apply" | "reject" | "undo" | "dismiss" | "retry" | "accept") => call<boolean>(IPC.infoflowAct, actionId, what),
   /** 工作流程（BTL-273）：设置页的各层；改一层（null 清掉）；ticket 首页、epic 页的流程条。 */
   workflowState: () => call<WorkflowSettingsView>(IPC.workflowState),
