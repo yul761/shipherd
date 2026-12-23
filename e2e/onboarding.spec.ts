@@ -25,13 +25,14 @@ function settingValues(s: Sandbox, keys: string[]): Record<string, string | null
   }
 }
 
-test("a fresh install has every feature off", async ({ makeSandbox, launch }) => {
+// 撞上额度自动换模型默认开（BTL-312），其余功能默认关。
+test("a fresh install has every feature off but switching models on a usage limit", async ({ makeSandbox, launch }) => {
   const s = makeSandbox();
   const { page } = await launch(s);
   await completeWizard(page, s);
   await openSettingsTab(page, "features");
   await expect(page.locator('[data-testid^="feature-row-"]')).toHaveCount(FEATURE_IDS.length);
-  for (const id of FEATURE_IDS) await expect(row(page, id)).toHaveAttribute("data-state", "off");
+  for (const id of FEATURE_IDS) await expect(row(page, id)).toHaveAttribute("data-state", id === "routing_switch" ? "on" : "off");
 });
 
 test("turning on a feature writes the setting, leaves outward actions off, and survives a language switch", async ({ makeSandbox, launch }) => {
