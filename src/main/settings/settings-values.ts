@@ -331,6 +331,9 @@ export function normalizeSetting(key: EditableSettingKey, value: string): string
       if (!REFRESH_THRESHOLD_RE.test(t)) throw new SettingError(M().refreshThreshold);
       return String(Number(t));
     }
+    case "dailyBriefNotify":
+      return value.trim() === "1" ? "1" : "0";
+    case "dailyBriefTime":
     case "shipherdPatrolTime": {
       if (!value.trim()) return "";
       const t = parseTime(value);

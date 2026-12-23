@@ -146,7 +146,8 @@ Shipherd 开的每个 session 都有两个工具，`ask_user` 和 `report`，所
 - **它能做的**主要是说话：`send_message` 给 epic 总控带一句话，用 epic 或 session id 指定。ticket 的 session 和修复 session 不能发。总控的终端关着（闲置时被自动关掉了，或者 Shipherd 重启过）时，Shipherd 接着它最近的对话打开（epic 从没开过总控就新开一个），再把话交进去。开着的走它的信箱：在干活就在下一次调用工具时收到，停着就在你没在打字时输入进去。带 `interrupt` 时 Shipherd 先按 Esc。每条消息有一个 `requestId`；对方这一轮做完时，它最后一段回复会以 **【回复】** 开头、写明 `requestId`，输入回全局总控，总控页面上的 **消息（N）** 列出最近 30 条消息（新的在前），每条是 **已排队**、**已送达** 或 **已回复**。`refresh_epic_summary` 在后台重写一份 epic 汇总，和 **立即更新** 一样。`refresh_session` 给某个 session 换新。`ask_user` 和 `report` 和别的 session 一样；它自己的汇报只存着。和 epic 总控一样，它也能关闭、重新打开 ticket（见[关闭 ticket](#关闭-ticket)），看和设[工作流程](#工作流程)，跑[预审](#预审)、调整预审队列，用[共用大脑](#共用大脑)，而且什么都看得到。
 - **它不能**建 ticket，也不能为别的事开 session；除了这些工具和 [栈](configuration.zh-CN.md#栈)，它不建、不删、不结束任何东西。这些留给 epic 总控。
 - 只读的工具和 `brain_remember` 在 Shipherd 给它写的设置里是放行的，巡检时不会每个工具都停下来等确认；`send_message`、`refresh_session`、`refresh_epic_summary`、`list_followups`，以及会改东西的 ticket、工作流程、预审和栈的工具，照样要确认。
-- **每天巡检。** 设置 **每天几点让全局总控巡检一次**（`shipherdPatrolTime`，默认关），到点时 Shipherd 打开（或接着用）全局总控，让它看一遍 PR、CI 和未决的提问，需要的话提醒 epic 总控，并用 `ask_user` 列出要你亲自做的事。全局总控正忙就排进它的信箱，它下一次调用工具时读到。因为电脑睡眠或 Shipherd 没开而错过的巡检，当天下一次醒来、解锁或启动时补一次。它每天最多开一次 session。详见[配置 Shipherd](configuration.zh-CN.md#定时与状态)。
+- **每日简报。** 全局总控页上方直接显示今天的简报，不用先问：要你处理的、做完的、按 epic 分的正在做的、没人管的；每一行可以点进 ticket、PR 或提问。简报由代码汇总（不起 claude、不花额度），在 `dailyBriefTime`（默认 08:00）和每天第一次启动时生成，能翻最近 14 天。在对话里问全局总控「昨天做到哪了」，它调 `daily_brief`，拿到的是同一份数据；epic 总控有只看自己 epic 的同一个工具。
+- **每天巡检。** 设置 **每天几点让全局总控（claude）巡检一次**（`shipherdPatrolTime`，默认关），到点时 Shipherd 打开（或接着用）全局总控，让它看一遍 PR、CI 和未决的提问，需要的话提醒 epic 总控，并用 `ask_user` 列出要你亲自做的事。全局总控正忙就排进它的信箱，它下一次调用工具时读到。因为电脑睡眠或 Shipherd 没开而错过的巡检，当天下一次醒来、解锁或启动时补一次。它每天最多开一次 session。详见[配置 Shipherd](configuration.zh-CN.md#定时与状态)。
 - 全局总控开着时只在 **轮到你** 页的 **运行情况** 里有自己的实况卡片，不在 **进行中** 里占一行。它停下来等你回话时在该页有一张卡片：这时巡检等着送给它。
 - 全局总控不会被自动换新，也不会因为闲置被自动关闭。
 

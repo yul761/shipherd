@@ -44,6 +44,7 @@ export interface HostRequests {
   /** 存文件对话框：defaultName 按「下载」目录拼默认路径。 */
   "dialog.save": { params: { defaultName: string; filters?: FileFilter[] }; result: { path: string | null } };
   "dialog.open": { params: { directory?: boolean; filters?: FileFilter[] }; result: { path: string | null } };
+  "app.notify": { params: { title: string; body: string }; result: null };
   "shell.openExternal": { params: { url: string }; result: null };
   /** 返回错误信息，空串是成功（和 shell.openPath 一样）。 */
   "shell.openPath": { params: { path: string }; result: string };

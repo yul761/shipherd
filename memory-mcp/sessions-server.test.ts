@@ -139,7 +139,7 @@ describe("shipherd-sessions for a feature coordinator (design 2026-10-26)", () =
     const list = (await server.handle({ jsonrpc: "2.0", id: 1, method: "tools/list" })) as { result: { tools: { name: string }[] } };
     expect(list.result.tools.map((t) => t.name)).toEqual([
       "list_tickets", "list_repos", "create_ticket", "start_session", "list_sessions", "session_activity", "end_session", "refresh_session",
-      "list_features", "create_feature", "reorder_features", "set_ticket_feature", "get_workflow", "set_workflow", "list_workflow_presets", "send_message",
+      "list_features", "create_feature", "reorder_features", "set_ticket_feature", "daily_brief", "get_workflow", "set_workflow", "list_workflow_presets", "send_message",
       "list_stacks", "stack_define", "stack_rebase", "stack_layer_mode", "ask_user", "report",
       "list_prs", "pr_assessment", "pre_review_status", "pre_review_run", "pre_review_queue", "pre_review_queue_act",
       "close_ticket", "reopen_ticket", "set_ticket_status", "list_followups", "resolve_followup",
@@ -587,7 +587,7 @@ describe("ask_user and report for every Shipherd session (BTL-190 2+3)", () => {
 });
 
 describe("shipherd-sessions for the Shipherd 总控 (BTL-190 5)", () => {
-  const NAMES = ["list_epics", "list_tickets", "list_prs", "list_sessions", "session_activity", "list_inbox", "send_message", "refresh_session", "progress_overview", "refresh_epic_summary", "metrics_overview", "pr_assessment", "list_features", "get_workflow", "set_workflow", "list_workflow_presets"];
+  const NAMES = ["daily_brief", "list_epics", "list_tickets", "list_prs", "list_sessions", "session_activity", "list_inbox", "send_message", "refresh_session", "progress_overview", "refresh_epic_summary", "metrics_overview", "pr_assessment", "list_features", "get_workflow", "set_workflow", "list_workflow_presets"];
 
   it("lists only read tools, send_message and refresh_session, plus ask_user and report, in both languages", async () => {
     expect(await tools(setup(2000, { shipherd: true }).server)).toEqual([...SHIPHERD_TOOLS, ...STACK_TOOLS, ...INBOX_TOOLS, ...PRE_REVIEW_TOOLS, PRE_REVIEW_ACT_TOOL, ...TICKET_TOOLS]);

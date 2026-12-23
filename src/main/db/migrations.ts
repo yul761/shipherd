@@ -1983,4 +1983,12 @@ export const MIGRATIONS: string[] = [
   CREATE INDEX session_messages_queued_at ON session_messages (queued_at);
   CREATE UNIQUE INDEX session_messages_queued_ref ON session_messages (ref) WHERE ref IS NOT NULL AND status = 'queued';
   `,
+  // 72（BTL-319）：每日简报的存档，一天一份，只留最近 14 天（代码里清）。
+  `
+  CREATE TABLE daily_briefs (
+    day TEXT PRIMARY KEY,
+    generated_at INTEGER NOT NULL,
+    payload TEXT NOT NULL
+  );
+  `,
 ];

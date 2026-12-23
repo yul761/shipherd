@@ -1,4 +1,5 @@
 import type { TicketGlance } from "../../shared/ticket-glance";
+import type { DailyBriefView } from "../../shared/daily-brief";
 import type { TurnBoard, TurnFilter, TurnSendReason } from "../../shared/turn";
 import type { MetricsOverview } from "../../shared/metrics";
 import type { BacktestActResult, BacktestAction, BacktestView } from "../../shared/backtest";
@@ -226,6 +227,7 @@ export interface IpcDeps {
   nowView: () => NowView;
   /** 「谁该动」看板（UI 重做第 1 层）；filter 为 null 是首页。 */
   turnBoard: (filter: TurnFilter | null) => TurnBoard;
+  dailyBrief: (day?: string) => DailyBriefView;
   /** 单个 ticket 的概览（agent 最后说的话、上下文占用、链根）。 */
   ticketGlance: (ticketKey: string) => TicketGlance;
   /** 首页「发给 agent」：只有 you/unattended 且 canSend 时才走现有的递送路径。 */
@@ -505,6 +507,7 @@ export function registerIpc(d: IpcDeps): void {
   handle(IPC.workflowTicket, (key: unknown) => d.workflow?.ticket(key) ?? null);
   handle(IPC.workflowFeature, (id: unknown) => d.workflow?.feature(id) ?? null);
   handle(IPC.shipherdView, () => d.sessionService.shipherdView());
+  handle(IPC.dailyBrief, (_e, day: unknown) => d.dailyBrief(typeof day === "string" && /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : undefined));
   handle(IPC.messagesList, (raw: unknown): MessageView[] => d.messages(messageScopeArg(raw)));
   handle(IPC.messagesDeliverNow, async (raw: unknown): Promise<DeliverNowResult> => {
     const r = await d.deliverNow(messageIdArg(raw));

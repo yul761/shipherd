@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
-import type { ShipherdView, OpenSessionResult } from "../../../shared/types";
+import type { NowTarget, ShipherdView, OpenSessionResult } from "../../../shared/types";
 import { api, reviewLessonsUi, ShipherdError } from "../api";
 import { reportError } from "../errors";
 import { S } from "../strings";
 import { defaultConvRoot } from "../ticket-view";
+import { DailyBriefPanel } from "./DailyBriefPanel";
 import { ControlConversation } from "./ControlConversation";
 import { Messages } from "./MessageList";
 import { ControlSplit } from "./ScopeParts";
@@ -43,6 +44,8 @@ function useShipherdView(): ShipherdView | null {
 interface Props {
   /** 打开时先切到这个 session 的终端（从首页卡片点进来时）。 */
   focusSession?: string | null;
+  /** 点开简报里的一条。 */
+  onOpen: (t: NowTarget) => void;
 }
 
 /**
@@ -58,7 +61,7 @@ async function openLessonSession(runId: number): Promise<OpenSessionResult> {
 }
 
 /** 总控页的版面：标题 + 一句话说明 + 左终端右对话。没有 tab。 */
-export function ShipherdLayout(p: { title: string; lede: string; meta?: ReactNode; left: ReactNode; right: ReactNode }) {
+export function ShipherdLayout(p: { title: string; lede: string; meta?: ReactNode; brief?: ReactNode; left: ReactNode; right: ReactNode }) {
   return (
     <div className="ticket-page shipherd-page">
       <header className="ticket-header">
@@ -66,6 +69,7 @@ export function ShipherdLayout(p: { title: string; lede: string; meta?: ReactNod
         {p.meta}
       </header>
       <p className="muted shipherd-intro">{p.lede}</p>
+      {p.brief}
       <ControlSplit page="shipherd" left={p.left} right={p.right} />
     </div>
   );
@@ -75,14 +79,14 @@ export function ShipherdLayout(p: { title: string; lede: string; meta?: ReactNod
  * Shipherd 总控页：左边是 Shipherd 总控的 session 和终端，右边是所有范围的汇报对话。
  * 没有仓库条：Shipherd 总控在自己的工作目录里，只读不改代码。
  */
-export function ShipherdPage({ focusSession }: Props) {
+export function ShipherdPage({ focusSession, onOpen }: Props) {
   const view = useShipherdView();
   // 取到数据再建终端面板：面板一开始就要知道哪些终端开着。
   if (!view) return <div className="ticket-page shipherd-page" />;
-  return <ShipherdArea view={view} focusSession={focusSession} />;
+  return <ShipherdArea view={view} focusSession={focusSession} onOpen={onOpen} />;
 }
 
-function ShipherdArea({ view, focusSession }: Props & { view: ShipherdView }) {
+function ShipherdArea({ view, focusSession, onOpen }: Props & { view: ShipherdView }) {
   const [error, setError] = useState<string | null>(null);
   const errorText = (e: unknown) => (e instanceof ShipherdError ? (S.createErrors[e.code] ?? e.message) : (e as Error).message);
   // 复盘分析 session 和 Shipherd 总控的共用一组终端：从复盘页「在 Claude 里打开」跳过来时，focusSession 是复盘分析 session。
@@ -101,6 +105,7 @@ function ShipherdArea({ view, focusSession }: Props & { view: ShipherdView }) {
     <ShipherdLayout
       title={S.shipherdTitle}
       lede={S.shipherdIntro}
+      brief={<DailyBriefPanel onOpen={onOpen} />}
       meta={<span className="muted" title={view.workspaceDir}>{S.labelled(S.shipherdWorkspace, view.workspaceDir)}</span>}
       left={
         <SessionArea

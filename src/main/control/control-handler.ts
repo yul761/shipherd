@@ -1,4 +1,6 @@
 import { basename } from "node:path";
+import { scopeBrief, type DailyBriefView } from "../../shared/daily-brief";
+import { briefForTool } from "../brief/brief-tool";
 import type { SessionActivity } from "../../shared/activity";
 import {
   sanitizeTask, taskMessage,
@@ -106,6 +108,8 @@ export interface ControlHandlerDeps {
   stacks?: StackControl;
   /** ticket 的关闭和后续事项（BTL-270）：close_ticket、reopen_ticket、set_ticket_status、list_followups、resolve_followup。不给时报「用不了」。 */
   ticketOps?: TicketControl;
+  /** 每日简报（BTL-319）：和全局总控页同一个入口；那一天没有存档时 brief 为 null。 */
+  dailyBrief?: (day?: string) => DailyBriefView;
   log?: (msg: string, err?: unknown) => void;
   /** 工作流程（BTL-273）：workflow_step_done 和总控的 get/set/list_workflow_presets。不给就报「没开」。 */
   workflow?: WorkflowControl;
@@ -525,6 +529,12 @@ export function controlHandler(d: ControlHandlerDeps): (req: ControlRequest, met
       if (!a) return fail(M().ctlPreReviewUnavailable);
       const v = a.view(req.pr, (key) => own.some((t) => t.key === key));
       return v ? ok(v) : fail(M().ctlNoSuchPr(req.pr));
+    }
+
+    if (req.op === "daily_brief") {
+      const v = d.dailyBrief?.(req.day);
+      if (!v) return fail(M().ctlBriefUnavailable);
+      return ok(briefForTool(v.brief && scopeBrief(v.brief, f.id), v.days));
     }
 
     if (req.op === "list_repos") {

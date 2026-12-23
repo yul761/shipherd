@@ -252,7 +252,7 @@ export function App() {
                 onGo={go}
               />
             )}
-            {route.page === "shipherd" && <ShipherdPage key={route.focusSession ?? ""} focusSession={route.focusSession} />}
+            {route.page === "shipherd" && <ShipherdPage key={route.focusSession ?? ""} focusSession={route.focusSession} onOpen={openTarget} />}
             {route.page === "all" && (
               <LiveAllWorkPage
                 key={route.section ?? ""}
