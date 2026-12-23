@@ -532,6 +532,19 @@ const ZH = {
   ctlPreReviewNoSuch: (id: number) => `预审 ${id} 不在队列里，或者不归你管（用 pre_review_queue 看 id）`,
   ctlPreReviewActFailed: (reason: string): string => (reason === "not_queued" ? "这次预审已经不在排队了（开跑了、做完了或者被取消了）" : reason === "not_found" ? "找不到这次预审" : "没做成，再试一次"),
   shipherdMessagePrefix: "全局总控发来的消息（你这一轮做完时的最后一段回复会转给它）：",
+  /** 额度用完（BTL-312）：换模型后让它接着做的那句、系统通知、给 epic 总控的信、没经模型确认的卡住理由。 */
+  limit: {
+    carryOn: (from: string | null, to: string): string => `（Shipherd：${from ?? "原来的模型"} 额度用完了，已换成 ${to}。接着做刚才没做完的事。）`,
+    titleBlocked: "额度用完，停住了",
+    titleSwitched: "额度用完，总控换了模型",
+    blocked: (who: string[], models: string[], resets: string | null): string =>
+      `${who.join("、")}：${models.join("、")} 的额度用完了，换不了别的，停住了。${resets === null ? "" : `${resets} 恢复。`}`,
+    switched: (who: string, from: string, to: string): string => `${who}：${from} 额度用完，已换成 ${to} 接着做。这个 session 之后重开也用 ${to}，不会自动换回去。`,
+    unknownModel: "默认模型",
+    account: "整个账号",
+    quietReason: (minutes: number): string => `已经 ${minutes} 分钟没有任何输出（没经模型确认）`,
+    quietAction: "打开终端看看",
+  },
   shipherdPatrolMessage:
     "【每日巡检】请做一次巡检：1. progress_overview 看整体进度和每个 PR 轮到谁，列出 CI 失败、要修改、可以合并的；2. list_inbox 看待你决定和最近的汇报；" +
     "3. list_epics、list_sessions 看有没有卡住、在等用户、很久没动的。需要 epic 总控跟进的，用 send_message 告诉它。" +
@@ -1394,6 +1407,18 @@ const EN: MainStrings = {
   ctlPreReviewNoSuch: (id: number) => `Pre-review ${id} is not in the queue, or is not yours (see the ids with pre_review_queue)`,
   ctlPreReviewActFailed: (reason: string): string => (reason === "not_queued" ? "That pre-review is no longer queued (it started, finished or was cancelled)" : reason === "not_found" ? "No such pre-review" : "It did not work; try again"),
   shipherdMessagePrefix: "Message from the global control (the last reply you write when you finish this turn goes back to it):",
+  limit: {
+    carryOn: (from: string | null, to: string): string => `(Shipherd: ${from ?? "the previous model"} hit its usage limit, switched to ${to}. Carry on with what you were doing.)`,
+    titleBlocked: "Stopped: usage limit reached",
+    titleSwitched: "Usage limit: the controller switched models",
+    blocked: (who: string[], models: string[], resets: string | null): string =>
+      `${who.join(", ")}: ${models.join(", ")} hit the usage limit with nothing to switch to, so it is stopped.${resets === null ? "" : ` Resets ${resets}.`}`,
+    switched: (who: string, from: string, to: string): string => `${who}: ${from} hit the usage limit, carried on with ${to}. This session keeps using ${to} when reopened; it does not switch back on its own.`,
+    unknownModel: "the default model",
+    account: "the whole account",
+    quietReason: (minutes: number): string => `No output for ${minutes} minutes (not confirmed by a model)`,
+    quietAction: "Open the terminal and look",
+  },
   shipherdPatrolMessage:
     "[Daily patrol] Please do a patrol: 1. progress_overview for the overall progress and whose turn each PR is, and list those with failing CI, requested changes, or ready to merge; 2. list_inbox for what needs the user's decision and recent reports; " +
     "3. list_epics and list_sessions for anything stuck, waiting on the user or idle for long. Where an epic coordinator should follow up, tell it with send_message. " +

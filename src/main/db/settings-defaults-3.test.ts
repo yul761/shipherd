@@ -19,7 +19,7 @@ describe("3.0.0 defaults: nothing new acts on its own", () => {
 
   it("keeps every new master switch off", () => {
     for (const key of [
-      "routingAutoSwitch", "backgroundPriority", "hibernateEnabled", "memoryPressureEnabled", "sharedMcp", "winBundledConpty",
+      "backgroundPriority", "hibernateEnabled", "memoryPressureEnabled", "sharedMcp", "winBundledConpty",
       "refreshMemoryMb", "preReviewEnabled", "lessonsAutoAdmit", "lessonsPrinciples", "lessonsCoreGuide", "lessonsMergeAuto",
       "interruptChoiceRule", "interruptChoiceDefaults", "interruptSelfServe", "notifyDetails", "configBackupIntervalDays",
       "sessionMaxRunning", "showOutsideSessions", "autoResumeAfterRestart",
@@ -31,6 +31,8 @@ describe("3.0.0 defaults: nothing new acts on its own", () => {
     expect(SETTING_DEFAULTS.automationLevel).toBe("manual");
     // 唯一的例外（BTL-253，计划 BTL-250 第 2 条）：更新检查默认开。它只读（gh api …/releases/latest），不在 GitHub 上留下任何东西。
     expect(SETTING_DEFAULTS.updateCheckEnabled).toBe("1");
+    // BTL-312：额度用完自动换下一档接着做，按用户要求默认开。只换这个 session 的模型，每次都留记录。
+    expect(SETTING_DEFAULTS.routingAutoSwitch).toBe("1");
     // BTL-272：信息流转按用户要求默认开。只写记忆和信箱、改 Shipherd 自己的状态（能撤销），不在 GitHub 上动任何东西；关 PR 一律先问。
     expect(SETTING_DEFAULTS.flowExtract).toBe("1");
     expect(SETTING_DEFAULTS.flowAutoApply).toBe("1");

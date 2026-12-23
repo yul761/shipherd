@@ -552,6 +552,7 @@ button.danger { border-color: var(--danger); color: var(--danger); }
 .routing-settings pre.sample { margin: 0 0 2px; max-height: 6em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11.5px; }
 .routing-settings label.check { display: inline-flex; gap: 4px; align-items: center; }
 .session-limit { display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.session-limit[data-testid="session-switched"] { flex-wrap: nowrap; white-space: nowrap; flex: none; font-size: 12px; }
 .perf-tips { margin: 4px 0 0; padding-left: 18px; color: var(--muted); font-size: 12.5px; }
 .perf-tips li { margin: 3px 0; }
 .segmented { display: inline-flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }

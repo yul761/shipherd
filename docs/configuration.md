@@ -309,7 +309,7 @@ A result from a lower tier than the task asked for is marked as a fallback in us
 
 A coordinator's `start_session` takes a tier (`high`, `mid`, `low`) or a model name, and the old `opus` and `sonnet` still work. Shipherd picks a healthy model of that tier and returns the model it actually used. An unknown name is refused before any terminal opens. If your `claude` doesn't support `--model`, sessions open without it.
 
-When a session hits a limit, its row shows the limit and a **Switch to next tier and continue** button. The button ends the terminal and resumes the same conversation with `--resume` and the next model's `--model`. With `routingAutoSwitch` on, Shipherd switches right away.
+When a session hits a limit on one model (Fable, Opus, Sonnet or Haiku named in the message, or a spend or credit limit), Shipherd ends the terminal, resumes the same conversation on the next model with `--resume` and `--model`, and tells it to carry on. This works without a model registry (fable → opus → sonnet → haiku), and the session keeps the new model when reopened. A limit that names no model steps down once. An account-wide limit (5-hour, weekly) is not switched: you get one system notification and one card on **Your turn**, and the epic coordinator gets a message about its ticket sessions. With `routingAutoSwitch` off, the row shows a **Switch to next tier and continue** button instead.
 
 ### Spending
 
@@ -320,7 +320,7 @@ When a session hits a limit, its row shows the limit and a **Switch to next tier
 | Period start day | `routingPeriodStartDay` | `1` | 1 to 28, the day of the month a quota period begins (local time). |
 | Effort | `routingEffort` | empty | A JSON object from a task id or a tier to `low`, `medium`, `high`, `xhigh` or `max`, passed as `--effort` when your `claude` supports it. A task entry wins over its tier's. |
 | Concurrency caps | `routingMaxConcurrent` | empty | A JSON object from a tier to a whole number of background calls that may run on it at once, for example `{"high": 1}`. |
-| Auto-switch sessions | `routingAutoSwitch` | `0` (off) | `1` or `0`. When on, a session that hits a limit switches to the next tier at once instead of showing the button. |
+| Auto-switch sessions | `routingAutoSwitch` | `1` (on) | `1` or `0`. When on, a session that hits a model limit switches to the next tier at once instead of showing the button. |
 
 Spend by model and by task, health per model and the fallback event log are on the same page. The **Your turn** page shows a model limit or a fallback while it lasts.
 

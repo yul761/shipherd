@@ -192,22 +192,22 @@ test("a session that hits a limit shows the badge, the notice and the Health ent
 
   // 2. 首页：一张「Shipherd 要你点一下」的卡片，是这个 session 的用量提醒，点“打开会话”回到它。
   await homeButton(page).click();
-  const card = page.getByTestId("turn-card").filter({ has: page.getByTestId("now-notice-session_limited") });
+  const card = page.getByTestId("turn-card").filter({ has: page.getByTestId("now-notice-limit_blocked") });
   await expect(card.locator(".turn-tag")).toHaveText(S.hm.kind.shipherd);
-  const sessionNotice = page.getByTestId("now-notice-session_limited");
-  await expect(sessionNotice).toContainText(S.limitKind.usage_limit);
+  const sessionNotice = page.getByTestId("now-notice-limit_blocked");
+  await expect(sessionNotice).toContainText("整个账号 的额度用完了");
   await sessionNotice.getByRole("button", { name: S.noticeOpen, exact: true }).click();
   await expect(shipherd).toBeVisible();
   await expect(shipherd.locator(".terminal-wrap:visible")).toHaveCount(1);
   await expect.poll(() => terminalText(page)).toContain("hit your limit");
 
-  // 3. 账号受限的提醒（session_limited 只有“打开会话”）点“查看状态”：跳到设置 › 健康检查（可用性一块在这个 tab 里，
+  // 3. 同一张卡片上点“查看状态”：跳到设置 › 健康检查（可用性一块在这个 tab 里，
   //    不用滚就看得到），状态受限，来源是会话。先从侧栏进一次「基本」：上次停在别的 tab 也要跳到健康检查。
   const block = page.getByTestId("claude-availability");
   await openSettingsTab(page, "basic");
   await expect(block).toHaveCount(0);
   await homeButton(page).click();
-  await page.getByTestId("now-notice-claude_limited").getByRole("button", { name: S.noticeHealth, exact: true }).click();
+  await page.getByTestId("now-notice-limit_blocked").getByRole("button", { name: S.noticeHealth, exact: true }).click();
   await expect(page.getByTestId("settings-tab-health")).toHaveAttribute("aria-selected", "true");
   await expect(block).toBeInViewport();
   await expect(block.locator("h3")).toHaveText(S.availabilityTitle);

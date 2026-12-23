@@ -11,6 +11,8 @@ function shipherdSentence(n: NowNotice, t: UiStrings["turn"]["shipherd"]): strin
     case "claude_limited":
     case "model_unavailable":
     case "session_limited":
+    case "limit_blocked":
+    case "model_switched":
     case "ci_undelivered":
     case "cost":
     case "intake":
@@ -49,6 +51,7 @@ export function turnSentence(turn: Turn, _item: TurnItem, s: UiStrings): string 
     case "external":
       if (turn.kind === "awaiting_review") return t.external.awaitingReview(turn.names);
       if (turn.kind === "stack_below") return t.external.stackBelow(turn.names);
+      if (turn.kind === "limit_wait") return t.external.limit_wait;
       return t.external[turn.kind];
     case "done":
       return turn.kind === "closed" ? t.closed : t.done;
@@ -64,6 +67,7 @@ export function turnSentence(turn: Turn, _item: TurnItem, s: UiStrings): string 
  */
 export function externalWho(turn: Extract<Turn, { owner: "external" }>, s: UiStrings): string {
   if (turn.kind === "stack_below") return s.hm.whoStackBelow;
+  if (turn.kind === "limit_wait") return s.hm.whoLimit;
   if (turn.names.length > 0) return turn.names.join(s.lay.nameSep);
   return turn.kind === "ci_running" ? s.hm.whoCi : s.hm.whoExternal;
 }

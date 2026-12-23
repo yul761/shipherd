@@ -1803,6 +1803,113 @@ describe("the live window's signals (BTL-190 7)", () => {
       expect(hits).toEqual([AT_MS, AT_MS + 2 * MIN]);
     });
 
+    // BTL-312
+    const real = (text: string, timestamp = AT, model = "claude-opus-5-6") => [
+      { type: "assistant", timestamp, message: { model, stop_reason: "tool_use", content: [{ type: "text", text: "working" }] } },
+      { type: "assistant", timestamp, isApiErrorMessage: true, error: "rate_limit", apiErrorStatus: 429, message: { model: "<synthetic>", stop_reason: "stop_sequence", content: [{ type: "text", text }] } },
+    ];
+
+    it("passes on the model the transcript was really using", async () => {
+      const models: (string | null)[] = [];
+      const h = harness({ onLimit: (_id, _hit, _at, model) => models.push(model) });
+      h.setClock(AT_MS + MIN);
+      h.openSession("s1");
+      h.transcript("s1", say("go"), ...real("You've hit your Opus limit"));
+      await h.beat();
+      expect(models).toEqual(["claude-opus-5-6"]);
+    });
+
+    it("an older limit whose reset is still ahead is reported, unless the session has moved to another model", async () => {
+      for (const [model, expected] of [[null, 1], ["opus", 1], ["sonnet", 0]] as const) {
+        const hits: unknown[] = [];
+        const h = harness({ onLimit: (...a) => hits.push(a) });
+        h.setClock(AT_MS + 30 * MIN);
+        h.openSession("s1", { model });
+        h.transcript("s1", say("go"), ...real("You've hit your weekly limit · resets 8pm (UTC)"));
+        await h.beat();
+        expect(hits, String(model)).toHaveLength(expected);
+      }
+    });
+
+    it("a reply after the limit means the session got going again", async () => {
+      const back: string[] = [];
+      const h = harness({ onLimit: () => undefined, onRecovered: (id) => back.push(id) });
+      h.setClock(AT_MS + MIN);
+      h.openSession("s1");
+      h.transcript("s1", say("go"), limitEntry(AT));
+      await h.beat();
+      expect(back).toEqual([]);
+      const later = new Date(AT_MS + 2 * MIN).toISOString();
+      h.transcript("s1", say("again", later), done(later));
+      await h.beat();
+      await h.beat();
+      expect(back).toEqual(["s1"]);
+    });
+
+    it("logs an API error it cannot recognise, once", async () => {
+      const h = harness();
+      h.openSession("s1");
+      h.transcript("s1", say("go"), { ...limitEntry(AT), message: { model: "<synthetic>", content: [{ type: "text", text: "API Error: flux capacitor drained" }] } });
+      await h.beat();
+      await h.beat();
+      expect(h.logs.filter((l) => l.includes("flux capacitor drained"))).toHaveLength(1);
+    });
+
+    it("a limit that only shows as a terminal dialog is reported once per appearance", async () => {
+      const hits: [string, string][] = [];
+      const lines = ["You've hit your Opus limit · resets 3pm", "What do you want to do?", "❯ 1. Stop and wait for limit to reset", "  2. Switch model"];
+      const h = harness({ onLimit: (id, hit) => hits.push([id, hit.message]) });
+      h.deps.pty.screenLines = (id) => (h.screens.get(id) ?? "").split("\n");
+      h.openSession("s1");
+      h.screens.set("s1", lines.join("\n"));
+      await h.beat();
+      await h.beat();
+      expect(hits).toEqual([["s1", "You've hit your Opus limit · resets 3pm"]]);
+    });
+
+    it("a limit seen only as a dialog also counts as recovered on the next reply", async () => {
+      const back: string[] = [];
+      const h = harness({ onLimit: () => undefined, onRecovered: (id) => back.push(id) });
+      h.deps.pty.screenLines = (id) => (h.screens.get(id) ?? "").split("\n");
+      h.setClock(AT_MS);
+      h.openSession("s1");
+      h.screens.set("s1", "❯ 1. Stop and wait for limit to reset\n  2. Switch model");
+      await h.beat();
+      h.screens.set("s1", "");
+      h.setClock(AT_MS + 2 * MIN);
+      const later = new Date(AT_MS + MIN).toISOString();
+      h.transcript("s1", say("again", later), done(later));
+      await h.beat();
+      await h.beat();
+      expect(back).toEqual(["s1"]);
+    });
+
+    it("screen text that merely talks about limits is not a dialog", async () => {
+      const hits: unknown[] = [];
+      const h = harness({ onLimit: (...a) => hits.push(a) });
+      h.deps.pty.screenLines = () => ["  85: // You've hit your Opus limit", '  86: "Stop and wait for limit to reset"'];
+      h.openSession("s1");
+      await h.beat();
+      expect(hits).toEqual([]);
+    });
+
+    it("the judge call failing still marks the session stuck, saying it was not confirmed", async () => {
+      for (const fail of ["null", "throw"] as const) {
+        const h = harness({
+          unconfirmedStuck: (minutes) => ({ stuck: true, reason: `quiet ${minutes}m, not confirmed`, action: "look" }),
+          ...(fail === "throw" && { judge: () => Promise.reject(new Error("limit")) }),
+        });
+        h.openSession("s1");
+        h.busy("s1");
+        await h.checks(3);
+        if (fail === "null") h.judgeResults[0](null);
+        await flush();
+        await flush();
+        expect(h.monitor.get("s1"), fail).toMatchObject({ stuck: true, reason: expect.stringContaining("not confirmed"), action: "look" });
+        expect(h.stuckInfos, fail).toHaveLength(1);
+      }
+    });
+
     it("activity carries the limit", async () => {
       const h = harness();
       h.openSession("s1");

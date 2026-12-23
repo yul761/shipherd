@@ -35,7 +35,7 @@ test("a PR someone asked you to review shows up on the turn board", async ({ mak
   expect(unsupportedGhCalls(s)).toEqual([]);
 });
 
-/** Shipherd 总控撞了用量上限：turn:board 里有一条不属于 ticket 的 you/shipherd session_limited（首页的「Shipherd 要你点一下」）。 */
+/** Shipherd 总控撞了用量上限：turn:board 里有一条不属于 ticket 的 you/shipherd limit_blocked（账号级的换不了，一次限额一张卡，BTL-312）。 */
 test("the Shipherd session hitting its usage limit is on the turn board", async ({ makeSandbox, launch }) => {
   const s = makeSandbox();
   s.env = { SHIPHERD_ACTIVITY_TICK_MS: "200" };
@@ -48,9 +48,9 @@ test("the Shipherd session hitting its usage limit is on the turn board", async 
   await page.keyboard.type("/fake-limit You've hit your limit · resets 3pm (UTC)");
   await page.keyboard.press("Enter");
   await expect.poll(() => terminalText(page)).toContain("hit your limit");
-  const limited = async () => (await board(page)).value.items.find((i) => i.turn.kind === "shipherd" && i.turn.notice.kind === "session_limited");
+  const limited = async () => (await board(page)).value.items.find((i) => i.turn.kind === "shipherd" && i.turn.notice.kind === "limit_blocked");
   await expect.poll(async () => (await limited())?.turn, { timeout: 20_000 }).toMatchObject({
-    owner: "you", kind: "shipherd", notice: { kind: "session_limited", target: { page: "shipherd" }, limit: { kind: "usage_limit" } },
+    owner: "you", kind: "shipherd", notice: { kind: "limit_blocked", target: { page: "shipherd" } },
   });
   expect(await limited()).toMatchObject({ ticketKey: null, pr: null });
 });

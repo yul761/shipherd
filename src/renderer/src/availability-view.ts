@@ -68,6 +68,8 @@ function noticeTextAll(n: NowNotice, S: UiStrings, now: number, reviewLessons: b
       const line = limitLine(n.limit, S, now);
       return { text: n.title === null ? line : S.noticeSessionLimited(n.title, line), actions: ["open"] };
     }
+    case "limit_blocked": return { text: S.noticeLimitBlocked(n.models.join(", "), n.titles.join(", "), n.resetsAt === null ? null : resetClock(n.resetsAt, now)), actions: ["open", "health", "dismiss"] };
+    case "model_switched": return { text: S.noticeModelSwitched(n.title, n.from, n.to, resetClock(n.at, now)), actions: ["open", "dismiss"] };
     case "approval": return { text: S.noticeApproval(n.title, n.startup === true), actions: ["open"] };
     case "ci_undelivered": {
       const c = n.ci;

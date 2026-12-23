@@ -231,6 +231,10 @@ import { HealedTurns, IdleEvidence } from "../sessions/idle-evidence";
 import { isControllerOf } from "../mailbox/controller";
 import { deliveryNeedsYou, judgeNeedsYou, NeedsYouTracker, type NeedsYouHead } from "../sessions/needs-you";
 import { buildNowView } from "../now/now-view";
+import { withLimitNotices } from "../now/limit-notices";
+import { LimitReporter } from "../routing/limit-reporter";
+import { limitedModel, limitScope } from "../routing/limit-scope";
+import { clockText } from "../util/clock-text";
 import { nowSource, recentMerges } from "../now/now-source";
 import { TurnService } from "../turn/turn-service";
 import { turnCoordinators as turnCoordinatorsOf } from "../turn/coordinators";
@@ -1545,19 +1549,27 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     // transcript 显示这一轮没经过 Stop 就结束了（Esc 打断、API / 限额错误）：Claude Code 不触发 Stop，不记成在等输入的话，
     // 之后往里发消息、闲置自动关闭都认为它还在忙。at 之后已经有输入（UserPromptSubmit）就不动。
     onTurnEnd: (id, at) => onTurnEndedWithoutStop({ sessions, notify, stopped: sessionStopped }, id, at),
-    onLimit: (id, hit, at) => {
-      availability.report({ ...hit, at, source: "session", job: null, sessionId: id });
-      // 配置了路由：把撞限记到这个 session 的模型上（usage_limit 一般是整个账号的）。
+    // 撞限（BTL-312）：记健康状态 → 能换就换 → 告诉该知道的人。
+    onLimit: (id, hit, at, transcriptModel) => {
+      const account = hit.kind === "usage_limit" && limitScope(hit.message) === "account";
+      // 只是某个模型用完了不算 Claude 用不了：别的模型照常，不暂停后台任务、不出那张全局限额卡。
+      if (account || hit.kind !== "usage_limit") availability.report({ ...hit, at, source: "session", job: null, sessionId: id });
       try {
         // 换模型之前的那条报错（恢复后又被读到）不再记到新模型上。
-        if (!switcher.staleHit(id, at)) {
-          routing.onSessionLimit(sessions.head(id)?.model ?? null, hit, hit.kind === "usage_limit");
-          switcher.noteLimit(id, hit, at);
-        }
+        if (switcher.staleHit(id, at)) return;
+        const head = sessions.head(id);
+        routing.onSessionLimit(limitedModel(hit.message, transcriptModel, head?.model ?? null), hit, account);
+        // 复盘之类的后台 session 重开不了，不换。
+        if (!head || !(head.shipherd || head.ticketKey || head.featureId !== null)) return;
+        void switcher.noteLimit(id, hit, at, transcriptModel)
+          .then((outcome) => limits.report(head.id, hit, outcome))
+          .catch((e: unknown) => logger("routing: handling a session limit failed", e));
       } catch (e) {
         logger("routing: recording a session limit failed", e);
       }
     },
+    onRecovered: (id) => limits.resolved(id),
+    unconfirmedStuck: (minutes) => ({ stuck: true, reason: M().limit.quietReason(minutes), action: M().limit.quietAction }),
     log: logger,
   });
   /**
@@ -1703,7 +1715,46 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     nextModel: (m) => routing.nextModel(m),
     autoSwitch: () => routing.autoSwitch(),
     now: Date.now, onChange: () => notify(), log: logger,
-    onSwitched: (id, from, to) => routing.event("session_switch", { model: from, toModel: to, detail: id }),
+    onSwitched: (id, from, to, reason) => {
+      routing.event("session_switch", { model: from, toModel: to, detail: id });
+      if (reason === "limit") limits.resolved(id);
+    },
+    continueWork: (termId, from, to) => {
+      submitTask(termId, M().limit.carryOn(from, to)).catch((e: unknown) => logger("routing: asking the switched session to carry on failed", e));
+    },
+  });
+  // 撞限之后告诉谁（BTL-312）：系统通知、「轮到你」一张卡、ticket session 的上级总控信箱里一条。
+  const limits = new LimitReporter({
+    session: (id) => {
+      const h = sessions.head(id);
+      if (!h) return null;
+      const ticket = h.ticketKey ? tickets.get(h.ticketKey) : null;
+      const featureId = ticket?.featureId ?? h.featureId;
+      const target: NowTarget = h.shipherd ? { page: "shipherd", sessionId: h.id }
+        : h.ticketKey ? { page: "ticket", key: h.ticketKey, sessionId: h.id }
+        : { page: "feature", id: featureId!, sessionId: h.id };
+      const title = h.ticketKey ?? (featureId !== null ? (features.get(featureId)?.name ?? "") : "Shipherd");
+      return { id: h.id, title, ticketKey: h.ticketKey, featureId, coordinator: !h.ticketKey, target };
+    },
+    controllerOf: (s) => {
+      if (s.coordinator || s.featureId === null) return null;
+      return sessionService.runningCoordinator(s.featureId)?.id
+        ?? sessions.listFeatureCoordinators(s.featureId).find((x) => x.coordinator && x.replacedBy === null && !x.dismissed)?.id ?? null;
+    },
+    mail: (to, featureId, body, s) => void mailbox.send({ kind: "limit", from: null, to, featureId, body: sanitizeTask(body), ref: `limit:${s.id}` }),
+    system: (title, body) => H.notice("notify.system", { title, body }),
+    text: {
+      title: (blocked) => (blocked ? M().limit.titleBlocked : M().limit.titleSwitched),
+      blocked: (who, models, resetsAt) => M().limit.blocked(who, models, resetsAt === null ? null : clockText(resetsAt)),
+      switched: (who, from, to) => M().limit.switched(who, from, to),
+      get unknownModel() {
+        return M().limit.unknownModel;
+      },
+      get account() {
+        return M().limit.account;
+      },
+    },
+    now: Date.now, onChange: () => notify(), log: logger,
   });
   // 上次退出时终端还开着（退出事件来得比关数据库晚）：那时没删掉的空 session 在这里补删。
   try {
@@ -2120,7 +2171,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     },
     nextModel: (m) => routing.nextModel(m),
     switchModel: async (headId, model) => {
-      const r = await switcher.switch(headId, model);
+      const r = await switcher.switch(headId, model, undefined, "cost");
       return r.ok ? { ok: true, model: r.model } : { ok: false, reason: r.reason };
     },
     busy: (headId) => sessions.head(headId)?.waitingForInput === false,
@@ -3901,7 +3952,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
   });
   /** 「现在」页和「谁该动」看板共用的一份 Shipherd 提醒。 */
   const currentNotices = (): NowNotice[] =>
-    collectNotices({
+    withLimitNotices(limits.card(), switcher.switches(), (id) => limits.session(id), collectNotices({
       built: buildNotices({
         availability: availability.view(),
         recentRuns: lessonRuns.recentFinished(20),
@@ -3917,7 +3968,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
       intake: intakeNotices(intake.notices()),
       behalf: inboxService.behalfNotices((key) => tickets.get(key)?.title ?? null),
       infoflow: infoflow.notices(),
-    });
+    }));
   // 请你 review 的 PR（UI 重做第 1 层，计划 R9）：gh search 的结果整体替换进 review_requests。
   const reviewRequests = new ReviewRequestsRepo(db);
   let unbindReviewFocus: (() => void) | null = null;
@@ -3986,6 +4037,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
       return r;
     },
     notices: currentNotices,
+    limitWaiting: (id) => limits.covers(id),
     reviews: () => reviewRequests.list(),
     reviewScope: () => (settings.get("reviewRequestScope") === "registered" ? "registered" : "all"),
     registeredSlugs: () => [...lessonsRepo.repos().map((r) => r.slug), ...ticketPrs.slugs()],
@@ -4385,7 +4437,9 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
       },
     }),
     availability,
-    routing, switcher,
+    routing,
+    // 点了知道了：那张卡片里也去掉。
+    switcher: { switch: (id, model) => switcher.switch(id, model), views: () => switcher.views(), dismiss: (id) => { switcher.dismiss(id); limits.resolved(id); } },
     cost: {
       breakers: () => costBreakerInst.views(),
       view: (scope) => ({ policy: costPolicy.view(scope), layers: costPolicy.layers(), breakers: costBreakerInst.views(), events: costRepoInst.events({ limit: 50 }) }),

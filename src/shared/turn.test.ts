@@ -173,6 +173,11 @@ describe("sessionTurn", () => {
       owner: "you", kind: "shipherd", notice: { kind: "approval", target: { page: "ticket", key: "BTL-1", sessionId: "s" }, title: "登录", startup: true },
     });
   });
+  it("covered by the one usage-limit card: waits for the reset instead of asking for you again (BTL-312)", () => {
+    const limit = { kind: "usage_limit" as const, resetsAt: null, message: "limit" };
+    expect(sessionTurn(ses({ activity: act({ kind: "command", limit }), limitWaiting: true })).turn).toEqual({ owner: "external", kind: "limit_wait", names: [] });
+    expect(sessionTurn(ses({ activity: null, limitWaiting: true, ask: { id: 1, question: "q", options: [], at: 1 } })).turn).toMatchObject({ kind: "answer" });
+  });
   it("only the four sources are stuck", () => {
     expect(sessionTurn(ses({ needsYou: { reason: "缺 API key", category: "missing_info" } })).turn).toMatchObject({ kind: "stuck", source: "needs_you", detail: "缺 API key" });
     expect(sessionTurn(ses({ activity: act({ kind: "command", stuck: true, reason: "20 分钟没输出" }) })).turn).toMatchObject({ kind: "stuck", source: "silent" });

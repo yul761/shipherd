@@ -264,6 +264,8 @@ export interface RoutingView {
 
 /** 交互 session 撞限的提示（session 行和「现在」页）。 */
 export interface SessionLimitView {
+  /** 有值：这一行是“换过模型”的记录（model 是换之前的），不是撞限提示。 */
+  switched?: { to: string; at: number };
   sessionId: string;
   model: string | null;
   kind: LimitKind;
