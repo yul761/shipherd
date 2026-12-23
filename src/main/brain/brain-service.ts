@@ -4,7 +4,6 @@ import { effectiveStatus, type Feature, type Session, type Ticket } from "../../
 import type { EpicArchiveEntry } from "../db/epic-archive-repo";
 import type { FlowItemRow } from "../db/infoflow-repo";
 import { maskSecrets } from "../infoflow/secrets";
-import { featureOf } from "../mailbox/broadcast";
 import { brainEpicScope, brainScopeOf, brainTicketScope, GLOBAL_SCOPE, statecoreScopeOf } from "./brain-scope";
 import { BRAIN_REMEMBER_MAX, isBrainRememberKind, type BrainKind } from "../../shared/brain";
 import { brainTarget, brainWritable, type BrainCaller } from "./brain-search";
@@ -62,6 +61,11 @@ interface NoteHint {
 
 const SCOPES_REFRESH_MS = 5000;
 const defaultPause = () => new Promise<void>((r) => setTimeout(r, 20));
+
+/** 这个 session 属于哪个 epic：ticket session 看 ticket 的，总控和修复 session 看自己的 featureId。 */
+function featureOf(d: { ticketFeature(ticketKey: string): number | null }, s: { ticketKey: string | null; featureId: number | null }): number | null {
+  return s.ticketKey !== null ? d.ticketFeature(s.ticketKey) : s.featureId;
+}
 
 /**
  * 大脑账本的写入口（BTL-280 第 1 步，设计 §2.2）。都挂在已有路径上，不新增抽取：

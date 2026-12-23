@@ -67,7 +67,7 @@ export function Notice({ notice: n, now, onOpen, onGo }: { notice: NowNotice; no
         void api.backtestAct({ op: "undo", batchId: n.batchId }).then((r) => setResult(r.ok ? S.bt.undone : btError(r.error, S)), reportError);
       } else if (a === "dismiss") void api.backtestAct({ op: "dismissNotice", eventId: n.eventId }).catch(reportError);
     } else if (n.kind === "flow_proposal" || n.kind === "flow_synced" || n.kind === "flow_partial") {
-      // 信息流转（BTL-272）：结果在下一次刷新时体现（提醒消失、或者剩下的原因更新）；没做成的写一句。
+      // 同步状态变化（BTL-272）：结果在下一次刷新时体现（提醒消失、或者剩下的原因更新）；没做成的写一句。
       setResult(null);
       const what = a === "flowApply" ? "apply" : a === "flowReject" ? "reject" : a === "flowRetry" ? "retry" : a === "flowAccept" ? "accept" : a === "undo" ? "undo" : "dismiss";
       void api.infoflowAct(n.actionId, what).then((ok) => ok || setResult(S.infoflow.actFailed), reportError);

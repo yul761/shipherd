@@ -270,8 +270,6 @@ export const IPC = {
   /** 信箱（BTL-269）：用户在消息列表里点「现在送进去」：参数是消息 id，返回 DeliverNowResult。 */
   messagesDeliverNow: "messages:deliverNow",
   /** 信息流转（BTL-272）：抽出来的要点、原话、对同步的状态变化照做 / 不用 / 撤销 / 知道了。 */
-  infoflowList: "infoflow:list",
-  infoflowTurn: "infoflow:turn",
   infoflowAct: "infoflow:act",
   // 工作流程（BTL-273）：设置页的分层（读、改一层），ticket 首页和 epic 页的流程条（读）。
   workflowState: "workflow:state",
@@ -319,7 +317,7 @@ export const INVOKE_CHANNELS: readonly string[] = [
   IPC.diagSnapshot, IPC.diagExport,
   IPC.feedbackOpen, IPC.feedbackDiagPreview, IPC.feedbackDiagSave,
   IPC.messagesDeliverNow,
-  IPC.infoflowList, IPC.infoflowTurn, IPC.infoflowAct,
+  IPC.infoflowAct,
   IPC.workflowState, IPC.workflowSet, IPC.workflowTicket, IPC.workflowFeature,
   IPC.mobileView, IPC.mobileSetEnabled, IPC.mobileSetRelay, IPC.mobilePair, IPC.mobileCancelPair, IPC.mobileUnpair, IPC.mobileAudit,
 ];

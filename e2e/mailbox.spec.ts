@@ -130,10 +130,10 @@ test("a busy coordinator gets queued messages at its next tool call, merged into
 });
 
 /**
- * epic 总控的 send_message 只发给自己管的 session（BTL-245）；总控存进 epic 记忆的约定推给同一个 epic 里别的 session，不推给自己。
- * 子 session 停着：两条都经安全输入送进去。
+ * epic 总控的 send_message 只发给自己管的 session（BTL-245）；总控存进 epic 记忆的约定不再推给别的 session（BTL-316）。
+ * 子 session 停着：消息经安全输入送进去。
  */
-test("a coordinator messages its ticket session, and its convention reaches the session but not itself", { tag: "@smoke" }, async ({ makeSandbox, launch }) => {
+test("a coordinator messages its ticket session; a convention it saves to the epic memory is not pushed to the session", { tag: "@smoke" }, async ({ makeSandbox, launch }) => {
   test.setTimeout(180_000);
   const s = makeSandbox();
   s.env = { SHIPHERD_ACTIVITY_TICK_MS: "200", SHIPHERD_GATE_TYPING_QUIET_MS: "1000" };
@@ -175,12 +175,10 @@ test("a coordinator messages its ticket session, and its convention reaches the 
   expect(JSON.parse(sent.text)).toMatchObject({ delivery: "delivered", sessionId: child });
   await expect.poll(childGot, { timeout: 30_000 }).toContain("表单用 v2 接口");
 
-  // 总控存一条约定：推给子 session，自己的下一次工具调用不带。
+  // 总控存一条约定：不往别的 session 推（BTL-316），要它知道就用 send_message 明说。
   await typeLine(page, '/fake-tool mcp__shipherd-feature__remember {"text":"金额一律用分"}');
-  await expect.poll(childGot, { timeout: 30_000 }).toContain("金额一律用分");
-  expect(childGot()).toContain("【约定 · epic payment 的总控】");
-  await typeLine(page, '/fake-tool Read {"file_path":"a.ts"}');
-  await expect.poll(() => terminalText(page)).toContain("tool Read");
-  await page.waitForTimeout(800);
+  await expect.poll(() => terminalText(page)).toContain("tool mcp__shipherd-feature__remember");
+  await page.waitForTimeout(3000);
+  expect(childGot()).not.toContain("金额一律用分");
   expect(contexts(s).join("\n")).not.toContain("金额一律用分");
 });

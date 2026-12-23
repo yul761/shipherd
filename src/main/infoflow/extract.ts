@@ -8,8 +8,8 @@ import { currentLang } from "../i18n";
 import { maskSecrets, SECRET_MASK } from "./secrets";
 
 /**
- * 信息流转（BTL-272）：请低档模型（任务 conv_relay）从一轮对话里抽要点。
- * 不给任何工具；模型的输出一律当作不可信：逐条校验，坏的条目丢掉，整体不成形就当这一轮没抽到（不写、不发、不执行）。
+ * 信息流（BTL-272）：请低档模型（任务 conv_relay）从一轮对话里抽要点。
+ * 不给任何工具；模型的输出一律当作不可信：逐条校验，坏的条目丢掉，整体不成形就当这一轮没抽到（不写、不执行）。
  */
 
 /** 模型看到的上下文：这一轮是谁的、能指向哪些 ticket / epic / feature。 */
@@ -20,6 +20,8 @@ export interface ExtractContext {
   tickets: { key: string; title: string | null; epicId: number | null; feature: string | null; status: string }[];
   /** 各 epic 里的 feature（内部叫 block）。 */
   features: { id: number; epicId: number; name: string }[];
+  /** 账本里这个范围已经记下的决定、约定、限制（新的在前）：同一件事换个说法不要再抽。 */
+  known?: string[];
 }
 
 const ChangeSchema = z.object({
@@ -89,7 +91,7 @@ export function parseExtraction(value: unknown): ParseResult {
       continue;
     }
     const v = p.data;
-    // 要点会写进记忆、发进信箱、存进库：text、quote、reason 里认得出的 token、密码、私钥一律打码；打完码只剩占位符的整条丢掉。
+    // 要点会写进记忆和账本、存进库：text、quote、reason 里认得出的 token、密码、私钥一律打码；打完码只剩占位符的整条丢掉。
     const text = safe(v.text, FLOW_TEXT_LIMIT);
     if (!text || text.split(SECRET_MASK).join("").replace(/[\s\p{P}]/gu, "").length < 2 || !Number.isFinite(v.confidence)) {
       dropped++;
@@ -106,7 +108,7 @@ export function parseExtraction(value: unknown): ParseResult {
       confidence: Math.min(1, Math.max(0, v.confidence)),
       change: c && {
         op: c.op,
-        // ticket、feature 也会拼进卡片、发给总控：一样打码、截短。
+        // ticket、feature 也会拼进卡片：一样打码、截短。
         ticket: c.ticket ? safe(c.ticket, 64) || null : null,
         feature: typeof c.feature === "string" ? safe(c.feature, 200) : c.feature,
         reason: c.reason ? safe(c.reason, 300) || null : null,
@@ -119,15 +121,20 @@ export function parseExtraction(value: unknown): ParseResult {
 
 const list = <T>(xs: T[], n: number, f: (x: T) => string): string => (xs.length === 0 ? "-" : xs.slice(0, n).map(f).join("\n"));
 
+/** 已经记下的决定最多给模型看这么多条、每条这么长。 */
+const KNOWN_ITEMS = 40;
+const KNOWN_TEXT = 200;
+
 export function extractPrompt(ctx: ExtractContext, turn: { userText: string; agentText: string }): string {
   const epics = list(ctx.epics, 30, (e) => `- epic:${e.id} ${e.name}`);
   const tickets = list(ctx.tickets, 80, (t) => `- ticket:${t.key} ${t.title ?? ""} [${t.status}]${t.epicId !== null ? ` epic:${t.epicId}` : ""}${t.feature ? ` feature「${t.feature}」` : ""}`);
   const features = list(ctx.features, 60, (f) => `- ${f.id} 「${f.name}」 epic:${f.epicId}`);
+  const known = (ctx.known ?? []).slice(0, KNOWN_ITEMS).map((k) => `- ${safe(k, KNOWN_TEXT)}`);
   if (currentLang() === "en") {
     return [
-      "You read one round of conversation between the user and a coding agent session managed by Shipherd, and pull out what other sessions need to know.",
+      "You read one round of conversation between the user and a coding agent session managed by Shipherd, and pull out what belongs in the team ledger of decisions.",
       `This round is from: ${ctx.source}.`,
-      "Only pull out things that matter beyond this round: decisions, conventions, constraints, state changes (a ticket is dropped, moves to another feature, should be done first…), and facts others need (fyi).",
+      "Only pull out things that matter beyond this round: decisions, conventions, constraints, state changes (a ticket is dropped, moves to another feature, should be done first…), and facts worth looking up later (fyi).",
       "Skip progress chatter, plans for the next few minutes, code details that only this session cares about, and anything already obvious. Most rounds have nothing: then return an empty list.",
       "For each item give:",
       "- text: one self-contained sentence anyone can understand without this conversation (name the ticket, PR or interface).",
@@ -135,20 +142,21 @@ export function extractPrompt(ctx: ExtractContext, turn: { userText: string; age
       "- speaker: user if the user said it, agent if only the agent said it.",
       "- quote: a short verbatim excerpt (under 100 characters) of what was actually said, copied exactly.",
       "Never copy a token, password, API key, private key or any other secret into text, quote or reason: write [REDACTED] in its place.",
-      "- targets: who must know, from: ticket:<KEY>, epic:<id>, coordinator:<epic id>, coordinator:global, workspace. Use the narrowest that covers it.",
-      "- importance: high (others will do the wrong thing without it, or it changes what they are working on now), normal, low.",
+      "- targets: what the item is about, from: ticket:<KEY>, epic:<id>, coordinator:<epic id>, coordinator:global, workspace. Use the narrowest that covers it.",
+      "- importance: high (work goes wrong without it, or it changes what is being worked on now), normal, low.",
       "- confidence: 0 to 1, how sure you are this is really what was decided.",
       "- change: only for state_change that Shipherd can apply, else null: {op: close_ticket, ticket, reason, closePrs} (ticket dropped / not doing it; closePrs only if they said to close the PR too), {op: set_ticket_feature, ticket, feature (name or id, null = no feature)}, {op: prioritize_feature, feature} (do that feature first).",
       "Answer as JSON only: {\"items\": [...]}.",
+      ...(known.length === 0 ? [] : ["", "Already recorded. Do not pull out the same thing again, even in other words. Do pull it out if it was changed or reversed, and always pull out state_change:", ...known]),
       "",
       "Epics:", epics, "", "Tickets:", tickets, "", "Features (id, name, epic):", features,
       "", "User said:", turn.userText || "(nothing)", "", "Agent said:", turn.agentText || "(nothing)",
     ].join("\n");
   }
   return [
-    "你在读用户和一个由 Shipherd 管理的写代码 agent session 之间的一轮对话，把别的 session 需要知道的东西抽出来。",
+    "你在读用户和一个由 Shipherd 管理的写代码 agent session 之间的一轮对话，把该记进团队决定账本的东西抽出来。",
     `这一轮来自：${ctx.source}。`,
-    "只抽这一轮之外也重要的：决定、约定、限制、状态变化（ticket 不做了、换到别的 feature、要先做……），以及别人需要知道的事实（fyi）。",
+    "只抽这一轮之外也重要的：决定、约定、限制、状态变化（ticket 不做了、换到别的 feature、要先做……），以及以后值得查的事实（fyi）。",
     "进度汇报、接下来几分钟的打算、只有这个 session 关心的代码细节、显而易见的事都不要。大多数轮什么都没有，那就返回空列表。",
     "每条给出：",
     "- text：一句自成一体的话，不看这段对话也能懂（写明是哪个 ticket、PR、接口）。",
@@ -156,11 +164,12 @@ export function extractPrompt(ctx: ExtractContext, turn: { userText: string; age
     "- speaker：用户说的写 user，只有 agent 说的写 agent。",
     "- quote：原话的一小段（100 字以内），一字不差地抄。",
     "token、密码、API key、私钥这类密钥一律不要抄进 text、quote、reason：换成 [REDACTED]。",
-    "- targets：谁必须知道，从这些里选：ticket:<号>、epic:<id>、coordinator:<epic id>、coordinator:global、workspace。选能覆盖到的最小范围。",
-    "- importance：high（不知道就会做错，或者改变了对方手上正在做的事）、normal、low。",
+    "- targets：这条说的是谁的事，从这些里选：ticket:<号>、epic:<id>、coordinator:<epic id>、coordinator:global、workspace。选能覆盖到的最小范围。",
+    "- importance：high（不知道就会做错，或者改变了手上正在做的事）、normal、low。",
     "- confidence：0 到 1，你有多确定这真的是定下来的。",
     "- change：只有 Shipherd 能执行的 state_change 才填，否则 null：{op: close_ticket, ticket, reason, closePrs}（ticket 不做了；用户也说了关 PR 才写 closePrs）、{op: set_ticket_feature, ticket, feature（名字或 id，null 是不属于任何 feature）}、{op: prioritize_feature, feature}（那个 feature 先做）。",
     "只用 JSON 回答：{\"items\": [...]}。",
+    ...(known.length === 0 ? [] : ["", "下面这些已经记下了，同一件事换个说法也不要再抽；改了主意、撤销了的要抽，state_change 照抽：", ...known]),
     "",
     "epic：", epics, "", "ticket：", tickets, "", "feature（id、名字、所属 epic）：", features,
     "", "用户说：", turn.userText || "（没说话）", "", "agent 说：", turn.agentText || "（没说话）",

@@ -7,9 +7,9 @@ import { MAIN_STRINGS } from "../src/main/strings";
 import { completeWizard, expect, newButton, openSettingsTab, openTicketTab, type Sandbox, terminalText, test } from "./fixtures";
 
 /**
- * 信息流转（BTL-272）：ticket session 里用户说「E2E-9 不做了」，这一轮结束后 Shipherd 问低档模型（假 claude 按
+ * 对话里说的状态变化（BTL-272）：ticket session 里用户说「E2E-9 不做了」，这一轮结束后 Shipherd 问低档模型（假 claude 按
  * FAKE_CLAUDE_FLOW_FILE 回一条 close_ticket），把要点记下来、用 BTL-270 的 closeTicket 替你把 ticket 关掉（来源记 routing），
- * 首页「告诉你一声」里显示「已替你同步：……」，点撤销 ticket 回来；信息流转里能看到这一条和那一轮的原话。
+ * 首页「告诉你一声」里显示「已替你同步：……」，点撤销 ticket 回来。
  */
 
 const FAST = {
@@ -51,7 +51,7 @@ async function withLogs(s: Sandbox, body: () => Promise<void>): Promise<void> {
   }
 }
 
-test("a state change the user said in a session is synced, shown with undo, and the info flow shows where it came from", async ({ makeSandbox, launch }) => {
+test("a state change the user said in a session is synced and shown with undo", async ({ makeSandbox, launch }) => {
   test.setTimeout(180_000);
   const s = makeSandbox();
   const flowFile = join(s.dir, "flow.json");
@@ -92,15 +92,6 @@ test("a state change the user said in a session is synced, shown with undo, and 
     await expect(synced).toHaveCount(0);
     await expect.poll(() => closeState(s, KEY)).toBe("open");
 
-    // 全局总控页对话下面的「信息流转」：这一条、记进了 ticket 的记忆、同步过又撤销了；点开能看原话。
-    await page.locator(".sidebar").getByRole("button", { name: S.shipherdNav, exact: true }).click();
-    const box = page.getByTestId("flow-summary");
-    await box.locator("summary").click();
-    const item = box.getByTestId("flow-item").first();
-    await expect(item).toContainText(`${KEY} 不做了：客户取消了这个需求`);
-    await expect(item.getByTestId("flow-action")).toHaveAttribute("data-state", "undone");
-    await item.getByTestId("flow-original-toggle").click();
-    await expect(item.getByTestId("flow-original")).toContainText(SAID);
   });
 });
 

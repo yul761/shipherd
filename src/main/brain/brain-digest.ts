@@ -1,33 +1,40 @@
 import type { BrainKind } from "../../shared/brain";
 import { brainAge, brainChangeRows, brainCursor, type BrainCaller, type BrainChangeRow, type BrainDirectory } from "./brain-search";
-import type { BrainStore } from "./brain-store";
+import type { BrainStore, RecentEntry } from "./brain-store";
+import { restates } from "../infoflow/dedupe";
 import { perfParts, perfTick, type PerfParts } from "../diag/perf-stats";
 
 /**
- * 给总控的合并摘要（BTL-280 第 3 步，设计 §2.4）。每个总控角色一条信箱消息（kind brain，ref brain:<角色>），排队期间有新变化就原地改写。
- * 内容是这个角色的游标之后、它能看的变化（可见范围和 brain_search 同一套），送到了（信箱的送达回调）才把游标推到这份摘要算到的位置。
+ * 给总控的合并摘要（BTL-280 第 3 步，BTL-316 收紧）：信息只往上走，别的 session 不推，要查自己用 brain_search。
+ * 每个总控角色一条信箱消息（kind brain，ref brain:<角色>），排队期间有新变化就原地改写。
+ * 内容是这个角色的游标之后的决定、约定、限制、状态变化（fyi、status、note 只进账本）；送到了（信箱的送达回调）才把游标推到这份摘要算到的位置。
  * 游标在 brain.db 里，重启后接着送；没有游标的角色从它第一个总控建起来的那一刻开始收（不早于摘要起点，见 BrainStore.startDigests）。
- * - epic 总控（epic:<id>）：这个 epic 和它的 ticket 的全部，加上它涉及的产品和全局的。
- * - 全局总控（shipherd）：所有范围的决定、约定、限制、状态变化（fyi、status、note 只进账本）。
- * 不推的：来源是这个角色自己的总控的；epic 存档回填的旧笔记；回填、对账读进来的、摘要起点以前就在 StateCore 里的历史（history）；汇报（信箱已经直接送给总控了，progress 本来就不送）；
- * infoflow 已经直接发给过这个角色的总控的要点（之后它被更正、撤回照样推）；状态被更新的状态取代（交接一份顶一份，不算更正）；
+ * - epic 总控（epic:<id>）：记在这个 epic 和它的 ticket 范围里的，加上在它的 ticket 里说的。
+ * - 全局总控（shipherd）：epic、产品、全局范围的；从对话里抽的还要是重要的或者状态变化。
+ * 同一件事只送一次：和最近记过的（换个说法也算）、和总控自己记的重复的不送（更正、撤回照样送）。
+ * 一份最多列 DIGEST_MAX_ITEMS 条，两份之间至少隔 DIGEST_MIN_INTERVAL_MS。
+ * 不推的还有：epic 存档回填的旧笔记；回填、对账读进来的、摘要起点以前就在 StateCore 里的历史（history）；汇报（信箱已经直接送给总控了）；
  * 还没送到就已经撤回、被取代的（总控没见过）。
  */
 
 export const BRAIN_DIGEST_PREFIX = "brain";
 export const brainDigestRef = (role: string): string => `${BRAIN_DIGEST_PREFIX}:${role}`;
-/** 全局总控收的种类。 */
-export const GLOBAL_DIGEST_KINDS: readonly BrainKind[] = ["decision", "convention", "constraint", "state_change"];
+/** 往上送的种类。 */
+export const DIGEST_KINDS: readonly BrainKind[] = ["decision", "convention", "constraint", "state_change"];
+/** 一份摘要最多列几条，其余给条数和 brain_changes 的游标。 */
+export const DIGEST_MAX_ITEMS = 8;
+/** 一个角色两份摘要之间至少隔这么久（送到了一份之后）。 */
+export const DIGEST_MIN_INTERVAL_MS = 10 * 60_000;
+/** 和这么久以内记过的比，说的是同一件事就不再送。 */
+export const DIGEST_DEDUPE_MS = 7 * 24 * 60 * 60_000;
 /** 有变化以后等这么久再算（这段时间里的变化合成一份）。 */
 export const DIGEST_DELAY_MS = 2000;
 /** 没有变化也每隔这么久对一遍角色（新开、关掉、换了总控）。 */
 export const DIGEST_ROLES_MS = 60_000;
-/** 一份摘要最多这么多字；超了只列每条的开头，再超就列前面的几条，其余给条数和 brain_changes 的游标。 */
-export const DIGEST_MAX_CHARS = 3500;
 /** 要说的没变时，排着的那份最多隔这么久才重写一次（只为更新「几分钟前」）。 */
 export const DIGEST_STALE_MS = 30 * 60_000;
-const FULL_TEXT = 300;
-const TITLE_TEXT = 60;
+/** 每条最多这么多字（一份最多 DIGEST_MAX_ITEMS 条）。 */
+const ITEM_TEXT = 300;
 
 export interface DigestRole {
   /** epic:<id> 或 shipherd。 */
@@ -54,7 +61,6 @@ export interface BrainDigestMeta {
 
 export interface DigestStrings {
   head: (n: number, earliest: string) => string;
-  titlesOnly: string;
   more: (n: number) => string;
   tail: (cursor: string) => string;
   entry: (kind: string, text: string, meta: string) => string;
@@ -72,8 +78,6 @@ export interface BrainDigestDeps {
   roleOf(sessionId: string): string | null;
   send(m: { to: string; featureId: number | null; body: string; ref: string; meta: BrainDigestMeta }): void;
   withdraw(ref: string): void;
-  /** 这条（按来源）已经直接发给过哪些 session（infoflow 的要点发给过谁）。 */
-  sentTo(origin: string, originRef: string): string[];
   /** 还在排队的 brain:* 消息。 */
   queued(): QueuedDigest[];
   strings(): DigestStrings;
@@ -111,15 +115,15 @@ export function roleOfSession(h: RoleSession | null): string | null {
 }
 
 /**
- * 现在有哪些总控角色、各由谁担着：每个 epic、全局，信息流选得出总控收件人的才算。
- * 收件人直接用信息流的（infoflowLookups 的 recipients.coordinator / shipherd：沿替换链取 head、不要用户关掉（×）的，
- * 开着或休眠的优先，都没有就是最近的那个），摘要和要点总是送到同一个总控。since 是这个角色最早的总控建起来的时间。
+ * 现在有哪些总控角色、各由谁担着：每个 epic、全局，选得出总控收件人的才算。
+ * 收件人用 infoflowLookups 的 coordinators.coordinator / shipherd：沿替换链取 head、不要用户关掉（×）的，
+ * 开着或休眠的优先，都没有就是最近的那个）。since 是这个角色最早的总控建起来的时间。
  */
 export function digestRoles(d: {
   features: readonly number[];
-  /** 信息流给这个 epic 的总控发要点时选的收件人。 */
+  /** 这个 epic 现在的总控。 */
   coordinator(featureId: number): RoleSession | null;
-  /** 信息流给全局总控发要点时选的收件人。 */
+  /** 现在的全局总控。 */
   shipherd(): RoleSession | null;
   /** 这个角色名下的全部 session（含被换掉的、关掉的）：只用来算 since。 */
   history(role: string): RoleSession[];
@@ -134,6 +138,15 @@ export function digestRoles(d: {
   return out;
 }
 
+type Covered = { scope: string; sourceEpic: number | null; kind: BrainKind; origin: string; important: boolean };
+
+/** 这一条归不归这个角色（见文件开头）。 */
+function inRole(r: DigestRole, dir: BrainDirectory, e: Covered): boolean {
+  if (r.featureId !== null) return e.scope === `epic:${r.featureId}` || e.sourceEpic === r.featureId || (e.scope.startsWith("ticket:") && dir.get(e.scope)?.epicId === r.featureId);
+  if (e.scope.startsWith("ticket:")) return false;
+  return e.kind === "state_change" || e.origin !== "infoflow" || e.important;
+}
+
 export function isDigestMeta(v: unknown): v is BrainDigestMeta {
   if (!v || typeof v !== "object") return false;
   const m = v as Partial<BrainDigestMeta>;
@@ -144,6 +157,10 @@ export class BrainDigest {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private ticker: ReturnType<typeof setInterval> | null = null;
   private stopped = false;
+  /** 每个角色上一份送到的时间（重启清零）。 */
+  private readonly lastDelivered = new Map<string, number>();
+  /** 两条是不是同一件事（按正文记下，比一次就够）。 */
+  private readonly same = new Map<string, boolean>();
 
   constructor(private readonly d: BrainDigestDeps) {}
 
@@ -215,6 +232,7 @@ export class BrainDigest {
     if (!s || !isDigestMeta(meta)) return;
     try {
       s.advanceCursor(meta.role, { seq: meta.upTo, seenAt: meta.seenAt });
+      this.lastDelivered.set(meta.role, this.d.now());
     } catch (e) {
       this.d.log(`brain: advancing the digest cursor of ${meta.role} failed`, e);
     }
@@ -226,26 +244,41 @@ export class BrainDigest {
     const en = this.d.en();
     const ref = brainDigestRef(r.role);
     const cursor = s.cursor(r.role) ?? s.ensureCursor(r.role, { seq: s.baselineSeq(r.since), seenAt: now });
-    const kinds = r.role === "shipherd" ? GLOBAL_DIGEST_KINDS : undefined;
-    const filter = { kinds, excludeOrigins: ["archive", "report"] as const, excludeHistory: true };
+    const last = this.lastDelivered.get(r.role);
+    // 刚送过一份：没有排着的就先不排，过了间隔由定时的那一遍接着算。
+    if (!queued.has(ref) && last !== undefined && now - last < DIGEST_MIN_INTERVAL_MS) return;
+    const filter = { kinds: DIGEST_KINDS, excludeOrigins: ["archive", "report"] as const, excludeHistory: true };
     const { rows, more, top, ahead } = p.run("ledger", () => s.read((db) => {
       const page = brainChangeRows(db, r.caller, { afterSeq: cursor.seq, ...filter }, { now, en });
       // 一页装不下：后面的更正、撤回、重要的也先拿来（不然攒了 200 条普通变化，之后的更正永远叫不醒总控）。
       // 游标照样只推到这一页的末尾，它们下一份还会再出现一次。
-      const last = page.rows.at(-1)?.row.seq;
-      const later = page.more && last !== undefined ? brainChangeRows(db, r.caller, { afterSeq: last, ...filter, urgent: true }, { now, en }).rows.filter((x) => x.row.seq <= page.top) : [];
+      const end = page.rows.at(-1)?.row.seq;
+      const later = page.more && end !== undefined ? brainChangeRows(db, r.caller, { afterSeq: end, ...filter, urgent: true }, { now, en }).rows.filter((x) => x.row.seq <= page.top) : [];
       return { ...page, ahead: later };
     }));
     // 后面还有没取的：只算到取到的最后一条；否则到查的那一刻账本的末尾（这个角色看不到的变化不用再看）。
     const upTo = more && rows.length > 0 ? rows[rows.length - 1].row.seq : Math.max(top, cursor.seq);
     const mine = (session: string | null) => session !== null && this.d.roleOf(session) === r.role;
-    const shown = p.run("filter", () => [...rows, ...ahead].filter((x) => {
-      if (mine(x.row.sourceSession)) return false;
-      const direct = this.d.sentTo(x.row.origin, x.row.originRef).some(mine);
-      if (x.change.status === "active") return !direct;
-      // 作废的：总控见过（信息流直接送到过它，或者记下时已经在送到的摘要里）才说。
-      return x.change.kind !== "status" && (direct || x.row.storedAt <= cursor.seenAt);
-    }));
+    const shown = p.run("filter", () => {
+      const dir = s.directory();
+      const covers = (e: Covered) => inRole(r, dir, e);
+      const candidates = [...rows, ...ahead].filter((x) => {
+        if (mine(x.row.sourceSession)) return false;
+        if (!covers({ scope: x.change.scope.id, sourceEpic: x.row.sourceEpic, kind: x.change.kind, origin: x.row.origin, important: x.change.important === true })) return false;
+        // 作废的：总控见过（记下时已经在送到的摘要里）才说。
+        return x.change.status === "active" || x.row.storedAt <= cursor.seenAt;
+      });
+      if (!candidates.some((x) => x.change.status === "active")) return candidates;
+      const known = s.recentActive(now - DIGEST_DEDUPE_MS, DIGEST_KINDS);
+      const own = known.filter((k) => mine(k.sourceSession));
+      const heard = known.filter((k) => !mine(k.sourceSession) && covers(k));
+      return candidates.filter((x) => {
+        if (x.change.status !== "active") return true;
+        const same = (k: RecentEntry) => this.restated(x.change.text, k.text);
+        // 总控自己记的（先后都算）、这个角色能收到的更早的一条里说过了：不再送。
+        return !own.some((k) => k.id !== x.change.id && same(k)) && !heard.some((k) => k.id < x.change.id && same(k));
+      });
+    });
     if (shown.length === 0) {
       // 没有要说的（都是自己记的、或者还没见过就撤回了）：排着的旧摘要撤掉，游标直接往前走。
       queued.delete(ref);
@@ -265,6 +298,17 @@ export class BrainDigest {
     queued.set(ref, { ref, to: r.to, body, meta });
   }
 
+  private restated(a: string, b: string): boolean {
+    const key = `${a}\n${b}`;
+    let v = this.same.get(key);
+    if (v === undefined) {
+      if (this.same.size >= 50_000) this.same.clear();
+      v = restates(a, b);
+      this.same.set(key, v);
+    }
+    return v;
+  }
+
   private render(dir: BrainDirectory, shown: BrainChangeRow[], more: boolean, from: string, now: number, en: boolean): { body: string; wake: boolean } {
     const t = this.d.strings();
     const groupOf = (scope: string): { key: string; title: string; order: number } => {
@@ -282,12 +326,12 @@ export class BrainDigest {
       const one = text.replace(/\s+/g, " ").trim();
       return one.length > max ? `${one.slice(0, max)}…` : one;
     };
-    const line = (x: BrainChangeRow, max: number): string => {
+    const line = (x: BrainChangeRow): string => {
       const c = x.change;
-      if (c.status === "superseded") return `- ${t.superseded(c.id, clip(c.text, max), c.supersededBy?.id ?? null)}`;
-      if (c.status === "retracted") return `- ${t.retracted(c.id, clip(c.text, max))}`;
+      if (c.status === "superseded") return `- ${t.superseded(c.id, clip(c.text, ITEM_TEXT), c.supersededBy?.id ?? null)}`;
+      if (c.status === "retracted") return `- ${t.retracted(c.id, clip(c.text, ITEM_TEXT))}`;
       const where = c.scope.id.startsWith("ticket:") ? `${c.scope.id.slice("ticket:".length)} · ` : "";
-      return `- ${t.entry(`${t.kinds[c.kind] ?? c.kind}${c.important ? ` · ${t.important}` : ""}`, clip(c.text, max), `${where}${c.age} · #${c.id}`)}`;
+      return `- ${t.entry(`${t.kinds[c.kind] ?? c.kind}${c.important ? ` · ${t.important}` : ""}`, clip(c.text, ITEM_TEXT), `${where}${c.age} · #${c.id}`)}`;
     };
     const urgent = (x: BrainChangeRow) => x.change.status !== "active" || x.change.important === true;
     const groups = new Map<string, { title: string; order: number; items: BrainChangeRow[] }>();
@@ -298,38 +342,17 @@ export class BrainDigest {
       groups.set(g.key, had);
     }
     const ordered = [...groups.values()].sort((a, b) => a.order - b.order);
-    const groupOfRow = new Map(ordered.flatMap((g) => g.items.map((x) => [x, g] as const)));
+    const all = ordered.flatMap((g) => g.items);
+    // 最多列这么多：更正、撤回、重要的先占（不管在哪一组），再按分组顺序放普通的。
+    const kept = new Set([...all.filter(urgent), ...all.filter((x) => !urgent(x))].slice(0, DIGEST_MAX_ITEMS));
+    const list = ordered.flatMap((g) => {
+      const lines = g.items.filter((x) => kept.has(x)).map(line);
+      return lines.length > 0 ? [`${g.title}\n${lines.join("\n")}`] : [];
+    }).join("\n\n");
     const earliest = Math.min(...shown.map((x) => Date.parse(x.change.changedAt)));
     const head = t.head(shown.length, brainAge(earliest, now, en));
-    const build = (max: number, budget: number | null): { text: string; kept: Set<BrainChangeRow> } => {
-      // 先定哪些放得下：更正、撤回、重要的先占（不管在哪一组），再按分组顺序放普通的；放不下一条就停。
-      const kept = new Set<BrainChangeRow>();
-      const titled = new Set<object>();
-      let size = head.length;
-      const queue = [...ordered.flatMap((g) => g.items.filter(urgent)), ...ordered.flatMap((g) => g.items.filter((x) => !urgent(x)))];
-      for (const x of queue) {
-        const g = groupOfRow.get(x);
-        const cost = line(x, max).length + 1 + (g && !titled.has(g) ? (g.title.length + 4) : 0);
-        if (budget !== null && size + cost > budget) break;
-        kept.add(x);
-        if (g) titled.add(g);
-        size += cost;
-      }
-      // 再按分组、原来的顺序写出来。
-      const out = ordered.flatMap((g) => {
-        const lines = g.items.filter((x) => kept.has(x)).map((x) => line(x, max));
-        return lines.length > 0 ? [`${g.title}\n${lines.join("\n")}`] : [];
-      });
-      return { text: out.join("\n\n"), kept };
-    };
-    let list = build(FULL_TEXT, null);
-    let titles = false;
-    if (head.length + list.text.length > DIGEST_MAX_CHARS) {
-      titles = true;
-      list = build(TITLE_TEXT, DIGEST_MAX_CHARS - 300);
-    }
-    const left = shown.length - list.kept.size;
-    const tail = [titles ? t.titlesOnly : "", left > 0 || more ? t.more(left) : "", t.tail(from)].filter(Boolean).join(" ");
-    return { body: `${head}\n\n${list.text}\n\n${tail}`, wake: [...list.kept].some(urgent) };
+    const left = shown.length - kept.size;
+    const tail = [left > 0 || more ? t.more(left) : "", t.tail(from)].filter(Boolean).join(" ");
+    return { body: `${head}\n\n${list}\n\n${tail}`, wake: [...kept].some(urgent) };
   }
 }

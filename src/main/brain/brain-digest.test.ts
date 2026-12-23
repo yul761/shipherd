@@ -5,7 +5,7 @@ import { tempDir } from "../test-utils";
 import { BRAIN_MIGRATIONS, openBrainDb } from "./brain-db";
 import type { Session } from "../../shared/types";
 import { infoflowLookups, type InfoflowLookupDeps } from "../infoflow/wiring";
-import { BrainDigest, brainDigestRef, digestRoles, roleOfSession, type BrainDigestMeta, type DigestRole } from "./brain-digest";
+import { BrainDigest, brainDigestRef, DIGEST_MIN_INTERVAL_MS, digestRoles, roleOfSession, type BrainDigestMeta, type DigestRole } from "./brain-digest";
 import { brainChanges, type BrainCaller } from "./brain-search";
 import { BrainStore, type BrainKind, type BrainScopeRow, type NewBrainEntry } from "./brain-store";
 
@@ -42,14 +42,12 @@ function world(o: { started?: boolean } = {}) {
     { role: "shipherd", caller: SHIPHERD, to: "ship", featureId: null, since: NOW - 60 * MIN },
   ];
   const roleOf = new Map([["lead7", "epic:7"], ["lead7-old", "epic:7"], ["ship", "shipherd"]]);
-  const sent = new Map<string, string[]>();
   const box = new Map<string, { to: string; body: string; meta: BrainDigestMeta }>();
   let queuedReads = 0;
   const digest = new BrainDigest({
     store,
     roles: () => roles,
     roleOf: (s) => roleOf.get(s) ?? null,
-    sentTo: (origin, ref) => sent.get(`${origin}:${ref}`) ?? [],
     send: (m) => box.set(m.ref, { to: m.to, body: m.body, meta: m.meta }),
     withdraw: (ref) => box.delete(ref),
     queued: () => (queuedReads++, [...box].map(([ref, m]) => ({ ref, to: m.to, body: m.body, meta: m.meta }))),
@@ -60,14 +58,16 @@ function world(o: { started?: boolean } = {}) {
   });
   const body = (role: string) => box.get(brainDigestRef(role))?.body ?? null;
   /** hook 把排着的那份送进去了：信箱删掉它、回调送达。 */
-  const deliver = (role: string) => {
+  /** 送到以后过一阵（默认过了两份之间的最短间隔）。 */
+  const deliver = (role: string, wait = DIGEST_MIN_INTERVAL_MS) => {
     const m = box.get(brainDigestRef(role));
     if (!m) throw new Error(`nothing queued for ${role}`);
     box.delete(brainDigestRef(role));
     digest.delivered(m.meta);
+    t += wait;
     return m;
   };
-  return { db, store, digest, add, box, body, deliver, sent, tick: (ms: number) => (t += ms), now: () => t, setRoles: (r: DigestRole[]) => (roles = r), queuedReads: () => queuedReads };
+  return { db, store, digest, add, box, body, deliver, tick: (ms: number) => (t += ms), now: () => t, setRoles: (r: DigestRole[]) => (roles = r), queuedReads: () => queuedReads };
 }
 
 afterEach(() => vi.useRealTimers());
@@ -152,7 +152,7 @@ describe("digests after an upgrade", () => {
 
   it("sends a note first read in as history once a session's remember claims it, though the coordinator's cursor is already past it", () => {
     const w = world();
-    const id = w.add("epic:7", "note", "并行记的第二条", { origin: "statecore", sourceSession: null, history: true });
+    const id = w.add("epic:7", "decision", "并行记的第二条", { origin: "statecore", sourceSession: null, history: true });
     w.digest.refresh();
     // 没什么要说的：游标直接越过了这条。
     expect(w.body("epic:7")).toBeNull();
@@ -191,7 +191,7 @@ describe("digests after an upgrade", () => {
   it("drops an entry from the queued digest once it turns out the coordinator wrote it itself", () => {
     const w = world();
     // 对账先读到了 StateCore 里的这条（还不知道是谁写的），总控的 remember hook 后到。
-    const id = w.add("epic:7", "note", "总控自己刚记的", { origin: "statecore", sourceSession: null });
+    const id = w.add("epic:7", "decision", "总控自己刚记的", { origin: "statecore", sourceSession: null });
     w.digest.refresh();
     expect(w.body("epic:7")).toContain("总控自己刚记的");
     const seq = w.store.get(id)?.seq;
@@ -224,7 +224,7 @@ describe("brainChanges", () => {
     const w = world();
     const mine = [w.add("ticket:A-1", "note", "A-1 的笔记"), w.add("global", "convention", "用 pnpm")];
     w.add("ticket:B-1", "decision", "支付走 Stripe");
-    for (let i = 0; i < 30; i++) mine.push(w.add("epic:7", "note", `Auth 的长笔记 ${i} ${"很长的一段话".repeat(20)}`));
+    for (let i = 0; i < 30; i++) mine.push(w.add("epic:7", "decision", `Auth 的长笔记 ${i} ${"很长的一段话".repeat(20)}`));
     const o = { now: w.now(), en: false };
     const seen: number[] = [];
     let since: string | undefined;
@@ -267,7 +267,7 @@ describe("digestRoles", () => {
       sessions: { head, listByTicket: () => [], listByFeature: coordinators, listFeatureCoordinators: coordinators, listShipherd: ships, listByTickets: () => new Map() } as InfoflowLookupDeps["sessions"],
       live: (id) => live.has(id),
       closed: () => false,
-    }).recipients;
+    }).coordinators;
     const out = digestRoles({
       features: [7, 8, 9],
       coordinator: (f) => r.coordinator(f),
@@ -305,7 +305,7 @@ describe("BrainDigest", () => {
       ...[7, 8, 9, 10, 11, 12].map((f) => ({ role: `epic:${f}`, caller: { featureId: f }, to: `lead${f}`, featureId: f, since: NOW - 60 * MIN })),
       { role: "shipherd", caller: SHIPHERD, to: "ship", featureId: null, since: NOW - 60 * MIN },
     ]);
-    w.add("global", "convention", "提交信息用中文");
+    w.add("epic:7", "convention", "提交信息用中文");
     w.digest.refresh();
     expect(w.queuedReads()).toBe(1);
     const queued = [...w.box.keys()].sort();
@@ -318,7 +318,7 @@ describe("BrainDigest", () => {
     expect(new Map([...w.box].map(([k, v]) => [k, v.meta.seenAt]))).toEqual(before);
   });
 
-  it("gives an epic coordinator its epic, products and global, rewrites the queued one in place, and moves on only past what was delivered", () => {
+  it("gives an epic coordinator its epic and tickets, rewrites the queued one in place, and moves on only past what was delivered", () => {
     const w = world();
     const login = w.add("ticket:A-1", "decision", "登录接口返回 session cookie");
     w.add("global", "convention", "提交信息用中文");
@@ -328,14 +328,15 @@ describe("BrainDigest", () => {
     w.digest.refresh();
     const lead = w.body("epic:7") ?? "";
     expect(lead).toContain("登录接口返回 session cookie");
-    expect(lead).toContain("提交信息用中文");
-    expect(lead).toContain("A-1 进度一半");
+    expect(lead).not.toContain("提交信息用中文");
+    expect(lead).not.toContain("A-1 进度一半");
     expect(lead).not.toContain("Stripe");
     expect(lead).not.toContain("iOS 16");
     expect(lead).toContain(`#${login}`);
-    // 全局总控：所有范围的决定、约定、限制，不要笔记。
+    // 全局总控：epic 和更大范围的；ticket 范围的不要。
     const ship = w.body("shipherd") ?? "";
-    expect(ship).toContain("Stripe");
+    expect(ship).toContain("提交信息用中文");
+    expect(ship).not.toContain("Stripe");
     expect(ship).toContain("iOS 16");
     expect(ship).not.toContain("A-1 进度一半");
 
@@ -359,41 +360,35 @@ describe("BrainDigest", () => {
     expect(w.body("epic:7")).toBeNull();
   });
 
-  it("leaves out its own, reports, archived notes, points infoflow already sent it, a newer handoff replacing an older one, and what it never saw; and withdraws when nothing is left", () => {
+  it("leaves out its own, reports, archived notes, handoffs and what it never saw; and withdraws when nothing is left", () => {
     const w = world();
     w.add("epic:7", "decision", "总控自己定的", { sourceSession: "lead7-old" });
-    w.add("ticket:A-1", "status", "汇报：做完了", { origin: "report" });
-    w.add("epic:7", "note", "存档里的旧笔记", { origin: "archive" });
-    const routed = w.add("ticket:A-1", "decision", "已经直接发过的要点", { origin: "infoflow", originRef: "41" });
-    w.sent.set("infoflow:41", ["lead7"]);
-    const h1 = w.add("ticket:A-1", "status", "交接一", { origin: "handoff" });
+    w.add("ticket:A-1", "decision", "汇报：做完了", { origin: "report" });
+    w.add("epic:7", "decision", "存档里的旧笔记", { origin: "archive" });
+    w.add("ticket:A-1", "status", "交接一", { origin: "handoff" });
+    const old = w.add("ticket:A-1", "decision", "接口版本号放在路径里");
     w.digest.refresh();
-    expect(w.body("epic:7")).toContain("交接一");
-    for (const text of ["总控自己定的", "汇报：做完了", "存档里的旧笔记", "已经直接发过的要点"]) expect(w.body("epic:7")).not.toContain(text);
+    expect(w.body("epic:7")).toContain("接口版本号放在路径里");
+    for (const text of ["总控自己定的", "汇报：做完了", "存档里的旧笔记", "交接一"]) expect(w.body("epic:7")).not.toContain(text);
     // 全局总控照样看得到 epic 总控自己定的。
     expect(w.body("shipherd")).toContain("总控自己定的");
     w.deliver("epic:7");
 
-    const h2 = w.add("ticket:A-1", "status", "交接二", { origin: "handoff" });
-    w.store.supersede(h1, h2, "newer_status");
     // 送到以后才记下、还没送就撤回了：总控没见过，不用告诉它撤回。
-    const brief = w.add("ticket:A-1", "fyi", "一闪而过的知会");
+    const brief = w.add("ticket:A-1", "decision", "一闪而过的决定");
     w.store.retract(brief, "undo");
-    // 直接发过的要点后来被更正：照样推。
-    const fix = w.add("ticket:A-1", "decision", "要点改了");
-    w.store.supersede(routed, fix, "revised");
+    const fix = w.add("ticket:A-1", "decision", "版本号改放在请求头里");
+    w.store.supersede(old, fix, "revised");
     w.digest.refresh();
     const body = w.body("epic:7") ?? "";
-    expect(body).toContain("交接二");
-    expect(body).not.toContain("交接一");
     expect(body).not.toContain("一闪而过");
-    expect(body).toContain(`更正：#${routed}「已经直接发过的要点」作废，以 #${fix} 为准`);
+    expect(body).toContain(`更正：#${old}「接口版本号放在路径里」作废，以 #${fix} 为准`);
 
     // 这份送进去了；之后又记了一条，排着还没送就撤回了：总控没见过它，排着的那份撤掉，游标直接走到末尾。
     w.deliver("epic:7");
-    const flash = w.add("ticket:A-1", "note", "又一条");
+    const flash = w.add("ticket:A-1", "decision", "缓存只放内存");
     w.digest.refresh();
-    expect(w.body("epic:7")).toContain("又一条");
+    expect(w.body("epic:7")).toContain("缓存只放内存");
     w.store.retract(flash, "undo");
     w.digest.refresh();
     expect(w.body("epic:7")).toBeNull();
@@ -401,22 +396,7 @@ describe("BrainDigest", () => {
     // 送进去过的那条后来撤回：要告诉它。
     w.store.retract(fix, "undo");
     w.digest.refresh();
-    expect(w.body("epic:7")).toContain(`撤回：#${fix}「要点改了」`);
-  });
-
-  it("tells the coordinator when a point infoflow sent it directly is retracted, even though no digest ever listed it", () => {
-    const w = world();
-    w.add("ticket:A-1", "note", "先送一份");
-    w.digest.refresh();
-    w.deliver("epic:7");
-    // 送到以后才记下的要点，信息流直接送到了总控：摘要里不重复，排着的撤掉。
-    const routed = w.add("ticket:A-1", "decision", "直接送到的要点", { origin: "infoflow", originRef: "42" });
-    w.sent.set("infoflow:42", ["lead7"]);
-    w.digest.refresh();
-    expect(w.body("epic:7")).toBeNull();
-    w.store.retract(routed, "forget", w.now() - 10 * MIN);
-    w.digest.refresh();
-    expect(w.body("epic:7")).toContain(`撤回：#${routed}「直接送到的要点」`);
+    expect(w.body("epic:7")).toContain(`撤回：#${fix}「版本号改放在请求头里」`);
   });
 
   it("does not rewrite the queued digest while what it says is unchanged, only refreshes its ages after a while", () => {
@@ -481,14 +461,14 @@ describe("BrainDigest", () => {
     expect(w.body("shipherd")).toBeNull();
   });
 
-  it("lists only the start of each change when there are many, and says how to read the rest", () => {
+  it("lists a few of many changes, clipped, and says how to read the rest", () => {
     const w = world();
-    for (let i = 0; i < 80; i++) w.add("ticket:A-1", "note", `第 ${i} 条笔记：${"细节".repeat(100)}`);
+    for (let i = 0; i < 80; i++) w.add("ticket:A-1", "decision", `第 ${i} 条决定：${"细节".repeat(200)}`);
     w.digest.refresh();
     const body = w.body("epic:7") ?? "";
-    expect(body.length).toBeLessThanOrEqual(3600);
-    expect(body).toContain("每条只列了开头");
-    expect(body).toMatch(/还有 \d+ 条没列出来/);
+    expect(body.length).toBeLessThanOrEqual(3500);
+    expect(body.split("\n").filter((l) => l.startsWith("- "))).toHaveLength(8);
+    expect(body).toContain("还有 72 条没列出来");
     expect(body).toContain("【大脑 · 80 条变化】");
   });
 
@@ -498,9 +478,9 @@ describe("BrainDigest", () => {
     w.digest.refresh();
     w.deliver("epic:7");
     // 一次取得完（不到 200 条），但正文放不下。
-    for (let i = 0; i < 120; i++) w.add("ticket:A-1", "note", `第 ${i} 条笔记：${"细节".repeat(100)}`);
+    for (let i = 0; i < 120; i++) w.add("ticket:A-1", "decision", `第 ${i} 条笔记：${"细节".repeat(100)}`);
     // 排在最后一组（全局）、最后记下的：以前会被前面的笔记挤掉，但照样叫醒总控。
-    w.add("global", "constraint", "生产库只读", { important: true });
+    w.add("epic:7", "constraint", "生产库只读", { important: true });
     w.store.retract(old, "undo");
     w.digest.refresh();
     const m = w.box.get(brainDigestRef("epic:7"));
@@ -514,7 +494,7 @@ describe("BrainDigest", () => {
     expect(listed + Number(/还有 (\d+) 条没列出来/.exec(body)?.[1])).toBe(122);
     // 只有普通笔记：再多也不叫醒。
     const quiet = world();
-    for (let i = 0; i < 120; i++) quiet.add("ticket:A-1", "note", `第 ${i} 条笔记：${"细节".repeat(100)}`);
+    for (let i = 0; i < 120; i++) quiet.add("ticket:A-1", "decision", `第 ${i} 条笔记：${"细节".repeat(100)}`);
     quiet.digest.refresh();
     expect(quiet.box.get(brainDigestRef("epic:7"))?.meta.wake).toBe(false);
   });
@@ -525,7 +505,7 @@ describe("BrainDigest", () => {
     w.digest.refresh();
     w.deliver("epic:7");
     for (let i = 0; i < 205; i++) w.add("ticket:A-1", "decision", `普通决定 ${i}`);
-    const late = w.add("global", "constraint", "生产库只读", { important: true });
+    const late = w.add("epic:7", "constraint", "生产库只读", { important: true });
     w.store.retract(old, "undo");
     w.digest.refresh();
     const m = w.box.get(brainDigestRef("epic:7"));
@@ -551,5 +531,91 @@ describe("BrainDigest", () => {
     vi.advanceTimersByTime(1);
     expect(refresh).toHaveBeenCalledTimes(1);
     expect(w.body("epic:7")).toContain("二");
+  });
+});
+
+describe("BrainDigest upward only (BTL-316)", () => {
+  const items = (body: string) => body.split("\n").filter((l) => l.startsWith("- ")).length;
+
+  it("gives an epic coordinator only the decisions, conventions, constraints and state changes of its own epic and tickets", () => {
+    const w = world();
+    w.add("ticket:A-1", "decision", "登录接口返回 session cookie");
+    w.add("ticket:A-1", "state_change", "A-1 的 PR 已经合了");
+    w.add("ticket:A-1", "note", "A-1 进度一半");
+    w.add("ticket:A-1", "fyi", "顺带一提测试机换了");
+    w.add("global", "convention", "提交信息用中文");
+    w.add("product:1", "constraint", "Web 要兼容 Safari");
+    // 在自己的 ticket 里说的、记到了产品范围的：也是它管的 ticket 里出现的。
+    w.add("product:1", "constraint", "登录页不能用第三方脚本", { sourceEpic: 7 });
+    w.digest.refresh();
+    const body = w.body("epic:7") ?? "";
+    expect(items(body)).toBe(3);
+    for (const t of ["session cookie", "PR 已经合了", "第三方脚本"]) expect(body).toContain(t);
+  });
+
+  it("gives the global coordinator only epic-level and wider changes, and extracted points only when important", () => {
+    const w = world();
+    w.add("ticket:A-1", "decision", "按钮改成蓝色");
+    w.add("epic:7", "decision", "从对话抽出的小决定", { origin: "infoflow" });
+    w.add("epic:7", "decision", "从对话抽出的大决定是砍掉注册", { origin: "infoflow", important: true });
+    w.add("epic:7", "state_change", "Auth 这个 epic 暂停了", { origin: "infoflow" });
+    w.add("epic:8", "decision", "支付先只接一家渠道");
+    w.digest.refresh();
+    const body = w.body("shipherd") ?? "";
+    expect(items(body)).toBe(3);
+    for (const t of ["砍掉注册", "暂停了", "一家渠道"]) expect(body).toContain(t);
+  });
+
+  it("tells a coordinator the same thing once, however it is rephrased", () => {
+    const w = world();
+    w.add("ticket:A-1", "decision", "BTL-310 这个 PR 不需要预审、也不用交证据，两个平台 CI 全绿后向总控 report done。");
+    w.add("ticket:A-1", "decision", "BTL-310 的 PR 不需要预审，也不用交证据；两个平台 CI 全绿后向 epic 总控 report done。");
+    w.add("epic:7", "decision", "BTL-310 的修复 PR 不需要交性能证据、不等预审；两个平台 CI 全绿后 report done。");
+    w.digest.refresh();
+    expect(items(w.body("epic:7") ?? "")).toBe(1);
+    w.deliver("epic:7");
+    w.tick(20 * MIN);
+    w.add("ticket:A-1", "decision", "BTL-310 这个 PR 不需要预审，也不用交证据，两个平台 CI 全绿后向总控 report done");
+    w.digest.refresh();
+    expect(w.body("epic:7")).toBeNull();
+    // 改了主意的不算同一件事。
+    w.add("ticket:A-1", "decision", "BTL-310 这个 PR 需要预审、也要交证据，两个平台 CI 全绿后向总控 report done。");
+    w.digest.refresh();
+    expect(items(w.body("epic:7") ?? "")).toBe(1);
+  });
+
+  it("never sends a coordinator what it said or recorded itself, also when a ticket repeats it", () => {
+    const w = world();
+    w.add("epic:7", "decision", "登录统一走 OAuth，不再支持密码登录", { sourceSession: "lead7" });
+    w.add("ticket:A-1", "decision", "登录统一走 OAuth，不再支持密码登录方式", { origin: "infoflow" });
+    w.digest.refresh();
+    expect(w.body("epic:7")).toBeNull();
+    // 先从 ticket 抽到、总控随后自己也记了一遍：也不用告诉它。
+    w.add("ticket:A-1", "decision", "会话有效期定为 30 天");
+    w.add("epic:7", "decision", "会话有效期定为 30 天", { sourceSession: "lead7" });
+    w.digest.refresh();
+    expect(w.body("epic:7")).toBeNull();
+  });
+
+  it("caps how many changes one digest lists and how often a coordinator gets one", () => {
+    const w = world();
+    const texts = [
+      "缓存只放内存", "列表一页五十个", "登录走 OAuth", "日志保留两周", "接口限流每秒十次", "失败重试三回", "请求超时设八秒", "文件统一 UTF-8",
+      "时间按协调世界时存", "金额用分记账", "头像裁成正方形", "验证邮件当天过期",
+    ];
+    for (const t of texts) w.add("ticket:A-1", "decision", t);
+    w.digest.refresh();
+    const body = w.body("epic:7") ?? "";
+    expect(items(body)).toBe(8);
+    expect(body).toContain("【大脑 · 12 条变化】");
+    expect(body).toMatch(/还有 4 条没列出来/);
+    w.deliver("epic:7", 0);
+    w.add("ticket:A-1", "constraint", "生产库只读", { important: true });
+    w.tick(5 * MIN);
+    w.digest.refresh();
+    expect(w.body("epic:7")).toBeNull();
+    w.tick(6 * MIN);
+    w.digest.refresh();
+    expect(w.body("epic:7")).toContain("生产库只读");
   });
 });

@@ -91,10 +91,10 @@ export const GUIDE_SECTIONS: Array<(lang: Lang, kind: GuideKind, sw: GuideSwitch
       : lang === "zh"
         ? "一个 epic 里可以分几个 feature：每个 feature 是一组 ticket 和一个顺序，没有自己的总控和工作区。list_features 按顺序看每个 feature 的 ticket 和合了几个；" +
           "create_feature 新建，reorder_features 排顺序，set_ticket_feature 把 ticket 放进（或移出）一个 feature，create_ticket 带 feature 直接建在里面；从 Jira 导入的 ticket 要你来归到 feature 里。" +
-          "按顺序推进：一次推一个 feature，互不相关的可以并行。几个 ticket 都要遵守的约定（接口、命名、拆分方式）用 shipherd-feature 的 remember 写进 epic 记忆；某个 ticket 自己的进度由它的 session 记在 ticket 记忆（shipherd-memory）里。"
+          "按顺序推进：一次推一个 feature，互不相关的可以并行。几个 ticket 都要遵守的约定（接口、命名、拆分方式）用 shipherd-feature 的 remember 写进 epic 记忆；某个 ticket 自己的进度由它的 session 记在 ticket 记忆（shipherd-memory）里。记进记忆的约定不会推给开着的子 session，要谁马上知道就用 send_message 明说。"
         : "An epic can be split into features: each feature is a set of tickets and an order, with no coordinator or workspace of its own. list_features shows each feature's tickets and how many are merged, in order; " +
           "create_feature makes one, reorder_features sets the order, set_ticket_feature puts a ticket in a feature (or takes it out), and create_ticket with feature creates it there directly; tickets imported from Jira are yours to sort into features. " +
-          "Work in order: push one feature forward at a time, and run unrelated ones in parallel. Conventions several tickets must follow (interfaces, naming, how the work is split) go into epic memory with remember on shipherd-feature; a ticket's own progress is kept by its session in ticket memory (shipherd-memory).",
+          "Work in order: push one feature forward at a time, and run unrelated ones in parallel. Conventions several tickets must follow (interfaces, naming, how the work is split) go into epic memory with remember on shipherd-feature; a ticket's own progress is kept by its session in ticket memory (shipherd-memory). A convention saved to memory is not pushed to running child sessions; tell the ones that need it now with send_message.",
   // 栈式 PR（工作流 K）：feature 总控用 stack_on / stack_define，Shipherd 总控只有 stack_define 这几个。
   (lang, kind) =>
     kind !== "coordinator" && kind !== "shipherd"
@@ -158,9 +158,11 @@ export const GUIDE_SECTIONS: Array<(lang: Lang, kind: GuideKind, sw: GuideSwitch
       : zh ? "global、某个 product 或 epic" : "global, a product or an epic";
     return zh
       ? "做决定之前（定接口、定做法、回答「之前是怎么定的」），先用 shipherd-sessions 的 brain_search 查有没有更新的说法：大脑账本里是各个 ticket、epic 和产品记下的决定、约定和限制，带说出口的时间，以新的为准。" +
-          `别的 session 也该遵守的决定、约定用 brain_remember 记到对应的一层（${where}）；只和自己有关的进度照旧用 remember。`
+          `别的 session 也该遵守的决定、约定用 brain_remember 记到对应的一层（${where}）；只和自己有关的进度照旧用 remember。` +
+          "信息只往上走：进展和问题用 report、ask_user 往上报；别的 session 记下的决定、约定不会推给你，要知道就自己查。"
       : "Before you make a decision (an interface, an approach, or answering \"what did we decide?\"), check with brain_search on shipherd-sessions whether there is a newer word on it: the brain ledger holds the decisions, conventions and constraints recorded across tickets, epics and products, with when they were said, and the newest one holds. " +
-          `Record decisions and conventions other sessions should follow with brain_remember at the right layer (${where}); keep using remember for your own progress.`;
+          `Record decisions and conventions other sessions should follow with brain_remember at the right layer (${where}); keep using remember for your own progress.` +
+          " Information only goes up: send progress and questions upward with report and ask_user; what other sessions decide is not pushed to you, so look it up.";
   },
 ];
 

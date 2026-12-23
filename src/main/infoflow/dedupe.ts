@@ -429,3 +429,11 @@ export function findDuplicate(text: string, existing: readonly string[]): string
   }
   return null;
 }
+
+/** 总控摘要认「同一件事换了个说法」用的门槛（BTL-316）：比记忆去重松，只影响发不发通知，账本照记。 */
+export const RESTATE_SIMILARITY = 0.5;
+
+/** a 和 b 大体是同一件事：字面够像，数字对得上，也没有改主意（polarityClash）。 */
+export function restates(a: string, b: string): boolean {
+  return similarity(a, b) >= RESTATE_SIMILARITY && !numbersClash(numbersOf(a), numbersOf(b)) && !polarityClash(a, b);
+}

@@ -111,7 +111,6 @@ import { cleanupIfMerged } from "../tickets/worktree-cleanup";
 import { FeatureHandoffsRepo } from "../db/feature-handoffs-repo";
 import { SessionMessagesRepo, type SessionMessage } from "../db/session-messages-repo";
 import { Mailbox, MAILBOX_BODY_LIMIT, queuedForHead, type AwaitingUser } from "../mailbox/mailbox";
-import { broadcastConvention } from "../mailbox/broadcast";
 import { openBrainDb, type BrainDb } from "../brain/brain-db";
 import { BrainService } from "../brain/brain-service";
 import { BrainStore } from "../brain/brain-store";
@@ -204,8 +203,8 @@ import { ConvIngester } from "../conversation/conv-ingester";
 import { judgeConvQa } from "../conversation/conv-qa";
 import { InfoflowRepo } from "../db/infoflow-repo";
 import { extractTurn } from "../infoflow/extract";
-import { InfoflowService } from "../infoflow/infoflow-service";
-import { infoflowLookups, infoflowTicketActions } from "../infoflow/wiring";
+import { InfoflowService, FLOW_DEDUPE_WINDOW_MS } from "../infoflow/infoflow-service";
+import { infoflowLookups, infoflowTicketActions, knownDecisions } from "../infoflow/wiring";
 import { ConversationStore, RECENT_QA_CHARS, withRecentQa } from "../conversation/conversation-store";
 import { ForkDiscussionsRepo } from "../db/fork-discussions-repo";
 import { DevSender } from "../fork/dev-send";
@@ -2358,17 +2357,16 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     log: logger,
   });
   mailboxDiagnostics = () => mailbox.diagnostics();
-  // 信息流转（BTL-272）：每轮说完抽要点，写进最小一级记忆，发给该知道的 session，对话里说的状态变化同步进 Shipherd。
+  // 信息流（BTL-272 / BTL-316）：每轮说完抽要点，写进最小一级记忆和大脑账本，对话里说的状态变化同步进 Shipherd；不发给别的 session。
   // 关 ticket 用 BTL-270 的 closeTicket（来源记 routing），重新打开用 reopenTicket；ticketClose 在后面定义，执行时才用到。
   const flowLookups = infoflowLookups({
     tickets, features, blocks, sessions,
     live: (id) => pty.isOpen(id) || isHibernated(id),
     closed: (t) => effectiveStatus(t) === "closed",
   });
-  const flowRepo = new InfoflowRepo(db);
   const infoflow = new InfoflowService({
     brain,
-    repo: flowRepo,
+    repo: new InfoflowRepo(db),
     conv: convRepo,
     head: (id) => sessions.head(id),
     enabled: () => settings.get("flowExtract") !== "0",
@@ -2376,14 +2374,12 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     dailyAsks: () => flowDailyAsks(settings),
     nameOf: mailboxName,
     ...flowLookups,
+    known: (src) => knownDecisions(brainStore?.recentActive(Date.now() - FLOW_DEDUPE_WINDOW_MS, ["decision", "convention", "constraint"]) ?? [], src),
     extract: (ctx, turn, o) => extractTurn({ ...judgeDeps, timeoutMs: 90_000 }, ctx, turn, o),
     cwdOf: (s) => (existsSync(s.cwd) ? s.cwd : paths.home),
     paused: (id) => costBreaker?.sessionPaused(id) ?? false,
     remember: (scope, text, findDup) => memory.rememberUnlessDup(scope, text, findDup),
     forget: (scope, match) => memory.forgetText(scope, match),
-    // epic 不从来源带（null）：信箱按收件人算，发到别的 epic 的消息归在收件人那边。
-    send: (m) => mailbox.send({ kind: "fact", from: m.from, to: m.to, featureId: null, body: m.body, ref: m.ref, meta: m.meta }),
-    withdraw: (ref) => mailbox.withdraw(ref),
     act: infoflowTicketActions({
       tickets, blocks, notify,
       closer: {
@@ -2437,19 +2433,14 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
   const brainDigest = new BrainDigest({
     store: brainStore,
     roles: () =>
-      // 收件人和信息流给总控发要点同一个选法（同一个函数、同一份「开着或休眠」判断）。
+      // 收件人：沿替换链取 head、开着或休眠的优先（infoflowLookups 的 coordinators）。
       digestRoles({
         features: features.list().map((f) => f.id),
-        coordinator: (id) => flowLookups.recipients.coordinator(id),
-        shipherd: () => flowLookups.recipients.shipherd(),
+        coordinator: (id) => flowLookups.coordinators.coordinator(id),
+        shipherd: () => flowLookups.coordinators.shipherd(),
         history: (role) => (role === "shipherd" ? sessions.listShipherd() : sessions.listFeatureCoordinators(Number(role.slice("epic:".length)))),
       }),
     roleOf: (id) => roleOfSession(sessions.head(id)),
-    // infoflow 已经直接送到过谁（那些总控不用再在摘要里看一遍）：只算真送到了的，排着、撤回、删掉的不算。
-    sentTo: (origin, ref) =>
-      origin === "infoflow" && /^\d{1,15}$/.test(ref)
-        ? flowRepo.deliveries([Number(ref)]).filter((x) => x.status === "delivered" || x.status === "replied").map((x) => x.toSession)
-        : [],
     send: (m) => mailbox.send({ kind: "brain", from: null, to: m.to, featureId: m.featureId, body: m.body, ref: m.ref, meta: m.meta }),
     withdraw: (ref) => mailbox.withdraw(ref),
     // 一条语句读出排着的摘要（BTL-305）。
@@ -3536,14 +3527,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
         if (env.shipherdSession) mailbox.sweep(env.shipherdSession);
         return;
       }
-      // 约定广播（BTL-245）：存进 feature 记忆的 remember 推给同一个 feature 里开着的其他 session。
-      broadcastConvention({
-        head: (id) => sessions.head(id),
-        ticketFeature: (key) => tickets.get(key)?.featureId ?? null,
-        openTerms: () => pty.openIds(),
-        nameOf: mailboxName,
-        send: (x) => mailbox.send(x),
-      }, env);
       // 三个记忆 server 的 remember / forget（BTL-280）：对一遍那个 scope，记进大脑账本。
       const memWrite = memoryWriteFromEnvelope(env);
       if (memWrite) void brain.memoryWrite(memWrite);

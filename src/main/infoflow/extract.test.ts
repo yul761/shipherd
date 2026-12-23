@@ -155,6 +155,24 @@ describe("extractPrompt", () => {
   });
 });
 
+describe("extractPrompt known decisions (BTL-316)", () => {
+  it("lists what the ledger already has so the model does not extract a rephrasing, and omits the section when empty", () => {
+    const none = extractPrompt({ ...ctx, known: [] }, { userText: "x", agentText: "y" });
+    expect(extractPrompt(ctx, { userText: "x", agentText: "y" })).toBe(none);
+    const some = extractPrompt({ ...ctx, known: ["导出接口一律分页返回", "a".repeat(500)] }, { userText: "x", agentText: "y" });
+    expect(some).toContain("- 导出接口一律分页返回");
+    expect(some).toContain("a".repeat(150));
+    expect(some).not.toContain("a".repeat(201));
+  });
+
+  it("keeps only the newest entries", () => {
+    const known = Array.from({ length: 60 }, (_, i) => `决定 ${i} 号`);
+    const p = extractPrompt({ ...ctx, known }, { userText: "x", agentText: "y" });
+    expect(p).toContain("决定 0 号");
+    expect(p).not.toContain("决定 40 号");
+  });
+});
+
 describe("extractTurn", () => {
   it("runs conv_relay with no tools and returns the parsed items", async () => {
     const seen: HeadlessRequest[] = [];

@@ -73,7 +73,6 @@ function digestOf(w: ReturnType<typeof world>) {
     store: w.store,
     roles: () => [{ role: "epic:7", caller: { featureId: 7 }, to: "s-lead", featureId: 7, since: 0 }],
     roleOf: (id) => (id === "s-lead" ? "epic:7" : null),
-    sentTo: () => [],
     send: (m) => box.set(m.ref, { body: m.body, meta: m.meta }),
     withdraw: (ref) => box.delete(ref),
     queued: () => [...box].map(([ref, m]) => ({ ref, to: "s-lead", body: m.body, meta: m.meta })),
@@ -162,8 +161,8 @@ describe("BrainService", () => {
     w.deps.pause = async () => {
       if (++paused !== 1) return;
       w.tick(MIN);
-      w.facts.set("ticket:A-1", [note("a1", "以前定的：用 npm"), note("a2", "回填时新定的：用 pnpm", new Date(w.tick(0)).toISOString())]);
-      void w.brain.memoryWrite({ ...remember("shipherd-memory", "s-ticket", "回填时新定的：用 pnpm"), at: w.tick(0) });
+      w.facts.set("ticket:A-1", [note("a1", "以前定的：用 npm"), note("a2", "[decision:d1] 回填时新定的：用 pnpm", new Date(w.tick(0)).toISOString())]);
+      void w.brain.memoryWrite({ ...remember("shipherd-memory", "s-ticket", "[decision:d1] 回填时新定的：用 pnpm"), at: w.tick(0) });
     };
     await new BrainService(w.deps).backfill();
     await w.brain.refreshScopes();
@@ -173,7 +172,7 @@ describe("BrainService", () => {
     expect(lead.body()).toContain("回填时新定的：用 pnpm");
     // 下次启动读到的、关着 Shipherd 时新记的：照常推。
     w.tick(MIN);
-    w.facts.set("feature:7", [note("f1", "22 天前的 epic 决定"), note("f2", "关着时记的", new Date(w.tick(0)).toISOString())]);
+    w.facts.set("feature:7", [note("f1", "22 天前的 epic 决定"), note("f2", "[decision:d2] 关着时记的", new Date(w.tick(0)).toISOString())]);
     await new BrainService(w.deps).backfill();
     lead.digest.refresh();
     expect(lead.body()).toContain("【大脑 · 2 条变化】");

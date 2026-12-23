@@ -3,8 +3,8 @@ import { featureScope, ticketScope, WORKSPACE_SCOPE } from "../../shared/memory"
 import type { Session } from "../../shared/types";
 
 /**
- * 信息流转（BTL-272）：模型写的 targets 字符串 → 解析好的目标；目标 → 写进哪一级记忆、发给哪些 session。
- * ticket、epic 一律按库里的核对过才算，对不上的丢掉（模型编的号不能把消息发到别处）。
+ * 信息流（BTL-272）：模型写的 targets 字符串 → 解析好的目标；目标 → 写进哪一级记忆。
+ * ticket、epic 一律按库里的核对过才算，对不上的丢掉（模型编的号不能把话记到别处）。
  */
 
 export interface TargetLookup {
@@ -64,9 +64,9 @@ export function resolveTargets(raw: readonly string[], look: TargetLookup, src: 
 }
 
 /**
- * agent 说的（不是用户亲口说的）只在来源自己的范围里流转：来源的 ticket、来源 epic 里的 ticket、来源 epic 和它的总控。
- * agent 的话里可能有网页、文件、工具输出里的内容（提示注入），不能凭它把约定写进全局记忆、发到别的 epic、所有总控。
- * 都不在范围里：ticket 来源落回它自己的 ticket，epic 来源落回它的 epic（照旧记、照旧发，只是不出这个范围）；
+ * agent 说的（不是用户亲口说的）只记在来源自己的范围里：来源的 ticket、来源 epic 里的 ticket、来源 epic 和它的总控。
+ * agent 的话里可能有网页、文件、工具输出里的内容（提示注入），不能凭它把约定写进全局记忆、记到别的 epic。
+ * 都不在范围里：ticket 来源落回它自己的 ticket，epic 来源落回它的 epic（照旧记，只是不出这个范围）；
  * 没有 ticket 也没有 epic 的来源（workspace、全局总控）是空的：这一条不记不发（不落回 workspace、全局）。
  */
 export function withinSource(targets: readonly FlowTarget[], src: SourceInfo, epicOfTicket: (key: string) => number | null): FlowTarget[] {
@@ -114,63 +114,12 @@ export function narrowestScope(targets: readonly FlowTarget[], epicOfTicket: (ke
   return epic === undefined || epic === null ? WORKSPACE_SCOPE : featureScope(epic);
 }
 
-export interface RecipientLookup {
-  /** 这个 ticket 的 session 的 head（不含复盘分析、已隐藏的）。 */
-  ticketHeads(key: string): Session[];
-  /** 这个 epic 里所有 session 的 head：总控、修复 session、它的 ticket 的 session。 */
-  epicHeads(featureId: number): Session[];
+/** 现在由谁担着总控（大脑摘要发给谁）。 */
+export interface CoordinatorLookup {
   /** epic 的总控（head）；没有为 null。 */
   coordinator(featureId: number): Session | null;
   /** 全局总控（head）；没有为 null。 */
   shipherd(): Session | null;
-  /** 所有 epic 的总控（head）。 */
-  coordinators(): Session[];
-  /** 现在开着终端，或者休眠着（醒来就能收）。 */
-  live(headId: string): boolean;
-}
-
-/**
- * 目标 → 要发的 session（head id），不含来源自己，不重复。
- * - ticket：开着或休眠着的那些；一个都没有就发给最近活动过的那个（排队，下次打开时送）。
- * - epic：只发开着或休眠着的；关着的下次打开时从 epic 记忆里读到。
- * - coordinator：那个总控，不管开没开（信箱排队，重要的叫醒它）。
- * - workspace：全局总控，加上开着或休眠着的 epic 总控；其余靠 workspace 记忆。
- */
-export function recipients(targets: readonly FlowTarget[], look: RecipientLookup, sourceHead: string): string[] {
-  const out = new Set<string>();
-  const add = (s: Session | null | undefined): void => {
-    if (s && s.id !== sourceHead) out.add(s.id);
-  };
-  for (const t of targets) {
-    if (t.kind === "ticket") {
-      const heads = look.ticketHeads(t.key);
-      const live = heads.filter((h) => look.live(h.id));
-      if (live.length > 0) live.forEach(add);
-      else add([...heads].sort((a, b) => (b.lastActivityAt ?? b.createdAt) - (a.lastActivityAt ?? a.createdAt))[0]);
-    } else if (t.kind === "epic") {
-      look.epicHeads(t.featureId).filter((h) => look.live(h.id)).forEach(add);
-    } else if (t.kind === "coordinator") {
-      add(t.featureId === null ? look.shipherd() : look.coordinator(t.featureId));
-    } else {
-      add(look.shipherd());
-      look.coordinators().filter((h) => look.live(h.id)).forEach(add);
-    }
-  }
-  return [...out];
-}
-
-/**
- * 重要的要点为谁叫醒（BTL-290）：只叫醒被直接点名的——ticket 目标的那几个 session、coordinator 目标的那个总控；
- * epic 目标只叫醒这个 epic 的总控，workspace 只叫醒全局总控。其余收件人（epic 里别的 ticket session、别的 epic 的总控）
- * 照样收到，排在信箱里，开着的马上送，休眠着的等醒来再看：以前一条发给整个 epic 的重要要点同一秒叫醒了 10 个休眠的 session。
- * 只是 recipients 的一个子集（同一套查找），不在 recipients 里的不会出现在这里。
- */
-export function wakeRecipients(targets: readonly FlowTarget[], look: RecipientLookup, sourceHead: string): Set<string> {
-  const direct = targets.map((t): FlowTarget =>
-    t.kind === "epic" ? { kind: "coordinator", featureId: t.featureId } : t.kind === "workspace" ? { kind: "coordinator", featureId: null } : t,
-  );
-  const all = new Set(recipients(targets, look, sourceHead));
-  return new Set(recipients(direct, look, sourceHead).filter((id) => all.has(id)));
 }
 
 /**
@@ -183,15 +132,4 @@ export function coveringScopes(scope: string, epicOfTicket: (key: string) => num
   if (key === null) return [scope, WORKSPACE_SCOPE];
   const f = epicOfTicket(key);
   return f === null ? [scope, WORKSPACE_SCOPE] : [scope, featureScope(f), WORKSPACE_SCOPE];
-}
-
-/** targetLabel 的反过来（库里存的是 label）；认不出为 null。 */
-export function parseTargetLabel(label: string): FlowTarget | null {
-  if (label === "workspace") return { kind: "workspace" };
-  if (label === "coordinator:global") return { kind: "coordinator", featureId: null };
-  const m = /^(ticket|epic|coordinator):(.+)$/.exec(label);
-  if (!m) return null;
-  if (m[1] === "ticket") return { kind: "ticket", key: m[2] };
-  if (!/^\d+$/.test(m[2])) return null;
-  return m[1] === "epic" ? { kind: "epic", featureId: Number(m[2]) } : { kind: "coordinator", featureId: Number(m[2]) };
 }

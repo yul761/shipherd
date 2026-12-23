@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Session } from "../../shared/types";
-import { narrowestScope, parseTarget, recipients, wakeRecipients, resolveTargets, withinSource, type RecipientLookup, type SourceInfo, type TargetLookup } from "./targets";
+import { narrowestScope, parseTarget, resolveTargets, withinSource, type SourceInfo, type TargetLookup } from "./targets";
 
 const TICKETS: Record<string, number | null> = { "BTL-12": 4, "BTL-13": 4, "BTL-30": 5, "SOLO-1": null };
 const EPICS: Record<string, number> = { "4": 4, "登录改版": 4, "5": 5, "导出": 5 };
@@ -89,61 +88,5 @@ describe("narrowestScope", () => {
     expect(narrowestScope([{ kind: "coordinator", featureId: null }], epicOf)).toBe("workspace");
     expect(narrowestScope([{ kind: "ticket", key: "SOLO-1" }, { kind: "epic", featureId: 4 }], epicOf)).toBe("workspace");
     expect(narrowestScope([], epicOf)).toBe("workspace");
-  });
-});
-
-describe("recipients", () => {
-  const s = (id: string, o: Partial<Session> = {}): Session => ({
-    id, ticketKey: null, cwd: "/", origin: "shipherd", gitBranch: null, firstPrompt: null, lastActivityAt: 0, waitingForInput: false, replacedBy: null,
-    dismissed: false, createdAt: 0, repoId: null, coordinator: false, spawnedBy: null, featureId: null, fixesSession: null, model: null, shipherd: false,
-    lessonRunId: null, ...o,
-  });
-  const t12a = s("t12a", { ticketKey: "BTL-12", lastActivityAt: 10 });
-  const t12b = s("t12b", { ticketKey: "BTL-12", lastActivityAt: 30 });
-  const t13 = s("t13", { ticketKey: "BTL-13" });
-  const c4 = s("c4", { featureId: 4 });
-  const fix4 = s("fix4", { featureId: 4, fixesSession: "t13" });
-  const c5 = s("c5", { featureId: 5 });
-  const g = s("g", { shipherd: true });
-  const mk = (live: string[]): RecipientLookup => ({
-    ticketHeads: (k) => [t12a, t12b, t13].filter((x) => x.ticketKey === k),
-    epicHeads: (f) => (f === 4 ? [c4, fix4, t12a, t12b, t13] : [c5]),
-    coordinator: (f) => (f === 4 ? c4 : f === 5 ? c5 : null),
-    shipherd: () => g,
-    coordinators: () => [c4, c5],
-    live: (id) => live.includes(id),
-  });
-
-  it("never sends to the session that said it", () => {
-    expect(recipients([{ kind: "ticket", key: "BTL-12" }, { kind: "coordinator", featureId: 4 }], mk(["t12a", "t12b", "c4"]), "c4")).toEqual(["t12a", "t12b"]);
-  });
-
-  it("a ticket with nothing open queues for its most recent session", () => {
-    expect(recipients([{ kind: "ticket", key: "BTL-12" }], mk([]), "c4")).toEqual(["t12b"]);
-  });
-
-  it("an epic only reaches sessions that are open or hibernated", () => {
-    expect(recipients([{ kind: "epic", featureId: 4 }], mk(["t13", "fix4"]), "t12a")).toEqual(["fix4", "t13"]);
-  });
-
-  it("a coordinator gets it even when closed; the workspace reaches the global and live epic coordinators", () => {
-    expect(recipients([{ kind: "coordinator", featureId: 5 }], mk([]), "t12a")).toEqual(["c5"]);
-    expect(recipients([{ kind: "workspace" }], mk(["c5"]), "t12a")).toEqual(["g", "c5"]);
-    expect(recipients([{ kind: "coordinator", featureId: null }], mk([]), "g")).toEqual([]);
-  });
-
-  it("an important fact wakes only who was named: a ticket's sessions, a coordinator; an epic or the workspace wakes only its coordinator (BTL-290)", () => {
-    const live = mk(["t12a", "t13", "fix4", "c4", "c5"]);
-    expect([...wakeRecipients([{ kind: "epic", featureId: 4 }], live, "t12a")]).toEqual(["c4"]);
-    expect(recipients([{ kind: "epic", featureId: 4 }], live, "t12a").sort()).toEqual(["c4", "fix4", "t13"]);
-    expect([...wakeRecipients([{ kind: "ticket", key: "BTL-13" }, { kind: "epic", featureId: 4 }], live, "c4")]).toEqual(["t13"]);
-    expect([...wakeRecipients([{ kind: "workspace" }], live, "t12a")]).toEqual(["g"]);
-    expect([...wakeRecipients([{ kind: "coordinator", featureId: 5 }], live, "t12a")]).toEqual(["c5"]);
-    // 不在 recipients 里的不叫：epic 4 的总控关着、不是 epic 的收件人。
-    expect([...wakeRecipients([{ kind: "epic", featureId: 4 }], mk(["t13"]), "t12a")]).toEqual([]);
-  });
-
-  it("does not list a session twice", () => {
-    expect(recipients([{ kind: "ticket", key: "BTL-13" }, { kind: "epic", featureId: 4 }], mk(["t13"]), "c4")).toEqual(["t13"]);
   });
 });
