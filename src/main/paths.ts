@@ -16,8 +16,6 @@ export interface ShipherdPaths {
   mcp: string;
   /** 信箱（BTL-245）的磁盘投影：每个开着、有消息在排队的终端一个 <SHIPHERD_SESSION> 目录。 */
   mailbox: string;
-  /** 编辑时补送规矩（BTL-274）的清单：每个开着的 session 一份 <SHIPHERD_SESSION>.json，加上已送记录 .sent。 */
-  lessonDrip: string;
   /** 孤儿清理（WS-M F）记下的 Shipherd 起过的进程：procs/owned.json。 */
   procsOwned: string;
   /** StateCore 的嵌入式存储目录（里面是 statecore.db）。 */
@@ -26,8 +24,6 @@ export interface ShipherdPaths {
   workspaces: string;
   /** Shipherd 总控（BTL-190 第 5 点）的工作目录：workspaces/_shipherd，全局只有一个。 */
   shipherdWorkspace: string;
-  /** 复盘分析 session 的工作目录：workspaces/_lessons，每次运行的记录文件 run-<id>.md 也写在这里。 */
-  lessonsWorkspace: string;
   /** 换新前的对话尾巴（BTL-190 第 6 点）：每个 session 一个 <session id>.md，见 refreshTailPath。 */
   refresh: string;
   /** 总控开子 session 的请求和结果（sessions MCP server ↔ Shipherd，走文件）。 */
@@ -37,10 +33,6 @@ export interface ShipherdPaths {
   gateRequests: string;
   gateResults: string;
   gateAlive: string;
-  /** 确定性检查（契约 4.5）：Shipherd 写的只读快照、hook 写的命中日志、hook 的防抖状态。见 checksLayout。 */
-  checksSnapshot: string;
-  checksHits: string;
-  checksState: string;
   claudeConfigDir: string;
   claudeSettings: string;
   claudeProjects: string;
@@ -95,19 +87,16 @@ export function resolvePaths(
     logs: join(shipherdHome, "logs"),
     mcp: join(shipherdHome, "mcp"),
     mailbox: join(shipherdHome, "mailbox"),
-    lessonDrip: join(shipherdHome, "lesson-drip"),
     procsOwned: join(shipherdHome, "procs", "owned.json"),
     statecore: join(shipherdHome, "statecore"),
     workspaces: join(shipherdHome, "workspaces"),
     shipherdWorkspace: join(shipherdHome, "workspaces", "_shipherd"),
-    lessonsWorkspace: join(shipherdHome, "workspaces", "_lessons"),
     refresh: join(shipherdHome, "refresh"),
     controlRequests: join(shipherdHome, "control", "requests"),
     controlResults: join(shipherdHome, "control", "results"),
     gateRequests: join(shipherdHome, "gate", "requests"),
     gateResults: join(shipherdHome, "gate", "results"),
     gateAlive: join(shipherdHome, "gate", "alive.json"),
-    ...checksLayout(shipherdHome),
     claudeConfigDir,
     claudeSettings: join(claudeConfigDir, "settings.json"),
     claudeProjects: join(claudeConfigDir, "projects"),
@@ -115,12 +104,6 @@ export function resolvePaths(
     claudeCommands: join(claudeConfigDir, "commands"),
     claudeJson: configOverride ? join(configOverride, ".claude.json") : join(home, ".claude.json"),
   };
-}
-
-/** 检查用到的几个位置；hook 和 Shipherd 都从 SHIPHERD_HOME 算，所以放在一处。 */
-export function checksLayout(shipherdHome: string): { checksSnapshot: string; checksHits: string; checksState: string } {
-  const dir = join(shipherdHome, "checks");
-  return { checksSnapshot: join(dir, "snapshot.json"), checksHits: join(dir, "hits"), checksState: join(dir, "state") };
 }
 
 /**
@@ -132,7 +115,7 @@ export function refreshTailPath(p: Pick<ShipherdPaths, "refresh">, sessionId: st
 }
 
 export async function ensureDirs(p: ShipherdPaths): Promise<void> {
-  for (const dir of [p.home, p.inbox, p.inboxBad, p.bin, p.logs, p.mcp, p.statecore, p.workspaces, p.refresh, p.controlRequests, p.controlResults, p.gateRequests, p.gateResults, p.checksHits, p.checksState]) {
+  for (const dir of [p.home, p.inbox, p.inboxBad, p.bin, p.logs, p.mcp, p.statecore, p.workspaces, p.refresh, p.controlRequests, p.controlResults, p.gateRequests, p.gateResults]) {
     await mkdir(dir, { recursive: true });
   }
 }

@@ -5,9 +5,9 @@ import { featuresView, runFeatureWrites } from "./feature-toggle";
 
 const EMPTY = { globals: {}, overrides: [] };
 const W: FeatureWrite[] = [
-  { kind: "setting", key: "lessonsAutoAdmit", value: "1" },
-  { kind: "setting", key: "lessonsPrinciples", value: "1" },
-  { kind: "setting", key: "lessonsCoreGuide", value: "1" },
+  { kind: "setting", key: "interruptChoiceRule", value: "1" },
+  { kind: "setting", key: "interruptSelfServe", value: "1" },
+  { kind: "setting", key: "hibernateEnabled", value: "1" },
 ];
 
 describe("featuresView", () => {
@@ -23,7 +23,7 @@ describe("featuresView", () => {
   it("is ready with one row per feature when both are read", () => {
     const v = featuresView({ settings: SETTING_DEFAULTS, policy: EMPTY, error: null });
     expect(v.kind).toBe("ready");
-    if (v.kind === "ready") expect(v.rows).toHaveLength(11);
+    if (v.kind === "ready") expect(v.rows).toHaveLength(9);
   });
 });
 
@@ -31,7 +31,7 @@ describe("runFeatureWrites", () => {
   it("stops at the first failed write and says which one", async () => {
     const err = new Error("nope");
     const exec = vi.fn(async (w: FeatureWrite) => {
-      if (w.kind === "setting" && w.key === "lessonsPrinciples") throw err;
+      if (w.kind === "setting" && w.key === "interruptSelfServe") throw err;
     });
     expect(await runFeatureWrites(W, exec)).toEqual({ ok: false, failedAt: 1, error: err });
     expect(exec).toHaveBeenCalledTimes(2);
@@ -48,6 +48,6 @@ describe("runFeatureWrites", () => {
       inFlight--;
     };
     expect(await runFeatureWrites(W, exec)).toEqual({ ok: true });
-    expect(seen).toEqual(["lessonsAutoAdmit", "lessonsPrinciples", "lessonsCoreGuide"]);
+    expect(seen).toEqual(["interruptChoiceRule", "interruptSelfServe", "hibernateEnabled"]);
   });
 });

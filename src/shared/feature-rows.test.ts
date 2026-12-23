@@ -6,8 +6,6 @@ import {
   FEATURE_POLICY_KEYS,
   FEATURES,
   featureRows,
-  REVIEW_LESSONS_FEATURES,
-  visibleFeatureRows,
   type FeaturePolicyState,
   type FeatureRow,
   type PolicyOverrideEntry,
@@ -80,22 +78,15 @@ describe("feature rows", () => {
   });
 
   it("writes all keys of a multi-key row together", () => {
-    expect(applyFeatureToggle("lessons_auto", true)).toEqual([
-      { kind: "setting", key: "lessonsAutoAdmit", value: "1" },
-      { kind: "setting", key: "lessonsPrinciples", value: "1" },
-      { kind: "setting", key: "lessonsCoreGuide", value: "1" },
-    ]);
-    expect(applyFeatureToggle("lessons_auto", false).map((w) => w.kind === "setting" && w.value)).toEqual(["0", "0", "0"]);
+    expect(applyFeatureToggle("fewer_interrupts", false).map((w) => w.kind === "setting" && w.value)).toEqual(["0", "0"]);
     const fewer = applyFeatureToggle("fewer_interrupts", true).map((w) => (w.kind === "setting" ? w.key : w.key));
     expect(fewer).toEqual(["interruptChoiceRule", "interruptSelfServe"]);
     expect(fewer).not.toContain("interruptChoiceDefaults");
   });
 
   it("reports a half-enabled row as partial, with the count", () => {
-    let r = row(featureRows({ ...defaults(), lessonsAutoAdmit: "1" }, empty), "lessons_auto");
-    expect(r).toMatchObject({ state: "partial", on: 1, total: 3 });
-    r = row(featureRows({ ...defaults(), lessonsAutoAdmit: "1", lessonsPrinciples: "1", lessonsCoreGuide: "1" }, empty), "lessons_auto");
-    expect(r).toMatchObject({ state: "on", on: 3, total: 3 });
+    let r = row(featureRows({ ...defaults(), interruptChoiceRule: "1", interruptSelfServe: "1" }, empty), "fewer_interrupts");
+    expect(r).toMatchObject({ state: "on", on: 2, total: 2 });
     r = row(featureRows({ ...defaults(), interruptSelfServe: "1" }, empty), "fewer_interrupts");
     expect(r).toMatchObject({ state: "partial", on: 1, total: 2 });
   });
@@ -139,16 +130,5 @@ describe("feature rows", () => {
   it("treats a policy global as off when the state has no entry for it", () => {
     expect(row(featureRows(defaults(), empty), "ci_triage").state).toBe("off");
     expect(row(featureRows(defaults(), { globals: { "loop:ci.enabled": true }, overrides: [] }), "ci_triage").state).toBe("on");
-  });
-});
-
-describe("feature rows behind the pre-review and lessons switch (BTL-308)", () => {
-  const rows = featureRows(SETTING_DEFAULTS, { globals: {}, overrides: [] });
-  it("drops the pre-review and lessons rows with the switch off and keeps the rest in order", () => {
-    expect(REVIEW_LESSONS_FEATURES).toEqual(["prereview", "lessons_auto"]);
-    expect(visibleFeatureRows(rows, false).map((r) => r.id)).toEqual(FEATURE_IDS.filter((id) => id !== "prereview" && id !== "lessons_auto"));
-  });
-  it("keeps every row with the switch on", () => {
-    expect(visibleFeatureRows(rows, true).map((r) => r.id)).toEqual([...FEATURE_IDS]);
   });
 });

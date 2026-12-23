@@ -16,7 +16,7 @@ import { SessionsRepo } from "../db/sessions-repo";
 import { SettingsRepo } from "../db/settings-repo";
 import { TicketPrsRepo } from "../db/ticket-prs-repo";
 import { TicketsRepo } from "../db/tickets-repo";
-import { RepoIdentity } from "../lessons/repo-identity";
+import { RepoIdentity } from "../util/repo-identity";
 import { applyGhResolution, branchRuns, failedLogDetail, prsForBranch, prStatus, reviewAuthors, reviewComments } from "../tickets/gh";
 import { firstCommitAt } from "../tickets/git";
 import { resolveGh } from "../util/gh-path";

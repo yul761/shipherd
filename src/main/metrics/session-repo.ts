@@ -1,4 +1,4 @@
-import { locateInRoots } from "../../shared/lesson-drip";
+import { locateInRoots } from "../../shared/path-roots";
 
 /** ticket 的一个仓库：对 session 的 cwd 时只用这三项。 */
 export interface RepoPlace {
@@ -9,7 +9,7 @@ export interface RepoPlace {
 
 /**
  * session 在这个 ticket 的哪个仓库干活：session 自己记了 repoId 就用它；没记（ticket 级启动、没选仓库）时用 cwd 对 ticket 各仓库的
- * worktree / 仓库路径（和 lessons 的 locateInRoots 同一套：先折叠 . 和 ..，最长前缀，macOS、Windows 不分大小写）。
+ * worktree / 仓库路径（locateInRoots：先折叠 . 和 ..，最长前缀，macOS、Windows 不分大小写）。
  * 对不上就是 null，不能当成「任何仓库」，也不因为 ticket 只有一个仓库就归给它。
  */
 export function sessionRepoId(s: { repoId: number | null; cwd: string }, repos: readonly RepoPlace[], platform: NodeJS.Platform = process.platform): number | null {

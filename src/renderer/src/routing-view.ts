@@ -1,6 +1,6 @@
 import type { ModelHealthView, RoutingView, Tier } from "../../shared/model-routing";
-import type { Tone } from "./lesson-runs-view";
-import { timeText } from "./lesson-runs-view";
+import type { Tone } from "./tone";
+import { timeText } from "./tone";
 import type { UiStrings } from "./strings";
 
 export const HEALTH_TONE: Record<ModelHealthView["state"], Tone> = { ok: "ok", limited: "warn", unavailable: "danger", probing: "muted" };

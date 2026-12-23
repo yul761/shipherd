@@ -1,4 +1,5 @@
 import { capModel, capModelArgs, nextUnderDefault } from "../../shared/default-model";
+import type { PolicyScope } from "../../shared/policy-scope";
 import { METRICS_DAYS_DEFAULT, type MetricsOverview } from "../../shared/metrics";
 import { execFile } from "node:child_process";
 import type { CoreHost } from "./host";
@@ -36,7 +37,7 @@ import { isStateScope, type StateChangedPayload } from "../../shared/state-scope
 import { diagMode, perfOp, perfParts, perfStats, perfTick } from "../diag/perf-stats";
 import { ReadScope } from "../perf/read-scope";
 import { SCOPE_INVALIDATES, turnChangedBy, VIEW_KEYS } from "../diag/view-scopes";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 import { sanitizeTask, taskMessage } from "../../shared/control";
 import { parseGateRequest, type GateRequest, type GateResult } from "../../shared/gate";
 import { IPC } from "../../shared/ipc";
@@ -99,7 +100,6 @@ import { autostartState } from "../autostart";
 import { MobileHost } from "../mobile/mobile-host";
 import { spawnMobileWorker } from "../mobile/mobile-worker-host";
 import { mobileUiEnabled } from "../../shared/mobile-flag";
-import { reviewLessonsEnabled } from "../../shared/review-lessons-flag";
 import { buildMobileState, openQuestions } from "../mobile/mobile-state";
 import { sendWebhook } from "../notify/webhook";
 import { auditCutoff } from "../external/retention";
@@ -132,12 +132,6 @@ import { DailyBriefRepo } from "../db/brief-repo";
 import { DailyBriefService } from "../brief/brief-service";
 import { briefSources } from "../brief/brief-sources";
 import { pruneSessionGuides, writeSessionGuide } from "../claude/session-guide";
-import { planForSlug, safeGuidePlan } from "../lessons/select";
-import { lookupLessons } from "../lessons/lookup";
-import { LessonMergeService, type MergeLayer } from "../lessons/merge";
-import { dripManifest, dripRoots, prepareSessionDrip, pruneDrip } from "../lessons/drip";
-import { LessonUpkeep } from "../lessons/upkeep";
-import { lessonsHookCommand, lessonsResetCommand } from "../../shared/lesson-drip";
 import { resolveLang } from "../../shared/i18n";
 import { FeatureService } from "../tickets/feature-service";
 import { ticketGlance } from "../tickets/ticket-glance";
@@ -175,7 +169,7 @@ import { classifyQuestion, InterruptRecorder } from "../metrics/interrupts";
 import { isDialogKey, promptOnTerminalChain, questionToolShowing, recordInvoke, TerminalInputMeter } from "../metrics/interventions";
 import { MetricsGhJob } from "../metrics/gh-job";
 import { buildOverview, clampDays, compareFromDay, overviewFromDay } from "../metrics/overview";
-import { MetricsRollup, shipherdMadeLive } from "../metrics/rollup";
+import { MetricsRollup } from "../metrics/rollup";
 import { baselineCutoffOf, ensureMetricsSince, metricsSince } from "../metrics/since";
 import { TOUCH_MS as WAIT_TOUCH_MS, WaitTracker, type WaitHead } from "../metrics/wait-tracker";
 import { registerIpc } from "../ipc/register";
@@ -185,7 +179,6 @@ import { AutomationLevels } from "../automation/levels";
 import { featurePolicyLayers, type FeaturePolicyDeps } from "../ipc/feature-policy-handlers";
 import type { EditableSettingKey } from "../../shared/settings";
 import type { LoopPolicyOverrides, LoopScope } from "../../shared/loop-policy";
-import type { PolicyScope } from "../../shared/admission-policy";
 import type { StackPolicySetResult } from "../../shared/stacks";
 import type { IntakePolicySetResult } from "../../shared/intake";
 import { ensureDirs, refreshTailPath, resolvePaths } from "../paths";
@@ -197,10 +190,6 @@ import { morningJob, nightlyJob, type DailyJobDeps } from "../schedule/daily-job
 import { PatrolTurns } from "../schedule/patrol-turns";
 import { ShipherdPatrol } from "../schedule/shipherd-patrol";
 import { Scheduler, TICK_MS, type ScheduleTrigger } from "../schedule/scheduler";
-import { AdmissionPolicyService } from "../lessons/admission-policies";
-import { ConfigIoService, defaultRegistry } from "../config-io";
-import { ConfigBackups } from "../config-io/backup-job";
-import { configIoFacade } from "../config-io/facade";
 import { ActivityMonitor, activityIntervals } from "../sessions/activity-monitor";
 import { sessionRegistryName } from "../sessions/activity-sources";
 import { DeliveryGuard, USER_TYPING_QUIET_MS, type DeliveryGuardDeps } from "../sessions/delivery-guard";
@@ -247,32 +236,17 @@ import { turnCoordinators as turnCoordinatorsOf } from "../turn/coordinators";
 import { ReviewRequestsRepo } from "../db/review-requests-repo";
 import { REVIEW_AWAY_IDLE_SECONDS, ReviewRequestPoller, bindFocusCatchUp } from "../prwatch/review-requests";
 import {
-  baselinesConfig, checksConfig, configBackupIntervalDays, configBackupKeep, configExportReminderDays, hibernateEndWatchersOn, hibernateMinutes, hibernateOn, idleCloseMinutes, sharedMcpOn, winBundledConptyOn, auditRetentionDays, memoryOn,
+  hibernateEndWatchersOn, hibernateMinutes, hibernateOn, idleCloseMinutes, sharedMcpOn, winBundledConptyOn, auditRetentionDays, memoryOn,
   flowDailyAsks, memoryPressureFreePercent, memoryPressureOn, refreshThreshold, scheduleConfig, sessionAdmission, SettingError, trackerTools,
 } from "../settings/settings-values";
-import { evidenceGuideLines, type GuideRepo } from "../prereview/guide-lines";
-import { PreReviewGate } from "../prereview/gate";
-import { PreReviewService } from "../prereview/service";
-import { makePreReviewHandler, type PreReviewPayload } from "../prereview/runner";
-import { PreReviewStatusService, preReviewLockKey } from "../prereview/status";
-import { defaultBase, fromCompare, prDiff } from "../prereview/diff";
-import { relevantLessons } from "../prereview/lessons";
-import { readRepoRules } from "../prereview/repo-rules";
-import type { ExecRun } from "../prereview/model";
-import { PreReviewRepo } from "../db/prereview-repo";
 import { AssessRepo } from "../db/assess-repo";
-import { ReviewEffectRepo } from "../db/review-effect-repo";
 import { PrPolicies } from "../assess/policies";
 import { AssessmentService } from "../assess/assessment-service";
-import { BriefService } from "../assess/brief-service";
-import { setStackBriefProvider, stackBriefProvider } from "../assess/stack-brief";
-import { ReviewEffectCollector } from "../review-effect/collector";
-import { reviewEffect } from "../review-effect/stats";
-import { readPreReviewConcurrency, type DiffFile, type ReviewTarget } from "../../shared/prereview";
-import type { RepoProfile } from "../../shared/baselines";
-import type { CheckHitView } from "../../shared/checks";
+import { filesFromCompare, localChangedFiles } from "../assess/diff";
+import { EvidenceRepo } from "../evidence/evidence-repo";
+import { submitEvidence, type SubmitEvidenceDeps } from "../evidence/submit";
+import type { DiffFile } from "../../shared/assess";
 import type { TicketPr } from "../db/ticket-prs-repo";
-import { registryTier } from "../routing/router";
 import { watcherGuideLines } from "../procs/watcher-policy";
 import { createProcServices, type ProcServices } from "../procs/proc-services";
 import { platformKill } from "../procs/orphans";
@@ -323,57 +297,25 @@ import { CiTriageRepo } from "../db/ci-triage-repo";
 import { CommentItemsRepo } from "../db/comment-items-repo";
 import { commentOnPr, replyToReviewComment, rerunFailed, resolveReviewThread, reviewThreads, runInfo } from "../tickets/gh-loop";
 import type { CiItem } from "../prwatch/ci-delivery";
-import { applyGhResolution, branchRuns, ghAuthState, createPr, ghAvailable, probeGh, compareFiles, editPrBody, failedLog, failedLogDetail, mergedPrs, prBody, REVIEW_SEARCH_TIMEOUT_MS, reviewRequestedPrs, prFileNames, prHead, prInfo, prLessonDataDetail, prsForBranch, prRead, prStatus, repoCurrentSlug, prBatch, reviewAuthors, reviewComments, issueEvents, searchMergedPrs, runGhDetail } from "../tickets/gh";
+import { applyGhResolution, branchRuns, ghAuthState, ghAvailable, probeGh, compareFiles, failedLog, failedLogDetail, REVIEW_SEARCH_TIMEOUT_MS, reviewRequestedPrs, prHead, prInfo, prsForBranch, prRead, prStatus, repoCurrentSlug, prBatch, reviewAuthors, reviewComments, issueEvents, searchMergedPrs, runGhDetail } from "../tickets/gh";
 import { RepoRenamesRepo } from "../db/repo-renames-repo";
 import { RENAME_RETRY_MS, RepoRenames } from "../tickets/repo-renames";
-import { LessonsRepo } from "../db/lessons-repo";
-import { LessonRunsRepo } from "../db/lesson-runs-repo";
-import { RepoIdentity } from "../lessons/repo-identity";
-import { readTailLines, TRANSCRIPT_TAIL_BYTES } from "../lessons/tail";
-import { JudgmentCache } from "../lessons/admission/judgments";
-import { LessonEnricher } from "../lessons/enrich";
-import { AdmissionService } from "../lessons/admission/service";
-import { importConflictDetector } from "../lessons/admission/import-conflicts";
-import { WizardService } from "../lessons/admission/wizard";
-import { CalibrationService } from "../lessons/admission/calibration";
-import { PrinciplesService } from "../lessons/admission/principles";
-import type { AdmissionFacade } from "../ipc/register";
-import { OPEN_GATE } from "../lessons/admission/model-steps";
-import { LessonRunner } from "../lessons/lesson-runner";
-import { LessonsService } from "../lessons/lessons-service";
-import { LessonBatchService } from "../lessons/lesson-batches";
-import { BatchRecorder } from "../batches/batch-recorder";
-import { baselineAdapter, baselineRuleAdapter, checkAdapter, lessonAdapter, lessonPrincipleAdapter, mergeProposalAdapter, policyAdapter, principleAdapter, productAdapter, stackPolicyAdapter } from "../batches/table-adapter";
-import { BaselineService } from "../baselines/baselines-service";
-import { LegacyScanService } from "../baselines/legacy-service";
-import { baselineWorkerRunner } from "../baselines/worker-host";
-import { BacktestRepo } from "../db/backtest-repo";
-import { createBacktestStack } from "../backtest/stack";
-import { realBacktestGh } from "../backtest/material";
-import { backtestWorkerEvaluator } from "../backtest/eval-worker-host";
-import { CheckExporter } from "../baselines/export/exporter";
-import { BaselinesRepo } from "../db/baselines-repo";
-import { ChecksService } from "../checks/checks-service";
-import { SnapshotWriter, readSnapshotState } from "../checks/snapshot-writer";
-import { HitIngest } from "../checks/hit-ingest";
-import { CheckDrafter } from "../checks/draft";
-import { HIT_RETENTION_MS } from "../db/checks-repo";
-import { CHECKS_SNAPSHOT_VERSION, type CheckAbsenceReason } from "../../shared/checks";
-import { writeRunFile } from "../lessons/run-file";
-import type { HeadlessExecDeps, UsageReport } from "../handoff/headless-exec";
+import { ProductsRepo } from "../db/products-repo";
+import { registerKnownRepos } from "../db/known-repos";
+import { RepoIdentity } from "../util/repo-identity";
+import type { ExecRun, HeadlessExecDeps, UsageReport } from "../handoff/headless-exec";
 import * as git from "../tickets/git";
 import { KeepAwake } from "../keep-awake";
 import { RoutingRepo } from "../db/routing-repo";
 import { ModelDiscovery } from "../routing/discovery";
-import { RoutedLessonsGate } from "../routing/lessons-gate";
 import { DISCOVERY_USAGE_WINDOW_MS, MODEL_PROBE_TIMEOUT_MS, probeWithHeadless, readClaudeSettingsModel } from "../routing/probe";
 import { RoutingService } from "../routing/routing-service";
 import { SessionModelSwitcher } from "../routing/session-switch";
 import { routingSettings } from "../routing/routing-settings";
-import type { DiscoveryView, Tier } from "../../shared/model-routing";
+import type { DiscoveryView } from "../../shared/model-routing";
 import { WorkflowRepo } from "../db/workflow-repo";
 import { requestBotReview, requestBotReviewGuarded, reviewCommentCount } from "../workflow/bot-review";
-import { loopWithWorkflow, preReviewWithWorkflow } from "../workflow/overrides";
+import { loopWithWorkflow } from "../workflow/overrides";
 import { workflowControl } from "../workflow/workflow-control";
 import { workflowHandlers } from "../workflow/workflow-ipc";
 import { WorkflowService } from "../workflow/workflow-service";
@@ -632,12 +574,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
   const blocks = new BlocksRepo(db);
   const featureForCwd = (cwd: string): number | null => features.byWorkspace(cwd)?.id ?? null;
   const settings = new SettingsRepo(db);
-  /**
-   * 预审和复盘的内部开关（BTL-308，shared/review-lessons-flag.ts）：默认关，SHIPHERD_REVIEW_LESSONS=1 才打开。
-   * 关着时预审不排不跑、没有地方等预审，复盘的后台任务不跑，规矩不进 session 说明；库里的设置值和数据都不动，只当成关。
-   */
-  const reviewLessons = reviewLessonsEnabled(process.env);
-  const REVIEW_LESSONS_OFF = "review_lessons_off";
   const applyLanguage = () => applyLangSetting(settings.get("language"));
   applyLanguage();
   const handoffs = new HandoffsRepo(db);
@@ -680,8 +616,8 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     features: () => features.list({ includeArchived: true }),
     archive: (id) => epicArchive.list(id),
     slugOf: (path) => repoIdentity.slugOfAsync(path),
-    productsOf: (slug) => lessonsRepo.productsOf(slug),
-    products: () => lessonsRepo.products(),
+    productsOf: (slug) => productsRepo.productsOf(slug),
+    products: () => productsRepo.products(),
     now: Date.now,
     log: logger,
   });
@@ -948,7 +884,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     if (existsSync(script)) {
       servers = {
         ...servers,
-        ...sessionsServer({ launcher: launcher(script), scope, requestsDir: paths.controlRequests, resultsDir: paths.controlResults, brainDb: brainFile, reviewLessons }),
+        ...sessionsServer({ launcher: launcher(script), scope, requestsDir: paths.controlRequests, resultsDir: paths.controlResults, brainDb: brainFile }),
       };
     } else if (!sessionsMcpMissingLogged) {
       logger(`sessions MCP bundle missing at ${script}; sessions have no shipherd-sessions tools (run pnpm build:memory-mcp)`);
@@ -1008,7 +944,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
   /** headless 运行报告限流 / 成功给可用状态。 */
   const availabilityHooks = {
     onLimit: (hit: LimitHit, job: string) => availability.report({ ...hit, source: "headless", job, sessionId: null }),
-    onSuccess: (startedAt: number, job: string) => availability.noteSuccess(startedAt, job),
+    onSuccess: (startedAt: number) => availability.noteSuccess(startedAt),
   };
   /** 没走路由的 headless 设置（模型探测用：只用指定的模型、不回报健康）。 */
   const probeDeps: HeadlessExecDeps = {
@@ -1079,81 +1015,9 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
   }
   const bgQueue = new BackgroundQueue({
     repo: bgRepo, scheduler: bgScheduler, now: Date.now, isHibernated, admission: () => memoryAdmission, onChange: () => notify(), log: logger,
-    // BTL-271：预审的并发数是设置（默认 2）；别的种类用 BACKGROUND_KINDS 里的。
-    concurrency: (kind) => (kind === "pre_review" ? readPreReviewConcurrency(settings.get("preReviewConcurrency")) : null),
   });
-  /** 复盘的闸门：没配置路由时就是账号级的可用状态；配置了只在 lesson_analyze 哪个模型都用不了时停。 */
-  const lessonsGate = new RoutedLessonsGate({ availability, routing, now: Date.now });
-  // 复盘规矩：合并的 PR 排队，用用户自己的 claude 分析（最多 2 个同时）。
-  const lessonsRepo = new LessonsRepo(db);
-  // 规矩、产品和准入策略的改动都记成可撤销的批次（契约 4.4）。
-  const batchRecorder = new BatchRecorder(db, [lessonAdapter(db), productAdapter(db), policyAdapter(db), checkAdapter(db), principleAdapter(db), lessonPrincipleAdapter(db), mergeProposalAdapter(db), baselineRuleAdapter(db), baselineAdapter(db), stackPolicyAdapter(db)]);
-  // 确定性检查（契约 4.5）：库里是三层的定义，hook 只读 Shipherd 写出来的快照（<SHIPHERD_HOME>/checks/snapshot.json）。
-  // 检查、产品、设置、语言一变就重写快照（合并一小段时间里的改动）；内容没变不写。
-  const checksService: ChecksService = new ChecksService({
-    db, lessons: lessonsRepo, recorder: batchRecorder, now: Date.now, config: () => checksConfig(settings),
-    onChanged: () => checkSnapshots.schedule(),
-    snapshotStatus: () => checkSnapshots.lastStatus(),
-  });
-  const checkSnapshots = new SnapshotWriter({ file: paths.checksSnapshot, build: () => checksService.snapshot(), log: logger });
-  checkSnapshots.start();
-  // hook 一次运行写一个命中文件：读进 check_hits，「没有检查」记到 session 行上；绕过记录（工作流 F 的自动降级用）进 check_bypasses。
-  const backtestRepo = new BacktestRepo(db);
-  const checkHits = new HitIngest({
-    dir: paths.checksHits,
-    insertHits: (rows) => checksService.repo.insertHits(rows),
-    insertBypasses: (rows) => backtestRepo.insertBypassLogs(rows),
-    markAbsent: (session, reason) => sessions.setChecksAbsent(session, reason),
-    onIngested: () => notify(),
-    log: logger,
-  });
-  checkHits.start();
-  try {
-    checksService.prune(HIT_RETENTION_MS);
-  } catch (e) {
-    logger("checks: pruning old hits failed", e);
-  }
-  // admissionPolicies 在下面才建：回调到调用时才取它。
-  const lessonBatches = new LessonBatchService({
-    db, repo: lessonsRepo, recorder: batchRecorder, now: Date.now, onPolicyChanged: () => admissionPolicies.bumpVersion(), onChecksChanged: () => checkSnapshots.schedule(),
-  });
-  // 三层准入策略（契约 4.2）：版本存在设置 admissionPolicyVersion 里。
-  const admissionPolicies = new AdmissionPolicyService({
-    db, repo: lessonsRepo, recorder: batchRecorder, now: Date.now,
-    // 校准页「标为已校准」之后，策略页不再说「未校准的默认值」（工作流 D）。
-    calibrated: () => settings.get("admissionCalibratedAt") !== "",
-    version: {
-      get: () => Math.max(1, Number.parseInt(settings.get("admissionPolicyVersion"), 10) || 1),
-      set: (v) => settings.set("admissionPolicyVersion", String(v)),
-    },
-  });
-  // 导入导出（契约 4.3）：备份放在 <SHIPHERD_HOME>/backups。
-  const configBackupDir = join(paths.home, "backups");
-  const configRegistry = defaultRegistry();
-  /** 导入配置之后（PR 策略可能变了）：工作流 G 接好以后换成重算就绪和风险。 */
-  let afterConfigApplied = (): void => undefined;
-  const configIo = new ConfigIoService({
-    db, repo: lessonsRepo, policies: admissionPolicies, recorder: batchRecorder, registry: configRegistry, shipherdVersion: app.getVersion(),
-    backupDir: configBackupDir, now: Date.now, onExported: (at) => settings.set("configLastExportAt", String(at)), onApplied: () => (checkSnapshots.schedule(), routing.reloadConfig(), afterConfigApplied()), log: logger,
-  });
-  // 仓库现状（工作流 E2）：扫描在 worker 线程里跑；模型补全走路由的 repo_scan_infer（中档，撞限换下一个）。
-  const repoLocalPath = (slug: string): string | null => lessonsRepo.repo(slug)?.localPath ?? null;
-  const baselineService = new BaselineService({
-    db, lessons: lessonsRepo, checks: checksService, localPath: repoLocalPath, runner: baselineWorkerRunner,
-    infer: (req) => execHeadlessJson(judgeDeps, req), config: () => baselinesConfig(settings), lang: () => currentLang(), now: Date.now,
-    onChanged: () => notify(), log: logger,
-  });
-  // 存量扫描：整个仓库跑一条检查；上次没跑完的（应用退出时）标成失败。
-  const baselinesRepo = new BaselinesRepo(db);
-  const legacyScans = new LegacyScanService({
-    repo: baselinesRepo, checks: checksService, localPath: repoLocalPath, runner: baselineWorkerRunner,
-    config: () => ({ maxFiles: baselinesConfig(settings).legacyMaxFiles, ...checksConfig(settings) }), now: Date.now, onChanged: () => notify(), log: logger,
-  });
-  try {
-    legacyScans.recover();
-  } catch (e) {
-    logger("legacy scan: recovering interrupted scans failed", e);
-  }
+  const productsRepo = new ProductsRepo(db);
+  const registerRepos = () => registerKnownRepos({ db, products: productsRepo, identity: repoIdentity, now: Date.now });
   // 自动化档位（BTL-247）：全局档位套用时写受管开关；epic 自己选了档位时盖在原来的开关上。
   // 三族策略和「设置变了以后该跑的」在后面才建好，先占位，registerIpc 之前接上（只有选档位时才用到）。
   const automationHooks: { policy: Pick<FeaturePolicyDeps, "globalLayer" | "writeLayer"> | null; settingChanged: (key: EditableSettingKey) => void } = {
@@ -1174,7 +1038,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
       if (!automationHooks.policy) throw new Error("automation: policies are not ready");
       automationHooks.policy.writeLayer(f, l);
     },
-    layers: () => readGovernedLayers(db, (id) => lessonsRepo.product(id)?.name ?? null),
+    layers: () => readGovernedLayers(db, (id) => productsRepo.product(id)?.name ?? null),
     featureLevel: (id) => features.automationLevel(id),
     ticketFeature: (k) => tickets.get(k)?.featureId ?? null,
     log: logger,
@@ -1213,278 +1077,13 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     safeSend(IPC.appMenu, action);
     if (action === "checkUpdates") void updateChecker.checkNow();
   });
-  // 导出成 lint：写进 <SHIPHERD_HOME>/exports/<id> 的 worktree 就停；推送和开 PR 只经对外动作开关（契约 4.8），做没做都记进审计。
-  const checkExporter = new CheckExporter({
-    repo: baselinesRepo,
-    check: (slug, key) => {
-      const c = checksService.resolvedFor(slug, key);
-      return c ? { ...c, checkId: c.id } : null;
-    },
-    baseline: (slug) => baselineService.latest(slug), localPath: repoLocalPath, exportsDir: join(paths.home, "exports"),
-    outward: externalActions, ticketPattern: () => checksConfig(settings).ticketPattern, now: Date.now,
-    openPr: (req) => createPr(req), openPath: (dir) => void shell.openPath(dir), onChanged: () => notify(), log: logger,
-  });
-  // 上次跑到一半退出的导出：建了的 worktree 和分支收回去。
-  void checkExporter.recover().catch((e) => logger("check export: recovering interrupted exports failed", e));
-  /** 预审（工作流 G）开着吗；给了 ticket 时它所在的 epic 自己选的档位优先（BTL-247）。 */
-  // 工作流程（BTL-273）在后面才建好：预审开关、评论闭环的策略在这之前就要定义，用到时才读它。
+  // 工作流程（BTL-273）在后面才建好：评论闭环的策略在这之前就要定义，用到时才读它。
   const workflowHooks: { service: WorkflowService | null } = { service: null };
-  /** 预审的先后（BTL-296）：栈在预审服务之前建好，用的时候再取。 */
-  const preReviewGateHook: { gate: PreReviewGate | null } = { gate: null };
-  /** 分支在仓库里的提交（本地 ref）；读不到 null。流程和预审的门共用。 */
-  const branchHead = async (dir: string, branch: string): Promise<string | null> => {
-    try {
-      return (await git.git(dir, ["rev-parse", "--verify", "--quiet", `${branch}^{commit}`])).trim() || null;
-    } catch {
-      return null;
-    }
-  };
-  /** 预审的结果这类不知道是哪个 ticket 的变化：隔 2 秒把有流程的 ticket 都过一遍（只读库）。 */
-  const workflowSweep = throttle(() => {
-    if (workflowHooks.service?.anyWorkflow()) void workflowHooks.service.evaluateAll();
-  }, 2000);
   /** 这个 ticket 生效的流程；没有、读坏了都是 null（按原来的开关）。 */
   const workflowOf = (ticketKey?: string | null) => workflowHooks.service?.workflowFor(ticketKey) ?? null;
-  /** 有流程时流程说了算（流程里有 pre_review 才跑）；没有时按 epic 的档位和设置。 */
-  const preReviewActive = (ticketKey?: string | null): boolean =>
-    reviewLessons && preReviewWithWorkflow(workflowOf(ticketKey), automation.preReview(ticketKey, settings.get("preReviewEnabled") === "1"));
-  /** 「完成前交证据」那一段的仓库：worktree 目录名和档案（导入的、没扫过的没有档案）。 */
-  const guideRepos = (repoPaths: string[]): GuideRepo[] =>
-    repoPaths.map((root) => {
-      try {
-        const slug = repoIdentity.slugOf(root);
-        const b = slug ? baselineService.latest(slug) : null;
-        return { name: basename(root), profile: b && b.origin !== "imported" ? b.profile : null };
-      } catch (e) {
-        logger("session guide: evidence profile failed", e);
-        return { name: basename(root), profile: null };
-      }
-    });
-  /** ticket session 的 guide 里的仓库档案：worktree 路径 → slug。 */
-  const sessionProfile = (repoPaths: string[], hasLessons: boolean): string => {
-    try {
-      const repos = repoPaths.flatMap((root) => {
-        const slug = repoIdentity.slugOf(root);
-        return slug ? [{ slug, root }] : [];
-      });
-      return baselineService.guideProfile(repos, hasLessons);
-    } catch (e) {
-      logger("session guide: repo profile failed", e);
-      return "";
-    }
-  };
-  // 从规矩生成检查（任务 check_draft）：走模型路由（高档，撞限就等；没配置路由时和以前一样不带 --model）。提示里带上仓库现状（已有的命令和规则）。
-  const checkDrafter = new CheckDrafter({
-    lessons: lessonsRepo, checks: checksService, fallbackCwd: () => paths.home,
-    run: (req) => execHeadlessJson(judgeDeps, req),
-    baseline: (slugs) => baselineService.describeForPrompt(slugs),
-  });
-  const configBackups = new ConfigBackups({
-    io: configIo, registry: configRegistry, jobs, repo: lessonsRepo, backupDir: configBackupDir, now: Date.now, log: logger,
-    intervalDays: () => configBackupIntervalDays(settings), keep: () => configBackupKeep(settings), reminderDays: () => configExportReminderDays(settings),
-    lastExportAt: () => {
-      const v = Number(settings.get("configLastExportAt"));
-      return Number.isFinite(v) && v > 0 ? v : null;
-    },
-  });
-  const lessonRuns = new LessonRunsRepo(db);
   const repoIdentity = new RepoIdentity();
-  // 带 hash 的 session 说明文件每次规矩变了就多一份，启动时清掉 30 天没用过的。
+  // 带 hash 的 session 说明文件内容一变就多一份，启动时清掉 30 天没用过的。
   pruneSessionGuides(paths.mcp, Date.now());
-  pruneDrip(paths.lessonDrip, Date.now());
-  const lessonRunner = new LessonRunner({
-    repo: lessonsRepo, runs: lessonRuns, availability: lessonsGate, identity: repoIdentity, jobs,
-    upgradeReady: () => routing.tierHealthy(routing.plan("lesson_analyze").route.tier as Tier),
-    gh: { mergedPrs, prLessonDataDetail, compareFiles, available: () => ghAvailable() },
-    headless: { ...judgeDeps },
-    scheduler: bgScheduler,
-    ticketForBranch: (slug, branch) => tickets.reposByBranch(branch).find((r) => repoIdentity.slugOf(r.repoPath) === slug)?.ticketKey ?? null,
-    shipherdContext: async (key, wantTranscripts) => {
-      const ps = handoffs.listByTicket(key, 20).flatMap((h) => (h.payload ? [h.payload] : []));
-      const seen = new Set<string>();
-      const transcripts: string[][] = [];
-      if (wantTranscripts) {
-        for (const s of sessions.listByTicket(key)) {
-          for (const id of sessions.chainOf(s.id)) {
-            if (seen.has(id)) continue;
-            seen.add(id);
-            const file = transcriptLocator.find(id);
-            if (!file) continue;
-            try {
-              transcripts.push(await readTailLines(file, TRANSCRIPT_TAIL_BYTES));
-            } catch {
-              // 读不了的记录跳过。
-            }
-          }
-        }
-      }
-      return { decisions: ps.flatMap((p) => p.decisions.map((d) => d.statement)), learnings: ps.flatMap((p) => p.learnings), transcripts };
-    },
-    lang: () => currentLang(), now: Date.now, notify: () => notify(), log: logger,
-    // 复盘完了：review 效果里这个 PR 的评论来源归类（工作流 G）。reviewCollector 在下面才建好：回调里才用到。
-    onRunDone: (slug, n) => void reviewCollector.retroDone(slug, n).catch((e: unknown) => logger("review effect: after a retro failed", e)),
-    // lessonAdmission 在下面才建：分析完成时（启动之后）才用到。
-    onLessonsChanged: (slug) => {
-      if (reviewLessons) lessonAdmission.scheduleAuto(slug);
-    },
-  });
-  // 设置页「升级重跑」按钮；另外每小时看一次（档位恢复时路由的变化也会触发）。复盘停用时（BTL-308）都不挂。
-  if (reviewLessons) routing.rerunHook = () => void lessonRunner.requeueUpgrades(true);
-  const upgradeTimer = reviewLessons ? setInterval(() => perfTick("tick.lessonUpgrades", () => lessonRunner.requeueUpgrades()), 60 * 60_000) : undefined;
-  upgradeTimer?.unref?.();
-  // 规矩质量与自动准入（工作流 D）：模型判断的缓存，老规矩的补填。
-  const lessonJudgments = new JudgmentCache(db);
-  const lessonEnricher = new LessonEnricher({
-    repo: lessonsRepo, runs: lessonRuns, recorder: batchRecorder, judgments: lessonJudgments,
-    run: (req) => execHeadlessJson(judgeDeps, req),
-    gh: { prLessonDataDetail, available: () => ghAvailable() },
-    lang: () => currentLang(), now: Date.now, fallbackCwd: () => paths.home, log: logger,
-  });
-  // 回测、影子自动升级、自动降级、阈值复查（工作流 F）：后台队列的 backtest 任务；判误报走路由的 backtest_judge。
-  const backtest = createBacktestStack({
-    db, repo: backtestRepo, lessons: lessonsRepo, checks: checksService, batches: lessonBatches, policies: admissionPolicies,
-    queue: bgQueue, jobs: bgRepo, gh: realBacktestGh(), evaluate: backtestWorkerEvaluator,
-    run: (req) => execHeadlessJson(judgeDeps, req), judgments: lessonJudgments, lang: () => currentLang(),
-    localPath: repoLocalPath, ticketPattern: () => checksConfig(settings).ticketPattern,
-    legacy: { run: (checkId, slug) => legacyScans.run(checkId, slug) },
-    reviewLessons,
-    lastReview: {
-      get: () => Number.parseInt(settings.get("backtestThresholdReviewAt"), 10) || null,
-      set: (at) => settings.set("backtestThresholdReviewAt", String(at)),
-    },
-    // 素材拿到了（或放弃了）：那个仓库排一次自动判，等接受的向导也重判（等着回测的规矩接着判）。两个都在下面才建，回调时才用。
-    onMaterial: (slug) => {
-      if (!reviewLessons) return;
-      lessonAdmission.scheduleAuto(slug);
-      lessonWizard.onMaterial();
-    },
-    record: (kind, data) => void recordEvent(kind, { data }),
-    onChanged: () => notify(), onChecksChanged: () => checkSnapshots.schedule(),
-    fallbackCwd: paths.home, now: Date.now, log: logger,
-  });
-  // 回测是规矩准入的一部分：复盘停用时（BTL-308）不登记，队列里已有的不开跑。
-  if (reviewLessons) bgQueue.register("backtest", backtest.handler);
-  // 准入流水线：判（四道闸门 + 打分 + 抽查 + 回测）、全部接受、改了分类以后重判；分析加了或命中了规矩时按设置自动判。
-  const lessonAdmission = new AdmissionService({
-    db, repo: lessonsRepo, recorder: batchRecorder, policies: admissionPolicies, judgments: lessonJudgments, runs: lessonRuns,
-    checks: checksService, drafter: checkDrafter, batches: lessonBatches, run: (req) => execHeadlessJson(judgeDeps, req),
-    backtest: backtest.service, metrics: backtest.metrics,
-    // 仓库现有的检查（E2）：低置信的只算弱覆盖，不能单凭它搁置成「已覆盖」。
-    coverage: {
-      coveredBy: (q) => baselineService.coveredBy(q).map((c) => ({ label: `${c.slug}${c.dir ? `/${c.dir}` : ""}: ${c.check.tool}`, strength: c.check.confidence === "low" ? "weak" : c.strength })),
-      describeForPrompt: (slugs, maxChars) => baselineService.describeForPrompt(slugs, maxChars),
-    },
-    lang: () => currentLang(), now: Date.now, fallbackCwd: () => paths.home, notify: () => notify(), log: logger,
-    autoAdmitEnabled: () => settings.get("lessonsAutoAdmit") === "1",
-    gateOpen: () => bgScheduler.gate("lesson_admission").run,
-  });
-  checksService.onLessonClassified((id, before, after, reason) => {
-    if (reviewLessons) void lessonAdmission.onClassified(id, before, after, reason);
-  });
-  const admissionCtx = () => ({ run: (req: Parameters<typeof execHeadlessJson>[1]) => execHeadlessJson(judgeDeps, req), judgments: lessonJudgments, lang: () => currentLang(), now: Date.now, cwd: paths.home, gate: OPEN_GATE });
-  configIo.setLessonConflictDetector(importConflictDetector(admissionCtx, () => Number(admissionPolicies.resolve({ kind: "global" }).value["dedupe.maxGroup"])));
-  // 初始化向导、校准页、原则（工作流 D 第 3 部分）。
-  const lessonWizard = new WizardService({
-    db, repo: lessonsRepo, admission: lessonAdmission, runner: lessonRunner, enricher: lessonEnricher, bulk: (verb, target) => lessonBatches.bulk(verb, target),
-    backtest: backtest.service.wizardRunner,
-    scanner: {
-      scan: async (slug) => {
-        const r = await baselineService.scan(slug, { infer: false });
-        return r.status === "ok" || r.status === "partial" || r.status === "unchanged" ? { noLint: baselineService.checksByCategory(slug, "lint").length === 0 } : null;
-      },
-    },
-    now: Date.now, notify: () => notify(), log: logger, policyVersion: () => admissionPolicies.version(),
-  });
-  const calibration = new CalibrationService({
-    db, repo: lessonsRepo, policy: () => admissionPolicies.resolve({ kind: "global" }).value, now: Date.now,
-    calibratedAt: () => settings.get("admissionCalibratedAt"), setCalibratedAt: (v) => settings.set("admissionCalibratedAt", v),
-  });
-  const principles = new PrinciplesService({ db, repo: lessonsRepo, recorder: batchRecorder, pipeline: lessonAdmission.pipeline, ctx: admissionCtx, now: Date.now, log: logger });
-  let principlesRunning = false;
-  const regroupPrinciples = async () => {
-    principlesRunning = true;
-    notify();
-    try {
-      return await principles.regroup();
-    } finally {
-      principlesRunning = false;
-      notify();
-    }
-  };
-  const admissionFacade: AdmissionFacade = {
-    state: () => ({
-      runs: lessonWizard.list(),
-      principles: { count: Number((db.prepare(`SELECT COUNT(*) AS n FROM lesson_principles`).get() as { n: number }).n), running: principlesRunning },
-    }),
-    estimate: (scope) => lessonWizard.estimate(scope),
-    // 复盘停用时（BTL-308）向导、整理原则这些手动入口一律不动（页面已经藏起来，这里兜底）。
-    wizardAct: (a) => (reviewLessons ? lessonWizard.act(a) : Promise.resolve({ ok: false, reason: REVIEW_LESSONS_OFF })),
-    calibrationSample: (scope) => calibration.sample(scope),
-    calibrationStats: (since) => ({ ...calibration.stats(since), marks: since === null ? {} : calibration.marks(since) }),
-    calibrationAct: (a) => (a.op === "markCalibrated" ? { ok: true, calibratedAt: calibration.markCalibrated() } : calibration.mark(a.lessonId, a.mark, a.since)),
-    regroupPrinciples: () => (reviewLessons ? regroupPrinciples() : Promise.resolve({ batchId: null, principles: 0, lessons: 0, failed: 0 })),
-  };
-  /** session 说明怎么挑规矩（BTL-274）：检查引擎开着、hook 装着时已转成检查的由检查管，不占说明的位置。 */
-  const guideLessonOptions = () => ({
-    principles: settings.get("lessonsPrinciples") === "1",
-    core: settings.get("lessonsCoreGuide") === "1",
-    checksActive: checksConfig(settings).enabled && health.hookBinCurrent() && existsSync(health.hookBin()),
-    enforcedIn: (slug: string) => checksService.enforcedLessonIds(slug),
-  });
-  /** 这一层所在的仓库里，有哪个单独开 session 时全文装不下（BTL-274）。 */
-  const layerOverBudget = (layer: MergeLayer): boolean => {
-    const slugs = layer.kind === "repo" ? [layer.slug] : (lessonsRepo.product(layer.productId)?.slugs ?? []);
-    const opts = guideLessonOptions();
-    return slugs.some((slug) => planForSlug(lessonsRepo, slug, opts).overBudget);
-  };
-  // 合并相似规矩（BTL-274）：便宜档模型提建议，默认等你点一下；接受是一个能撤销的批次。
-  const lessonMerges = new LessonMergeService({
-    db, repo: lessonsRepo, recorder: batchRecorder, ctx: admissionCtx, now: Date.now, overBudget: layerOverBudget,
-    auto: () => settings.get("lessonsMergeAuto") === "1", onChanged: () => notify(), log: logger,
-  });
-  // 复盘规矩页：仓库路径直接查表（已归档的 ticket、feature 不算）；归组建议按 ticket 和 feature 各算一组。
-  const repoPathRows = <T extends { repo_path: string }>(sql: string): T[] => db.prepare(sql).all() as unknown as T[];
-  const lessonsService = new LessonsService({
-    repo: lessonsRepo, batches: lessonBatches, runs: lessonRuns, availability: lessonsGate, identity: repoIdentity, runner: lessonRunner, enricher: lessonEnricher, admission: lessonAdmission,
-    knownRepoPaths: () => [
-      ...new Set(
-        repoPathRows<{ repo_path: string }>(
-          `SELECT tr.repo_path FROM ticket_repos tr JOIN tickets t ON t.key = tr.ticket_key WHERE t.archived_at IS NULL
-           UNION SELECT fr.repo_path FROM feature_repos fr JOIN features f ON f.id = fr.feature_id WHERE f.archived_at IS NULL`,
-        ).map((r) => r.repo_path),
-      ),
-    ],
-    repoGroups: () => {
-      const groups = new Map<string, Set<string>>();
-      for (const [kind, sql] of [
-        ["t", `SELECT tr.ticket_key AS k, tr.repo_path FROM ticket_repos tr JOIN tickets t ON t.key = tr.ticket_key WHERE t.archived_at IS NULL`],
-        ["f", `SELECT fr.feature_id AS k, fr.repo_path FROM feature_repos fr JOIN features f ON f.id = fr.feature_id WHERE f.archived_at IS NULL`],
-      ] as const) {
-        for (const r of repoPathRows<{ k: number | string; repo_path: string }>(sql)) {
-          const key = `${kind}:${r.k}`;
-          (groups.get(key) ?? groups.set(key, new Set()).get(key)!).add(r.repo_path);
-        }
-      }
-      return [...groups.values()].map((g) => [...g]);
-    },
-    ghAvailable: () => ghAvailable(), openExternal: (url) => void shell.openExternal(url), now: Date.now, notify: () => notify(), log: logger,
-    guideOptions: guideLessonOptions,
-    merges: {
-      pending: () => lessonMerges.pending(),
-      running: () => lessonMerges.running(),
-      failed: () => lessonMerges.failed(),
-      auto: () => settings.get("lessonsMergeAuto") === "1",
-      accept: (id) => lessonMerges.accept(id),
-      dismiss: (id) => lessonMerges.dismiss(id),
-      // 规矩页的按钮：用户亲手点的，退避中的块也马上再问。
-      suggest: (slug) => reviewLessons && void lessonMerges.suggest(slug, { force: true }).catch((e: unknown) => logger("lessons: merge suggestion failed", e)),
-    },
-    // writeRunFile 写不了会同步抛出：LessonsService 接住，记日志，返回 write_failed。sessionService 在下面才建好：调用时才用到。
-    openRun: (d, repoPath) => {
-      const file = writeRunFile(paths.lessonsWorkspace, d, currentLang());
-      return sessionService.openLessonRun({ runId: d.id, repoPath, file, label: `lesson run ${d.id}` });
-    },
-  });
   /** 休眠前最后一次看到的样子：休眠的 session 照样留在「需要你」里（活动监视只看开着的终端）。 */
   const needsYouFrozen = new Map<string, NeedsYouHead>();
   /** 开着终端的 Shipherd session 的 head（同一个 head 只算一次），带上活动和最后一条回复。activityMonitor 在下面才建好：调用时才用到。 */
@@ -1596,14 +1195,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
   const submitTask = (termId: string, message: string) => pty.deliver(termId, message, { singleLine: process.platform === "win32", waitOutDialogs: true });
   /** 装着的 shipherd-hook 是当前版本：只有这时才挂 gate / check hook。 */
   const hookInstalled = () => health.hookBinCurrent() && existsSync(health.hookBin());
-  /** 这次启动的 session 为什么跑不了检查（addendum 第 7 节）；没有打开的检查就不算缺。 */
-  const checksAbsence = (): CheckAbsenceReason | null => {
-    if (!checksService.anyEnabled()) return null;
-    if (!checksConfig(settings).enabled) return "disabled";
-    if (!hookInstalled()) return "hook_outdated";
-    const st = readSnapshotState(paths.checksSnapshot, CHECKS_SNAPSHOT_VERSION);
-    return st === "ok" ? null : st === "version" ? "snapshot_version" : "no_snapshot";
-  };
   // 打断减少（ws-j）：第一次有功能生效的时间，Effect 页前后对比的分界。只写一次。
   const markInterruptEffective = (at: number): void => {
     if (!settings.get("interruptReductionSince").trim()) settings.set("interruptReductionSince", String(at));
@@ -1641,7 +1232,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     mcpConfig: memoryMcpConfig,
     // 装着的 shipherd-hook 是旧版本（不认 gate）时不挂 gate hook：旧程序会把每条 Bash 命令当成普通 hook 事件写进收件箱。
     mcpSettings: (dirs, sessionId, o) => {
-      const cc = checksConfig(settings);
       // 给这个 session 的档案规则记下来：省掉了几次确认只按这些、只从现在起算。
       const profileRules = profiles.rulesForDirs(dirs);
       profileHits.spawned(sessionId, profileRules, Date.now());
@@ -1651,48 +1241,21 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
         gateCommand: hookInstalled() ? hookCommand(health.hookBin(), process.platform) : undefined,
         mailboxCommand: hookInstalled() ? mailboxHookCommand(hookCommand(health.hookBin(), process.platform), paths.mailbox, process.platform) : undefined,
         brainDigest: o?.coordinator === true && brainStore !== null,
-        lessons: hookInstalled() && reviewLessons
-          ? { command: lessonsHookCommand(hookCommand(health.hookBin(), process.platform), paths.lessonDrip, process.platform), resetCommand: lessonsResetCommand(hookCommand(health.hookBin(), process.platform), paths.lessonDrip, process.platform) }
-          : undefined,
-        checks: cc.enabled ? { editTimeoutSec: cc.editTimeoutSec, pushTimeoutSec: cc.pushTimeoutSec } : undefined,
       });
     },
-    checksAbsence,
-    guidePath: (kind, repoPaths, ticketKey, session) => {
-      // 规矩按大小装（BTL-274）：全文写得下的写全文，其余列索引、写进旁边的全文文件、编辑时补送；已转成检查的由检查管。
-      // 复盘停用时（BTL-308）规矩不进说明：没有全文、索引、补送，也不提 lessons 工具。
-      const plan = kind === "ticket" && reviewLessons ? safeGuidePlan(lessonsRepo, repoIdentity, repoPaths, logger, guideLessonOptions()) : null;
-      const lessons = plan?.full ?? [];
-      // 说明里写不写「编辑时补送」，看清单是不是真的写出来了。
-      const drip = session
-        ? prepareSessionDrip({
-            hookInstalled: hookInstalled(), dir: paths.lessonDrip, sessionId: session.termId, log: logger,
-            manifest: () => (plan ? dripManifest(lessonsRepo, plan, dripRoots(repoIdentity, session.editDirs), currentLang()) : null),
-          })
-        : false;
-      const preReview = kind === "ticket" && preReviewActive(ticketKey);
-      return writeSessionGuide(paths.mcp, currentLang(), kind, lessons, {
+    guidePath: (kind, repoPaths, ticketKey) =>
+      writeSessionGuide(paths.mcp, currentLang(), kind, {
         defaultModel: settings.get("defaultModel"),
-        index: plan ? { rows: plan.index, more: plan.indexMore, rest: plan.rest } : undefined,
-        lessonsTool: kind === "ticket" && !!ticketKey && reviewLessons,
-        drip,
-        // 预审（工作流 G）打开时：规矩段那句「PR 前会自动预审」，加上「完成前交证据」一段（按仓库档案列命令）。
-        preReview,
-        reviewLessons,
         extra: [
           ...(kind === "ticket" ? watcherGuideLines(currentLang(), repoPaths) : []),
-          ...(kind === "ticket" && preReview ? evidenceGuideLines(currentLang(), guideRepos(repoPaths)) : []),
           ...interruptGuideLines(currentLang(), kind, { choiceRule: settings.get("interruptChoiceRule") === "1", selfServe: settings.get("interruptSelfServe") === "1" }),
           // 工作流程（BTL-273）：这个 ticket 的步骤和现在走到哪一步。
           ...(kind === "ticket" && ticketKey ? (workflowHooks.service?.guideLines(ticketKey) ?? []) : []),
         ],
-        profile: kind === "ticket" ? sessionProfile(repoPaths, lessons.length > 0 || (plan?.rest.length ?? 0) > 0) : "",
-      });
-    },
+      }),
     featureMcpConfig,
     shipherdWorkspace: paths.shipherdWorkspace,
     shipherdMcpConfig,
-    lessonsWorkspace: paths.lessonsWorkspace,
     features, featureHandoffs, handoffs,
     // 打开 session 时补同步这个 ticket（最终审查 6）：上次同步失败、或记忆刚打开过，claude 不会读到旧的记忆。走同步队列，失败只写日志。
     syncMemory: (key) => void memory.syncTicket(key),
@@ -1948,22 +1511,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
   let dailyBriefs: DailyBriefService | undefined;
   /** 度量的每日 gh 任务（ws-h）：要等 ticketPrs 建好，在下面赋值。 */
   let metricsGhJob: MetricsGhJob | null = null;
-  const upkeepKey = { regroup: "lessonsPrinciplesRegroupedAt", merge: "lessonsMergeSuggestedAt" } as const;
-  const upkeep = new LessonUpkeep({
-    gateOpen: () => bgScheduler.gate("lesson_admission").run,
-    tight: () => {
-      const opts = guideLessonOptions();
-      return lessonsRepo.repos().some((r) => planForSlug(lessonsRepo, r.slug, opts).overBudget);
-    },
-    principlesOn: () => settings.get("lessonsPrinciples") === "1",
-    lastAt: (job) => Number(settings.get(upkeepKey[job])) || 0,
-    setLastAt: (job, at) => settings.set(upkeepKey[job], String(at)),
-    regroup: () => regroupPrinciples(),
-    mergeRunning: () => lessonMerges.running(),
-    suggest: () => lessonMerges.suggest(),
-    log: logger,
-  });
-  const lessonUpkeep = () => upkeep.tick(Date.now());
   const checkSchedule = (trigger: ScheduleTrigger) => {
     if (headlessAbort.signal.aborted) return Promise.resolve();
     void shipherdPatrol.check();
@@ -1972,15 +1519,10 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     } catch (e) {
       logger("daily brief: tick failed", e);
     }
-    if (reviewLessons) void lessonRunner.daily().catch((e: unknown) => logger("lessons: daily pull failed", e));
     void metricsGhJob?.daily().catch((e: unknown) => logger("metrics: daily gh job failed", e));
     // 栈（工作流 K）：每分钟看一遍要不要 fetch、rebase；每天一次清备份、对总览。
     void stackService.tick().catch((e: unknown) => logger("stacks: tick failed", e));
     void stackService.dailyJob().catch((e: unknown) => logger("stacks: daily job failed", e));
-    // 原则重新分组、找相似规矩（BTL-274）：设置 lessonsPrinciples 开着时每天一次；有仓库单独开 session 全文装不下时，不管设置开没开，每小时看一次。
-    // 规矩没变时读缓存，不调模型。走「规矩准入」的后台闸门：闸门关着这次不做，下一轮再看。
-    if (reviewLessons) lessonUpkeep();
-    if (configBackups.tick()) notify();
     return scheduler.check(trigger);
   };
 
@@ -2140,8 +1682,8 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
   // 成本熔断（工作流 L，设计 addendum 第 4 节）。上限经三层配置；没设上限时什么都不做。
   const costPolicy = new CostPolicyService({
     db, now: Date.now,
-    productsOf: (slug) => lessonsRepo.productsOf(slug),
-    productName: (id) => lessonsRepo.product(id)?.name ?? null,
+    productsOf: (slug) => productsRepo.productsOf(slug),
+    productName: (id) => productsRepo.product(id)?.name ?? null,
     onChange: () => costCheckSoon(),
   });
   const ticketRepoSlugs = (key: string): string[] =>
@@ -2786,7 +2328,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     });
   };
   // 评论闭环和 CI 分类（工作流 I）：三层策略（契约 4.2），模型经路由（comment_classify / ci_classify），对外动作过 4.8 的开关。
-  const loopPolicies = new LoopPolicies({ db, products: { productsOf: (slug) => lessonsRepo.productsOf(slug), product: (id) => lessonsRepo.product(id) }, now: Date.now });
+  const loopPolicies = new LoopPolicies({ db, products: { productsOf: (slug) => productsRepo.productsOf(slug), product: (id) => productsRepo.product(id) }, now: Date.now });
   /** 仓库的三层策略；给了 ticket 且它所在 epic 自己选了自动化档位时，受管的键按那一档（BTL-247）。 */
   const loopPolicyFor = (slug: string | null, ticketKey?: string | null) => loopWithWorkflow(workflowOf(ticketKey), automation.loop(loopPolicies.forSlug(slug), ticketKey));
   const ciTriageRepo = new CiTriageRepo(db);
@@ -2868,7 +2410,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     .then(() => commentLoop.flush()).catch((e: unknown) => logger("comment loop: flush failed", e));
   // 栈式 PR（工作流 K）：三层策略（契约 4.2），对外动作只经 4.8 的开关（branch_push、pr_open、issue_post）。
   const stackPolicy = new StackPolicyService({
-    db, productsOf: (slug) => lessonsRepo.productsOf(slug), productName: (id) => lessonsRepo.product(id)?.name ?? null, now: Date.now, onChange: () => notify(),
+    db, productsOf: (slug) => productsRepo.productsOf(slug), productName: (id) => productsRepo.product(id)?.name ?? null, now: Date.now, onChange: () => notify(),
   });
   /** 这个仓库里的这个分支是哪个 ticket 的：ticket 仓库的分支优先，其次是 hook 记下的推送（branch_owners）。 */
   const stackOwned = (repoPath: string, branch: string): OwnedBranch | null => {
@@ -2897,14 +2439,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     ],
     external: externalActions,
     // 工作流程（BTL-273）：自动开栈底的 PR 不经过 hook，照样用 hook 的判断（工作流程服务在下面才建好）。
-    // 预审（BTL-296）：流程让开了，这个提交的预审还没出结果、没送到 session，或者仓库设了 shouldBlocks、建议项没答完，也先不开：
-    // 已经有 draft 的留着 draft，还没有 PR 的这轮不推、不开。和 hook 拦 gh pr create 用同一个判断（prOpen）。
-    workflowGate: async (i) => {
-      const g = (await workflowHooks.service?.prOpenMode(i)) ?? { mode: "open" as const };
-      if (g.mode !== "open") return g;
-      const v = await preReviewGateHook.gate?.prOpen({ repoPath: i.repoPath, branch: i.branch, ticketKey: i.ticketKey }, "ready", "shipherd");
-      return v && "deny" in v ? { mode: "blocked" as const, reason: v.deny } : g;
-    },
+    workflowGate: async (i) => (await workflowHooks.service?.prOpenMode(i)) ?? { mode: "open" as const },
     workRoot: join(paths.home, "stack-work"),
     execPath: process.execPath,
     now: Date.now,
@@ -2940,143 +2475,45 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     closedByShipherd: (url) => ticketPrs.markShipherdClosed(url, Date.now()),
     jobs,
     repos: () => [...new Set(tickets.list().filter((t) => t.archivedAt === null).flatMap((t) => t.repos.map((r) => r.repoPath)))],
-    // 开栈底 PR 时的简报（工作流 G）：G 的 BriefService 建好后填进 stackBriefProvider；关着或没有时为 null。
-    briefProvider: stackBriefProvider,
   });
-  // 预审、证据、就绪、风险、简报、review 效果（工作流 G）。模型走路由（pre_review、evidence_verify、brief_summary），
-  // 对外动作（贴简报）过 4.8 的开关；预审在后台队列里跑，结论和 CI、评论走同一道递送。
-  const prPolicies = new PrPolicies({ db, products: { productsOf: (slug) => lessonsRepo.productsOf(slug), product: (id) => lessonsRepo.product(id) }, now: Date.now });
-  const preReviewRepo = new PreReviewRepo(db);
+  // 证据、就绪、风险（工作流 G）。
+  const prPolicies = new PrPolicies({ db, products: { productsOf: (slug) => productsRepo.productsOf(slug), product: (id) => productsRepo.product(id) }, now: Date.now });
   const assessRepo = new AssessRepo(db);
-  const reviewEffectRepo = new ReviewEffectRepo(db);
+  const evidenceRepo = new EvidenceRepo(db);
   const prPolicyFor = (slug: string) => prPolicies.forSlug(slug);
-  const prProfile = (slug: string): RepoProfile | null => {
-    const b = baselineService.latest(slug);
-    return b && b.origin !== "imported" ? b.profile : null;
-  };
   const prExec: ExecRun = (o) => execHeadlessJson(judgeDeps, o);
-  const ticketTitle = (key: string | null): string | null => (key ? (tickets.get(key)?.title ?? null) : null);
-  const prRecipient = (pr: TicketPr): string | null => {
-    if (pr.repoId === null || !pr.headBranch) return null;
-    const r = loopRecipient(pr.ticketKey, pr.repoId, pr.headBranch);
-    return r.ok ? r.sessionId : null;
-  };
-  const sessionChecks = (id: string | null): { absent: string | null; hits: CheckHitView[] } =>
-    id ? { absent: checksService.sessionCoverage([id])[id]?.absent ?? null, hits: checksService.hitsForSessions([id]) } : { absent: null, hits: [] };
   /** PR 的改动：本地仓库里算（有这个提交时），不行就走 GitHub compare。 */
   const prFilesOf = async (pr: TicketPr): Promise<DiffFile[] | null> => {
     if (!pr.headSha || !pr.baseBranch) return null;
     const cwd = prGhDir(pr);
-    const local = await prDiff(cwd, pr.headSha, pr.baseBranch).catch(() => null);
-    if (local) return local.files;
+    const local = await localChangedFiles(cwd, pr.headSha, pr.baseBranch).catch(() => null);
+    if (local) return local;
     const rows = await compareFiles(cwd, pr.baseBranch, pr.headSha, 60_000, pr.slug);
-    return rows ? fromCompare(rows).files : null;
+    return rows ? filesFromCompare(rows) : null;
   };
-  /** 这份代码（仓库 + 分支）开着的 PR：交证据、预审取 diff 时用。 */
-  const openPrFor = (ticketKey: string | null, target: ReviewTarget): TicketPr | null =>
-    (ticketKey ? ticketPrs.byTicket(ticketKey) : ticketPrs.all()).find((p) => p.state === "open" && p.slug === target.repoSlug && p.headBranch === target.branch) ?? null;
-  // BTL-271：每个 ticket、PR、session 的预审状态和预审队列（徽标、队列页、总控工具；契约 [contract:prereview-status]）。
-  const preReviewStatus = new PreReviewStatusService({
-    repo: preReviewRepo,
-    jobs: { queued: () => bgRepo.queued("pre_review"), running: () => bgRepo.runningOf("pre_review") },
-    gate: (ticketKey) => bgScheduler.gate("pre_review", ticketKey ? { ticketKey } : undefined),
-    concurrency: () => bgQueue.concurrencyOf("pre_review"),
-    heldLocks: () => bgQueue.locksOf("pre_review").values(),
-    pr: (id) => {
-      const pr = ticketPrs.get(id);
-      return pr ? { number: pr.number, url: pr.url } : null;
-    },
-    chainOf: (id) => sessions.chainOf(id),
-    enabled: (key) => preReviewActive(key),
-    // ticket 各仓库现在的分支 + 开着的 PR 的分支；旧分支不参与 ticket 的 overall（BTL-271）。
-    currentBranches: (key) => [
-      ...tickets.listRepos(key).filter((r) => r.branch).map((r) => ({ slug: repoIdentity.slugOf(r.repoPath), branch: r.branch })),
-      ...ticketPrs.byTicket(key).filter((p) => p.state === "open" && p.headBranch).map((p) => ({ slug: p.slug, branch: p.headBranch! })),
-    ],
-    now: Date.now,
-  });
-  // 预审按 session 记链、记 ticket（交证据时写进行里、按 sha 或编号找行、闸门判断答不答得了）都用这两个，口径一致。
-  const preReviewSessionChain = (id: string): string[] => sessions.chainOf(sessions.head(id)?.id ?? id);
-  const preReviewSessionTicket = (id: string): string | null => sessions.head(id)?.ticketKey ?? sessions.get(id)?.ticketKey ?? null;
-  const preReview = new PreReviewService({
-    allowed: reviewLessons,
-    repo: preReviewRepo,
-    sessionChain: (id) => preReviewSessionChain(id),
-    sessionTicket: (id) => preReviewSessionTicket(id),
-    queue: bgQueue,
-    placeOf: (id) => preReviewStatus.placeOf(id),
-    enabled: preReviewActive,
-    place: (id) => {
-      const s = sessions.get(id);
-      const cwd = sessions.head(id)?.cwd ?? null;
-      if (!s || !cwd) return null;
-      const repo = s.repoId !== null ? tickets.getRepo(s.repoId) : null;
-      return { cwd, ticketKey: preReviewSessionTicket(id), slug: repoIdentity.slugOf(repo?.repoPath ?? cwd) };
+  /** submit_evidence：记到提交者 worktree 的当前提交上（仓库 + 分支 + sha），有开着的 PR 就挂到那个 PR 上。 */
+  const evidenceDeps: SubmitEvidenceDeps = {
+    repo: evidenceRepo,
+    place: (sessionId) => {
+      const s = sessions.get(sessionId);
+      const head = sessions.head(sessionId);
+      if (!s || !head?.cwd) return null;
+      const repo = s.repoId === null ? null : tickets.getRepo(s.repoId);
+      return { cwd: head.cwd, ticketKey: head.ticketKey ?? s.ticketKey ?? null, slug: repoIdentity.slugOf(repo?.repoPath ?? head.cwd) };
     },
     git: git.git,
-    recipient: prRecipient,
-    cwdOf: (pr, sessionId) => (sessionId ? (sessions.head(sessionId)?.cwd ?? null) : null) ?? (pr.repoId !== null ? (tickets.getRepo(pr.repoId)?.repoPath ?? null) : null),
-    // 和度量的 shipherd_made 同一个口径（分支的主人、合并占位、在这个分支上干活的 session 是 Shipherd 开的）；度量还没算到的现场看。
-    isShipherdPr: (pr) =>
-      shipherdMadeLive(pr, {
-        owner: (t, r, b) => branchOwners.get(t, r, b),
-        session: (id) => sessions.get(id),
-        ticketSessions: (t) => sessions.listByTicket(t),
-        ticketRepos: (t) => tickets.listRepos(t),
-        prHolds: () => gateRepo.prHolds(),
-      }),
-    openPrFor,
-    profile: prProfile,
-    policy: prPolicyFor,
-    mailbox,
+    openPrFor: (ticketKey, target) =>
+      (ticketKey ? ticketPrs.byTicket(ticketKey) : ticketPrs.all()).find((p) => p.state === "open" && p.slug === target.repoSlug && p.headBranch === target.branch) ?? null,
     lang: () => currentLang(),
-    answered: (_row, pr) => {
-      if (pr) void assessment.assess(pr.id).catch((e: unknown) => logger(`assess: PR ${pr.id} after should answers failed`, e));
-    },
-    changed: () => {
-      notify();
-      workflowSweep();
-    },
+    changed: () => notify(),
     now: Date.now,
     log: logger,
-  });
-  const preReviewGate = new PreReviewGate({
-    repo: preReviewRepo,
-    slugOf: (path) => repoIdentity.slugOfAsync(path),
-    headSha: branchHead,
-    enabled: preReviewActive,
-    shouldBlocks: (slug) => prPolicyFor(slug).readiness.shouldBlocks,
-    pausedWhy: (id) => preReviewStatus.placeOf(id)?.reason ?? null,
-    // resume 会换 id：按链头比。
-    sameSession: (a, b) => (sessions.head(a)?.id ?? a) === (sessions.head(b)?.id ?? b),
-    chainOf: (id) => preReviewSessionChain(id),
-    canAnswer: (id, row) => preReview.canAnswer(id, row),
-    // 全局开关、哪个 ticket 的档位或流程开着预审（不碰 git）。
-    anyEnabled: () => preReviewActive(null) || tickets.list().some((t) => preReviewActive(t.key)),
-    // 送得到：有开着的终端、没在休眠；或者正在为送信叫醒它（排着名额、在打开）——结果马上就到。
-    // 休眠着又没在叫（内存紧被压着、叫醒失败冷却中）、真关了的都送不到。每次现读。
-    reachable: (id) => {
-      const head = sessions.head(id)?.id ?? id;
-      if (hibernator?.isWaking(head)) return true;
-      return gateTerm(id) !== null && !isHibernated(head);
-    },
-    held: (row, text) => preReview.heldBy(row, text),
-    now: Date.now,
-    lang: () => currentLang(),
-  });
-  // 预审停用（BTL-308）：栈开 PR、请 bot review、合并闸门都不看预审（连 gh 也不调）。
-  preReviewGateHook.gate = reviewLessons ? preReviewGate : null;
+  };
   const assessment = new AssessmentService({
     prs: ticketPrs,
-    preReviews: preReviewRepo,
     repo: assessRepo,
-    gaps: (row) => preReview.gaps(row),
-    preReviewView: (row) => preReview.view(row),
-    preReviewEnabled: preReviewActive,
-    preReviewRetired: !reviewLessons,
+    evidence: evidenceRepo,
     policy: prPolicyFor,
-    checks: sessionChecks,
-    sessionOf: prRecipient,
     openCommentItems: (prId) => {
       const pr = ticketPrs.get(prId);
       if (!pr || !loopPolicyFor(pr.slug, pr.ticketKey)["comments.enabled"]) return null;
@@ -3091,116 +2528,22 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     now: Date.now,
     log: logger,
   });
-  const briefs = new BriefService({
-    repo: assessRepo,
-    preReviews: preReviewRepo,
-    prs: ticketPrs,
-    assessment,
-    gaps: (row) => preReview.gaps(row),
-    policy: prPolicyFor,
-    ticketTitle,
-    exec: prExec,
-    external: externalActions,
-    ghCwd: (pr) => prGhDir(pr),
-    gh: { body: (cwd, ref) => prBody(cwd, ref), edit: (o) => editPrBody(o) },
-    lang: () => currentLang(),
-    changed: () => notify(),
-    now: Date.now,
-    log: logger,
-  });
-  // 预审停用时（BTL-308）栈开 PR 不贴简报：开关打开那阵子生成的旧简报也不贴（没填 provider 时返回 null）。
-  if (reviewLessons) setStackBriefProvider(briefs.briefProvider);
-  // 预审停用时（BTL-308）不登记处理函数：队列里已有的任务不开跑（启动时 withdrawAll 撤掉）。
-  if (reviewLessons) bgQueue.register("pre_review", makePreReviewHandler({
-    repo: preReviewRepo,
-    diff: async (row) => {
-      const pr = row.prId !== null ? ticketPrs.get(row.prId) : openPrFor(row.ticketKey, row.target);
-      // 交证据早于开 PR：没有 base 就用仓库的默认分支。
-      const base = row.base ?? pr?.baseBranch ?? (row.cwd ? await defaultBase(row.cwd).catch(() => null) : null);
-      if (row.cwd && base) {
-        const local = await prDiff(row.cwd, row.target.headSha, base).catch(() => null);
-        if (local) return local;
-      }
-      if (!pr?.baseBranch) return null;
-      const rows = await compareFiles(prGhDir(pr), pr.baseBranch, row.target.headSha, 60_000, pr.slug);
-      return rows ? fromCompare(rows) : null;
-    },
-    lessons: (slug, files, diffText) => relevantLessons(lessonsRepo, [slug], files, diffText),
-    // 路径相对仓库根：worktree 是子目录时先找到根。
-    repoRules: async (cwd, files) => readRepoRules(await git.repoRoot(cwd).catch(() => cwd), files),
-    ticketDescription: (key) => (key ? intakeRepo.forTicket(key)?.payload.description.trim() || null : null),
-    checks: sessionChecks,
-    ci: (prId) => {
-      const ci = prId !== null ? ticketPrs.get(prId)?.ci : null;
-      return ci === "pending" || ci === "passing" || ci === "failing" ? ci : null;
-    },
-    profile: prProfile,
-    policy: prPolicyFor,
-    ticketTitle,
-    producer: (id) => {
-      const model = id ? sessions.get(id)?.model : null;
-      const tier = model ? registryTier(routing.config(), model) : null;
-      return model && tier ? { model, tier } : null;
-    },
-    exec: prExec,
-    rerun: { git: git.git },
-    addDirs: (row) => (row.ticketKey ? tickets.listRepos(row.ticketKey).map((r) => r.repoPath).filter((p) => p !== row.cwd) : []),
-    lang: () => currentLang(),
-    after: async (row) => {
-      if (row.prId !== null) await assessment.assess(row.prId);
-      await briefs.generate(row);
-    },
-    deliver: async (row) => {
-      await preReview.deliver(row);
-    },
-    changed: () => notify(),
-    now: Date.now,
-    log: logger,
-  }), {
-    // 同一个 worktree 的预审一个接一个（复跑命令、查 HEAD 会互相干扰）；不同 worktree 的按并发数同时跑。
-    lockKey: (job) => {
-      const id = Number((job.payload as PreReviewPayload | null)?.preReviewId);
-      return preReviewLockKey(Number.isFinite(id) ? (preReviewRepo.get(id)?.cwd ?? null) : null);
-    },
-  });
-  const reviewCollector = new ReviewEffectCollector({
-    db,
-    repo: reviewEffectRepo,
-    files: (pr) => {
-      const repo = pr.repoId !== null ? tickets.getRepo(pr.repoId) : null;
-      return prFileNames(repo ? ticketService.ghWorkDir(repo) : homedir(), pr.number, 60_000, pr.slug);
-    },
-    now: Date.now,
-    log: logger,
-  });
   const openPrIds = (): number[] => ticketPrs.all().filter((p) => p.state === "open").map((p) => p.id);
   const reassessAll = (): void => void assessment.assessAll(openPrIds()).catch((e: unknown) => logger("assess: reassessing open PRs failed", e));
   prPolicies.onChange(reassessAll);
-  afterConfigApplied = reassessAll;
-  // 预审停用（BTL-308）：以前算的就绪里还带着预审、证据两条，启动时按现在的条件重算一遍开着的 PR。
-  if (!reviewLessons) reassessAll();
+  // 就绪条件换过版本的：启动时按现在的条件把开着的 PR 重算一遍。
+  reassessAll();
   // 工作流程（BTL-273）：分层的步骤、每一步的进度、提醒下一步、请 bot review、开 PR 和合并的顺序。
   const workflowRepo = new WorkflowRepo(db);
   const workflow = new WorkflowService({
-    preReviewAllowed: reviewLessons,
     repo: workflowRepo,
     tickets,
     featureName: (id) => features.get(id)?.name ?? null,
-    productsOf: (slug) => lessonsRepo.productsOf(slug),
-    productName: (id) => lessonsRepo.product(id)?.name ?? null,
+    productsOf: (slug) => productsRepo.productsOf(slug),
+    productName: (id) => productsRepo.product(id)?.name ?? null,
     slugOf: (path) => repoIdentity.slugOf(path),
     prs: ticketPrs,
     stages: prStages,
-    preReviews: preReviewRepo,
-    headSha: branchHead,
-    // 请 bot review 先等这个提交的预审（BTL-296）：和 hook 拦 session 自己请的是同一个判断。
-    reviewHeld: async (pr) => {
-      const repo = pr.repoId !== null ? tickets.getRepo(pr.repoId) : null;
-      const gate = preReviewGateHook.gate;
-      if (!gate || !repo || !pr.headBranch) return null;
-      const v = await gate.review({ repoPath: repo.repoPath, branch: pr.headBranch, headSha: pr.headSha }, "review", "shipherd");
-      return v && "deny" in v ? v.deny : null;
-    },
     level: (key) => automation.levelForTicket(key),
     mailbox: { send: (x) => mailbox.send({ ...x, body: sanitizeTask(x.body) }), withdraw: (ref) => mailbox.withdraw(ref) },
     // 和 CI 结论、评论同一个收件人判断（分支的主人、ticket 分支上的 session、休眠的）：ticket 的每个仓库依次看。
@@ -3243,16 +2586,15 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
   // 启动时把有流程的进行中 ticket 过一遍：上次关着时 PR、CI 变了的补上进度；提醒按库里记的那条，不重复送。
   void workflow.evaluateAll();
   /**
-   * PR 读到了、预审出结果了、合并了：ticket 重新判断一次（只读库；串行，提醒按库里记的那条去重）。
+   * PR 读到了、合并了：ticket 重新判断一次（只读库；串行，提醒按库里记的那条去重）。
    * 没设流程的也要判断：CI 绿了要告诉 epic 总控可以合（BTL-282）。
    */
   const workflowSoon = (key: string | null | undefined): void => {
     if (key) void workflow.evaluate(key);
   };
   const workflowCtl = workflowControl({
-    preReviewAllowed: reviewLessons,
     service: workflow,
-    products: () => lessonsRepo.products().map((p) => ({ id: p.id, name: p.name })),
+    products: () => productsRepo.products().map((p) => ({ id: p.id, name: p.name })),
     features,
     tickets,
     sessions,
@@ -3277,10 +2619,8 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     stages: prStages,
     owners: branchOwners,
     onMerged: (pr, repoPath) => {
-      // 栈底合并了：整栈 rebase、下一层升成栈底（工作流 K；失败只记日志，不让 lessons 那边重来）。
-      if (reviewLessons) lessonRunner.merged({ repoPath, slug: pr.slug }, pr.number);
+      // 栈底合并了：整栈 rebase、下一层升成栈底（工作流 K；失败只记日志）。
       if (repoPath) void stackService.onMerged({ url: pr.url, number: pr.number, headSha: pr.headSha, headBranch: pr.headBranch }, repoPath).catch((e: unknown) => logger(`stacks: after ${pr.url} merged failed`, e));
-      void reviewCollector.collect(pr.id).catch((e: unknown) => logger("review effect: collecting failed", e));
       workflowSoon(pr.ticketKey);
     },
     // PR 的状态或 review 变了：在最新的 handoff 上换掉 prs，存成一条 refresh。ticket 状态、PR 标签、合并后清理 worktree 都照旧走 ingest。
@@ -3307,13 +2647,8 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
       void ciDelivery.settled(item).catch((e: unknown) => logger("ci delivery: handing over a CI result failed", e));
     },
     onPrRead: (rows, pr, where) => {
-      for (const r of rows) {
-        try {
-          preReview.onPrSeen(r);
-        } catch (e) {
-          logger("pre-review: queuing for a PR failed", e);
-        }
-      }
+      // PR 之前交的证据（当时还没有 PR）挂到它上面。
+      for (const r of rows) if (r.headSha && r.headBranch) evidenceRepo.attachPr(r.id, { repoSlug: r.slug, branch: r.headBranch, headSha: r.headSha });
       void assessment.observe(rows, pr).catch((e: unknown) => logger("assess: observing a PR failed", e));
       // 没设流程的 ticket 只在 PR 行变了时才判断（prRead），每一轮的空闲读不重算、不写库。
       for (const key of new Set(rows.map((r) => r.ticketKey))) if (key) void workflow.prRead(key);
@@ -3326,7 +2661,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     // 每轮之后再递一遍：session 停着但当时用户在打字、有草稿的，安静下来之后在这里递出去。
     roundDone: () => {
       void flushCi();
-      void preReview.flush().catch((e: unknown) => logger("pre-review: flush failed", e));
     },
     now: Date.now,
     log: logger,
@@ -3340,8 +2674,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     tickets, repo: gateRepo, git, prInfo, whoOf,
     // 工作流程（BTL-273）：开 PR 前的步骤、谁能合、合并前的步骤。
     workflow,
-    // 预审的先后（BTL-296）：标 ready、请 Copilot review 等预审；开 PR 时建议项没答复拦一次。
-    preReview: reviewLessons ? preReviewGate : undefined,
     repoOfSlug: (slug, cwdRepo) => {
       const remotesOf = (p: string) => {
         const origin = [repoIdentity.slugOf(p), repoIdentity.rawSlugOf(p)].filter((x): x is string => x !== null);
@@ -3369,8 +2701,8 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
   const intakeRepo = new IntakeRepo(db);
   const intakePolicies = new IntakePolicyService({
     db, now: Date.now,
-    productsOf: (slug) => lessonsRepo.productsOf(slug),
-    productName: (id) => lessonsRepo.product(id)?.name ?? null,
+    productsOf: (slug) => productsRepo.productsOf(slug),
+    productName: (id) => productsRepo.product(id)?.name ?? null,
     onChange: () => notify(),
   });
   const intakeRepoMap = () => parseRepoMap(settings.get("intakeRepoMap")).rules;
@@ -3401,8 +2733,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     ticketExists: (k) => tickets.get(k) !== null,
     classifyModel: (t, decided, cwd) => classifyByModel(prExec, cwd, t, decided, currentLang()),
     lang: () => currentLang(),
-    preReviewOn: preReviewActive,
-    preReviewRetired: !reviewLessons,
     gateOpen: () => bgScheduler.gate("intake").run,
     enqueue: (key) => {
       bgQueue.enqueue("intake", { key }, { ticketKey: key, dedupeKey: `intake:${key}` });
@@ -3526,9 +2856,9 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
   });
   bgQueue.register("intake", (ctx) => intake.handle(ctx));
   intake.resume();
-  // 预审停用（BTL-308）以前因为「预审没开」搁着的：按现在的条件重新决定。
-  if (!reviewLessons && intakeRepo.byState(["held"]).some((r) => r.waitReason === "prereview_off")) {
-    void intake.reevaluate().catch((e: unknown) => logger("intake: re-deciding pre-review holds failed", e));
+  // 以前因为「预审没开」搁着的：按现在的条件重新决定。
+  if (intakeRepo.byState(["held"]).some((r) => r.waitReason === "prereview_off")) {
+    void intake.reevaluate().catch((e: unknown) => logger("intake: re-deciding held tickets failed", e));
   }
   intakeEnded = () => intake.sessionEnded(() => bgQueue.wake("intake"));
   // 定时拉：每分钟看一次到没到 intakePollMinutes；总开关关着、来源没配时 poll 直接返回。
@@ -3981,16 +3311,13 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     withLimitNotices(limits.card(), switcher.switches(), (id) => limits.session(id), collectNotices({
       built: buildNotices({
         availability: availability.view(),
-        recentRuns: lessonRuns.recentFinished(20),
         routing: routing.attention(),
         sharedMcpError: sharedMcpOn(settings) && mcpHub.status().state === "failed" ? mcpHub.status().error : null,
-        lessons: reviewLessons,
       }),
       ci: ciNotices(ciDelivery.undelivered(), (key) => tickets.get(key)?.title ?? null),
       cost: costNotices(costBreaker?.views() ?? [], costTargetOf),
       comments: commentNotices(commentLoop.waiting(), (key) => tickets.get(key)?.title ?? null),
       stack: stackNotices(stackService.notices()),
-      backtest: reviewLessons ? backtest.notices() : [],
       intake: intakeNotices(intake.notices()),
       behalf: inboxService.behalfNotices((key) => tickets.get(key)?.title ?? null),
       infoflow: infoflow.notices(),
@@ -4066,7 +3393,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     limitWaiting: (id) => limits.covers(id),
     reviews: () => reviewRequests.list(),
     reviewScope: () => (settings.get("reviewRequestScope") === "registered" ? "registered" : "all"),
-    registeredSlugs: () => [...lessonsRepo.repos().map((r) => r.slug), ...ticketPrs.slugs()],
+    registeredSlugs: () => [...productsRepo.repos().map((r) => r.slug), ...ticketPrs.slugs()],
     homeOpened: () => reviewPoller.catchUp(),
     stackBelow: (url, branch) => stackService.stackBelow(url, branch),
     emit: () => safeSend(IPC.turnChanged),
@@ -4097,19 +3424,11 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
   });
   // 设置变了以后该跑的：设置页保存、套用自动化档位预设都走这里（BTL-247 抽出来给档位用）。
   const onSettingChanged = (key: EditableSettingKey): void => {
-    if (key === "checksEnabled" || key === "checksEditTimeoutSec" || key === "checksPushTimeoutSec" || key === "ticketPattern") checkSnapshots.schedule();
     // 后台调度的设置（工作流 L）：马上按新的时段、空闲、额度重算，该让路的让路。提醒线跟着路由阈值。
     if (key.startsWith("bg")) bgScheduler.tick();
-    // 预审并发数调大了：马上多取几个。
-    if (key === "preReviewConcurrency") bgQueue.pump();
     if (key === "routingThresholds" || key === "routingQuotas") costCheckSoon();
     // 打断减少的开关第一次打开：Effect 页前后对比从这里分界（ws-j）。
     if ((key === "interruptChoiceRule" || key === "interruptChoiceDefaults" || key === "interruptSelfServe") && settings.get(key) === "1") markInterruptEffective(Date.now());
-    // 预审开关变了：就绪条件跟着变（工作流 G）。
-    if (key === "preReviewEnabled") {
-      reassessAll();
-      intakePollSoon();
-    }
     // 自动接活的来源和间隔（工作流 N）：改了马上按新的拉一次。
     if (key.startsWith("intake")) intakePollSoon();
     // 打开「显示 Shipherd 之外开的 session」：马上扫一次，不等 5 分钟的定时（BTL-244）。
@@ -4185,7 +3504,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
         home: [homedir()],
         users: [safe(() => userInfo().username, "")],
         paths: [paths.home, paths.claudeConfigDir, tmpdir(), ...(["userData", "temp", "downloads", "documents", "desktop", "exe"] as const).map((n) => safe(() => app.getPath(n), ""))],
-        slugs: safe(() => lessonsRepo.repos().map((r) => r.slug), [] as string[]),
+        slugs: safe(() => productsRepo.repos().map((r) => r.slug), [] as string[]),
       });
     },
     downloadsDir: () => H.getPathLive("downloads"),
@@ -4352,11 +3671,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
       removeTicketMcpConfigs(paths.mcp, key);
       inboxService.dismissScope({ ticketKey: key });
     },
-    // 快照里有给 agent 看的文字：换语言、改检查相关的设置都要重写。
-    languageChanged: () => {
-      applyLanguage();
-      checkSnapshots.schedule();
-    },
+    languageChanged: applyLanguage,
     settingChanged: onSettingChanged,
     // 共享 MCP（WS-M H）：打开就启动 hub（之后开的 session 用它）；关掉时接着它的 session 退完了再停。
     sharedMcpChanged: () => {
@@ -4389,15 +3704,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     },
     wakeSession: async (id) => (hibernator ? hibernator.wake(id, "user") : "not_hibernated"),
     inbox: inboxService,
-    // 复盘停用时（BTL-308）：读照旧（页面藏着，读也不起任务），动作一律拒绝。
-    lessons: reviewLessons ? lessonsService : {
-      state: () => lessonsService.state(), warm: () => lessonsService.warm(), pendingCount: () => 0,
-      runs: (slug) => lessonsService.runs(slug), run: (id) => lessonsService.run(id),
-      act: () => Promise.resolve({ ok: false, reason: REVIEW_LESSONS_OFF }),
-    },
-    batches: batchRecorder,
-    policies: admissionPolicies,
-    admission: admissionFacade,
     interrupts: interruptsFacade,
     loop: {
       ...loopPolicyIo,
@@ -4421,50 +3727,14 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     },
     review: {
       ticket: (key) => assessment.ticketView(key),
-      run: (prId) => {
-        const pr = ticketPrs.get(prId);
-        if (!pr) return { ok: false, reason: "no_pr" };
-        return preReview.manual(pr) === null ? { ok: false, reason: "no_head" } : { ok: true };
-      },
-      regenerate: async (prId) => {
-        const pr = ticketPrs.get(prId);
-        if (!pr) return { ok: false, reason: "no_pr" };
-        const row = assessment.latestPreReview(pr);
-        if (!row) return { ok: false, reason: "no_pre_review" };
-        return (await briefs.generate(row)) ? { ok: true } : { ok: false, reason: "failed" };
-      },
-      post: async (prId) => {
-        const r = await briefs.post(prId, true);
-        return r.ok ? { ok: true, url: r.url } : r;
-      },
       policyView: (scope) => prPolicies.view(scope),
       policySet: (scope, overrides) => prPolicies.setLayer(scope, overrides),
-      effect: (days) => reviewEffect(db, effectDays(days), Date.now()),
       queue: () => assessment.queue(),
-      preReviewStatus: (req) => ({
-        tickets: Object.fromEntries(preReviewStatus.forTickets(req.tickets ?? [])),
-        sessions: Object.fromEntries(preReviewStatus.forSessions(req.sessions ?? [])),
-        prs: Object.fromEntries(preReviewStatus.forPrs(req.prs ?? [])),
-      }),
-      preReviewQueue: () => preReviewStatus.queue(),
-      // 和总控的 pre_review_queue 同一个入口（PreReviewService.cancel / moveToFront）。
-      preReviewQueueAct: (a) => (a.op === "cancel" ? preReview.cancel(a.id) : preReview.moveToFront(a.id)),
+      policyLayers: async () => {
+        await registerRepos();
+        return { products: productsRepo.products(), repos: productsRepo.repos() };
+      },
     },
-    checks: {
-      act: (a) => checksService.act(a),
-      view: (scope) => checksService.view(scope),
-      hits: (key) => checksService.hits(key),
-      draft: (lessonId) => checkDrafter.draft(lessonId),
-    },
-    baselines: {
-      view: () => baselineService.view(), act: (a) => baselineService.act(a), rulesView: (scope) => baselineService.rulesView(scope), summary: (scope) => baselineService.summary(scope),
-    },
-    legacy: {
-      views: () => legacyScans.views(), start: (checkId, slug) => legacyScans.start(checkId, slug), cancel: (id) => legacyScans.cancel(id),
-      violations: (id, offset, limit) => legacyScans.violations(id, offset, limit),
-    },
-    checkExports: { list: () => checkExporter.list(), act: (a) => checkExporter.act(a) },
-    backtest: { view: () => backtest.view(), act: (a) => backtest.act(a) },
     intake: {
       view: () => intake.view(),
       effect: (days) => intake.effect(days),
@@ -4476,14 +3746,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
       },
       act: (a) => intake.act(a),
     },
-    configIo: configIoFacade({
-      io: configIo, backups: configBackups, backupDir: configBackupDir, now: Date.now, notify, log: logger,
-      openPath: (dir) => shell.openPath(dir),
-      dialogs: {
-        save: (defaultName) => H.dialog.save(defaultName, [{ name: "JSON", extensions: ["json"] }]),
-        open: () => H.dialog.open({ filters: [{ name: "JSON", extensions: ["json"] }] }),
-      },
-    }),
     availability,
     routing,
     // 点了知道了：那张卡片里也去掉。
@@ -4518,8 +3780,11 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
       reports: (key) => inboxRepo.reportsForTicket(key),
       skillTrackingSince: () => skillTrackingSince(settings),
     }),
-    // 允许的主机和 lessons 的 openSource 一样，只认 git remote 认出来的仓库（lessons_repos），不认 ticket_prs 自己的 slug。
-    prOpen: (url) => openKnownPr(url, { prs: knownPrLookup(ticketPrs, () => reviewRequests.list()), trustedSlugs: () => lessonsRepo.repos().map((r) => r.slug), openExternal: (u) => shell.openExternal(u), log: logger }),
+    // 允许的主机只认 git remote 认出来、记下了的仓库，不认 ticket_prs 自己的 slug。
+    prOpen: async (url) => {
+      await registerRepos(); // 主机白名单来自登记过的仓库
+      return openKnownPr(url, { prs: knownPrLookup(ticketPrs, () => reviewRequests.list()), trustedSlugs: () => productsRepo.repos().map((r) => r.slug), openExternal: (u) => shell.openExternal(u), log: logger });
+    },
     linkOpen: (url) => openExternalLink(url, { openExternal: (u) => shell.openExternal(u), log: logger }),
     prWatchList: prWatchListHandler({ watcher: prWatcher, ticketKeys: () => tickets.list().map((t) => t.key) }),
     terminalVisible: (id, v) => procServices.terminalVisible(id, v),
@@ -4545,20 +3810,19 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
       void memory.syncTicket(key);
     },
     detectTrackerTools,
-    featurePolicy: () => readFeaturePolicy(db, (id) => lessonsRepo.product(id)?.name ?? null),
+    featurePolicy: () => readFeaturePolicy(db, (id) => productsRepo.product(id)?.name ?? null),
     workflow: workflowHandlers({
       service: workflow,
-      products: () => lessonsRepo.products().map((p) => ({ id: p.id, name: p.name })),
+      products: () => productsRepo.products().map((p) => ({ id: p.id, name: p.name })),
       features, tickets,
       slugOf: (path) => repoIdentity.slugOf(path),
     }),
     automation: {
       state: () => automation.state(),
       apply: (level) => automation.apply(level),
-      // epic 档位改了：它的 PR 的预审、就绪要按新档位重算，搁着的接活项按新档位重新决定（在跑的 session 的说明要下次打开才换）。
+      // epic 档位改了：搁着的接活项按新档位重新决定（在跑的 session 的说明要下次打开才换）。
       setFeatureLevel: (id, level) => {
         features.setAutomationLevel(id, level);
-        reassessAll();
         intakePollSoon();
       },
     },
@@ -4661,36 +3925,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
       workflow: workflowCtl,
       // BTL-280 第 2 步：brain_remember 写进大脑账本。
       brain,
-      // 预审和复盘停用时（BTL-308）下面三样都不给：submit_evidence、pre_review_*、lessons 一律拒绝，列表里没有 preReview 字段。
-      preReview: reviewLessons ? {
-        submit: (id, raw) => preReview.submitEvidence(id, raw),
-        latest: (id, at) => preReview.latestForSession(id, at),
-        respond: (id, raw, at) => preReview.respondShould(id, raw, at),
-      } : undefined,
-      // lessons 工具（BTL-274）：这个 ticket 的仓库的规矩全文；路径按 worktree 和主仓库目录对到仓库（同名分支也分得开）。
-      lessons: reviewLessons ? (t, q) => lookupLessons(
-        lessonsRepo, repoIdentity, t.repos.map((r) => r.repoPath),
-        dripRoots(repoIdentity, t.repos.flatMap((r) => [ticketService.workDir(r), r.repoPath])), q, guideLessonOptions(),
-      ) : undefined,
-      // BTL-271：两级总控的 pre_review_status / pre_review_run / pre_review_queue 和列表里的 preReview。
-      preReviewOps: reviewLessons ? {
-        status: preReviewStatus,
-        view: (id) => {
-          const row = preReviewRepo.get(id);
-          return row ? preReview.view(row) : null;
-        },
-        findPrs: prsByRef,
-        prsOf: (key) => ticketPrs.byTicket(key),
-        // 和 ticket 页的「重新预审」（IPC review:run）同一个入口：排队、通知都在 manual 和队列里。
-        manual: (pr) => preReview.manual(pr),
-        rerun: (id) => preReview.rerun(id),
-        cancel: (id) => preReview.cancel(id),
-        moveToFront: (id, within) => preReview.moveToFront(id, within),
-        ticketOf: (id) => {
-          const row = preReviewRepo.get(id);
-          return row ? row.ticketKey : undefined;
-        },
-      } : undefined,
+      submitEvidence: (sessionId, raw) => submitEvidence(evidenceDeps, sessionId, raw),
       // 和界面上点 × 一样（IPC pty:kill）：只关终端，session 留在列表里。不记成用户结束（BTL-256）。
       kill: (termId) => pty.kill(termId),
       // 后台恢复（BTL-256）：信箱已经调过同一个请求，这里拿到同一个结果；熔断压着的不恢复。
@@ -4776,31 +4011,13 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
       soon: (repoId) => prWatcher.soon(repoId),
     }).catch((e: unknown) => logger("pr backfill failed", e));
   });
-  void healthReady
-    .then(() => {
-      // 复盘停用时（BTL-308）不起：排着的分析、补跑、向导都停在原地，打开开关后接着跑。
-      if (headlessAbort.signal.aborted || !reviewLessons) return;
-      lessonRunner.start();
-      lessonWizard.resume();
-    })
-    .catch((e: unknown) => logger("lessons: starting the runner failed", e));
   activityMonitor.start();
   convIngester.start();
   infoflow.start(Number(process.env.SHIPHERD_FLOW_TICK_MS) || undefined);
   procServices.start();
   usageScanner.start(usageScanMs(process.env));
   bgScheduler.start();
-  const stopBacktestReview = reviewLessons ? backtest.keepReviewing() : () => undefined;
   bgQueue.start();
-  // 预审（工作流 G）：上次没跑完、任务已经不在了的收尾；review 效果补上漏掉的已合并 PR。
-  // 预审停用（BTL-308）：排着、跑着的撤掉，信箱里没送的旧结果撤回；打开时照旧收尾。
-  if (!reviewLessons) preReview.withdrawAll();
-  else preReview.sweep((jobId) => {
-    const j = bgRepo.get(jobId);
-    return j !== null && (j.state === "queued" || j.state === "running") ? j.state : null;
-  });
-  void preReview.flush().catch((e: unknown) => logger("pre-review: flush failed", e));
-  void reviewCollector.backfill().catch((e: unknown) => logger("review effect: backfill failed", e));
   // 启动时看一遍：上次退出前暂停着的接着暂停，托盘和「现在」页马上显示。
   void costBreakerInst.check().then(() => costBreakerInst.views().length > 0 && costChanged()).catch((e: unknown) => logger("cost: the first check failed", e));
   void runDiscovery();
@@ -4905,7 +4122,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
   metricsGhJob = new MetricsGhJob({
     gh: { available: ghAvailable, searchMergedPrs, prStatus, reviewComments, reviewAuthors, issueEvents },
     home: homedir(),
-    slugs: () => [...ticketPrs.slugs(), ...lessonsRepo.repos().map((r) => r.slug)],
+    slugs: () => [...ticketPrs.slugs(), ...productsRepo.repos().map((r) => r.slug)],
     prs: () => ticketPrs.all(),
     baseline: metricsRepo,
     cutoff: metricsCutoff,
@@ -4926,22 +4143,17 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     clearInterval(discoveryTimer);
     clearInterval(refreshTimer);
     clearInterval(intakeTimer);
-    stopBacktestReview();
     clearInterval(scheduleTimer);
     clearInterval(backstopTimer);
     if (stacksTimer) clearInterval(stacksTimer);
     availability.dispose();
     notifier?.dispose();
-    lessonsGate.dispose();
     routing.dispose();
-    clearInterval(upgradeTimer);
     clearInterval(waitTimer);
     clearTimeout(rollupFirst);
     clearTimeout(renameScan);
     clearInterval(renameVerify);
     clearInterval(rollupTimer);
-    lessonAdmission.stop();
-    lessonWizard.stop();
     if (hookDiscoveryTimer) clearTimeout(hookDiscoveryTimer);
     activityMonitor.stop();
     convIngester.stop();
@@ -4963,8 +4175,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
       logger("merge gate: could not remove alive.json", e);
     }
     gateInbox.stop();
-    checkHits.stop();
-    checkSnapshots.stop();
     holdWatcher.stop();
     prWatcher.stop();
     unbindReviewFocus?.();

@@ -481,7 +481,7 @@ export async function copyClaudeJsonProjects(claudeJson: string, m: Pick<Migrati
   return added;
 }
 
-/** 数据库里记着旧数据目录下绝对路径的列：sessions.cwd（总控、复盘 session 的工作区），分叉讨论的 cwd 和启动参数。 */
+/** 数据库里记着旧数据目录下绝对路径的列：sessions.cwd（总控 session 的工作区），分叉讨论的 cwd 和启动参数。 */
 export interface PathColumnDb {
   prepare(sql: string): { all(...args: unknown[]): unknown[]; run(...args: unknown[]): unknown };
 }

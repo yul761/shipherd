@@ -5,7 +5,7 @@ import type { Db } from "./database";
 export interface SessionMessage {
   id: string;
   kind: MessageKind;
-  /** 发送方 session 的 head；Shipherd 自己发的（回答、预审、评论）为 null。 */
+  /** 发送方 session 的 head；Shipherd 自己发的（回答、评论）为 null。 */
   fromSession: string | null;
   /** 排队那一刻接收方的 head：送的时候按 head 链找最新的。 */
   toSession: string;

@@ -1,4 +1,4 @@
-import type { PolicyScope } from "../../shared/admission-policy";
+import type { PolicyScope } from "../../shared/policy-scope";
 import {
   STACK_POLICY_DEFAULTS, STACK_POLICY_KEYS, parseStackOverrides, sanitizeStackOverrides,
   type StackPolicy, type StackPolicyKeyView, type StackPolicyLayer, type StackPolicyOverrides, type StackPolicyView,

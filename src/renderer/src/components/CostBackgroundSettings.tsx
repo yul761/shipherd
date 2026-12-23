@@ -1,22 +1,21 @@
 import { useCallback, useEffect, useState } from "react";
-import type { PolicyScope } from "../../../shared/admission-policy";
+import type { PolicyScope } from "../../../shared/policy-scope";
 import { BG_PRIORITIES, BG_QUOTA_ORDERS, BG_WINDOWS, BG_YIELDS, type BgKindStatus } from "../../../shared/background";
 import { COST_ACTIONS, COST_PAUSE_SCOPES, COST_UNITS, type CostBreakerView, type CostPolicyKey } from "../../../shared/cost";
 import type { EditableSettingKey, EditableSettings } from "../../../shared/settings";
 import { resetClock } from "../availability-view";
-import { api, ShipherdError, reviewLessonsUi } from "../api";
-import { bgKindShown } from "../review-lessons-view";
+import { api, ShipherdError } from "../api";
 import { costAmount, costBreakerText, costInputValue, costOverridesFromDraft, parseCostInput, withKindOverride, type CostDraft } from "../cost-view";
 import { reportError } from "../errors";
-import { policyScopeFromKey, policyScopeKey } from "../policy-view";
+import { policyScopeFromKey, policyScopeKey } from "../policy-scope";
 import { S } from "../strings";
 import { useStateRefetch } from "./useStateRefetch";
 
 const ENUM_OPTIONS: Partial<Record<CostPolicyKey, readonly string[]>> = { unit: COST_UNITS, action: COST_ACTIONS, pauseScope: COST_PAUSE_SCOPES };
 
-/** 花费上限的三层编辑器（契约 4.2）：同复盘规矩里的准入策略编辑器。 */
+/** 花费上限的三层编辑器（契约 4.2）：每个键在全局、产品、仓库里单独设。 */
 function CostCaps() {
-  const lessons = useStateRefetch("cost-layers", api.lessonsState);
+  const layers = useStateRefetch("cost-layers", api.policyLayers);
   const [scope, setScope] = useState<PolicyScope>({ kind: "global" });
   const key = policyScopeKey(scope);
   const view = useStateRefetch(`cost-${key}`, () => api.costView(scope));
@@ -61,8 +60,8 @@ function CostCaps() {
         {S.policyLayer}
         <select data-testid="cost-layer" value={key} onChange={(e) => pick(e.target.value)}>
           <option value="global">{S.policyLayerGlobal}</option>
-          {(lessons?.products ?? []).map((p) => <option key={`p${p.id}`} value={`product:${p.id}`}>{S.policyLayerProduct(p.name)}</option>)}
-          {(lessons?.repos ?? []).map((r) => <option key={`r${r.slug}`} value={`repo:${r.slug}`}>{S.policyLayerRepo(r.slug)}</option>)}
+          {(layers?.products ?? []).map((p) => <option key={`p${p.id}`} value={`product:${p.id}`}>{S.policyLayerProduct(p.name)}</option>)}
+          {(layers?.repos ?? []).map((r) => <option key={`r${r.slug}`} value={`repo:${r.slug}`}>{S.policyLayerRepo(r.slug)}</option>)}
         </select>
       </label>
       {current && (
@@ -196,7 +195,7 @@ function BackgroundSettings() {
   return (
     <div className="field" data-testid="bg-settings">
       <h3>{S.cs.bgTitle}</h3>
-      <p className="muted">{reviewLessonsUi() ? S.cs.bgIntro : S.cs.bgIntroBare}</p>
+      <p className="muted">{S.cs.bgIntro}</p>
       {error && <p className="error" role="alert">{error}</p>}
       {status && <p className="muted" data-testid="bg-now">{S.cs.bgNow(status.idle.idle, status.idle.idleSeconds, status.inHours, S.cs.quotaLevel[status.quota.plentiful ? "plentiful" : status.quota.level])}</p>}
       {select("bgWindow", BG_WINDOWS, S.cs.window)}
@@ -216,7 +215,7 @@ function BackgroundSettings() {
               <tr><th>{S.cs.colKind}</th><th>{S.cs.colPriority}</th><th>{S.cs.colWindow}</th><th>{S.cs.colState}</th><th>{S.cs.colQueue}</th><th /></tr>
             </thead>
             <tbody>
-              {status.kinds.filter((k) => bgKindShown(k.kind, reviewLessonsUi())).map((k) => (
+              {status.kinds.map((k) => (
                 <tr key={k.kind} data-testid={`bg-kind-${k.kind}`}>
                   <td>{S.cs.kind[k.kind] ?? k.kind}<br /><code className="muted">{k.kind}</code></td>
                   <td>

@@ -10,14 +10,12 @@ import { sessionLabel, splitSessions } from "../sessions";
 import { S } from "../strings";
 import { RepoDialog } from "./RepoDialog";
 import { EndSessionButton } from "./EndSessionButton";
-import { NoChecksMark } from "./NoChecksMark";
 import { HibernateBadges, hibernationOf, isHibernated, PinButton, sessionTitle } from "./HibernateParts";
 import { CloseIdleButton, DeleteHiddenButton } from "./SessionCleanupButtons";
 import { RefreshSessionButton } from "./RefreshSessionButton";
 import { SessionLimit } from "./SessionLimit";
 import { SessionCost } from "./SessionCost";
 import { TerminalPane } from "./TerminalPane";
-import { SessionPreReviewChip } from "./PreReviewChip";
 import { shortTime } from "../time-text";
 
 const VISIBLE_SESSIONS = 3;
@@ -208,8 +206,6 @@ export function TicketTerminalTab({ ticket, term }: { ticket: TicketView; term: 
               {s.spawnedBy && <span className="muted" title={S.spawnedByCoordinator}>↳</span>}
               <span className="label">{sessionLabel(s, S.untitledSession)}</span>
               <ModelTag model={s.runningModel} />
-              <NoChecksMark reason={s.checksAbsent} />
-              <SessionPreReviewChip sessionId={s.id} />
               <span className="muted">{s.lastActivityAt ? formatShort(s.lastActivityAt) : ""}</span>
               <HibernateBadges s={s} />
               <span className="action">{s.termId ? S.switchTo : isHibernated(s) ? S.hib.open : S.open}</span>

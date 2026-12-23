@@ -5,7 +5,7 @@ import type { EditableSettings } from "../../../shared/settings";
 import { api, ShipherdError } from "../api";
 import { reportError } from "../errors";
 import { eventsOf, quietValid, toggleEvent } from "../interrupts-view";
-import { timeText } from "../lesson-runs-view";
+import { timeText } from "../tone";
 import { S } from "../strings";
 import { ProfileCandidates } from "./ProfileCandidates";
 

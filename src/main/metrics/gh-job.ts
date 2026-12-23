@@ -35,7 +35,7 @@ export interface MetricsGhDeps {
   };
   /** gh 在这里跑；仓库都用 slug 指定（GH_REPO），不看目录。 */
   home: string;
-  /** 已知仓库的 slug：ticket 的 PR 和复盘仓库。 */
+  /** 已知仓库的 slug：ticket 的 PR 和以前记下的仓库。 */
   slugs(): string[];
   prs(): JobPr[];
   baseline: Pick<MetricsRepo, "hasBaseline" | "upsertBaseline">;

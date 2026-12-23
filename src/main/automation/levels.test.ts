@@ -58,7 +58,6 @@ describe("AutomationLevels", () => {
   it("writes the semi preset and keeps other keys of the global layer", () => {
     const f = fixture({ layers: { loop: { "ci.flakyTests": ["x"] } } });
     f.levels.apply("semi");
-    expect(f.settings.preReviewEnabled).toBe("1");
     expect(f.settings.externalForcePush).toBe("1");
     expect(f.settings.externalCommentReply).toBe("0");
     expect(f.global.loop).toEqual({ "ci.flakyTests": ["x"], "comments.enabled": true, "comments.reply": false, "comments.resolve": false, "ci.enabled": true, "ci.maxReruns": 1 });
@@ -86,7 +85,7 @@ describe("AutomationLevels", () => {
   });
 
   it("puts an epic's own level on top for its tickets only", () => {
-    const { levels } = fixture({ settings: { externalForcePush: "1", preReviewEnabled: "1" } });
+    const { levels } = fixture({ settings: { externalForcePush: "1" } });
     const base = { ...LOOP_POLICY_DEFAULTS, "ci.enabled": true };
     expect(levels.loop(base, "A-1")["comments.enabled"]).toBe(true);
     expect(levels.loop(base, "B-1")["ci.enabled"]).toBe(false);
@@ -94,8 +93,6 @@ describe("AutomationLevels", () => {
     expect(levels.external("externalForcePush", "B-1")).toBe("0");
     expect(levels.external("externalForcePush", "A-1")).toBe("1");
     expect(levels.external("externalForcePush", "D-1")).toBeUndefined();
-    expect(levels.preReview("B-1", true)).toBe(false);
-    expect(levels.preReview("D-1", true)).toBe(true);
     expect(levels.stack(STACK_POLICY_DEFAULTS, ["A-1", "A-1"]).autoRebase).toBe(true);
     expect(levels.stack(STACK_POLICY_DEFAULTS, ["A-1", "D-1"]).autoRebase).toBe(false);
     expect(levels.stack({ ...STACK_POLICY_DEFAULTS, autoRebase: true }, ["A-1", "B-1"]).autoRebase).toBe(false);

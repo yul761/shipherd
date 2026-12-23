@@ -163,7 +163,6 @@ function averagesOf(t: Totals): MetricAverages {
     cycleTicketMs: t.mean("cycle_ticket_ms"),
     commentsHuman: perPr(t, "comments_human"),
     commentsCopilot: perPr(t, "comments_copilot"),
-    commentsAvoidable: perPr(t, "comments_avoidable"),
     interventions: perPr(t, "interventions"),
     waitHumanMs: perPr(t, "wait_human_ms"),
     costWeighted: perPr(t, "cost_weighted"),

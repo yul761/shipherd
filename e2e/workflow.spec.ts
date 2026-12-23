@@ -21,8 +21,6 @@ function layers(s: Sandbox): { scope_kind: string; workflow: string }[] {
 
 test("adds, saves and clears a global workflow layer", async ({ makeSandbox, launch }) => {
   const s = makeSandbox();
-  // 预审和复盘的内部开关（BTL-308）：默认关，这条用例要用预审、复盘的界面，打开它跑。
-  s.env.SHIPHERD_REVIEW_LESSONS = "1";
   const { page } = await launch(s);
   await completeWizard(page, s);
   await openSettingsTab(page, "workflow");
@@ -38,7 +36,7 @@ test("adds, saves and clears a global workflow layer", async ({ makeSandbox, lau
   await expect(box.getByRole("status")).toHaveText(S.workflow.saved);
   const layer = box.getByTestId("workflow-layer");
   await expect(layer).toHaveAttribute("data-scope", "global");
-  await expect(layer.locator('[data-step="pre_review"]')).toHaveCount(1);
+  await expect(layer.locator('[data-step="bot_review"]')).toHaveCount(1);
   await expect.poll(() => layers(s).map((l) => l.scope_kind)).toEqual(["global"]);
   expect(JSON.parse(layers(s)[0].workflow).steps.map((x: { id: string }) => x.id)).toContain("bot_review");
 

@@ -1,8 +1,8 @@
 import { useState } from "react";
 import { INTAKE_RISKS, INTAKE_SIZES, type IntakeAction, type IntakeEffect, type IntakeItemView, type IntakeRisk, type IntakeSize, type IntakeView } from "../../../shared/intake";
-import { api, reviewLessonsUi } from "../api";
+import { api } from "../api";
 import { reportError } from "../errors";
-import { intakeActError, intakeItemActions, intakePreReviewOffShown, intakeStateText } from "../intake-view";
+import { intakeActError, intakeItemActions, intakeStateText } from "../intake-view";
 import { S } from "../strings";
 import { useStateRefetch } from "./useStateRefetch";
 import { shortTime } from "../time-text";
@@ -25,7 +25,6 @@ export function IntakeQueue({ onOpenTicket }: { onOpenTicket: (key: string) => v
         {view.polling ? S.ik.polling : view.lastPollAt === null ? S.ik.neverPolled : S.ik.lastPoll(shortTime(view.lastPollAt))}
         {view.lastPollError && <span className="error"> · {S.ik.lastPollError(view.lastPollError)}</span>}
       </p>
-      {intakePreReviewOffShown(view, reviewLessonsUi()) && <p className="muted" data-testid="intake-prereview-off">{S.ik.preReviewOff}</p>}
       <div className="actions">
         <button data-testid="intake-poll" disabled={!view.active || view.polling} onClick={poll}>{S.ik.pollNow}</button>
       </div>

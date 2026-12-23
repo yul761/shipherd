@@ -37,7 +37,7 @@ const MAX_CONSECUTIVE_FAILURES = 5;
 /**
  * 一次性补链接：每个 ticket 仓库分支上的所有 PR，加上 handoff 里报过的和合并总控占过的。
  * 这里不读 PR：新行 checked_at = 0，由 PrWatcher 去读并按真实时间写事件；merged_handled_at 也不在这里设，
- * 合不合并后复盘由 watcher 的 MERGED_RECENT_MS 判断。每次写都是 upsert，失败后下次启动重跑是安全的。
+ * 算不算刚合并由 watcher 的 MERGED_RECENT_MS 判断。每次写都是 upsert，失败后下次启动重跑是安全的。
  * 仓库目录不在了（删掉的 worktree、没挂上的盘）：知道 slug 就在 home 里按 slug 列，不知道就跳过（skipped）。
  * 跳过的不算失败，也不推进熔断；只有跳过、没有失败时记 ok。
  */

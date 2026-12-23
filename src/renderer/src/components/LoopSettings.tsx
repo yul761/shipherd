@@ -6,7 +6,7 @@ import type { EditableSettings } from "../../../shared/settings";
 import { api, ShipherdError } from "../api";
 import { reportError } from "../errors";
 import { loopGroups, loopInputValue, loopOverridesFromDraft, parseLoopInput, type LoopDraft } from "../loop-view";
-import { policyScopeFromKey, policyScopeKey } from "../policy-view";
+import { policyScopeFromKey, policyScopeKey } from "../policy-scope";
 import { S } from "../strings";
 import { resetClock } from "../availability-view";
 import { useStateRefetch } from "./useStateRefetch";
@@ -30,7 +30,7 @@ export function LoopSettings() {
 }
 
 function LoopPolicyEditor() {
-  const lessons = useStateRefetch("loop-layers", api.lessonsState);
+  const layers = useStateRefetch("loop-layers", api.policyLayers);
   const [scope, setScope] = useState<LoopScope>({ kind: "global" });
   const key = policyScopeKey(scope);
   const view = useStateRefetch(`loop-policy-${key}`, () => api.loopPolicyGet(scope));
@@ -72,14 +72,14 @@ function LoopPolicyEditor() {
         {S.lp.layer}
         <select data-testid="loop-layer" value={key} onChange={(e) => pick(e.target.value)}>
           <option value="global">{S.lp.layerGlobal}</option>
-          {(lessons?.products ?? []).map((p) => <option key={`p${p.id}`} value={`product:${p.id}`}>{S.lp.layerProduct(p.name)}</option>)}
-          {(lessons?.repos ?? []).map((r) => <option key={`r${r.slug}`} value={`repo:${r.slug}`}>{S.lp.layerRepo(r.slug)}</option>)}
+          {(layers?.products ?? []).map((p) => <option key={`p${p.id}`} value={`product:${p.id}`}>{S.lp.layerProduct(p.name)}</option>)}
+          {(layers?.repos ?? []).map((r) => <option key={`r${r.slug}`} value={`repo:${r.slug}`}>{S.lp.layerRepo(r.slug)}</option>)}
         </select>
       </label>
       {current && (
         <>
           {current.conflicts.length > 0 && (
-            <div className="lessons-suggest" role="status" data-testid="loop-conflicts">
+            <div className="suggest" role="status" data-testid="loop-conflicts">
               <span>{S.lp.conflicts}</span>
               <ul>
                 {current.conflicts.map((c) => <li key={c.key}>{S.lp.conflict(c.key, c.products.map((p) => `${p.name} = ${shown(p.value)}`).join(", "))}</li>)}

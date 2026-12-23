@@ -1,4 +1,3 @@
-import type { CheckAbsenceReason } from "../../shared/checks";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -16,7 +15,6 @@ import { NPM_EXE_SHIM, NPM_SHIM, PNPM_NODE_PATH, PNPM_NODE_PATH_SHIM } from "../
 import { fakePtyFactory, makeRepo, memDb, tempDir } from "../test-utils";
 import type { TranscriptState } from "./discovery";
 import { PtyManager, type PtyFactory } from "./pty-manager";
-import { M } from "../strings";
 import { SessionService } from "./session-service";
 
 async function setup(opts: {
@@ -28,14 +26,12 @@ async function setup(opts: {
   factory?: PtyFactory;
   mcpConfig?: (ticketKey: string, opts: { featureId: number | null }) => string | null;
   mcpSettings?: (dirs: string[]) => string | null;
-  guidePath?: (kind: GuideKind, repoPaths: string[], ticketKey?: string, session?: { termId: string; editDirs: string[] }) => string | null;
+  guidePath?: (kind: GuideKind, repoPaths: string[], ticketKey?: string) => string | null;
   syncMemory?: (ticketKey: string) => void;
   dirBusy?: (repo: TicketRepo) => Promise<{ ticket: string; branch: string } | null>;
   platform?: NodeJS.Platform;
   launchFs?: { read: (f: string) => string; exists: (p: string) => boolean };
   pathValue?: string;
-  lessonsWorkspace?: string;
-  checksAbsence?: () => CheckAbsenceReason | null;
   shipherdWorkspace?: string;
 } = {}) {
   const stateOf = (id: string): TranscriptState =>
@@ -66,8 +62,6 @@ async function setup(opts: {
     syncMemory: opts.syncMemory,
     dirBusy: opts.dirBusy,
     launchFs: opts.launchFs,
-    lessonsWorkspace: opts.lessonsWorkspace,
-    checksAbsence: opts.checksAbsence,
     shipherdWorkspace: opts.shipherdWorkspace,
     submit: async (termId, message) => (submitted.push([termId, message]), "sent"),
     log: (m) => logs.push(m),
@@ -210,14 +204,6 @@ describe("SessionService.open", () => {
     expect(asked).toEqual([["ticket", ticket.repos.map((r) => r.repoPath)]]);
   });
 
-  it("tells the guide the terminal id and the dirs the session edits in, so lessons can drip on edit (BTL-274)", async () => {
-    const asked: ({ termId: string; editDirs: string[] } | undefined)[] = [];
-    const { service, ticket, repo } = await setup({ workMode: "worktree", guidePath: (_k, _p, _t, s) => (asked.push(s), null) });
-    await service.open({ ticketKey: "PROJ-1" });
-    expect(asked[0]?.termId).toBe("new-1");
-    expect(asked[0]?.editDirs).toEqual(expect.arrayContaining([ticket.repos[0].worktreePath, repo]));
-  });
-
   it("passes the .mcp.json approval settings, asked with the session's folder and the repo roots", async () => {
     const asked: string[][] = [];
     const { service, spawned, sessions, repo, ticket } = await setup({ mcpSettings: (dirs) => (asked.push(dirs), "/b/mcp/approve-1.json") });
@@ -229,17 +215,6 @@ describe("SessionService.open", () => {
     expect(spawned[1].args).toEqual(["--resume", "old", "--settings", "/b/mcp/approve-1.json"]);
   });
 
-  it("records why checks cannot run on every launch, and clears it once they can (addendum 7)", async () => {
-    let reason: CheckAbsenceReason | null = "hook_outdated";
-    const { service, sessions, pty, logs } = await setup({ checksAbsence: () => reason });
-    const r = (await service.open({ ticketKey: "PROJ-1" })) as { termId: string };
-    expect(sessions.get(r.termId)?.checksAbsent).toBe("hook_outdated");
-    expect(logs.some((l) => l.includes("checks absent (hook_outdated)"))).toBe(true);
-    pty.kill(r.termId);
-    reason = null;
-    await service.open({ ticketKey: "PROJ-1", sessionId: r.termId });
-    expect(sessions.get(r.termId)?.checksAbsent).toBeNull();
-  });
 
   it("opens the session without the approval settings when they cannot be written", async () => {
     const { service, spawned, logs } = await setup({
@@ -859,80 +834,6 @@ describe("FeatureView.activity", () => {
     const l = activity("l", loser);
     expect(setupFeature(["w", "l"], { w, l }).service.featureViews()[0].activity["DMS-1"]).toEqual(w);
     expect(setupFeature(["l", "w"], { w, l }).service.featureViews()[0].activity["DMS-1"]).toEqual(w);
-  });
-});
-
-describe("SessionService.openLessonRun (lessons visibility task 7)", () => {
-  async function lessonSetup() {
-    const lessonsWorkspace = join(tempDir("shipherd-home-"), "workspaces", "_lessons");
-    const guides: [GuideKind, string[]][] = [];
-    const h = await setup({ lessonsWorkspace, guidePath: (kind, paths) => (guides.push([kind, paths]), null), mcpSettings: () => "/mcp/approve.json" });
-    h.db.prepare(`INSERT INTO lesson_repos (slug, local_path, created_at) VALUES ('acme/app', ?, 1)`).run(h.repo);
-    const runId = Number(h.db.prepare(`INSERT INTO lesson_runs (repo_slug, pr_number, origin, status, started_at) VALUES ('acme/app', 7, 'merged', 'failed', 1)`).run().lastInsertRowid);
-    const req = { runId, repoPath: h.repo, file: join(lessonsWorkspace, `run-${runId}.md`), label: `lesson run ${runId}` };
-    return { ...h, lessonsWorkspace, guides, runId, req };
-  }
-
-  it("openLessonRun starts in _lessons with the repo added and submits the task", async () => {
-    const { service, spawned, sessions, submitted, guides, lessonsWorkspace, repo, runId, req } = await lessonSetup();
-    expect(await service.openLessonRun(req)).toEqual({ ok: true, termId: "new-1", alreadyOpen: false });
-    expect(spawned[0].opts.cwd).toBe(lessonsWorkspace);
-    expect(existsSync(lessonsWorkspace)).toBe(true);
-    // 没有 Shipherd 的 MCP；仓库加进来，它的 .mcp.json 审批照旧。
-    expect(spawned[0].args).toEqual(["--session-id", "new-1", "--settings", "/mcp/approve.json", "--add-dir", repo]);
-    expect(guides).toEqual([["lessons", []]]);
-    expect(sessions.get("new-1")).toMatchObject({ ticketKey: null, featureId: null, shipherd: false, coordinator: false, lessonRunId: runId, origin: "shipherd" });
-    await new Promise((r) => setImmediate(r));
-    expect(submitted).toEqual([["new-1", M().lessonRunTask(req.file)]]);
-  });
-
-  it("openLessonRun returns the open terminal", async () => {
-    const { service, spawned, submitted, req } = await lessonSetup();
-    await service.openLessonRun(req);
-    expect(await service.openLessonRun(req)).toEqual({ ok: true, termId: "new-1", alreadyOpen: true });
-    expect(spawned).toHaveLength(1);
-    await new Promise((r) => setImmediate(r));
-    expect(submitted).toHaveLength(1);
-  });
-
-  it("shipherdView lesson sessions carry their root id", async () => {
-    const { service, sessions, runId } = await lessonSetup();
-    sessions.insertIfAbsent({ id: "l1", ticketKey: null, cwd: "/x", origin: "shipherd", createdAt: 1, lessonRunId: runId });
-    expect(service.shipherdView().lessonSessions.map((s) => [s.id, s.rootId])).toEqual([["l1", "l1"]]);
-  });
-
-  it("openLessonRun reopens a closed session without submitting", async () => {
-    const { service, spawned, sessions, submitted, runId, req } = await lessonSetup();
-    const elsewhere = tempDir("shipherd-lessons-old-");
-    sessions.insertIfAbsent({ id: "old", ticketKey: null, cwd: elsewhere, origin: "shipherd", createdAt: 1, lessonRunId: runId });
-    sessions.insertIfAbsent({ id: "old-2", ticketKey: null, cwd: elsewhere, origin: "shipherd", createdAt: 2 });
-    sessions.setReplacedBy("old", "old-2", "clear");
-    sessions.dismiss("old-2");
-    expect(await service.openLessonRun(req)).toEqual({ ok: true, termId: "old-2", alreadyOpen: false });
-    expect(spawned[0].args.slice(0, 2)).toEqual(["--resume", "old-2"]);
-    expect(spawned[0].opts.cwd).toBe(elsewhere);
-    // 用户点了打开：隐藏着的也重新显示。
-    expect(sessions.get("old-2")?.dismissed).toBe(false);
-    await new Promise((r) => setImmediate(r));
-    expect(submitted).toEqual([]);
-  });
-
-  it("openLessonRun reports a missing claude", async () => {
-    const lessonsWorkspace = join(tempDir("shipherd-home-"), "workspaces", "_lessons");
-    const { service, spawned } = await setup({ lessonsWorkspace, claudePath: null });
-    expect(await service.openLessonRun({ runId: 1, repoPath: "/r", file: "/f.md", label: "x" })).toEqual({ ok: false, reason: "claude_missing" });
-    expect(spawned).toEqual([]);
-  });
-
-  it("shipherdView lists lesson sessions with their terminals, not among the Shipherd sessions", async () => {
-    const { service, sessions, runId, req } = await lessonSetup();
-    await service.openLessonRun(req);
-    sessions.insertIfAbsent({ id: "closed", ticketKey: null, cwd: "/x", origin: "shipherd", createdAt: 1, lessonRunId: runId });
-    sessions.insertIfAbsent({ id: "hidden", ticketKey: null, cwd: "/x", origin: "shipherd", createdAt: 1, lessonRunId: runId });
-    sessions.dismiss("hidden");
-    const view = service.shipherdView();
-    expect(view.sessions).toEqual([]);
-    expect(view.lessonSessions.map((s) => [s.id, s.termId])).toEqual([["new-1", "new-1"], ["closed", null]]);
   });
 });
 

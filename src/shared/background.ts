@@ -16,7 +16,7 @@ export type BgYield = (typeof BG_YIELDS)[number];
 export const BG_QUOTA_ORDERS = ["pause_first", "downgrade_first"] as const;
 export type BgQuotaOrder = (typeof BG_QUOTA_ORDERS)[number];
 
-export const BG_KINDS = ["lesson_analyze", "lesson_backfill", "lesson_admission", "backtest", "pre_review", "repo_scan", "intake"] as const;
+export const BG_KINDS = ["intake"] as const;
 export type BgKind = (typeof BG_KINDS)[number];
 
 export function isBgKind(v: unknown): v is BgKind {
@@ -38,7 +38,7 @@ export interface BgKindDef {
   opensSession: boolean;
   /** 走模型路由的任务 id（契约 4.1），算额度级别用；不调模型的为 null。 */
   task: TaskId | null;
-  /** 同时最多跑几个（通用队列用；复盘队列有自己的并发）。 */
+  /** 同时最多跑几个。 */
   concurrency: number;
   /**
    * 设置页的后台任务表里列不列。只在你点了才跑的（仓库扫描）不列：时段、停用对它不起作用，列出来会让人以为能管住它。
@@ -58,13 +58,6 @@ const def = (kind: BgKind, owner: string, priority: BgPriority, task: TaskId | n
 
 /** 后台任务登记表（设计 addendum 第 3.1 节）。新的后台任务在这里加一条，再用 BackgroundQueue.register 接上处理函数。 */
 export const BACKGROUND_KINDS: Record<BgKind, BgKindDef> = {
-  lesson_analyze: def("lesson_analyze", "C", "normal", "lesson_analyze", { concurrency: 2 }),
-  lesson_backfill: def("lesson_backfill", "C", "low", "lesson_analyze", { concurrency: 2 }),
-  lesson_admission: def("lesson_admission", "D", "normal", "lesson_classify"),
-  backtest: def("backtest", "F", "low", "backtest_judge"),
-  pre_review: def("pre_review", "G", "high", "pre_review", { idleEligible: false }),
-  // 仓库扫描只在你点了（或引导里）才跑，不经后台闸门（工作流 R，L5）。
-  repo_scan: def("repo_scan", "wizard", "low", "repo_scan_infer", { listed: false }),
   intake: def("intake", "N", "high", "intake_classify", { idleEligible: false, interruptible: false, opensSession: true }),
 };
 
@@ -91,7 +84,7 @@ export interface BgKindStatus {
   idleEligible: boolean;
   interruptible: boolean;
   gate: BgGate;
-  /** 在队列里等着的（复盘队列 / 通用队列）。 */
+  /** 在队列里等着的。 */
   queued: number;
   running: number;
 }

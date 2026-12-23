@@ -17,13 +17,11 @@ const ticket = (key: string, o: Partial<IncomingTicket> = {}): IncomingTicket =>
 });
 
 interface Opts {
-  preReviewRetired?: boolean;
   policy?: Partial<IntakePolicy>;
   enabled?: boolean;
   model?: ModelClassification | null;
   allowed?: Partial<Record<"intake_tracker_comment" | "intake_tracker_status", boolean>>;
   coordinator?: boolean;
-  preReview?: boolean;
   cost?: boolean;
   room?: boolean;
   openFails?: number;
@@ -54,7 +52,7 @@ function setup(o: Opts = {}) {
   const fetch = vi.fn(async () => ({ ok: true as const, tickets: tickets0 }));
   const source: IntakeSource = { kind: "file", fetch };
   const wake = vi.fn();
-  const flags = { cost: o.cost ?? true, room: o.room ?? true, preReview: o.preReview ?? true, enabled: o.enabled ?? true };
+  const flags = { cost: o.cost ?? true, room: o.room ?? true, enabled: o.enabled ?? true };
 
   const d: IntakeDeps = {
     repo,
@@ -68,8 +66,6 @@ function setup(o: Opts = {}) {
     ticketExists: (k) => tickets.has(k) || k === "OLD-1",
     classifyModel: async () => (o.model === undefined ? { size: "medium", risk: "low", confidence: 0.9, reasons: ["looks medium"], expectedPaths: [], model: "m" } : o.model),
     lang: () => "en",
-    preReviewOn: () => flags.preReview,
-    preReviewRetired: o.preReviewRetired,
     gateOpen: () => true,
     enqueue: (k) => void queue.push(k),
     costAllows: () => flags.cost,
@@ -244,18 +240,6 @@ describe("IntakeService: classify and start", () => {
     risky.setTickets([ticket("PROJ-4", { description: `Change db/migrations/0042_add.sql to add a column.\n${AC}` })]);
     await risky.s.poll();
     expect(risky.repo.get("PROJ-4")).toMatchObject({ state: "held", waitReason: "too_risky" });
-
-    const noReview = setup({ preReview: false });
-    noReview.setTickets([ticket("PROJ-5")]);
-    await noReview.s.poll();
-    expect(noReview.repo.get("PROJ-5")).toMatchObject({ state: "held", waitReason: "prereview_off" });
-
-    // 预审整体停用（BTL-308）：自动开工不再要求预审开着；之前因此搁着的，重新决定时放出来。
-    const retired = setup({ preReview: false, preReviewRetired: true });
-    retired.setTickets([ticket("PROJ-6")]);
-    await retired.s.poll();
-    expect(retired.repo.get("PROJ-6")?.waitReason).not.toBe("prereview_off");
-    expect(retired.repo.get("PROJ-6")?.state).not.toBe("held");
   });
 
   it("an unmapped ticket needs a repo; choosing one classifies it", async () => {
@@ -605,12 +589,11 @@ describe("IntakeService: review fixes", () => {
     expect(h.opened).toEqual([]);
   });
 
-  it("held items are re-decided when the policy or pre-review changes", async () => {
-    const h = setup({ preReview: false });
+  it("tickets an old version held for pre-review are re-decided and start", async () => {
+    const h = setup();
     h.setTickets([ticket("PROJ-1")]);
     await h.s.poll();
-    expect(h.repo.get("PROJ-1")).toMatchObject({ state: "held", waitReason: "prereview_off" });
-    h.flags.preReview = true;
+    h.repo.update("PROJ-1", { state: "held", waitReason: "prereview_off" });
     await h.s.reevaluate();
     expect(h.state("PROJ-1")).toBe("queued");
     await h.drain();
@@ -733,13 +716,13 @@ describe("IntakeService: Jira epics (BTL-246 §7)", () => {
   });
 
   it("an epic's own automation level decides for its tickets: semi starts them, manual only organizes (BTL-247)", async () => {
-    const h = setup({ policy: { autoStart: false }, preReview: false });
+    const h = setup({ policy: { autoStart: false } });
     const levels: Record<string, "manual" | "semi" | null> = { "SHOP-1": "semi", "SHOP-2": null };
     h.d.epicLevel = (k) => levels[k] ?? null;
     const other = { key: "SHOP-2", title: null };
     h.setTickets([ticket("PROJ-1", { epic }), ticket("PROJ-2", { epic: other }), ticket("PROJ-3")]);
     await h.s.poll();
-    // SHOP-1 选了半自动：仓库的接活不自动开工、全局预审关着，它的 ticket 也照样排队开工，epic 总控收到名单。
+    // SHOP-1 选了半自动：仓库的接活不自动开工，它的 ticket 也照样排队开工，epic 总控收到名单。
     expect(h.state("PROJ-1")).toBe("queued");
     expect(h.epicTexts.map((e) => e.epic)).toEqual(["SHOP-1"]);
     // SHOP-2 跟随全局、单独的 ticket：按仓库原来的策略。

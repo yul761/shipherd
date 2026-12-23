@@ -71,8 +71,6 @@ export interface Facts {
   sessions: SessionFact[];
   usage: UsageFact[];
   stages: StageFact[];
-  /** `${slug}#${number}` → 最新一次完成的复盘里 avoidable 的条数。 */
-  avoidable: Map<string, number>;
   /** 仓库 slug → 所属产品的名字。 */
   products: Map<string, string[]>;
   /** ticket_prs.id → G 给的风险等级（契约 4.6）；没有的不在里面。 */
@@ -110,31 +108,6 @@ export function readRisk(db: Db): Map<number, string> {
     }
   } catch {
     return new Map();
-  }
-  return out;
-}
-
-export function avoidableCount(json: string | null): number {
-  try {
-    const v = JSON.parse(json ?? "[]") as unknown;
-    const list = Array.isArray(v) ? v : Array.isArray((v as { findings?: unknown })?.findings) ? (v as { findings: unknown[] }).findings : [];
-    return list.filter((f) => f && typeof f === "object" && (f as { avoidable?: unknown }).avoidable === true).length;
-  } catch {
-    return 0;
-  }
-}
-
-/** 复盘里 avoidable 的评论数：每个 PR 取最新一次 done 的运行。 */
-export function readAvoidable(db: Db): Map<string, number> {
-  const out = new Map<string, number>();
-  const rows = db
-    .prepare(
-      `SELECT repo_slug, pr_number, findings_json FROM lesson_runs r
-       WHERE status = 'done' AND id = (SELECT MAX(id) FROM lesson_runs x WHERE x.repo_slug = r.repo_slug AND x.pr_number = r.pr_number AND x.status = 'done')`,
-    )
-    .all() as unknown as { repo_slug: string; pr_number: number; findings_json: string | null }[];
-  for (const r of rows) {
-    out.set(`${r.repo_slug}#${Number(r.pr_number)}`, avoidableCount(r.findings_json));
   }
   return out;
 }
@@ -205,6 +178,6 @@ export function readFacts(db: Db, since: number, extra: { events: MetricEvent[];
   );
   return {
     prs, sessions, usage, stages, owners,
-    avoidable: readAvoidable(db), products: readProducts(db), risk: readRisk(db), ...extra,
+    products: readProducts(db), risk: readRisk(db), ...extra,
   };
 }

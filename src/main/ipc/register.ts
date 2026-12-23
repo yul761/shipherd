@@ -2,38 +2,14 @@ import type { TicketGlance } from "../../shared/ticket-glance";
 import type { DailyBriefView } from "../../shared/daily-brief";
 import type { TurnBoard, TurnFilter, TurnSendReason } from "../../shared/turn";
 import type { MetricsOverview } from "../../shared/metrics";
-import type { BacktestActResult, BacktestAction, BacktestView } from "../../shared/backtest";
 import type { IntakeActResult, IntakeAction, IntakeClassifyEdit, IntakeEffect, IntakePolicySetResult, IntakePolicyView, IntakeView } from "../../shared/intake";
-import type { BatchRecorder } from "../batches/batch-recorder";
-import type { AdmissionPolicyService } from "../lessons/admission-policies";
-import type { CheckDraftResult, CheckHitView, CheckScope, ChecksAction, ChecksActResult, ChecksView } from "../../shared/checks";
-import type { ConfigIoFacade } from "../config-io/facade";
-import type { BatchDetail, BatchView } from "../../shared/batches";
-import type { AdmissionPolicyView, PolicyScope } from "../../shared/admission-policy";
+import type { PolicyScope } from "../../shared/policy-scope";
 import type { BackgroundAction, BackgroundStatusView } from "../../shared/background";
 import type { CostBreakerView, CostResumeResult, CostSetResult, CostSubjectKind, CostView } from "../../shared/cost";
-import type {
-  AdmissionPageState, AdmissionScope, CalibrationAction, CalibrationActResult, CalibrationSample, CalibrationStatsView, RegroupResult, WizardAction, WizardActResult, WizardEstimate,
-} from "../../shared/lesson-admission";
-
-/** 规矩准入的页面接口（index.ts 拼起来）。 */
-export interface AdmissionFacade {
-  state(): AdmissionPageState;
-  estimate(scope: AdmissionScope): Promise<WizardEstimate>;
-  wizardAct(a: WizardAction): Promise<WizardActResult>;
-  calibrationSample(scope: AdmissionScope): CalibrationSample;
-  calibrationStats(since: number | null): CalibrationStatsView;
-  calibrationAct(a: CalibrationAction): CalibrationActResult;
-  regroupPrinciples(): Promise<RegroupResult>;
-}
 import type { LoopPolicyOverrides, LoopPolicyView, LoopScope } from "../../shared/loop-policy";
 import type { PrPolicyView, PrScope } from "../../shared/pr-policy";
-import type {
-  PreReviewQueueAction, PreReviewQueueActResult, PreReviewQueueView, PreReviewStatusBatch, PreReviewStatusRequest, ReviewActResult, ReviewQueueItem, TicketAssessmentView,
-} from "../../shared/prereview";
-import type { ReviewEffectView } from "../../shared/review-effect";
+import type { ReviewQueueItem, TicketAssessmentView } from "../../shared/assess";
 import type { CommentAction, CommentItemView, FlakyAction, FlakyEntry, LoopEffect, PrCommentsView } from "../../shared/loop";
-import type { ConfigIoStatus, ExportResult, ImportApplyResult, ImportPreviewResult } from "../../shared/config-io";
 import type { MemoryHistoryPoint } from "../../shared/mem-usage";
 import type { StackActionResult, StackLayerMode, StackPolicyLayer, StackPolicySetResult, StackPolicyView, StacksFilter, StacksView } from "../../shared/stacks";
 import { IPC } from "../../shared/ipc";
@@ -57,8 +33,6 @@ import type { HandoffRunner } from "../handoff/runner";
 import type { FeatureSummaryRunner } from "../handoff/feature-runner";
 import type { HealthService } from "../hooks/health";
 import type { PrStagesTicket } from "../../shared/pr-stages";
-import type { LessonQueueRowView, LessonRunDetail, LessonsState } from "../../shared/lessons";
-import type { LessonsService } from "../lessons/lessons-service";
 import type { PrStagesService } from "../prwatch/pr-stages-service";
 import type { PrOpenResult } from "../util/github-url";
 import type { LinkOpenResult } from "../util/external-link";
@@ -87,11 +61,7 @@ import { isAutomationLevel, type AutomationLevel, type AutomationState } from ".
 import type { FeaturePolicyState } from "../../shared/feature-rows";
 import { interruptsActionArg, type InterruptsFacade } from "../interrupts/facade";
 import type { InterruptsActResult, InterruptsState, ProfileScan } from "../../shared/interrupts";
-import {
-  addRepoArg, automationLevelArg, closeRetryArg, closeTicketArg, backgroundActionArg, costSetArg, costSubjectArg, commentActionArg, flakyActionArg, loopSetArg, routingActionArg, switchModelArg, availabilityActionArg, boolArg, ciItemArg, turnFilterArg, turnSendArg, createFeatureArg, createTicketArg, dirArg, featureIdArg, featureNameArg, inboxAnswerArg, inboxBehalfArg, inboxIdArg, inboxScopeArg, messageScopeArg, lessonActionArg, lessonRunIdArg, lessonSlugArg, prStagesScopeArg, prUrlArg,
-  openShipherdArg, openFeatureArg, openFixArg, repoIdArg, sessionIdArg, sessionIdsArg, ticketKeyArg, updateRepoArg, updateTicketArg, batchIdArg, batchListArg, exportRequestArg, importApplyArg, importRetargetArg, policyScopeArg, policySetArg, checkScopeArg, checkKeyArg, checksActionArg, checkLessonIdArg, admissionScopeArg, wizardActionArg, calibrationSinceArg, calibrationActionArg, baselinesActionArg, legacyActionArg, legacyViolationsArg, checkExportActionArg,
-  versionArg, relayUrlArg, stacksFilterArg, stackIdArg, stackLayerModeArg, stackPolicySetArg, backtestActionArg, prIdArg, prPolicySetArg, intakeActionArg, intakeClassifyArg, intakePolicySetArg, reportsPageArg, feedbackOpenArg, linkUrlArg, preReviewStatusArg, preReviewQueueActionArg, messageIdArg, flowIdArg, flowActArg } from "./validate";
-import type { BaselineSummary, BaselinesAction, BaselinesActResult, BaselinesView, CheckExportAction, CheckExportResult, CheckExportView, LegacyScanView, LegacyViolation, RuleRowView } from "../../shared/baselines";
+import { addRepoArg, automationLevelArg, closeRetryArg, closeTicketArg, backgroundActionArg, costSetArg, costSubjectArg, commentActionArg, flakyActionArg, loopSetArg, routingActionArg, switchModelArg, boolArg, ciItemArg, turnFilterArg, turnSendArg, createFeatureArg, createTicketArg, dirArg, featureIdArg, featureNameArg, inboxAnswerArg, inboxBehalfArg, inboxIdArg, inboxScopeArg, messageScopeArg, prStagesScopeArg, prUrlArg, openShipherdArg, openFeatureArg, openFixArg, repoIdArg, sessionIdArg, sessionIdsArg, ticketKeyArg, updateRepoArg, updateTicketArg, policyScopeArg, versionArg, relayUrlArg, stacksFilterArg, stackIdArg, stackLayerModeArg, stackPolicySetArg, prPolicySetArg, intakeActionArg, intakeClassifyArg, intakePolicySetArg, reportsPageArg, feedbackOpenArg, linkUrlArg, messageIdArg, flowIdArg, flowActArg } from "./validate";
 import { M } from "../strings";
 import type { ClaudeAvailability } from "../claude/availability";
 import type { AvailabilityView } from "../../shared/availability";
@@ -127,17 +97,9 @@ export interface IpcDeps {
   /** PR 进度。 */
   prStages: Pick<PrStagesService, "view">;
   /** 在系统浏览器里打开 PR 链接：只开 ticket 链接过、主机允许的（openKnownPr）。 */
-  prOpen: (url: string) => PrOpenResult;
+  prOpen: (url: string) => Promise<PrOpenResult>;
   /** 终端里点的链接（BTL-257）：在系统浏览器里打开，只放行 http / https（openExternalLink）。 */
   linkOpen: (url: string) => LinkOpenResult;
-  /** 复盘规矩页。 */
-  lessons: Pick<LessonsService, "state" | "warm" | "act" | "pendingCount" | "runs" | "run">;
-  /** 批次历史（契约 4.4）。 */
-  batches: Pick<BatchRecorder, "list" | "get">;
-  /** 规矩准入（工作流 D）：向导、校准页、原则。 */
-  admission: AdmissionFacade;
-  /** 三层准入策略（契约 4.2）。 */
-  policies: Pick<AdmissionPolicyService, "view" | "setLayer">;
   /** 评论闭环和 CI 分类（工作流 I）：策略、评论项、flaky 名单、效果。 */
   loop: {
     policyView(scope: LoopScope): LoopPolicyView;
@@ -161,31 +123,14 @@ export interface IpcDeps {
     policySet(scope: PolicyScope, overrides: Record<string, unknown>): StackPolicySetResult;
     policyLayers(): StackPolicyLayer[];
   };
-  /** 预审、就绪、风险、简报、review 效果（工作流 G）。 */
+  /** 就绪和风险（工作流 G）。 */
   review: {
     ticket(ticketKey: string): TicketAssessmentView;
-    run(prId: number): ReviewActResult;
-    regenerate(prId: number): Promise<ReviewActResult>;
-    post(prId: number): Promise<ReviewActResult>;
     policyView(scope: PrScope): PrPolicyView;
     policySet(scope: PrScope, overrides: Record<string, unknown>): void;
-    effect(days: unknown): ReviewEffectView;
     queue(): ReviewQueueItem[];
-    /** 预审看得见（BTL-271）：一批徽标、整个预审队列、取消和插队。 */
-    preReviewStatus(req: PreReviewStatusRequest): PreReviewStatusBatch;
-    preReviewQueue(): PreReviewQueueView;
-    preReviewQueueAct(a: PreReviewQueueAction): PreReviewQueueActResult;
+    policyLayers(): Promise<{ products: { id: number; name: string }[]; repos: { slug: string }[] }>;
   };
-  /** 导入导出（契约 4.3）。 */
-  configIo: ConfigIoFacade;
-  /** 确定性检查（契约 4.5）：检查页的读、写和从规矩生成草稿。 */
-  checks: { act: (a: ChecksAction) => ChecksActResult; view: (scope: CheckScope) => ChecksView; hits: (key: string) => CheckHitView[]; draft: (lessonId: number) => Promise<CheckDraftResult> };
-  /** 仓库现状（工作流 E2）：扫描结果、标记文件表、摘要；存量扫描；导出成 lint。 */
-  baselines: { view(): BaselinesView; act(a: BaselinesAction): BaselinesActResult; rulesView(scope: CheckScope): RuleRowView[]; summary(scope: CheckScope): BaselineSummary };
-  legacy: { views(): LegacyScanView[]; start(checkId: number, slug: string): { ok: true } | { ok: false; message: string }; cancel(scanId: number): boolean; violations(scanId: number, offset: number, limit: number): LegacyViolation[] };
-  checkExports: { list(): CheckExportView[]; act(a: CheckExportAction): Promise<CheckExportResult> };
-  /** 回测和自动升降级（工作流 F）。 */
-  backtest: { view(): BacktestView; act(a: BacktestAction): BacktestActResult };
   /** 自动接活（工作流 N）。 */
   intake: {
     view(): IntakeView;
@@ -196,8 +141,8 @@ export interface IpcDeps {
     poll(): Promise<IntakeActResult>;
     act(a: IntakeAction): Promise<IntakeActResult>;
   };
-  /** Claude 可用状态；act 只有手动暂停 / 恢复复盘。 */
-  availability: Pick<ClaudeAvailability, "view" | "pauseLessons" | "resumeLessons">;
+  /** Claude 可用状态。 */
+  availability: Pick<ClaudeAvailability, "view">;
   /** 模型路由（3.0）：设置页的整份数据和操作；act 返回错误文字，成功为 null。 */
   routing: { view(): RoutingView; act(a: RoutingAction): Promise<string | null> };
   /** 花费上限和成本熔断（工作流 L）。set 不合法时回错误文字（不抛）。 */
@@ -616,45 +561,8 @@ export function registerIpc(d: IpcDeps): void {
   handle(IPC.mergeEvents, (): MergeEvent[] => recentMerges(d.gateRepo, d.now()));
   handle(IPC.prWatchList, (raw: unknown): WatchedPr[] => d.prWatchList(raw));
   handle(IPC.prStages, (raw: unknown): PrStagesTicket[] => d.prStages.view(prStagesScopeArg(raw)));
-  handle(IPC.prOpen, (raw: unknown): PrOpenResult => d.prOpen(prUrlArg(raw)));
+  handle(IPC.prOpen, (raw: unknown): Promise<PrOpenResult> => d.prOpen(prUrlArg(raw)));
   handle(IPC.linkOpen, (raw: unknown): LinkOpenResult => d.linkOpen(linkUrlArg(raw)));
-  // 仓库身份先在后台查好（BTL-275），state() 里不再同步起 git。
-  handle(IPC.lessonsState, async (): Promise<LessonsState> => {
-    await d.lessons.warm();
-    return d.lessons.state();
-  });
-  handle(IPC.lessonsAct, (raw: unknown) => d.lessons.act(lessonActionArg(raw)));
-  handle(IPC.lessonsRuns, (raw: unknown): LessonQueueRowView[] => d.lessons.runs(lessonSlugArg(raw)));
-  handle(IPC.lessonsRun, (raw: unknown): LessonRunDetail | null => d.lessons.run(lessonRunIdArg(raw)));
-  handle(IPC.lessonsPending, (): number => d.lessons.pendingCount());
-  handle(IPC.lessonsBatches, (raw: unknown): BatchView[] => d.batches.list(batchListArg(raw)));
-  handle(IPC.lessonsBatch, (raw: unknown): BatchDetail | null => d.batches.get(batchIdArg(raw)));
-  handle(IPC.admissionState, (): AdmissionPageState => d.admission.state());
-  handle(IPC.wizardEstimate, (raw: unknown): Promise<WizardEstimate> => d.admission.estimate(admissionScopeArg(raw)));
-  handle(IPC.wizardAct, async (raw: unknown): Promise<WizardActResult> => {
-    const r = await d.admission.wizardAct(wizardActionArg(raw));
-    d.notify();
-    return r;
-  });
-  handle(IPC.calibrationSample, (raw: unknown): CalibrationSample => d.admission.calibrationSample(admissionScopeArg(raw)));
-  handle(IPC.calibrationStats, (raw: unknown): CalibrationStatsView => d.admission.calibrationStats(calibrationSinceArg(raw)));
-  handle(IPC.calibrationAct, (raw: unknown): CalibrationActResult => {
-    const r = d.admission.calibrationAct(calibrationActionArg(raw));
-    d.notify();
-    return r;
-  });
-  handle(IPC.principlesRegroup, async (): Promise<RegroupResult> => {
-    const r = await d.admission.regroupPrinciples();
-    d.notify();
-    return r;
-  });
-  handle(IPC.policiesGet, (raw: unknown): AdmissionPolicyView => d.policies.view(policyScopeArg(raw)));
-  handle(IPC.policiesSet, (raw: unknown) => {
-    const { scope, overrides } = policySetArg(raw);
-    const r = d.policies.setLayer(scope, overrides);
-    d.notify();
-    return r;
-  });
   handle(IPC.loopPolicyGet, (raw: unknown): LoopPolicyView => d.loop.policyView(policyScopeArg(raw)));
   handle(IPC.loopPolicySet, (raw: unknown): void => {
     const { scope, overrides } = loopSetArg(raw);
@@ -713,71 +621,14 @@ export function registerIpc(d: IpcDeps): void {
   handle(IPC.profilesGet, (): ProfileScan => d.interrupts.profiles());
   handle(IPC.profilesScan, (raw: unknown): Promise<ProfileScan> => d.interrupts.scan(!!(raw && typeof raw === "object" && (raw as { explain?: unknown }).explain === true)));
   handle(IPC.prAssessment, (raw: unknown): TicketAssessmentView => d.review.ticket(ticketKeyArg(raw)));
-  handle(IPC.preReviewRun, (raw: unknown): ReviewActResult => {
-    const r = d.review.run(prIdArg(raw));
-    d.notify();
-    return r;
-  });
-  handle(IPC.briefRegenerate, async (raw: unknown): Promise<ReviewActResult> => {
-    const r = await d.review.regenerate(prIdArg(raw));
-    d.notify();
-    return r;
-  });
-  handle(IPC.briefPost, async (raw: unknown): Promise<ReviewActResult> => {
-    const r = await d.review.post(prIdArg(raw));
-    d.notify();
-    return r;
-  });
   handle(IPC.prPolicyGet, (raw: unknown): PrPolicyView => d.review.policyView(policyScopeArg(raw)));
   handle(IPC.prPolicySet, (raw: unknown): void => {
     const { scope, overrides } = prPolicySetArg(raw);
     d.review.policySet(scope, overrides);
     d.notify();
   });
-  handle(IPC.reviewEffect, (raw: unknown): ReviewEffectView => d.review.effect(raw));
+  handle(IPC.policyLayers, () => d.review.policyLayers());
   handle(IPC.reviewQueue, (): ReviewQueueItem[] => d.review.queue());
-  handle(IPC.preReviewStatus, (raw: unknown): PreReviewStatusBatch => d.review.preReviewStatus(preReviewStatusArg(raw)));
-  handle(IPC.preReviewQueue, (): PreReviewQueueView => d.review.preReviewQueue());
-  // 和 review:run 一样：动完通知界面（队列的 onChange 也会通知，这里保证改顺序这种不经过队列状态变化的也刷新）。
-  handle(IPC.preReviewQueueAct, (raw: unknown): PreReviewQueueActResult => {
-    const r = d.review.preReviewQueueAct(preReviewQueueActionArg(raw));
-    d.notify();
-    return r;
-  });
-  handle(IPC.checksView, (raw: unknown): ChecksView => d.checks.view(checkScopeArg(raw)));
-  handle(IPC.checksHits, (raw: unknown): CheckHitView[] => d.checks.hits(checkKeyArg(raw)));
-  handle(IPC.checksAct, (raw: unknown): ChecksActResult => {
-    const r = d.checks.act(checksActionArg(raw));
-    if (r.ok) d.notify();
-    return r;
-  });
-  handle(IPC.checksDraft, (raw: unknown): Promise<CheckDraftResult> => d.checks.draft(checkLessonIdArg(raw)));
-  handle(IPC.baselinesView, (): BaselinesView => d.baselines.view());
-  handle(IPC.baselinesAct, (raw: unknown): BaselinesActResult => {
-    const r = d.baselines.act(baselinesActionArg(raw));
-    if (r.ok) d.notify();
-    return r;
-  });
-  handle(IPC.baselinesRules, (raw: unknown): RuleRowView[] => d.baselines.rulesView(checkScopeArg(raw)));
-  handle(IPC.baselinesSummary, (raw: unknown): BaselineSummary => d.baselines.summary(checkScopeArg(raw)));
-  handle(IPC.legacyView, (): LegacyScanView[] => d.legacy.views());
-  handle(IPC.legacyAct, (raw: unknown): { ok: true } | { ok: false; message: string } => {
-    const a = legacyActionArg(raw);
-    if (a.kind === "cancel") return d.legacy.cancel(a.scanId) ? { ok: true } : { ok: false, message: "not running" };
-    const r = d.legacy.start(a.checkId, a.slug);
-    if (r.ok) d.notify();
-    return r;
-  });
-  handle(IPC.legacyViolations, (raw: unknown): LegacyViolation[] => {
-    const q = legacyViolationsArg(raw);
-    return d.legacy.violations(q.scanId, q.offset, q.limit);
-  });
-  handle(IPC.backtestView, (): BacktestView => d.backtest.view());
-  handle(IPC.backtestAct, (raw: unknown): BacktestActResult => {
-    const r = d.backtest.act(backtestActionArg(raw));
-    if (r.ok) d.notify();
-    return r;
-  });
   handle(IPC.intakeView, (): IntakeView => d.intake.view());
   handle(IPC.intakeEffect, (raw: unknown): IntakeEffect => d.intake.effect(typeof raw === "number" && Number.isInteger(raw) && raw >= 1 && raw <= 365 ? raw : 30));
   handle(IPC.intakePolicyGet, (raw: unknown): IntakePolicyView => d.intake.policyView(policyScopeArg(raw)));
@@ -802,28 +653,7 @@ export function registerIpc(d: IpcDeps): void {
     d.notify();
     return r;
   });
-  handle(IPC.checkExportList, (): CheckExportView[] => d.checkExports.list());
-  handle(IPC.checkExportAct, async (raw: unknown): Promise<CheckExportResult> => {
-    const r = await d.checkExports.act(checkExportActionArg(raw));
-    d.notify();
-    return r;
-  });
-  handle(IPC.configStatus, (): ConfigIoStatus => d.configIo.status());
-  handle(IPC.configExport, (raw: unknown): Promise<ExportResult> => d.configIo.exportTo(exportRequestArg(raw)));
-  handle(IPC.configImportPreview, (): Promise<ImportPreviewResult> => d.configIo.importPreview());
-  handle(IPC.configImportRetarget, (raw: unknown): Promise<ImportPreviewResult> => {
-    const { token, target } = importRetargetArg(raw);
-    return d.configIo.retarget(token, target);
-  });
-  handle(IPC.configImportApply, (raw: unknown): ImportApplyResult => d.configIo.apply(importApplyArg(raw)));
-  handle(IPC.configBackupNow, () => d.configIo.backupNow());
-  handle(IPC.configOpenBackups, () => d.configIo.openBackups());
   handle(IPC.availabilityGet, (): AvailabilityView => d.availability.view());
-  handle(IPC.availabilityAct, (raw: unknown): void => {
-    const a = availabilityActionArg(raw);
-    if (a.op === "pauseLessons") d.availability.pauseLessons();
-    else d.availability.resumeLessons();
-  });
   handle(IPC.routingView, (): RoutingView => d.routing.view());
   handle(IPC.routingAct, async (raw: unknown): Promise<string | null> => {
     const r = await d.routing.act(routingActionArg(raw));

@@ -19,7 +19,7 @@ import { perfTick } from "../diag/perf-stats";
 export const PR_GH_TIMEOUT_MS = 5000;
 /** 失败日志取最后这么多行。 */
 export const CI_LOG_LINES = 60;
-/** 链接时已经合并了这么久以上的 PR（例如回填旧分支）：不再排复盘。 */
+/** 链接时已经合并了这么久以上的 PR（例如回填旧分支）：不算刚合并。 */
 export const MERGED_RECENT_MS = 24 * 60 * 60_000;
 /** 每次最多取这么多个失败 run 的日志。 */
 const FAILED_LOGS_MAX = 3;
@@ -95,7 +95,7 @@ export interface PrWatcherDeps {
   stages: Pick<PrStageRepo, "has" | "add" | "lastCi">;
   /** 哪些分支是哪个 session 推的（工作流 W）：不是 ticket 分支的也去列 PR。没有时不列。 */
   owners?: Pick<BranchOwnersRepo, "since">;
-  /** Shipherd 跟踪的 PR 合并了：复盘规矩的分析排队用。抛错下一轮再来，成功后不再调用。repoPath 是 PR 所在的 ticket 仓库。 */
+  /** Shipherd 跟踪的 PR 合并了：栈在这时往上提。抛错下一轮再来，成功后不再调用。repoPath 是 PR 所在的 ticket 仓库。 */
   onMerged(pr: TicketPr, repoPath: string | null): void;
   /** 按旧 slug 读到的 PR，GitHub 给的链接是另一个仓库名（仓库改了名、换了 owner）：交给改名处理去确认、改写。不等它。 */
   onSlugMoved?(oldSlug: string, newSlug: string): void;

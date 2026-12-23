@@ -22,8 +22,6 @@ const loopGlobal = (s: Sandbox): Record<string, unknown> =>
 
 test("manual by default; semi writes its preset; touching a managed switch shows custom until semi is picked again", async ({ makeSandbox, launch }) => {
   const s = makeSandbox();
-  // 预审和复盘的内部开关（BTL-308）：默认关，这条用例要用预审、复盘的界面，打开它跑。
-  s.env.SHIPHERD_REVIEW_LESSONS = "1";
   const { page } = await launch(s);
   await completeWizard(page, s);
   await openSettingsTab(page, "features");
@@ -37,7 +35,6 @@ test("manual by default; semi writes its preset; touching a managed switch shows
   await page.getByTestId("automation-semi").locator("input").click();
   await expect(level).toHaveAttribute("data-display", "semi");
   expect(setting(s, "automationLevel")).toBe("semi");
-  expect(setting(s, "preReviewEnabled")).toBe("1");
   expect(setting(s, "externalForcePush")).toBe("1");
   expect(setting(s, "externalCommentReply")).not.toBe("1");
   expect(loopGlobal(s)).toMatchObject({ "comments.enabled": true, "comments.reply": false, "ci.enabled": true, "ci.maxReruns": 1 });
@@ -45,8 +42,8 @@ test("manual by default; semi writes its preset; touching a managed switch shows
   await expect(page.getByTestId("automation-no-source")).toBeVisible();
 
   await openAutomationAdvanced(page);
-  await expect(page.getByTestId("feature-row-prereview")).toHaveAttribute("data-state", "on");
-  await page.getByTestId("feature-toggle-prereview").click();
+  await expect(page.getByTestId("feature-row-ci_triage")).toHaveAttribute("data-state", "on");
+  await page.getByTestId("feature-toggle-ci_triage").click();
   await expect(level).toHaveAttribute("data-display", "custom");
   await expect(page.getByTestId("automation-custom")).toContainText(S.set.auto.customHint(1));
   // 不受档位管的开关不算。
@@ -55,7 +52,6 @@ test("manual by default; semi writes its preset; touching a managed switch shows
 
   await page.getByTestId("automation-semi").locator("input").click();
   await expect(level).toHaveAttribute("data-display", "semi");
-  expect(setting(s, "preReviewEnabled")).toBe("1");
 
   await page.getByTestId("automation-manual").locator("input").click();
   await expect(level).toHaveAttribute("data-display", "manual");

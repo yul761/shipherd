@@ -6,6 +6,7 @@ import { readBgSettings } from "./bg-settings";
 import { fakeIdleSignal } from "./idle";
 import { BackgroundQueue, type BgHandler, type SessionAdmission } from "./queue";
 import { BackgroundScheduler } from "./scheduler";
+import { HIGH, LOW, NORMAL } from "./test-kinds.testkit";
 import { MemoryAdmission } from "../sessions/memory-admission";
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
@@ -49,9 +50,9 @@ describe("background queue", () => {
   it("waits while the user is active and runs once idle", async () => {
     const t = setup({ idleSeconds: 0 });
     const ran: number[] = [];
-    t.queue.register("backtest", stepper(2, ran));
+    t.queue.register(LOW, stepper(2, ran));
     t.queue.start();
-    const id = t.queue.enqueue("backtest", { pr: 1 });
+    const id = t.queue.enqueue(LOW, { pr: 1 });
     await flush();
     expect(ran).toEqual([]);
     expect(t.repo.get(id)?.state).toBe("queued");
@@ -66,9 +67,9 @@ describe("background queue", () => {
     const ran: number[] = [];
     let release!: () => void;
     const gate: { wait: Promise<void> | null } = { wait: null };
-    t.queue.register("backtest", stepper(4, ran, gate));
+    t.queue.register(LOW, stepper(4, ran, gate));
     t.queue.start();
-    const id = t.queue.enqueue("backtest", {});
+    const id = t.queue.enqueue(LOW, {});
     await flush();
     await flush();
     expect(ran.length).toBeGreaterThan(0);
@@ -91,9 +92,9 @@ describe("background queue", () => {
     const a = setup({ db, idleSeconds: 3600 });
     const ran: number[] = [];
     const gate: { wait: Promise<void> | null } = { wait: null };
-    a.queue.register("backtest", stepper(3, ran, gate));
+    a.queue.register(LOW, stepper(3, ran, gate));
     a.queue.start();
-    const id = a.queue.enqueue("backtest", {});
+    const id = a.queue.enqueue(LOW, {});
     await flush();
     gate.wait = new Promise(() => undefined); // 卡在第二步：模拟退出时还在跑
     await flush();
@@ -102,7 +103,7 @@ describe("background queue", () => {
     // 重开：新的队列在同一个库上
     const b = setup({ db, idleSeconds: 3600 });
     const ran2: number[] = [];
-    b.queue.register("backtest", stepper(3, ran2));
+    b.queue.register(LOW, stepper(3, ran2));
     b.queue.start();
     for (let i = 0; i < 10; i++) await flush();
     expect(saved).toEqual({ i: ran.length });
@@ -113,12 +114,12 @@ describe("background queue", () => {
   it("does not wake hibernated sessions", async () => {
     const t = setup({ idleSeconds: 3600, hibernated: new Set(["s-1"]) });
     const seen: boolean[] = [];
-    t.queue.register("pre_review", async (ctx) => {
+    t.queue.register(HIGH, async (ctx) => {
       seen.push(ctx.sessionAwake("s-1"), ctx.sessionAwake("s-2"));
       return ctx.sessionAwake("s-1") ? { done: true } : { defer: true };
     });
     t.queue.start();
-    const id = t.queue.enqueue("pre_review", {});
+    const id = t.queue.enqueue(HIGH, {});
     await flush();
     await flush();
     expect(seen).toEqual([false, true]);
@@ -130,13 +131,13 @@ describe("background queue", () => {
     const t = setup({ settings: { bgWindow: "anytime", bgYield: "finish" } });
     const ran: string[] = [];
     let block!: () => void;
-    t.queue.register("pre_review", async (ctx) => {
+    t.queue.register(HIGH, async (ctx) => {
       ran.push(ctx.ticketKey ?? "-");
       await new Promise<void>((r) => { block = r; ctx.signal.addEventListener("abort", () => r()); });
       return ctx.signal.aborted ? { defer: true } : { done: true };
     });
     t.queue.start();
-    const a = t.queue.enqueue("pre_review", {}, { ticketKey: "T-1" });
+    const a = t.queue.enqueue(HIGH, {}, { ticketKey: "T-1" });
     await flush();
     expect(ran).toEqual(["T-1"]);
     t.cost.add("T-1");
@@ -144,7 +145,7 @@ describe("background queue", () => {
     await flush();
     await flush();
     expect(t.repo.get(a)?.state).toBe("queued");
-    const b = t.queue.enqueue("pre_review", {}, { ticketKey: "T-2" });
+    const b = t.queue.enqueue(HIGH, {}, { ticketKey: "T-2" });
     await flush();
     expect(ran).toEqual(["T-1", "T-2"]);
     block();
@@ -291,30 +292,30 @@ describe("background queue", () => {
 
   it("take finds a runnable job behind any number of blocked ones, asking once per ticket", () => {
     const repo = new BackgroundRepo(memDb());
-    for (let i = 0; i < 250; i++) repo.enqueue({ kind: "backtest", ticketKey: "T-PAUSED", now: 1 });
-    const ok = repo.enqueue({ kind: "backtest", ticketKey: "T-OK", now: 1 });
+    for (let i = 0; i < 250; i++) repo.enqueue({ kind: LOW, ticketKey: "T-PAUSED", now: 1 });
+    const ok = repo.enqueue({ kind: LOW, ticketKey: "T-OK", now: 1 });
     const allow = vi.fn((k: string) => k !== "T-PAUSED");
-    expect(repo.take("backtest", 2, allow)?.id).toBe(ok);
+    expect(repo.take(LOW, 2, allow)?.id).toBe(ok);
     expect(allow).toHaveBeenCalledTimes(2);
-    expect(repo.take("backtest", 2, allow)).toBeNull();
+    expect(repo.take(LOW, 2, allow)).toBeNull();
   });
 
   it("lists queued and running jobs of one kind", () => {
     const repo = new BackgroundRepo(memDb());
-    const a = repo.enqueue({ kind: "backtest", payload: { op: "check", checkId: 1 }, now: 1 });
-    const b = repo.enqueue({ kind: "backtest", payload: { op: "check", checkId: 2 }, now: 1 });
-    const done = repo.enqueue({ kind: "backtest", now: 1 });
+    const a = repo.enqueue({ kind: LOW, payload: { op: "check", checkId: 1 }, now: 1 });
+    const b = repo.enqueue({ kind: LOW, payload: { op: "check", checkId: 2 }, now: 1 });
+    const done = repo.enqueue({ kind: LOW, now: 1 });
     repo.enqueue({ kind: "intake", now: 1 });
     repo.finish(done, "done", 2);
-    repo.take("backtest", 2, () => true);
-    expect(repo.active("backtest").map((j) => [j.id, j.state, j.payload])).toEqual([[a, "running", { op: "check", checkId: 1 }], [b, "queued", { op: "check", checkId: 2 }]]);
+    repo.take(LOW, 2, () => true);
+    expect(repo.active(LOW).map((j) => [j.id, j.state, j.payload])).toEqual([[a, "running", { op: "check", checkId: 1 }], [b, "queued", { op: "check", checkId: 2 }]]);
   });
 
   it("prunes finished jobs older than the cutoff and leaves queued ones", () => {
     const repo = new BackgroundRepo(memDb());
-    const old = repo.enqueue({ kind: "backtest", now: 1 });
-    const fresh = repo.enqueue({ kind: "backtest", now: 1 });
-    const queued = repo.enqueue({ kind: "backtest", now: 1 });
+    const old = repo.enqueue({ kind: LOW, now: 1 });
+    const fresh = repo.enqueue({ kind: LOW, now: 1 });
+    const queued = repo.enqueue({ kind: LOW, now: 1 });
     repo.finish(old, "done", 10);
     repo.finish(fresh, "failed", 100);
     expect(repo.pruneFinished(50)).toBe(1);
@@ -325,12 +326,12 @@ describe("background queue", () => {
 
   it("dedupes queued jobs and lets them be cancelled", () => {
     const t = setup();
-    const a = t.queue.enqueue("backtest", {}, { dedupeKey: "pr-1" });
-    const b = t.queue.enqueue("backtest", {}, { dedupeKey: "pr-1" });
+    const a = t.queue.enqueue(LOW, {}, { dedupeKey: "pr-1" });
+    const b = t.queue.enqueue(LOW, {}, { dedupeKey: "pr-1" });
     expect(b).toBe(a);
     expect(t.queue.cancel(a)).toBe(true);
     expect(t.repo.get(a)?.state).toBe("cancelled");
-    expect(t.queue.enqueue("backtest", {}, { dedupeKey: "pr-1" })).not.toBe(a);
+    expect(t.queue.enqueue(LOW, {}, { dedupeKey: "pr-1" })).not.toBe(a);
   });
 
   describe("concurrency setting and lock keys (BTL-271)", () => {
@@ -349,13 +350,13 @@ describe("background queue", () => {
       return { live, releases, handler };
     }
 
-    it("runs as many pre-reviews at once as the setting says", async () => {
+    it("runs as many jobs of one kind at once as the setting says", async () => {
       let n = 2;
-      const t = setup({ concurrency: (k) => (k === "pre_review" ? n : null) });
+      const t = setup({ concurrency: (k) => (k === HIGH ? n : null) });
       const h = holder();
-      t.queue.register("pre_review", h.handler);
+      t.queue.register(HIGH, h.handler);
       t.queue.start();
-      const ids = [1, 2, 3].map((i) => t.queue.enqueue("pre_review", { i }));
+      const ids = [1, 2, 3].map((i) => t.queue.enqueue(HIGH, { i }));
       await flush();
       expect([...h.live]).toEqual([ids[0], ids[1]]);
       n = 3;
@@ -366,24 +367,24 @@ describe("background queue", () => {
 
     it("falls back to the kind's default when the setting is missing or bad", () => {
       const t = setup({ concurrency: () => 0 });
-      expect(t.queue.concurrencyOf("pre_review")).toBe(1);
+      expect(t.queue.concurrencyOf(HIGH)).toBe(1);
       const u = setup({ concurrency: () => null });
-      expect(u.queue.concurrencyOf("lesson_analyze")).toBe(2);
+      expect(u.queue.concurrencyOf(NORMAL)).toBe(2);
     });
 
     it("never runs two jobs with the same lock key at once, and skips past a held key", async () => {
       const t = setup({ concurrency: () => 2 });
       const h = holder();
-      t.queue.register("pre_review", h.handler, { lockKey: (j) => (j.payload as { cwd: string | null }).cwd });
+      t.queue.register(HIGH, h.handler, { lockKey: (j) => (j.payload as { cwd: string | null }).cwd });
       t.queue.start();
-      const a1 = t.queue.enqueue("pre_review", { cwd: "/w/a" });
-      const a2 = t.queue.enqueue("pre_review", { cwd: "/w/a" });
-      const b = t.queue.enqueue("pre_review", { cwd: "/w/b" });
+      const a1 = t.queue.enqueue(HIGH, { cwd: "/w/a" });
+      const a2 = t.queue.enqueue(HIGH, { cwd: "/w/a" });
+      const b = t.queue.enqueue(HIGH, { cwd: "/w/b" });
       await flush();
       // a2 和 a1 同一个 worktree：等着；后面 b 的不同目录照样跑。
       expect([...h.live].sort()).toEqual([a1, b].sort());
       expect(t.repo.get(a2)?.state).toBe("queued");
-      expect(t.queue.locksOf("pre_review")).toEqual(new Map([[a1, "/w/a"], [b, "/w/b"]]));
+      expect(t.queue.locksOf(HIGH)).toEqual(new Map([[a1, "/w/a"], [b, "/w/b"]]));
       h.releases.get(a1)!();
       await flush();
       await flush();
@@ -393,17 +394,17 @@ describe("background queue", () => {
     it("runs jobs without a lock key side by side", async () => {
       const t = setup({ concurrency: () => 2 });
       const h = holder();
-      t.queue.register("pre_review", h.handler, { lockKey: () => null });
+      t.queue.register(HIGH, h.handler, { lockKey: () => null });
       t.queue.start();
-      t.queue.enqueue("pre_review", {});
-      t.queue.enqueue("pre_review", {});
+      t.queue.enqueue(HIGH, {});
+      t.queue.enqueue(HIGH, {});
       await flush();
       expect(h.live.size).toBe(2);
     });
 
     it("moving to the front within some tickets stays behind the others' jobs ahead (an epic cannot jump another epic)", () => {
       const t = setup();
-      const at = (ticketKey: string, priority = 0) => t.repo.enqueue({ kind: "pre_review", payload: {}, ticketKey, priority, now: 1 });
+      const at = (ticketKey: string, priority = 0) => t.repo.enqueue({ kind: HIGH, payload: {}, ticketKey, priority, now: 1 });
       const x1 = at("X-1", 1);
       const x2 = at("X-2");
       const e1 = at("E-1");
@@ -412,27 +413,27 @@ describe("background queue", () => {
       const mine = (k: string | null) => k?.startsWith("E-") ?? false;
       expect(t.repo.moveToFront(e2, mine)).toBe(true);
       // 自己 epic 的最前（E-1 前面），别的 epic 排在前面的（X-1、X-2）不动、顺序不变。
-      expect(t.repo.queued("pre_review").map((j) => j.id)).toEqual([x1, x2, e2, e1, x3]);
+      expect(t.repo.queued(HIGH).map((j) => j.id)).toEqual([x1, x2, e2, e1, x3]);
       // 已经是自己 epic 的第一个：不动。
       expect(t.repo.moveToFront(e2, mine)).toBe(true);
-      expect(t.repo.queued("pre_review").map((j) => j.id)).toEqual([x1, x2, e2, e1, x3]);
+      expect(t.repo.queued(HIGH).map((j) => j.id)).toEqual([x1, x2, e2, e1, x3]);
       // 不给范围（Shipherd 总控、队列页）：全队最前。
       expect(t.repo.moveToFront(x3)).toBe(true);
-      expect(t.repo.queued("pre_review").map((j) => j.id)).toEqual([x3, x1, x2, e2, e1]);
+      expect(t.repo.queued(HIGH).map((j) => j.id)).toEqual([x3, x1, x2, e2, e1]);
     });
 
     it("moves a queued job to the front of take order", async () => {
       const t = setup();
       const h = holder();
-      t.queue.register("pre_review", h.handler);
+      t.queue.register(HIGH, h.handler);
       t.queue.start();
-      const first = t.queue.enqueue("pre_review", {});
-      const a = t.queue.enqueue("pre_review", {});
-      const b = t.queue.enqueue("pre_review", {});
+      const first = t.queue.enqueue(HIGH, {});
+      const a = t.queue.enqueue(HIGH, {});
+      const b = t.queue.enqueue(HIGH, {});
       await flush();
-      expect(t.repo.queued("pre_review").map((j) => j.id)).toEqual([a, b]);
+      expect(t.repo.queued(HIGH).map((j) => j.id)).toEqual([a, b]);
       expect(t.queue.moveToFront(b)).toBe(true);
-      expect(t.repo.queued("pre_review").map((j) => j.id)).toEqual([b, a]);
+      expect(t.repo.queued(HIGH).map((j) => j.id)).toEqual([b, a]);
       // 在跑的不能提前
       expect(t.queue.moveToFront(first)).toBe(false);
       h.releases.get(first)!();

@@ -153,17 +153,6 @@ input, select { background: var(--bg); border: 1px solid var(--border); border-r
 .pill.changes { background: var(--pill-changes-bg); color: var(--pill-changes); }
 .pill.pending { background: var(--pill-pending-bg); color: var(--pill-pending); }
 .pill.none { background: rgba(128, 128, 128, 0.15); color: var(--muted); }
-/* 预审徽标（BTL-271）：用已有的几组底色和字色。 */
-.all-work-table .pill.prq, .home-run .pill.prq { margin: 0 6px; }
-.prq-list { margin: 4px 0 12px; padding-left: 20px; }
-.prq-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 4px 0; }
-.prq-row .actions { margin-left: auto; display: flex; gap: 6px; }
-.sidebar .nav.prq-nav { font-size: 12px; }
-.pill.prq-muted { background: rgba(128, 128, 128, 0.15); color: var(--muted); }
-.pill.prq-info { background: var(--pill-merged-bg); color: var(--pill-merged); }
-.pill.prq-warn { background: var(--pill-pending-bg); color: var(--pill-pending); }
-.pill.prq-good { background: var(--pill-approved-bg); color: var(--pill-approved); }
-.pill.prq-bad { background: var(--pill-changes-bg); color: var(--pill-changes); }
 .sub-repos { display: flex; flex-wrap: wrap; gap: 8px; }
 .feature-link { margin: -4px 0 6px; }
 button.link { border: none; background: transparent; padding: 0; color: inherit; text-decoration: underline; cursor: pointer; }
@@ -406,7 +395,6 @@ p.inbox-reports { margin: 2px 0; }
 .brief-empty { margin-top: 6px; }
 .messages-box { margin-top: 12px; }
 .messages-box > summary { cursor: pointer; color: var(--muted); }
-.lesson-sessions h3 { margin: 8px 16px 0; font-size: 12px; font-weight: 600; color: var(--muted); }
 
 /* PR 阶段（ticket 页「PR 详情」的「阶段」小节）：边框和底色用 --ok / --accent / --danger，字用 --stage-*（浅色更深，styles-contrast.test.ts 查对比度）。 */
 .pr-stages { display: flex; flex-direction: column; gap: 10px; }
@@ -427,63 +415,11 @@ p.inbox-reports { margin: 2px 0; }
 .pr-timeline li.pr-back { color: var(--danger); }
 
 /* review 经验页 */
-.lessons-page h3 { margin: 14px 0 6px; font-size: 12px; color: var(--muted); }
-.lessons-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 2px 0; }
-.lessons-repos { list-style: none; margin: 0; padding: 0; }
-.lessons-repos.indented { padding-left: 20px; }
-.lessons-repo.selected > .lessons-row .lessons-select, .lessons-select.selected { border-color: var(--accent); }
-.lessons-product { margin: 8px 0; }
-.lessons-product-name { font-weight: 600; }
-.lessons-delivery-line, .lessons-error { margin: 2px 0 4px; }
-.lessons-delivery { margin: 12px 0; padding: 8px 12px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel); }
-.lessons-delivery-rows { list-style: none; margin: 4px 0; padding: 0; }
-.lessons-delivery-rows li { margin: 2px 0; overflow-wrap: anywhere; }
-.lessons-merge-proposals .lesson ul { margin: 4px 0; padding-left: 18px; }
-.lessons-unknown { margin: 10px 0; padding-left: 18px; }
-/* BTL-244：复盘规矩页默认的待确认列表和默认收起的「高级」。 */
-.lessons-pending-all h3 .count, .ticket-home-status h3 .count { margin-left: 6px; color: var(--muted); }
-.pending-lesson .pill { margin-right: 8px; }
-.lessons-advanced { margin-top: 16px; border-top: 1px solid var(--border); padding-top: 8px; }
-.lessons-advanced > h3 { margin: 0 0 8px; }
-.lessons-suggest { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel); }
-.lessons-new-product { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.lessons-new-product h3 { width: 100%; margin-bottom: 0; }
-.lessons-pick { display: inline-flex; gap: 4px; align-items: center; }
-.lesson { padding: 8px 10px; margin: 6px 0; border: 1px solid var(--border); border-radius: 6px; background: var(--panel); }
-.lesson.disabled .lesson-text { color: var(--muted); text-decoration: line-through; }
-.lesson-text { margin: 0 0 4px; white-space: pre-wrap; }
-.lesson p { margin: 2px 0; }
-.lesson-check { display: flex; gap: 8px; align-items: baseline; }
-.lesson-sources { display: inline-flex; gap: 8px; margin: 2px 0; color: var(--accent); }
-.lesson-editor textarea { width: 100%; box-sizing: border-box; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; font: inherit; }
+.ticket-home-status h3 .count { margin-left: 6px; color: var(--muted); }
+.suggest { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel); }
 button.danger { border-color: var(--danger); color: var(--danger); }
-.lessons-queue-bar { margin: 8px 0; }
-.lessons-tabs { margin-top: 12px; }
-.lesson-run-list { list-style: none; margin: 6px 0; padding: 0; }
-.lesson-run { padding: 4px 0; border-bottom: 1px solid var(--border); }
-.lesson-run.selected { border-left: 2px solid var(--accent); padding-left: 6px; }
-.lesson-run-title { font-weight: 600; }
-.lessons-queue-bar .pill { white-space: normal; }
 
 /* 批量操作、批次历史、导入导出（契约 4.3 / 4.4） */
-.lesson-tags { display: inline-flex; flex-wrap: wrap; gap: 2px; margin: 2px 0; }
-.lessons-notice { margin: 8px 0; padding: 6px 10px; border: 1px solid var(--accent); border-radius: 6px; background: var(--panel); }
-.lessons-bulk { margin: 12px 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel); }
-.lessons-bulk h3 { margin-top: 0; }
-.bulk-filters { align-items: flex-start; }
-.bulk-pick { border: 1px solid var(--border); border-radius: 6px; padding: 2px 8px 4px; margin: 0; display: flex; flex-wrap: wrap; gap: 6px; }
-.bulk-pick legend { font-size: 11px; color: var(--muted); padding: 0 4px; }
-.bulk-score { width: 9em; }
-.lesson-run.undone .lesson-run-title { color: var(--muted); }
-.lesson-batch-items { list-style: none; margin: 6px 0; padding: 0; }
-.lesson-batch-items li { padding: 3px 0; border-bottom: 1px solid var(--border); white-space: pre-wrap; }
-.config-io section { margin: 12px 0; }
-.config-io label.inline { display: inline-flex; gap: 6px; align-items: center; margin-right: 12px; }
-.config-io-mode { border: 1px solid var(--border); border-radius: 6px; padding: 4px 10px; margin: 8px 0; display: flex; flex-direction: column; gap: 4px; }
-.config-io-section h4 { margin: 12px 0 2px; font-size: 12px; }
-.config-io-rows { list-style: none; margin: 4px 0; padding: 0; }
-.config-io-row { padding: 6px 8px; margin: 4px 0; border: 1px solid var(--border); border-radius: 6px; background: var(--panel); }
-.config-io-diffs { margin: 2px 0 2px 16px; padding: 0; }
 .policy-table { width: 100%; border-collapse: collapse; margin: 4px 0 10px; }
 .policy-table th, .policy-table td { text-align: left; padding: 3px 6px; border-bottom: 1px solid var(--border); vertical-align: top; }
 .policy-table th { font-size: 11px; color: var(--muted); font-weight: 600; }
@@ -492,21 +428,6 @@ button.danger { border-color: var(--danger); color: var(--danger); }
 .policy-group { margin: 10px 0 2px; font-size: 12px; }
 
 /* 检查（工作流 E1） */
-.checks-panel .field { display: flex; flex-direction: column; gap: 4px; margin: 6px 0; }
-.checks-panel .field textarea, .checks-panel .field input { width: 100%; box-sizing: border-box; }
-.checks-settings { margin: 8px 0; }
-.checks-settings summary { cursor: pointer; color: var(--muted); }
-.check-params code, .check-hit code { font-size: 11px; word-break: break-all; }
-.check-hits { list-style: none; padding: 0; margin: 6px 0 0 12px; }
-.check-hit { border-top: 1px solid var(--border); padding: 4px 0; }
-.check-hit-detail { margin: 2px 0; font-size: 11px; white-space: pre-wrap; word-break: break-all; color: var(--muted); }
-.baseline-checks { width: 100%; border-collapse: collapse; font-size: 12px; margin: 4px 0; }
-.baseline-checks th, .baseline-checks td { text-align: left; padding: 3px 6px; border-bottom: 1px solid var(--border); vertical-align: top; }
-.baseline-checks td code { word-break: break-all; }
-.baseline-drafts, .baseline-rules { list-style: none; padding: 0; margin: 4px 0; }
-.baseline-drafts li, .baseline-rules li { margin: 2px 0; }
-.check-repo-tools { border-left: 2px solid var(--border); padding-left: 8px; }
-.session-no-checks { font-size: 10px; margin-left: 4px; }
 
 /* 设置页的 tab（常规 / 模型路由）和模型路由页（3.0）。 */
 .settings-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); margin-bottom: 12px; }
@@ -735,7 +656,6 @@ ul.plain > li { margin: 6px 0; overflow-wrap: anywhere; }
 .ticket-home .kv { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 0; }
 .ticket-home .kv dt { color: var(--muted); }
 .ticket-home .kv dd { margin: 0; overflow-wrap: anywhere; }
-/* BTL-244：概况里的「状态」（最新一份 handoff）和默认收起的「细节」。 */
 .ticket-home-status h3 { display: flex; align-items: baseline; gap: 8px; }
 .ticket-home-details { margin-top: 4px; }
 .ticket-home-details > .section-toggle { color: var(--muted); font-size: 12px; }

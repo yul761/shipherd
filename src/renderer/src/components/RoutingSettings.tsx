@@ -4,10 +4,9 @@ import {
   POLICIES, TIERS, type LimitPolicy, type LimitRuleKind, type RegistryModel, type RoutingAction, type RoutingView, type TaskRouteView, type Tier,
 } from "../../../shared/model-routing";
 import type { EditableSettingKey, EditableSettings } from "../../../shared/settings";
-import { api, reviewLessonsUi } from "../api";
-import { routingTaskShown } from "../review-lessons-view";
+import { api } from "../api";
 import { reportError } from "../errors";
-import { TONE_PILL, timeText } from "../lesson-runs-view";
+import { TONE_PILL, timeText } from "../tone";
 import { formatUsd } from "../format";
 import { chainText, healthText, HEALTH_TONE, parseChain } from "../routing-view";
 import { S } from "../strings";
@@ -50,14 +49,6 @@ export function RoutingSettings() {
       <Tasks {...p} />
       <Spend view={view} />
       <Limits />
-      {/* 低档跑出来的复盘重跑：预审和复盘停用（BTL-308）时不显示。 */}
-      {reviewLessonsUi() && (
-        <section data-testid="routing-rerun">
-          <h3>{S.rt.rerunTitle}</h3>
-          <p className="muted">{S.rt.rerunHint}</p>
-          <div className="actions"><button disabled={busy} onClick={() => void act({ op: "rerunDegraded" })}>{S.rt.rerun}</button></div>
-        </section>
-      )}
       <Unrecognized {...p} />
       <Events view={view} />
       <Rules {...p} />
@@ -206,7 +197,7 @@ function Tasks({ view, act, busy }: Part) {
           <tr><th>{S.rt.colTask}</th><th>{S.rt.colTier}</th><th>{S.rt.colMinTier}</th><th>{S.rt.colPolicy}</th><th>{S.rt.colCritical}</th><th>{S.rt.colFirst}</th><th /></tr>
         </thead>
         <tbody>
-          {view.tasks.filter((r) => routingTaskShown(r.task, reviewLessonsUi())).map((r) => (
+          {view.tasks.map((r) => (
             <tr key={r.task} data-testid={`task-${r.task}`}>
               <td><code>{r.task}</code>{r.route.overridden && <small className="muted"> {S.rt.overridden}</small>}</td>
               <td>

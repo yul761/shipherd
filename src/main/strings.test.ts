@@ -39,9 +39,4 @@ describe("main-process messages in two languages (design 2026-10-26 i18n)", () =
     const [out] = await cleanupTicketWorktrees({ tickets, ticketService, repoBusy: () => false, now: () => 1 }, "DMS-1");
     expect(out.reason).toBe("the worktree has uncommitted changes or untracked files");
   });
-
-  it("uses ASCII punctuation in English", () => {
-    expect(MAIN_STRINGS.en.causeSep).toBe(": ");
-    expect(MAIN_STRINGS.zh.causeSep).toBe("：");
-  });
 });

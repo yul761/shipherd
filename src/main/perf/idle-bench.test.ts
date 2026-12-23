@@ -7,7 +7,7 @@ import { projectMcpApprovalSettings } from "../claude/project-mcp";
 import { openDatabase } from "../db/database";
 import { SessionsRepo } from "../db/sessions-repo";
 import { UsageRepo } from "../db/usage-repo";
-import { RepoIdentity } from "../lessons/repo-identity";
+import { RepoIdentity } from "../util/repo-identity";
 import { readProcTable, sharedProcTable } from "../procs/proc-table";
 import { TranscriptLocator } from "../sessions/discovery";
 import { procTreeFrom, sampleProcTree } from "../sessions/proc-tree";

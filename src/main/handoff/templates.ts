@@ -78,7 +78,7 @@ export const HANDOFF_SCHEMA_DOC_EN = `{
     done: boolean
   }[],
   decisions: { key: string, statement: string }[],   // decisions made; key is a short English identifier
-  learnings: string[],            // lessons other tickets can use later
+  learnings: string[],            // things other tickets can use later
   open_questions: string[]
 }`;
 

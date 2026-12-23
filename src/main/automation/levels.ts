@@ -6,7 +6,7 @@
  * - epic 档位是覆盖：它的 ticket 的受管行为按那一档的预设，盖过全局、产品、仓库三层。
  */
 import {
-  AUTOMATION_PRESETS, automationDisplay, externalOverride, GOVERNED_FAMILIES, GOVERNED_SETTINGS, isAutomationLevel, overlayLoop, overlayStack, preReviewOn,
+  AUTOMATION_PRESETS, automationDisplay, externalOverride, GOVERNED_FAMILIES, GOVERNED_SETTINGS, isAutomationLevel, overlayLoop, overlayStack,
   presetLayer, stackLevel, type AutomationLevel, type AutomationState, type GovernedFamily, type GovernedLayer, type GovernedSetting,
 } from "../../shared/automation";
 import type { ExternalActionSetting } from "../../shared/external";
@@ -15,7 +15,7 @@ import type { StackPolicy } from "../../shared/stacks";
 
 export interface AutomationDeps {
   setting(key: GovernedSetting | "automationLevel" | "intakeSource"): string;
-  /** 写一个受管的设置项，并跑设置变了以后该跑的（预审重算、接活马上拉一次……）。 */
+  /** 写一个受管的设置项，并跑设置变了以后该跑的（接活马上拉一次……）。 */
   writeSetting(key: GovernedSetting, value: "0" | "1"): void;
   /** 一族策略全局层现有的覆盖。 */
   globalLayer(family: GovernedFamily): Record<string, unknown>;
@@ -105,10 +105,6 @@ export class AutomationLevels {
   /** ExternalActions 的 layered：epic 另选了档位、这是受管的对外开关时，返回预设的值。 */
   external(key: ExternalActionSetting, ticketKey: string | null | undefined): string | undefined {
     return externalOverride(this.overrideForTicket(ticketKey), key);
-  }
-
-  preReview(ticketKey: string | null | undefined, globalOn: boolean): boolean {
-    return preReviewOn(this.overrideForTicket(ticketKey), globalOn);
   }
 }
 

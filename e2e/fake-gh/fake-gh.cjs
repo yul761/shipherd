@@ -1,15 +1,15 @@
 #!/usr/bin/env node
-// E2E 用的假 gh（计划 2026-11-16 任务 19）。只实现 Shipherd 的 PR 监视、补链接和复盘分析用到的部分，绝不联网：
+// E2E 用的假 gh（计划 2026-11-16 任务 19）。只实现 Shipherd 的 PR 监视、补链接用到的部分，绝不联网：
 //   每次调用都重新读 FAKE_GH_FIXTURE 指向的 JSON（测试中途可以改）：{ branches: { <分支>: [pr list 的项] }, prs: { <PR 链接，prUrlKey 形式>: pr view 的结果 } }；
 //   每次调用把参数（JSON 数组）追加一行到 FAKE_GH_LOG；
 //   --version；
 //   auth token（BTL-249，环境检查看 gh 登没登录）：fixture 的 loggedOut 为 true 时退出 1，否则打印一个假 token；
 //   search prs --review-requested=@me --state=open …（UI 重做第 1 层，请你 review 的 PR）：reviewRequested，没有就是 []；
 //   pr list --head <分支> --state all …：branches[分支]，没有就是 []；
-//   pr list --state merged …（复盘的补录、每日拉取）：没有已合并的 PR（[]；带 --jq .[] 时就是没有输出）；
+//   pr list --state merged …（补录、每日拉取）：没有已合并的 PR（[]；带 --jq .[] 时就是没有输出）；
 //   pr view <链接或分支> --json …：prs[prUrlKey(参数)]（--json 的字段不筛，原样输出）。没有时和真 gh 一样退出 1：链接的仓库下一个 PR 都没有，
 //     报仓库解析不到；有这个仓库、没这个号，报 PR 解析不到（和批量读的错误一样）；分支报 no pull requests found；
-//   pr view <号> --json …（复盘分析）：prs 里链接以 /pull/<号> 结尾的第一项，没有就报 PR 解析不到、退出 1；
+//   pr view <号> --json …：prs 里链接以 /pull/<号> 结尾的第一项，没有就报 PR 解析不到、退出 1；
 //   pr create …：打印 fixture 的 created（新 PR 的链接，像真 gh 一样一行），没有就记 unsupported；
 //   run list --branch <分支> …：[]；
 //   api repos/{owner}/{repo}/pulls/<n>/comments 和 …/pulls/<n>/reviews：没有输出（行内评论、review 列表都是空的）；

@@ -29,7 +29,7 @@ function parse(raw: string): unknown {
   }
 }
 
-/** 就绪度、证据、风险的三层策略（契约 4.2，设计 §6）：存在 pr_policies，经 LayeredResolver 解析。 */
+/** 就绪度、风险的三层策略（契约 4.2，设计 §6）：存在 pr_policies，经 LayeredResolver 解析。 */
 export class PrPolicies {
   readonly resolver: LayeredResolver<PrPolicy>;
   private listeners: (() => void)[] = [];

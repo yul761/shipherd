@@ -4,7 +4,6 @@ import type { IntakeNoticeInfo, IntakeRecentEntry } from "./intake";
 import type { CostBreakerView } from "./cost";
 import type { CommentsWaiting } from "./loop";
 import type { StackNoticeInfo } from "./stacks";
-import type { CheckAbsenceReason } from "./checks";
 import type { MemorySnapshot, SessionMemory } from "./mem-usage";
 import type { ActivityEvent, SessionActivity } from "./activity";
 import type { AvailabilityHit, LimitHit } from "./availability";
@@ -190,10 +189,8 @@ export interface Session {
   modelByUser?: boolean;
   /** Shipherd 总控（BTL-190 第 5 点）：全局只有一个，ticket、feature 都是 null。 */
   shipherd: boolean;
-  /** 复盘分析 session：为了看哪一次复盘运行开的（null：不是）。没有 Shipherd 的工具，不判断卡住、不换新。 */
+  /** 复盘分析 session：以前的版本做 PR 分析开的 session（现在不再开，null：不是）。没有 Shipherd 的工具，不判断卡住、不换新。 */
   lessonRunId: number | null;
-  /** 这个 session 启动时为什么没有检查（契约 4.5）；null = 有检查，或者根本没有启用的检查。 */
-  checksAbsent?: CheckAbsenceReason | null;
   /** 最近一次采到的整棵进程树内存（KB，WS-M A）；没采过为 null 或缺省。 */
   memKb?: number | null;
   /** 那次采样的时间。 */
@@ -258,13 +255,11 @@ export interface FeatureView extends Feature {
   activity: Record<string, SessionActivity>;
 }
 
-/** Shipherd 总控页（BTL-190 第 5 点）：它的 session 和工作目录，以及复盘分析 session。 */
+/** Shipherd 总控页（BTL-190 第 5 点）：它的 session 和工作目录。 */
 export interface ShipherdView {
   workspaceDir: string;
   sessions: SessionView[];
   hiddenSessions: SessionView[];
-  /** 复盘分析 session（没隐藏的 head），最近活动的在前。 */
-  lessonSessions: SessionView[];
 }
 
 export interface UnclaimedSession extends Session {
@@ -684,7 +679,7 @@ export interface InboxView {
 /** 收件箱看哪一块：一个 feature（含它的 ticket），或者全部。 */
 export type InboxScope = { featureId: number } | { all: true };
 
-/** 「现在」页顶上的一条提醒（Claude 限额、复盘暂停或失败、某个 session 撞了限额）。 */
+/** 「现在」页顶上的一条提醒（Claude 限额、某个 session 撞了限额）。 */
 /** 一条 CI 结论：一个 PR 行（ticket_prs 的 id）或一个仓库的分支行（branch_watch 的 repoId）。 */
 export type CiItemRef = { kind: "pr"; id: number } | { kind: "branch"; repoId: number };
 
@@ -707,10 +702,7 @@ export interface CiUndelivered {
 }
 
 export type NowNotice =
-  | { kind: "claude_limited"; hit: AvailabilityHit; retryAt: number | null; lessonsPaused: boolean }
-  | { kind: "model_unavailable"; hit: AvailabilityHit; retryAt: number | null }
-  | { kind: "lessons_paused" }
-  | { kind: "lessons_failing"; count: number }
+  | { kind: "claude_limited"; hit: AvailabilityHit; retryAt: number | null }
   /** 共享 MCP（WS-M H）开着但 hub 起不来：新开的 session 退回各自的 MCP 进程，Shipherd 按退避在重试。 */
   | { kind: "shared_mcp_failed"; error: string }
   | { kind: "session_limited"; target: NowTarget; title: string | null; limit: LimitHit }
@@ -731,10 +723,6 @@ export type NowNotice =
   | { kind: "comments_waiting"; waiting: CommentsWaiting; target: NowTarget; title: string | null }
   /** 栈式 PR（工作流 K）：冲突没交到 session、draft 太久、栈底落后 trunk 太多、rebase 卡住。每个栈每种原因一条。 */
   | { kind: "stack"; stack: StackNoticeInfo; target: NowTarget | null }
-  /** 影子运行的检查自动升级成强制（工作流 F）：一批一条，可撤销。 */
-  | { kind: "check_promoted"; eventId: number; batchId: number | null; names: string[]; at: number }
-  /** 强制的检查被自动降回影子（batchId 有值，可撤销），或者只标了待复查（flagged）。 */
-  | { kind: "check_demoted"; eventId: number; batchId: number | null; names: string[]; reason: "bypassed" | "no_reduction" | null; flagged: boolean; at: number }
   /** 自动接活（工作流 N）：拿不准、缺信息、没映射到仓库、开不成、同路径冲突在排队。每个 ticket 一条。 */
   | { kind: "intake"; item: IntakeNoticeInfo }
   /**

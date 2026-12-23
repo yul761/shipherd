@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import type { ExternalActionKind } from "../../shared/external";
-import type { PolicyScope } from "../../shared/admission-policy";
+import type { PolicyScope } from "../../shared/policy-scope";
 import {
   isSettledOutcome,
   type ConflictLease, type StackActionResult, type StackActor, type StackAutoRebaseBy, type StackConfirmWhy, type StackEpicNote, type StackLayerMode, type StackLayerView, type StackMarkersWhere, type StackNoticeInfo,
@@ -37,14 +37,6 @@ export interface OwnedBranch {
   worktree: string | null;
 }
 
-export interface BriefLayer {
-  repoSlug: string;
-  branch: string;
-  headSha: string | null;
-  ticketKey: string | null;
-  prNumber: number | null;
-}
-
 export type WorkflowPrGate = { mode: "open" } | { mode: "draft" } | { mode: "blocked"; reason: string };
 
 export interface StackServiceDeps {
@@ -63,7 +55,7 @@ export interface StackServiceDeps {
   };
   /**
    * 工作流程（BTL-273）：这一层的 ticket 现在能不能开 PR，和 gh pr create 的 hook 用同一个判断。
-   * open：照常开成可以 review 的；draft：流程要先开 draft；blocked：还不能开（比如预审排在开 PR 前面、这个提交没过）。
+   * open：照常开成可以 review 的；draft：流程要先开 draft；blocked：还不能开（比如自审还没做）。
    * 不给，或者这一层不属于 ticket，就是 open。
    */
   workflowGate?(i: { ticketKey: string; repoPath: string; branch: string }): Promise<WorkflowPrGate>;
@@ -94,8 +86,6 @@ export interface StackServiceDeps {
   deliver(to: StackMailTo, text: string, topic?: "verify"): Promise<boolean>;
   /** 撤回还排在信箱里没送的那条冲突（BTL-278：层收回来了、冲突没了，旧的 rebase 指令不能再送进去）。 */
   withdraw?(to: StackMailTo, topic?: "verify"): void;
-  /** 工作流 G 的 review 简报。 */
-  briefProvider?(layer: BriefLayer): { markdown: string; posted(prUrl: string): void } | null;
   /** 度量（契约 4.7）。 */
   record?(kind: string, data: Record<string, string | number | boolean | null>, dedupeKey?: string): void;
   /** 栈或提醒变了（推给界面）。 */
@@ -1295,11 +1285,10 @@ export class StackService {
     const open = all.filter((l) => l.state !== "merged");
     const graph = await this.graph(stack, all);
     const commits = tip ? await subjects(repo, stack.trunkSha ?? (await remoteTip(repo, stack.remote, stack.trunk)), tip).catch(() => []) : [];
-    const brief = slug ? (this.d.briefProvider?.({ repoSlug: slug, branch: layer.branch, headSha: tip, ticketKey: layer.ticketKey, prNumber: layer.prNumber }) ?? null) : null;
     const owned = this.d.owned(repo, layer.branch);
     const k = all.indexOf(all.find((l) => l.id === layer.id)!) + 1;
     const body = bottomBody({
-      k, n: all.length, brief: brief?.markdown ?? null, commits, graph, current: k - 1, above: open.slice(1).map((l) => l.branch),
+      k, n: all.length, commits, graph, current: k - 1, above: open.slice(1).map((l) => l.branch),
     });
     try {
       if (layer.prNumber) {
@@ -1312,7 +1301,7 @@ export class StackService {
         // 工作流程的闸门（BTL-273）：在 live 之后查；等它的时候 ticket 关了就不动
         const gate = await this.workflowGate(repo, layer);
         if (!this.live(repo, layer)) return;
-        // 工作流程还不让开（比如预审排在开 PR 前面、这个提交没过）：留着 draft，等过了下一轮再改。
+        // 工作流程还不让开（比如自审还没做）：留着 draft，等过了下一轮再改。
         if (pr.isDraft && gate.mode === "blocked") return;
         let ready = !pr.isDraft;
         if (pr.isDraft) {
@@ -1329,8 +1318,7 @@ export class StackService {
         const label = this.policyOf(stack).draftLabel;
         if (pr.labels.includes(label)) await this.d.external.attempt("pr_label", { scope, target: pr.url, summary: `remove ${label}` }, () => gh.prLabel(repo, slug, pr.number, label, false));
         const newBody = withoutDependsLine(body);
-        const b = await this.d.external.attempt("pr_description_edit", { scope, target: pr.url, summary: `bottom-of-stack description`, payload: newBody }, () => gh.prEditBody(repo, slug, pr.number, newBody));
-        if (b.ran) brief?.posted(pr.url);
+        await this.d.external.attempt("pr_description_edit", { scope, target: pr.url, summary: `bottom-of-stack description`, payload: newBody }, () => gh.prEditBody(repo, slug, pr.number, newBody));
         if (ready) {
           // 流程要 draft、PR 留着 draft：记下标记，reconcilePrs 不把它改回 draft 层、也不再提升
           const workflowDraftAt = pr.isDraft && gate.mode === "draft" ? this.d.now() : null;
@@ -1370,7 +1358,6 @@ export class StackService {
       const r = await this.d.external.attempt("pr_open", { scope, target: layer.branch, summary: `open the bottom-of-stack PR for ${layer.branch}`, payload: title }, () =>
         gh.prCreate(repo, slug, { base: stack.trunk, head: layer.branch, title, body, draft: gate.mode === "draft", labels: [] }));
       if (!r.ran) return;
-      brief?.posted(r.value.url);
       // 流程要先开 draft 时 PR 是 draft，但它不是栈的 draft 层（没有前缀、不催）：层照样算提升好了，之后由 session 按流程改成可以 review。
       this.d.repo.updateLayer(layer.id, {
         state: "ready", mode: "branch", prNumber: r.value.number, prUrl: r.value.url, draftSince: null, workflowDraftAt: gate.mode === "draft" ? this.d.now() : null,

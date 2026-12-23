@@ -1,6 +1,6 @@
 import type { Db } from "./database";
 import { withTransaction } from "./database";
-import { parseWorkflow, scopeKey, type ReviewBot, type Workflow, type WorkflowScope, type WorkflowStepId, isWorkflowStepId } from "../../shared/workflow";
+import { parseWorkflow, scopeKey, withoutRetiredSteps, type ReviewBot, type Workflow, type WorkflowScope, type WorkflowStepId, isWorkflowStepId } from "../../shared/workflow";
 
 /**
  * 工作流程的存储（BTL-273）：每层一份流程（workflow_layers）、每个 ticket 每一步完成的时间（workflow_progress）、
@@ -94,7 +94,7 @@ function scopeOf(r: LayerRow): WorkflowScope | null {
 /** 库里的 JSON 也当不可信输入解析：解析不了的一层当作没设（不让坏数据拦住闸门）。 */
 function readWorkflow(raw: string): Workflow | null {
   try {
-    const r = parseWorkflow(JSON.parse(raw));
+    const r = parseWorkflow(withoutRetiredSteps(JSON.parse(raw)));
     return r.ok ? r.workflow : null;
   } catch {
     return null;
@@ -175,7 +175,7 @@ export class WorkflowRepo {
     return Number(r.changes) > 0;
   }
 
-  /** 撤掉一步（新 push 让预审失效、PR 又被关掉之类）。返回有没有删。 */
+  /** 撤掉一步（新 push 让一步失效、PR 又被关掉之类）。返回有没有删。 */
   unmark(ticketKey: string, step: WorkflowStepId): boolean {
     return Number(this.db.prepare(`DELETE FROM workflow_progress WHERE ticket_key = ? AND step = ?`).run(ticketKey, step).changes) > 0;
   }

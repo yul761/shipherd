@@ -1,5 +1,5 @@
 import { isAutomationLevel, type AutomationLevel } from "../../shared/automation";
-import type { AvailabilityAction, LimitKind } from "../../shared/availability";
+import type { LimitKind } from "../../shared/availability";
 import { isBgKind, type BackgroundAction } from "../../shared/background";
 import { isModelName, isTaskId, isTier, POLICIES, type LimitPolicy, type LimitRuleKind, type RegistryModel, type RoutingAction, type Tier } from "../../shared/model-routing";
 import { CONTEXT_LIMIT, REASON_LIMIT, TASK_LIMIT } from "../../shared/control";
@@ -9,26 +9,16 @@ import type {
   AddRepoInput, CiItemRef, CreateFeatureInput, CreateTicketInput, InboxScope, MessageScope, OpenShipherdSessionRequest, OpenFeatureSessionRequest, OpenFixSessionRequest, UpdateRepoInput, UpdateTicketInput, WorkMode,
 } from "../../shared/types";
 import type { PrStagesScope } from "../../shared/pr-stages";
-import { LESSON_BULK_VERBS, MAX_TARGET_IDS, type LessonAction, type LessonBulkVerb, type LessonTarget } from "../../shared/lessons";
-import { parseLessonFilter } from "../../shared/lesson-filter";
-import type { AdmissionScope, CalibrationAction, WizardAction } from "../../shared/lesson-admission";
-import type { BacktestAction } from "../../shared/backtest";
-import { CHECKS_BULK_OPS, parseCheckScope, type CheckScope, type ChecksAction, type ChecksBulkOp } from "../../shared/checks";
-import { parsePolicyOverrides, type AdmissionPolicyOverrides, type PolicyScope } from "../../shared/admission-policy";
-import type { BaselinesAction, CheckExportAction, LegacyAction } from "../../shared/baselines";
+import type { PolicyScope } from "../../shared/policy-scope";
 import { parseLoopOverrides, type LoopPolicyOverrides, type LoopScope } from "../../shared/loop-policy";
 import { COMMENT_CATEGORIES, type CommentAction, type CommentCategory, type FlakyAction } from "../../shared/loop";
 import type { StackLayerMode, StacksFilter } from "../../shared/stacks";
 import { INTAKE_RISKS, INTAKE_SIZES, type IntakeAction, type IntakeClassifyEdit } from "../../shared/intake";
 import { isAbsolutePath } from "../intake/repo-map";
-import {
-  EXPORT_CONTENTS, type ExportContent, type ExportRequest, type ExportScopeArg, type ImportApplyRequest, type Resolution, type StarterTarget,
-} from "../../shared/config-io";
 import { FORK_QUESTION_MAX } from "../../shared/fork";
 import { DESCRIPTION_MAX, isFeedbackKind, TITLE_MAX } from "../../shared/feedback";
 import type { FeedbackOpenRequest } from "../feedback/feedback-service";
 import { EXTERNAL_LINK_MAX } from "../util/external-link";
-import { PRE_REVIEW_STATUS_MAX, type PreReviewQueueAction, type PreReviewStatusRequest } from "../../shared/prereview";
 
 /**
  * 渲染进程不可信：IPC 参数在主进程里按运行时类型检查，不合规就抛错（toIpcResult 包装成 { ok: false }）。
@@ -360,208 +350,6 @@ export function openShipherdArg(v: unknown): OpenShipherdSessionRequest {
   };
 }
 
-const LESSON_TEXT_LIMIT = 2000;
-
-function lessonIdArg(v: unknown): number {
-  if (typeof v !== "number" || !Number.isSafeInteger(v) || v < 1) throw new Error("invalid lesson id");
-  return v;
-}
-
-/** 规矩正文和产品名：去掉首尾空白后不能为空，最长 2000 字。 */
-function lessonTextArg(v: unknown): string {
-  if (typeof v !== "string") throw new Error("invalid lesson text");
-  const t = v.trim();
-  if (!t || t.length > LESSON_TEXT_LIMIT) throw new Error("invalid lesson text");
-  return t;
-}
-
-export function lessonSlugArg(v: unknown): string {
-  if (typeof v !== "string" || !v || v.length > 512) throw new Error("invalid repo slug");
-  return v;
-}
-
-export function lessonQueueIdArg(v: unknown): number {
-  if (typeof v !== "number" || !Number.isSafeInteger(v) || v < 1) throw new Error("invalid lesson queue id");
-  return v;
-}
-
-export function lessonRunIdArg(v: unknown): number {
-  if (typeof v !== "number" || !Number.isSafeInteger(v) || v < 1) throw new Error("invalid lesson run id");
-  return v;
-}
-
-/** 复盘规矩页的操作。 */
-/** 批量动作的目标：id 列表（1..5000 个正整数）或筛选条件，二者取一。 */
-/** 批量动作的 expect：没给就不检查。 */
-function expectArg(v: unknown): { expect?: number } {
-  if (v === undefined) return {};
-  if (typeof v !== "number" || !Number.isSafeInteger(v) || v < 0) throw new Error("invalid lesson action");
-  return { expect: v };
-}
-
-export function lessonTargetArg(v: unknown): LessonTarget {
-  const o = v as Record<string, unknown> | null;
-  if (!o || typeof o !== "object" || Array.isArray(o)) throw new Error("invalid lesson target");
-  const keys = Object.keys(o);
-  if (keys.length !== 1) throw new Error("invalid lesson target");
-  if (keys[0] === "ids") {
-    if (!Array.isArray(o.ids) || o.ids.length > MAX_TARGET_IDS) throw new Error("invalid lesson target");
-    return { ids: o.ids.map(lessonIdArg) };
-  }
-  if (keys[0] === "filter") return { filter: parseLessonFilter(o.filter) };
-  throw new Error("invalid lesson target");
-}
-
-export function lessonActionArg(v: unknown): LessonAction {
-  const o = v as Record<string, unknown> | null;
-  if (!o || typeof o !== "object") throw new Error("invalid lesson action");
-  switch (o.op) {
-    case "bulk":
-      if (typeof o.verb !== "string" || !LESSON_BULK_VERBS.includes(o.verb as LessonBulkVerb)) throw new Error("invalid lesson action");
-      return { op: "bulk", verb: o.verb as LessonBulkVerb, target: lessonTargetArg(o.target), ...expectArg(o.expect) };
-    case "acceptRecommended":
-      return { op: "acceptRecommended", ...(o.target === undefined ? {} : { target: lessonTargetArg(o.target) }), ...expectArg(o.expect) };
-    case "undoBatch":
-      return { op: "undoBatch", batchId: batchIdArg(o.batchId) };
-    case "enrich":
-      return { op: "enrich" };
-    case "confirm":
-      return o.text === undefined ? { op: "confirm", id: lessonIdArg(o.id) } : { op: "confirm", id: lessonIdArg(o.id), text: lessonTextArg(o.text) };
-    case "reject":
-      return { op: "reject", id: lessonIdArg(o.id) };
-    case "edit":
-      return { op: "edit", id: lessonIdArg(o.id), text: lessonTextArg(o.text) };
-    case "setDisabled":
-      if (typeof o.disabled !== "boolean") throw new Error("invalid lesson action");
-      return { op: "setDisabled", id: lessonIdArg(o.id), disabled: o.disabled };
-    case "delete":
-      return { op: "delete", id: lessonIdArg(o.id) };
-    case "merge":
-      return { op: "merge", keepId: lessonIdArg(o.keepId), dropId: lessonIdArg(o.dropId), text: lessonTextArg(o.text) };
-    case "acceptMerge":
-      return { op: "acceptMerge", id: lessonIdArg(o.id) };
-    case "dismissMerge":
-      return { op: "dismissMerge", id: lessonIdArg(o.id) };
-    case "suggestMerges":
-      return o.slug === undefined ? { op: "suggestMerges" } : { op: "suggestMerges", slug: lessonSlugArg(o.slug) };
-    case "createProduct": {
-      if (!Array.isArray(o.slugs) || o.slugs.length > 100) throw new Error("invalid lesson action");
-      return { op: "createProduct", name: lessonTextArg(o.name), slugs: o.slugs.map(lessonSlugArg) };
-    }
-    case "deleteProduct":
-      return { op: "deleteProduct", id: lessonIdArg(o.id) };
-    case "addToProduct":
-      return { op: "addToProduct", id: lessonIdArg(o.id), slug: lessonSlugArg(o.slug) };
-    case "removeFromProduct":
-      return { op: "removeFromProduct", id: lessonIdArg(o.id), slug: lessonSlugArg(o.slug) };
-    case "backfill":
-      return { op: "backfill", slug: lessonSlugArg(o.slug) };
-    case "openSource":
-      return { op: "openSource", sourceId: lessonIdArg(o.sourceId) };
-    case "retry":
-      return { op: "retry", queueId: lessonQueueIdArg(o.queueId) };
-    case "retryFailed":
-      return { op: "retryFailed", slug: lessonSlugArg(o.slug) };
-    case "cancel":
-      return { op: "cancel", queueId: lessonQueueIdArg(o.queueId) };
-    case "pauseQueue":
-      return { op: "pauseQueue" };
-    case "resumeQueue":
-      return { op: "resumeQueue" };
-    case "runNow":
-      return { op: "runNow" };
-    case "openInClaude":
-      return { op: "openInClaude", runId: lessonRunIdArg(o.runId) };
-    default:
-      throw new Error("invalid lesson action");
-  }
-}
-
-/** 准入的范围：一个仓库、一个产品或全部。 */
-export function admissionScopeArg(v: unknown): AdmissionScope {
-  const o = v as Record<string, unknown> | null;
-  if (!o || typeof o !== "object") throw new Error("invalid admission scope");
-  if (o.kind === "all") return { kind: "all" };
-  if (o.kind === "repo") return { kind: "repo", slug: lessonSlugArg(o.slug) };
-  if (o.kind === "product") return { kind: "product", productId: lessonIdArg(o.productId) };
-  throw new Error("invalid admission scope");
-}
-
-const wizardRunIdArg = (v: unknown): number => {
-  if (typeof v !== "number" || !Number.isSafeInteger(v) || v < 1) throw new Error("invalid wizard run");
-  return v;
-};
-
-export function wizardActionArg(v: unknown): WizardAction {
-  const o = v as Record<string, unknown> | null;
-  if (!o || typeof o !== "object") throw new Error("invalid wizard action");
-  switch (o.op) {
-    case "start":
-      return { op: "start", scope: admissionScopeArg(o.scope) };
-    case "recalculate":
-    case "retry":
-    case "accept":
-    case "cancel":
-      return { op: o.op, runId: wizardRunIdArg(o.runId) };
-    case "pullBack":
-    case "rejectGroup":
-      if (!Array.isArray(o.lessonIds) || o.lessonIds.length === 0 || o.lessonIds.length > MAX_TARGET_IDS) throw new Error("invalid wizard action");
-      return { op: o.op, runId: wizardRunIdArg(o.runId), lessonIds: o.lessonIds.map(lessonIdArg) };
-    default:
-      throw new Error("invalid wizard action");
-  }
-}
-
-/** 校准页「这次抽样从什么时候起」：null 或毫秒时间戳。 */
-export function calibrationSinceArg(v: unknown): number | null {
-  if (v === null || v === undefined) return null;
-  if (typeof v !== "number" || !Number.isSafeInteger(v) || v < 0) throw new Error("invalid calibration time");
-  return v;
-}
-
-export function calibrationActionArg(v: unknown): CalibrationAction {
-  const o = v as Record<string, unknown> | null;
-  if (!o || typeof o !== "object") throw new Error("invalid calibration action");
-  if (o.op === "markCalibrated") return { op: "markCalibrated" };
-  if (o.op === "mark") {
-    if (o.mark !== "good" && o.mark !== "bad" && o.mark !== "skip") throw new Error("invalid calibration action");
-    const since = calibrationSinceArg(o.since);
-    if (since === null) throw new Error("invalid calibration action");
-    return { op: "mark", lessonId: lessonIdArg(o.lessonId), mark: o.mark, since };
-  }
-  throw new Error("invalid calibration action");
-}
-
-/** 批次 id：正整数。 */
-export function batchIdArg(v: unknown): number {
-  if (typeof v !== "number" || !Number.isSafeInteger(v) || v < 1) throw new Error("invalid batch id");
-  return v;
-}
-
-/** 批次历史的分页：limit 1..500，beforeId 是上一页最后一个的 id。 */
-export function batchListArg(v: unknown): { limit?: number; beforeId?: number } {
-  if (v === undefined || v === null) return {};
-  const o = v as Record<string, unknown>;
-  if (typeof o !== "object" || Array.isArray(o)) throw new Error("invalid batch list");
-  for (const k of Object.keys(o)) if (k !== "limit" && k !== "beforeId") throw new Error("invalid batch list");
-  const out: { limit?: number; beforeId?: number } = {};
-  if (o.limit !== undefined) {
-    if (typeof o.limit !== "number" || !Number.isSafeInteger(o.limit) || o.limit < 1 || o.limit > 500) throw new Error("invalid batch list");
-    out.limit = o.limit;
-  }
-  if (o.beforeId !== undefined) out.beforeId = batchIdArg(o.beforeId);
-  return out;
-}
-
-/** 可用状态页的操作：只有手动暂停 / 恢复复盘。 */
-export function availabilityActionArg(v: unknown): AvailabilityAction {
-  const o = v as Record<string, unknown> | null;
-  if (!o || typeof o !== "object") throw new Error("invalid availability action");
-  if (o.op === "resumeLessons") return { op: "resumeLessons" };
-  if (o.op === "pauseLessons") return { op: "pauseLessons" };
-  throw new Error("invalid availability action");
-}
-
 /** 「现在」页重发的那条 CI 结论（工作流 W）。 */
 export function ciItemArg(v: unknown): CiItemRef {
   const o = v as Record<string, unknown> | null;
@@ -587,18 +375,17 @@ const posInt = (v: unknown, what: string): number => {
 };
 
 /** 策略的一层：global / product / repo。 */
+export function repoSlugArg(v: unknown): string {
+  if (typeof v !== "string" || !v || v.length > 512) throw new Error("invalid repo slug");
+  return v;
+}
+
 export function policyScopeArg(v: unknown): PolicyScope {
   const o = objArg(v, "policy scope", ["kind", "productId", "slug"]);
   if (o.kind === "global" && o.productId === undefined && o.slug === undefined) return { kind: "global" };
   if (o.kind === "product" && o.slug === undefined) return { kind: "product", productId: posInt(o.productId, "policy scope") };
-  if (o.kind === "repo" && o.productId === undefined) return { kind: "repo", slug: lessonSlugArg(o.slug) };
+  if (o.kind === "repo" && o.productId === undefined) return { kind: "repo", slug: repoSlugArg(o.slug) };
   throw new Error("invalid policy scope");
-}
-
-/** 改一层：覆盖整个换掉（值在服务里再按键校验）。 */
-export function policySetArg(v: unknown): { scope: PolicyScope; overrides: AdmissionPolicyOverrides } {
-  const o = objArg(v, "policy change", ["scope", "overrides"]);
-  return { scope: policyScopeArg(o.scope), overrides: parsePolicyOverrides(o.overrides) };
 }
 
 /** 评论与 CI 策略改一层（工作流 I）：覆盖整个换掉，值按键校验。 */
@@ -624,119 +411,8 @@ export function flakyActionArg(v: unknown): FlakyAction {
   if (o.op !== "add" && o.op !== "remove") throw new Error("invalid flaky action");
   if (o.kind !== "check" && o.kind !== "test") throw new Error("invalid flaky action");
   if (typeof o.name !== "string" || !o.name.trim() || o.name.length > 200) throw new Error("invalid flaky action");
-  return { op: o.op, repoSlug: lessonSlugArg(o.repoSlug), kind: o.kind, name: o.name.trim() };
+  return { op: o.op, repoSlug: repoSlugArg(o.repoSlug), kind: o.kind, name: o.name.trim() };
 }
-
-export function exportRequestArg(v: unknown): ExportRequest {
-  const o = objArg(v, "export request", ["scope", "options", "starter"]);
-  const sc = objArg(o.scope, "export scope", ["kind", "productId", "slug"]);
-  let scope: ExportScopeArg;
-  if (sc.kind === "all" && sc.productId === undefined && sc.slug === undefined) scope = { kind: "all" };
-  else if (sc.kind === "product" && sc.slug === undefined) scope = { kind: "product", productId: posInt(sc.productId, "export scope") };
-  else if (sc.kind === "repo" && sc.productId === undefined) scope = { kind: "repo", slug: lessonSlugArg(sc.slug) };
-  else throw new Error("invalid export scope");
-  const op = objArg(o.options, "export options", ["content", "includeSourceUrls", "includeBaselines"]);
-  if (!(EXPORT_CONTENTS as readonly unknown[]).includes(op.content) || typeof op.includeSourceUrls !== "boolean") throw new Error("invalid export options");
-  if (op.includeBaselines !== undefined && typeof op.includeBaselines !== "boolean") throw new Error("invalid export options");
-  const req: ExportRequest = { scope, options: { content: op.content as ExportContent, includeSourceUrls: op.includeSourceUrls, ...(op.includeBaselines ? { includeBaselines: true } : {}) } };
-  if (o.starter !== undefined) {
-    const st = objArg(o.starter, "starter pack", ["name"]);
-    if (typeof st.name !== "string" || !st.name.trim() || st.name.length > 200) throw new Error("invalid starter pack");
-    req.starter = { name: st.name.trim() };
-  }
-  return req;
-}
-
-const TOKEN_RE = /^[0-9a-f-]{36}$/;
-function tokenArg(v: unknown): string {
-  if (typeof v !== "string" || !TOKEN_RE.test(v)) throw new Error("invalid import token");
-  return v;
-}
-
-export function starterTargetArg(v: unknown): StarterTarget {
-  const o = objArg(v, "starter target", ["kind", "productId", "slug"]);
-  if (o.kind === "repo" && o.productId === undefined) return { kind: "repo", slug: lessonSlugArg(o.slug) };
-  if (o.kind === "product" && o.slug === undefined) return { kind: "product", productId: posInt(o.productId, "starter target") };
-  throw new Error("invalid starter target");
-}
-
-export function importRetargetArg(v: unknown): { token: string; target: StarterTarget } {
-  const o = objArg(v, "import retarget", ["token", "target"]);
-  return { token: tokenArg(o.token), target: starterTargetArg(o.target) };
-}
-
-const RESOLUTIONS = ["imported", "local"] as const;
-const MAX_RESOLUTIONS = 100_000;
-export function importApplyArg(v: unknown): ImportApplyRequest {
-  const o = objArg(v, "import", ["token", "mode", "bulk", "resolutions"]);
-  if (o.mode !== "merge" && o.mode !== "replace") throw new Error("invalid import");
-  const req: ImportApplyRequest = { token: tokenArg(o.token), mode: o.mode };
-  if (o.bulk !== undefined) {
-    if (!(RESOLUTIONS as readonly unknown[]).includes(o.bulk)) throw new Error("invalid import");
-    req.bulk = o.bulk as Resolution;
-  }
-  if (o.resolutions !== undefined) {
-    const r = objArg(o.resolutions, "import", Object.keys((o.resolutions ?? {}) as object));
-    const entries = Object.entries(r);
-    if (entries.length > MAX_RESOLUTIONS) throw new Error("invalid import");
-    const out: Record<string, Resolution> = {};
-    for (const [k, val] of entries) {
-      if (!/^[\w-]{1,100}:[0-9a-f]{16}$/.test(k) || !(RESOLUTIONS as readonly unknown[]).includes(val)) throw new Error("invalid import");
-      out[k] = val as Resolution;
-    }
-    req.resolutions = out;
-  }
-  return req;
-}
-
-/** 检查的层：global / product / repo（slug 规范化后）。 */
-export function checkScopeArg(v: unknown): CheckScope {
-  const s = parseCheckScope(v);
-  if (!s) throw new Error("invalid check scope");
-  return s;
-}
-
-/** 一条检查的 key：内置的 builtin:…，自己建的 ck_…，导入的保持原样（只要是短的可见字符）。 */
-export function checkKeyArg(v: unknown): string {
-  if (typeof v !== "string" || !/^[A-Za-z0-9_:.-]{1,80}$/.test(v)) throw new Error("invalid check key");
-  return v;
-}
-
-const positiveId = (v: unknown, what: string): number => {
-  if (typeof v !== "number" || !Number.isSafeInteger(v) || v < 1) throw new Error(`invalid ${what}`);
-  return v;
-};
-
-/** 检查页的操作。检查内容本身（input）只限大小，字段由 ChecksService 用 validateCheckInput 校验。 */
-export function checksActionArg(v: unknown): ChecksAction {
-  const o = v as Record<string, unknown> | null;
-  if (!o || typeof o !== "object" || Array.isArray(o)) throw new Error("invalid checks action");
-  switch (o.op) {
-    case "save": {
-      if (JSON.stringify(o.input ?? null).length > 64 * 1024) throw new Error("invalid checks action");
-      const id = o.id === null ? null : positiveId(o.id, "check id");
-      const lessonId = o.lessonId === undefined || o.lessonId === null ? null : positiveId(o.lessonId, "lesson id");
-      return { op: "save", scope: checkScopeArg(o.scope), id, input: o.input, lessonId };
-    }
-    case "override":
-      return { op: "override", scope: checkScopeArg(o.scope), key: checkKeyArg(o.key) };
-    case "bulk": {
-      if (!Array.isArray(o.ids) || o.ids.length < 1 || o.ids.length > 500) throw new Error("invalid checks action");
-      if (typeof o.verb !== "string" || !CHECKS_BULK_OPS.includes(o.verb as ChecksBulkOp)) throw new Error("invalid checks action");
-      return { op: "bulk", ids: o.ids.map((x) => positiveId(x, "check id")), verb: o.verb as ChecksBulkOp };
-    }
-    case "verdict":
-      if (o.verdict !== null && o.verdict !== "false_positive" && o.verdict !== "true_positive") throw new Error("invalid checks action");
-      return { op: "verdict", hitId: positiveId(o.hitId, "hit id"), verdict: o.verdict };
-    case "classify":
-      if (o.checkability !== null && o.checkability !== "checkable" && o.checkability !== "prose") throw new Error("invalid checks action");
-      return { op: "classify", lessonId: positiveId(o.lessonId, "lesson id"), checkability: o.checkability };
-    default:
-      throw new Error("invalid checks action");
-  }
-}
-
-export const checkLessonIdArg = (v: unknown): number => positiveId(v, "lesson id");
 
 const LIMIT_KINDS: readonly unknown[] = ["usage_limit", "rate_limit", "overloaded", "model_unavailable"];
 const RULE_KINDS: readonly unknown[] = ["regex", "status", "field", "reset"];
@@ -763,7 +439,6 @@ export function routingActionArg(v: unknown): RoutingAction {
   if (!o || typeof o !== "object") return bad();
   switch (o.op) {
     case "discover":
-    case "rerunDegraded":
       return { op: o.op };
     case "addModel":
       return { op: "addModel", model: registryModelArg(o.model) };
@@ -822,87 +497,10 @@ export function switchModelArg(v: unknown): string | undefined {
   if (v === undefined || v === null) return undefined;
   return isModelName(v) ? v : bad();
 }
-
-// ---------------------------------------------------------------- 仓库现状（工作流 E2）
-
-const slugArg = (v: unknown): string => {
-  if (typeof v !== "string" || v.length > 300 || !/^[^\s/]+\/[^\s/]+$/.test(v) || v.split("/").some((p) => p === "." || p === "..")) throw new Error("invalid repo slug");
-  return v;
-};
-const idList = (v: unknown, what: string, max = 500): string[] => {
-  if (!Array.isArray(v) || v.length > max || v.some((x) => typeof x !== "string" || x.length > 700)) throw new Error(`invalid ${what}`);
-  return v as string[];
-};
 const objOf = (v: unknown, what: string): Record<string, unknown> => {
   if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error(`invalid ${what}`);
   return v as Record<string, unknown>;
 };
-
-export function baselinesActionArg(v: unknown): BaselinesAction {
-  const o = objOf(v, "baselines action");
-  switch (o.kind) {
-    case "scan": {
-      if (!Array.isArray(o.slugs) || o.slugs.length < 1 || o.slugs.length > 500) throw new Error("invalid baselines action");
-      if (typeof o.infer !== "boolean" || (o.force !== undefined && typeof o.force !== "boolean")) throw new Error("invalid baselines action");
-      return { kind: "scan", slugs: o.slugs.map(slugArg), infer: o.infer, ...(o.force === undefined ? {} : { force: o.force as boolean }) };
-    }
-    case "cancel":
-      return { kind: "cancel", slug: slugArg(o.slug) };
-    case "adopt":
-      return { kind: "adopt", slug: slugArg(o.slug), ids: idList(o.ids, "baseline check ids"), confirmLow: idList(o.confirmLow, "baseline check ids") };
-    case "ruleSave":
-      if (typeof o.key !== "string" || !/^[A-Za-z0-9_.:-]{1,60}$/.test(o.key) || typeof o.rule !== "string" || o.rule.length > 16 * 1024 || typeof o.enabled !== "boolean") {
-        throw new Error("invalid baselines action");
-      }
-      return { kind: "ruleSave", scope: checkScopeArg(o.scope), key: o.key, rule: o.rule, enabled: o.enabled };
-    case "ruleRemove":
-      if (typeof o.key !== "string" || !/^[A-Za-z0-9_.:-]{1,60}$/.test(o.key)) throw new Error("invalid baselines action");
-      return { kind: "ruleRemove", scope: checkScopeArg(o.scope), key: o.key };
-    default:
-      throw new Error("invalid baselines action");
-  }
-}
-
-export function legacyActionArg(v: unknown): LegacyAction {
-  const o = objOf(v, "legacy action");
-  if (o.kind === "run") return { kind: "run", checkId: positiveId(o.checkId, "check id"), slug: slugArg(o.slug) };
-  if (o.kind === "cancel") return { kind: "cancel", scanId: positiveId(o.scanId, "scan id") };
-  throw new Error("invalid legacy action");
-}
-
-export function legacyViolationsArg(v: unknown): { scanId: number; offset: number; limit: number } {
-  const o = objOf(v, "violations request");
-  const offset = o.offset === undefined ? 0 : o.offset;
-  const limit = o.limit === undefined ? 200 : o.limit;
-  if (typeof offset !== "number" || !Number.isSafeInteger(offset) || offset < 0) throw new Error("invalid violations request");
-  if (typeof limit !== "number" || !Number.isSafeInteger(limit) || limit < 1 || limit > 1000) throw new Error("invalid violations request");
-  return { scanId: positiveId(o.scanId, "scan id"), offset, limit };
-}
-
-export function checkExportActionArg(v: unknown): CheckExportAction {
-  const o = objOf(v, "export action");
-  if (o.kind === "run") return { kind: "run", checkKey: checkKeyArg(o.checkKey), slug: slugArg(o.slug) };
-  if (o.kind === "discard" || o.kind === "push" || o.kind === "pr" || o.kind === "open") return { kind: o.kind, id: positiveId(o.id, "export id") };
-  throw new Error("invalid export action");
-}
-
-/** 回测页的操作（工作流 F）。 */
-export function backtestActionArg(v: unknown): BacktestAction {
-  const o = objOf(v, "backtest action");
-  switch (o.op) {
-    case "rerun":
-    case "clearReview":
-      return { op: o.op, checkId: positiveId(o.checkId, "check id") };
-    case "undo":
-      return { op: "undo", batchId: positiveId(o.batchId, "batch id") };
-    case "dismissNotice":
-      return { op: "dismissNotice", eventId: positiveId(o.eventId, "event id") };
-    case "applyThreshold":
-    case "dismissThreshold":
-      return { op: o.op, id: positiveId(o.id, "review id") };
-  }
-  throw new Error("invalid backtest action");
-}
 
 /** 改花费上限的一层（工作流 L）：覆盖整个换掉，值在 CostPolicyService 里按键校验（不合法的回 CostSetResult）。 */
 export function costSetArg(v: unknown): { scope: PolicyScope; overrides: unknown } {
@@ -953,12 +551,7 @@ export function stackPolicySetArg(v: unknown): { scope: PolicyScope; overrides: 
   return { scope: policyScopeArg(o.scope), overrides: o.overrides as Record<string, unknown> };
 }
 
-// ---- 预审和就绪（工作流 G）
-
-/** ticket_prs.id。 */
-export function prIdArg(v: unknown): number {
-  return posInt(v, "pr id");
-}
+// ---- 就绪和风险
 
 /** 改一层就绪 / 风险策略：键和值在 PrPolicies.setLayer 里再校验。 */
 export function prPolicySetArg(v: unknown): { scope: PolicyScope; overrides: Record<string, unknown> } {
@@ -1066,27 +659,6 @@ export function feedbackOpenArg(v: unknown): FeedbackOpenRequest {
     ...(step ? { step } : {}),
     attachDiagnostics: o.attachDiagnostics === true,
   };
-}
-
-/** 一批预审徽标（BTL-271）：超过上限直接拒绝，不悄悄截断。 */
-export function preReviewStatusArg(v: unknown): PreReviewStatusRequest {
-  const o = objArg(v, "pre-review status request", ["tickets", "sessions", "prs"]);
-  const max = PRE_REVIEW_STATUS_MAX;
-  const out: PreReviewStatusRequest = {};
-  if (o.tickets !== undefined) out.tickets = idList(o.tickets, "pre-review tickets", max).map(ticketKeyArg);
-  if (o.sessions !== undefined) out.sessions = idList(o.sessions, "pre-review sessions", max);
-  if (o.prs !== undefined) {
-    if (!Array.isArray(o.prs) || o.prs.length > max) throw new Error("invalid pre-review prs");
-    out.prs = o.prs.map((x) => posInt(x, "pre-review pr"));
-  }
-  return out;
-}
-
-/** 预审队列上的取消、提到最前。 */
-export function preReviewQueueActionArg(v: unknown): PreReviewQueueAction {
-  const o = objArg(v, "pre-review queue action", ["op", "id"]);
-  if (o.op !== "cancel" && o.op !== "front") throw new Error("invalid pre-review queue action");
-  return { op: o.op, id: posInt(o.id, "pre-review id") };
 }
 
 /** 信箱消息的 id（BTL-269）：UUID，只允许安全字符。 */

@@ -2,7 +2,7 @@ import {
   COST_POLICY_DEFAULTS, COST_POLICY_KEYS, parseCostOverrides, sanitizeCostOverrides,
   type CostPolicy, type CostPolicyKeyView, type CostPolicyOverrides, type CostPolicyValue, type CostPolicyView,
 } from "../../shared/cost";
-import type { PolicyScope } from "../../shared/admission-policy";
+import type { PolicyScope } from "../../shared/policy-scope";
 import type { Db } from "../db/database";
 import { LayeredResolver, type ScopeRef } from "../scope/layered";
 

@@ -100,7 +100,7 @@ export interface PrInfo {
   base: string;
   state: "OPEN" | "MERGED" | "CLOSED";
   autoMerge: boolean;
-  /** head 的提交（BTL-296：预审按提交认）；gh 没给是 null。 */
+  /** head 的提交；gh 没给是 null。 */
   headSha: string | null;
 }
 
@@ -128,7 +128,7 @@ export function prInfo(cwd: string, pr: string | null, timeoutMs: number): Promi
   const base = "number,url,headRefName,baseRefName,state,autoMergeRequest";
   return view(`${base},headRefOid`).then(async (r) => {
     if ("out" in r) return parse(r.out);
-    // 很旧的 gh（< 2.18）不认 headRefOid：不带它再问一次，合并闸门照常能用，headSha 为 null（预审的门退回按本地分支认）。
+    // 很旧的 gh（< 2.18）不认 headRefOid：不带它再问一次，合并闸门照常能用，headSha 为 null。
     if (!/unknown json field/i.test(r.err)) return null;
     const again = await view(base);
     return "out" in again ? parse(again.out) : null;
@@ -748,29 +748,6 @@ export async function failedLogDetail(cwd: string, runId: number, lines: number,
   return { log: r.stdout.replace(/\n+$/, "").split("\n").slice(-lines).join("\n"), error: null, permanent: false, missing: false };
 }
 
-export const LESSON_GH_TIMEOUT_MS = 15_000;
-
-export interface MergedPr {
-  number: number;
-  mergedAt: string;
-  headRefName: string;
-}
-
-/** gh pr list --state merged：after 不为空时只要合并时间晚于它的。按 mergedAt 升序；失败返回 null。 */
-export async function mergedPrs(cwd: string, after: string | null, limit: number, timeoutMs: number): Promise<MergedPr[] | null> {
-  const args = ["pr", "list", "--state", "merged", "--limit", String(limit), "--json", "number,mergedAt,headRefName", "--jq", ".[]"];
-  if (after !== null) args.push("--search", `merged:>${after}`);
-  const j = parseLines(await runGh(cwd, args, timeoutMs, 8 * 1024 * 1024));
-  if (j === null) return null;
-  const out: MergedPr[] = [];
-  for (const item of j) {
-    const r = obj(item);
-    if (!r || typeof r.number !== "number" || typeof r.mergedAt !== "string" || timeOf(r.mergedAt) === null) continue;
-    out.push({ number: r.number, mergedAt: r.mergedAt, headRefName: str(r.headRefName) });
-  }
-  return out.sort((a, b) => Date.parse(a.mergedAt) - Date.parse(b.mergedAt));
-}
-
 /** 别人请你 review 的一个 PR（UI 重做第 1 层）。slug 是 prUrlParts 的形式：企业版主机带 host 前缀。 */
 export interface ReviewRequestedPr { url: string; slug: string; number: number; title: string; author: string }
 export const REVIEW_SEARCH_TIMEOUT_MS = 30_000;
@@ -794,72 +771,6 @@ export async function reviewRequestedPrs(timeoutMs: number): Promise<ReviewReque
   return out;
 }
 
-export interface PrCommit {
-  oid: string;
-  committedDate: string;
-  headline: string;
-  body: string;
-}
-
-export interface PrLessonData {
-  number: number;
-  title: string;
-  body: string;
-  url: string;
-  author: string;
-  headRefName: string;
-  mergedAt: string | null;
-  reviews: PrReview[];
-  comments: PrComment[];
-  inline: PrComment[];
-  commits: PrCommit[];
-  /** reviewAuthors 的结果；拿不到时为空集合。 */
-  botLogins: Set<string>;
-}
-
-function commitsOf(v: unknown): PrCommit[] {
-  if (!Array.isArray(v)) return [];
-  const out: PrCommit[] = [];
-  for (const item of v) {
-    const r = obj(item);
-    if (!r || typeof r.oid !== "string") continue;
-    out.push({ oid: r.oid, committedDate: str(r.committedDate), headline: str(r.messageHeadline), body: str(r.messageBody) });
-  }
-  return out;
-}
-
-/** 一个 PR 做规矩分析要的全部数据：gh pr view，再加行内评论和 bot 名单。pr view 或行内评论失败返回 null；bot 名单拿不到按空集合算。 */
-export async function prLessonData(cwd: string, number: number, timeoutMs: number): Promise<PrLessonData | null> {
-  return (await prLessonDataDetail(cwd, number, timeoutMs)).data;
-}
-
-/** 同 prLessonData，另外带回各次 gh 调用的 stderr（失败时给运行记录看原因）。 */
-export async function prLessonDataDetail(cwd: string, number: number, timeoutMs: number): Promise<{ data: PrLessonData | null; stderr: string }> {
-  const fields = "number,title,body,url,author,headRefName,mergedAt,reviews,comments,commits";
-  const view = await runGhDetail(cwd, ["pr", "view", String(number), "--json", fields], timeoutMs, 16 * 1024 * 1024);
-  const j = obj(parseJson(view.stdout));
-  if (!j || typeof j.number !== "number") return { data: null, stderr: joinStderr(view.stderr) };
-  const inline = await reviewCommentsDetail(cwd, number, timeoutMs);
-  if (inline.data === null) return { data: null, stderr: joinStderr(view.stderr, inline.stderr) };
-  const authors = await reviewAuthorsDetail(cwd, number, timeoutMs);
-  const stderr = joinStderr(view.stderr, inline.stderr, authors.stderr);
-  const data: PrLessonData = {
-    number: j.number,
-    title: str(j.title),
-    body: str(j.body),
-    url: str(j.url),
-    author: loginOf(j.author),
-    headRefName: str(j.headRefName),
-    mergedAt: typeof j.mergedAt === "string" && j.mergedAt !== "" ? j.mergedAt : null,
-    reviews: reviewsOf(j.reviews),
-    comments: commentsOf(j.comments),
-    inline: inline.data,
-    commits: commitsOf(j.commits),
-    botLogins: authors.data?.botLogins ?? new Set(),
-  };
-  return { data, stderr };
-}
-
 /** gh api compare：两个提交之间改了哪些文件和 patch。没有 patch 的文件（二进制）patch 为 ""。失败返回 null。 */
 export async function compareFiles(cwd: string, base: string, head: string, timeoutMs: number, repo?: string | null): Promise<{ filename: string; patch: string }[] | null> {
   const rows = parseLines(await runGh(cwd, ["api", `repos/{owner}/{repo}/compare/${base}...${head}`, "--jq", ".files[] | {filename, patch}"], timeoutMs, 8 * 1024 * 1024, repoEnv(repo)));
@@ -871,13 +782,6 @@ export async function compareFiles(cwd: string, base: string, head: string, time
     out.push({ filename: r.filename, patch: typeof r.patch === "string" ? r.patch : "" });
   }
   return out;
-}
-
-/** 一个 PR 改了哪些文件（gh api pulls/N/files，合并后也能读）：只要文件名，最多 GitHub 给的 3000 个。失败返回 null。 */
-export async function prFileNames(cwd: string, number: number, timeoutMs: number, repo?: string | null): Promise<string[] | null> {
-  const out = await runGh(cwd, ["api", `repos/{owner}/{repo}/pulls/${number}/files`, "--paginate", "--jq", ".[].filename"], timeoutMs, 8 * 1024 * 1024, repoEnv(repo));
-  if (out === null) return null;
-  return out.split("\n").map((l) => l.trim()).filter(Boolean);
 }
 
 /** 度量（ws-h）的 gh 调用：revert 扫描、基线回填、重开。 */
@@ -930,51 +834,6 @@ export async function issueEvents(cwd: string, repo: string, number: number, tim
     out.push({ id: String(r.id), event: r.event, at });
   }
   return out;
-}
-
-/**
- * gh pr create（导出成 lint 的分支，工作流 E2）。只由对外动作开关放行后调用；body 走 stdin，不进命令行。
- * 成功返回 PR 链接（stdout 最后一行）；失败抛错（带 gh 的报错）。
- */
-export function createPr(o: { cwd: string; branch: string; base: string; title: string; body: string; timeoutMs?: number }): Promise<string> {
-  const bin = binary;
-  if (bin === null) return Promise.reject(new Error("gh not found"));
-  const args = ["pr", "create", "--head", o.branch, "--title", o.title, "--body-file", "-", ...(o.base ? ["--base", o.base] : [])];
-  return new Promise((done, fail) => {
-    const child = execFile(bin, args, { cwd: o.cwd, timeout: o.timeoutMs ?? 60_000, windowsHide: true, maxBuffer: 1024 * 1024, env: { ...process.env, GH_PROMPT_DISABLED: "1" } }, (err, stdout, stderr) => {
-      if (err) {
-        fail(new Error(String(stderr || err.message).trim().slice(0, 500)));
-        return;
-      }
-      const url = String(stdout).trim().split(/\r?\n/).pop() ?? "";
-      if (/^https?:\/\//.test(url)) done(url);
-      else fail(new Error(`unexpected gh output: ${url.slice(0, 200)}`));
-    });
-    child.stdin?.end(o.body);
-  });
-}
-
-/** PR 的描述原文（工作流 G：贴简报前取当前描述）。读不到返回 null。ref 可以是 PR 号或链接。 */
-export async function prBody(cwd: string, ref: string, timeoutMs = 30_000): Promise<string | null> {
-  const j = parseJson(await runGh(cwd, ["pr", "view", ref, "--json", "body"], timeoutMs, 4 * 1024 * 1024));
-  if (typeof j !== "object" || j === null) return null;
-  const b = (j as Record<string, unknown>).body;
-  return typeof b === "string" ? b : null;
-}
-
-/**
- * gh pr edit --body-file -（工作流 G：把简报块写进描述）。只由对外动作放行后调用；正文走 stdin。失败抛错（带 gh 的报错）。
- */
-export function editPrBody(o: { cwd: string; ref: string; body: string; timeoutMs?: number }): Promise<void> {
-  const bin = binary;
-  if (bin === null) return Promise.reject(new Error("gh not found"));
-  return new Promise((done, fail) => {
-    const child = execFile(bin, ["pr", "edit", o.ref, "--body-file", "-"], { cwd: o.cwd, timeout: o.timeoutMs ?? 60_000, windowsHide: true, maxBuffer: 1024 * 1024, env: { ...process.env, GH_PROMPT_DISABLED: "1" } }, (err, _stdout, stderr) => {
-      if (err) fail(new Error(String(stderr || err.message).trim().slice(0, 500)));
-      else done();
-    });
-    child.stdin?.end(o.body);
-  });
 }
 
 // ---- 带 ETag 的 REST（BTL-276） ----

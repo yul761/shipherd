@@ -2,9 +2,8 @@
 import { useState } from "react";
 import type { NowNotice, NowTarget } from "../../../shared/types";
 import { CONTEXT_LIMIT } from "../../../shared/control";
-import { api, reviewLessonsUi } from "../api";
-import { ciReasonText, noticeShown, noticeText, openCommentsNotice, type NoticeAction } from "../availability-view";
-import { btError } from "../backtest-view";
+import { api } from "../api";
+import { ciReasonText, noticeText, openCommentsNotice, type NoticeAction } from "../availability-view";
 import { costAmount } from "../cost-view";
 import { reportError } from "../errors";
 import { intakeActError } from "../intake-view";
@@ -15,13 +14,11 @@ import { noticeKey } from "../home-view";
 
 export { noticeKey };
 
-/** 顶上的一条提醒：一句话加几个按钮；恢复、重试都是让复盘队列重新开始。 */
+/** 顶上的一条提醒：一句话加几个按钮； */
 export function Notice({ notice: n, now, onOpen, onGo }: { notice: NowNotice; now: number; onOpen: (t: NowTarget) => void; onGo: (r: Route) => void }) {
-  // 预审和复盘停用（BTL-308）：复盘队列的提醒不显示，别的提醒不带去复盘页的按钮（noticeText）。
-  const reviewLessons = reviewLessonsUi();
-  const { text, actions } = noticeText(n, S, now, reviewLessons);
+  const { text, actions } = noticeText(n, S, now);
   // 权限确认（第 1 层补的 approval）的按钮叫「去看看」，落到那个 session 的终端。
-  const label: Record<NoticeAction, string> = { correct: S.noticeBehalfCorrect, resume: S.noticeResume, retry: S.noticeRetry, health: S.noticeHealth, lessons: S.noticeLessons, open: n.kind === "approval" ? S.hm.act.look : S.noticeOpen, routing: S.rt.nowOpen, resend: S.noticeResend, raise: S.cs.raise, comments: S.lp.noticeOpen, stacks: S.sk.noticeOpen, undo: S.bt.undo, checks: S.bt.open, dismiss: S.bt.dismiss,
+  const label: Record<NoticeAction, string> = { correct: S.noticeBehalfCorrect, health: S.noticeHealth, open: n.kind === "approval" ? S.hm.act.look : S.noticeOpen, routing: S.rt.nowOpen, resend: S.noticeResend, raise: S.cs.raise, comments: S.lp.noticeOpen, stacks: S.sk.noticeOpen, undo: S.noticeUndo, dismiss: S.noticeDismiss,
     intake: S.ik.noticeOpen, intakeStart: S.ik.actions.start, intakeSkip: S.ik.actions.skip, intakeParallel: S.ik.actions.allowParallel,
     flowApply: S.infoflow.apply, flowReject: S.infoflow.reject, flowRetry: S.infoflow.retry, flowAccept: S.infoflow.accept,
   };
@@ -52,9 +49,7 @@ export function Notice({ notice: n, now, onOpen, onGo }: { notice: NowNotice; no
       else for (const id of n.kind === "limit_blocked" ? n.sessionIds : [n.sessionId]) void api.dismissSessionLimit(id).catch(reportError);
       return;
     }
-    if (a === "resume" || a === "retry") void api.availabilityAct({ op: "resumeLessons" }).catch(reportError);
-    else if (a === "health") onGo({ page: "settings", section: "health" });
-    else if (a === "lessons") onGo({ page: "lessons" });
+    if (a === "health") onGo({ page: "settings", section: "health" });
     else if (a === "routing") onGo({ page: "settings", section: "routing" });
     else if (a === "raise" && n.kind === "cost") {
       setResult(null);
@@ -65,13 +60,6 @@ export function Notice({ notice: n, now, onOpen, onGo }: { notice: NowNotice; no
     } else if (a === "comments" && n.kind === "comments_waiting") {
       // 打开 ticket 时直接停在「PR 详情」页签（评论在那里）。
       openCommentsNotice(n, { saveTab, onOpen });
-    } else if (n.kind === "check_promoted" || n.kind === "check_demoted") {
-      // 撤销：恢复成升降级之前的模式（提醒随之消失）；知道了：只关提醒。
-      if (a === "checks") onGo({ page: "lessons", tab: "checks" });
-      else if (a === "undo" && n.batchId !== null) {
-        setResult(null);
-        void api.backtestAct({ op: "undo", batchId: n.batchId }).then((r) => setResult(r.ok ? S.bt.undone : btError(r.error, S)), reportError);
-      } else if (a === "dismiss") void api.backtestAct({ op: "dismissNotice", eventId: n.eventId }).catch(reportError);
     } else if (n.kind === "flow_proposal" || n.kind === "flow_synced" || n.kind === "flow_partial") {
       // 同步状态变化（BTL-272）：结果在下一次刷新时体现（提醒消失、或者剩下的原因更新）；没做成的写一句。
       setResult(null);
@@ -87,7 +75,6 @@ export function Notice({ notice: n, now, onOpen, onGo }: { notice: NowNotice; no
     else if (n.kind === "stack" && n.target) onOpen(n.target);
     else if (n.kind === "cost" && n.target) onOpen(n.target);
   };
-  if (!noticeShown(n, reviewLessons)) return null;
   return (
     <div className="notice" data-testid={`now-notice-${n.kind}`}>
       <p>{text}</p>

@@ -3,7 +3,7 @@
 import type { BrowserWindow, OpenDialogOptions, SaveDialogOptions } from "electron";
 import type { HostAppMetric, HostRequests } from "../../shared/host-api";
 import { typedHandler, type RpcEndpoint } from "../../shared/rpc-endpoint";
-import { defaultSavePath } from "../config-io/facade";
+import { defaultSavePath } from "./save-path";
 import type { SecretBox } from "../notify/secret-box";
 
 /** 用得到的 Electron 部分（测试注入假的）。 */

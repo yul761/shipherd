@@ -19,7 +19,6 @@ describe("SessionsRepo lesson sessions (lessons visibility task 7)", () => {
     repo.insertIfAbsent({ id: "b", ticketKey: null, cwd: "/w", origin: "shipherd", createdAt: 2 });
     repo.setReplacedBy("a", "b", "clear");
     expect(repo.get("b")?.lessonRunId).toBe(id);
-    expect(repo.forLessonRun(id)?.id).toBe("b");
   });
 
   it("lesson_run_id survives /resume", () => {
@@ -34,32 +33,6 @@ describe("SessionsRepo lesson sessions (lessons visibility task 7)", () => {
     repo.insertIfAbsent({ id: "d", ticketKey: null, cwd: "/w", origin: "shipherd", createdAt: 3, lessonRunId: other });
     repo.setReplacedBy("c", "d", "resume");
     expect(repo.get("d")?.lessonRunId).toBe(other);
-  });
-
-  it("forLessonRun returns the newest head, hidden ones too", () => {
-    const { repo, run } = setup();
-    const id = run();
-    expect(repo.forLessonRun(id)).toBeNull();
-    repo.insertIfAbsent({ id: "old", ticketKey: null, cwd: "/w", origin: "shipherd", createdAt: 1, lessonRunId: id });
-    repo.insertIfAbsent({ id: "new", ticketKey: null, cwd: "/w", origin: "shipherd", createdAt: 5, lessonRunId: id });
-    repo.dismiss("new");
-    expect(repo.forLessonRun(id)?.id).toBe("new");
-    expect(repo.forLessonRun(id + 1)).toBeNull();
-  });
-
-  it("listLessonSessions lists only lesson heads", () => {
-    const { repo, run } = setup();
-    const id = run();
-    repo.insertIfAbsent({ id: "plain", ticketKey: null, cwd: "/w", origin: "shipherd", createdAt: 1 });
-    repo.insertIfAbsent({ id: "shipherd", ticketKey: null, cwd: "/w", origin: "shipherd", createdAt: 1, shipherd: true });
-    repo.insertIfAbsent({ id: "l1", ticketKey: null, cwd: "/w", origin: "shipherd", createdAt: 1, lessonRunId: id });
-    repo.insertIfAbsent({ id: "l1b", ticketKey: null, cwd: "/w", origin: "shipherd", createdAt: 2 });
-    repo.setReplacedBy("l1", "l1b", "clear");
-    repo.insertIfAbsent({ id: "l2", ticketKey: null, cwd: "/w", origin: "shipherd", createdAt: 3, lessonRunId: id });
-    repo.insertIfAbsent({ id: "hidden", ticketKey: null, cwd: "/w", origin: "shipherd", createdAt: 4, lessonRunId: id });
-    repo.dismiss("hidden");
-    expect(repo.listLessonSessions().map((s) => s.id)).toEqual(["l2", "l1b"]);
-    expect(repo.get("plain")?.lessonRunId).toBeNull();
   });
 
   it("listUnclaimed skips lesson sessions", () => {

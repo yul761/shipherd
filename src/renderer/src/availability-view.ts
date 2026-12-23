@@ -4,7 +4,6 @@ import type { FlowLeftovers } from "../../shared/infoflow";
 import { costBreakerText } from "./cost-view";
 import { retryRequest } from "./close-ticket-outcome";
 import { stackNoticeText } from "./stack-view";
-import { btNoticeText } from "./backtest-view";
 import { intakeNoticeActions, intakeNoticeText } from "./intake-view";
 import type { UiStrings } from "./strings";
 import type { TicketTab } from "./ticket-tabs";
@@ -26,7 +25,7 @@ export function limitLine(l: LimitHit, S: UiStrings, now: number): string {
   return l.resetsAt === null ? S.limitNoReset(kind) : S.limitUntil(kind, resetClock(l.resetsAt, now));
 }
 
-export type NoticeAction = "correct" | "resume" | "health" | "lessons" | "open" | "retry" | "routing" | "resend" | "raise" | "comments" | "stacks" | "undo" | "checks" | "dismiss" | "intake" | "intakeStart" | "intakeSkip" | "intakeParallel" | "flowApply" | "flowReject" | "flowRetry" | "flowAccept";
+export type NoticeAction = "correct" | "health" | "open" | "routing" | "resend" | "raise" | "comments" | "stacks" | "undo" | "dismiss" | "intake" | "intakeStart" | "intakeSkip" | "intakeParallel" | "flowApply" | "flowReject" | "flowRetry" | "flowAccept";
 
 /** CI 结论为什么没递出去，一句人话（工作流 W）。认不得的原样带上。 */
 export function ciReasonText(reason: string, S: UiStrings): string {
@@ -34,29 +33,10 @@ export function ciReasonText(reason: string, S: UiStrings): string {
   return Object.prototype.hasOwnProperty.call(known, reason) ? known[reason] : S.ciReasonOther(reason);
 }
 
-/** 只和复盘有关的提醒：预审和复盘停用（BTL-308 的内部开关关着）时不显示。 */
-const LESSONS_NOTICES: ReadonlySet<NowNotice["kind"]> = new Set(["lessons_paused", "lessons_failing", "model_unavailable"]);
-
-/** 这条提醒显示不显示：开关关着时复盘队列的提醒（暂停、连续失败、复盘用的模型不可用）不显示。 */
-export function noticeShown(n: NowNotice, reviewLessons: boolean): boolean {
-  return reviewLessons || !LESSONS_NOTICES.has(n.kind);
-}
-
-/**
- * 「现在」页一条提醒的文字和按钮。
- * reviewLessons：预审和复盘开着（BTL-308 的内部开关）。关着时不提「复盘已暂停」，没有「恢复」复盘队列、去规矩的按钮；「看检查」留着（检查那一页还在）。
- */
-export function noticeText(n: NowNotice, S: UiStrings, now: number, reviewLessons = true): { text: string; actions: NoticeAction[] } {
-  const r = noticeTextAll(n, S, now, reviewLessons);
-  return reviewLessons ? r : { ...r, actions: r.actions.filter((a) => a !== "resume" && a !== "retry" && a !== "lessons") };
-}
-
-function noticeTextAll(n: NowNotice, S: UiStrings, now: number, reviewLessons: boolean): { text: string; actions: NoticeAction[] } {
+/** 「现在」页一条提醒的文字和按钮。 */
+export function noticeText(n: NowNotice, S: UiStrings, now: number): { text: string; actions: NoticeAction[] } {
   switch (n.kind) {
-    case "claude_limited": return { text: S.noticeLimited(limitLine(n.hit, S, now), reviewLessons && n.lessonsPaused), actions: ["resume", "health"] };
-    case "model_unavailable": return { text: S.noticeModel(limitLine(n.hit, S, now)), actions: ["retry", "health"] };
-    case "lessons_paused": return { text: S.noticeLessonsPaused, actions: ["resume"] };
-    case "lessons_failing": return { text: S.noticeLessonsFailing(n.count), actions: ["lessons"] };
+    case "claude_limited": return { text: S.noticeLimited(limitLine(n.hit, S, now)), actions: ["health"] };
     case "routing": {
       const parts = [];
       if (n.limited.length) parts.push(S.rt.nowLimited(n.limited.join(", ")));
@@ -89,10 +69,6 @@ function noticeTextAll(n: NowNotice, S: UiStrings, now: number, reviewLessons: b
       return { text, actions: ["comments"] };
     }
     case "stack": return { text: stackNoticeText(n.stack, S), actions: n.target ? ["stacks", "open"] : ["stacks"] };
-    // 检查自动升降级（工作流 F）：撤销、看检查、知道了。
-    case "check_promoted":
-    case "check_demoted":
-      return btNoticeText(n, S);
     // 自动接活（工作流 N）：拿不准、缺信息的可以直接开工或不做；同路径排着的可以照样并行。
     case "intake": return { text: intakeNoticeText(n.item, S), actions: intakeNoticeActions(n.item) };
     // 总控替你答了（BTL-269 A2）：显示答案；可以改、打开那个 session、知道了。
@@ -126,8 +102,8 @@ export type AvailabilityTone = "ok" | "warn" | "danger" | "muted";
 export type AvailabilityRow = [label: string, value: string, tone: AvailabilityTone, pill: boolean];
 
 /** 设置 → 健康里「Claude 可用性」的行；没东西可显示的行不出，状态行总在。 */
-export function availabilityRows(v: AvailabilityView, S: UiStrings, now: number, reviewLessons = true): AvailabilityRow[] {
-  const stateTone: AvailabilityTone = v.state === "ok" ? "ok" : v.state === "limited" ? "warn" : "danger";
+export function availabilityRows(v: AvailabilityView, S: UiStrings, now: number): AvailabilityRow[] {
+  const stateTone: AvailabilityTone = v.state === "ok" ? "ok" : "warn";
   const rows: AvailabilityRow[] = [[S.availabilityStateLabel, S.availabilityState[v.state], stateTone, true]];
   if (v.current) {
     const c = v.current;
@@ -137,21 +113,7 @@ export function availabilityRows(v: AvailabilityView, S: UiStrings, now: number,
   }
   if (v.retryAt !== null) rows.push([S.availabilityRetryAt, resetClock(v.retryAt, now), "muted", true]);
   if (v.lastHit) rows.push([S.availabilityLastHit, `${S.limitKind[v.lastHit.kind]} · ${resetClock(v.lastHit.at, now)}`, "muted", true]);
-  // 复盘队列那一行：预审和复盘停用（BTL-308）时没有。
-  if (!reviewLessons) return rows;
-  const p = v.lessonsPause;
-  if (p) {
-    rows.push([S.availabilityLessons, p.reason === "manual" ? S.availabilityLessonsPausedManual : p.until === null ? S.availabilityLessonsPaused : S.availabilityLessonsPausedUntil(resetClock(p.until, now)), p.reason === "manual" ? "muted" : "warn", true]);
-  } else if (v.current) {
-    rows.push([S.availabilityLessons, S.availabilityLessonsRunning, "ok", true]);
-  }
   return rows;
-}
-
-/** 按钮：有暂停或当前受限时能恢复；没手动暂停时能暂停。两个都是复盘队列的：预审和复盘停用（BTL-308）时都没有。 */
-export function availabilityButtons(v: AvailabilityView, reviewLessons = true): { resume: boolean; pause: boolean } {
-  if (!reviewLessons) return { resume: false, pause: false };
-  return { resume: v.lessonsPause !== null || v.current !== null, pause: v.lessonsPause?.reason !== "manual" };
 }
 
 /**

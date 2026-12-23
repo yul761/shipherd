@@ -177,7 +177,7 @@ describe("execHeadlessJson routing", () => {
     };
     return { d, routing, repo, argv, reports };
   }
-  const lo = { task: "lesson_analyze" as const, label: "lessons", args: ["-p", "--output-format", "json"], prompt: "p", cwd: "/r" };
+  const lo = { task: "comment_classify" as const, label: "comments", args: ["-p", "--output-format", "json"], prompt: "p", cwd: "/r" };
 
   it("a model marked limited is skipped and the record shows fallback_from (acceptance 1)", async () => {
     const { d, routing, argv, reports } = routed([reg("M1", "mid"), reg("M2", "mid")], () => ({ ok: true, result: result() }));
@@ -185,7 +185,7 @@ describe("execHeadlessJson routing", () => {
     const r = await execHeadlessJson(d, lo);
     expect(r).toMatchObject({ ok: true, route: { actualModel: "M2", fallbackFrom: "M1", requestedTier: "mid", degraded: false } });
     expect(argv).toEqual([["-p", "--model", "M2", "--output-format", "json"]]);
-    expect(reports[0]).toMatchObject({ task: "lesson_analyze", requestedTier: "mid", fallbackFrom: "M1" });
+    expect(reports[0]).toMatchObject({ task: "comment_classify", requestedTier: "mid", fallbackFrom: "M1" });
   });
 
   it("a downgrade verdict from the cost gate plans one tier lower (workstream L)", async () => {
@@ -219,8 +219,9 @@ describe("execHeadlessJson routing", () => {
 
   it("a wait task never drops a tier: it reports when to retry instead", async () => {
     const { d, routing, argv } = routed([reg("H1", "high"), reg("M1", "mid")], () => ({ ok: true, result: result() }));
+    await routing.act({ op: "setTaskRoute", route: { task: "comment_classify", tier: "high", minTier: "high", policy: "wait" } });
     routing.onLimit("H1", { kind: "rate_limit", resetsAt: 5_000_000, message: "x" }, { task: null, accountLevel: false });
-    const r = await execHeadlessJson(d, { ...lo, task: "pre_review" });
+    const r = await execHeadlessJson(d, lo);
     expect(argv).toEqual([]);
     expect(r).toMatchObject({ ok: false, reason: "rate_limited", waitUntil: routing.health.recoversAt("H1") });
   });
@@ -261,7 +262,7 @@ describe("execHeadlessJson routing", () => {
       ["-p", "--output-format", "json"],
       ["-p"],
     ]);
-    expect(reports[0]).toEqual({ runId: "r", label: "lessons", at: 1000, model: "claude-sonnet-5-5", usage: USAGE, task: "needs_you", costUsd: 0, requestedTier: null, fallbackFrom: null });
+    expect(reports[0]).toEqual({ runId: "r", label: "comments", at: 1000, model: "claude-sonnet-5-5", usage: USAGE, task: "needs_you", costUsd: 0, requestedTier: null, fallbackFrom: null });
   });
 
   // BTL-239：--resume X --fork-session 时 CLI 的 total_cost_usd 带着 X 以前的全部花费，用量行要记的是这一轮自己的：
@@ -345,7 +346,7 @@ describe("execHeadlessJson routing", () => {
     const r = await execHeadlessJson({ ...d, onLimit }, lo);
     expect(argv).toHaveLength(1);
     expect(r).toMatchObject({ ok: false, reason: "rate_limited" });
-    expect(onLimit).toHaveBeenCalledWith(expect.objectContaining({ kind: "rate_limit" }), "lessons");
+    expect(onLimit).toHaveBeenCalledWith(expect.objectContaining({ kind: "rate_limit" }), "comments");
   });
 
   it("withModel puts the flags after -p and drops stale ones", () => {

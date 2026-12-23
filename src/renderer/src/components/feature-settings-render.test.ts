@@ -1,11 +1,10 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { SETTING_DEFAULTS } from "../../../main/db/settings-repo";
 import { FEATURE_IDS, featureRows, type FeatureRow } from "../../../shared/feature-rows";
 import { S, STRINGS, setUiLang } from "../strings";
 import { FeatureList } from "./FeatureSettings";
-import { stubReviewLessons } from "../review-lessons-switch.testkit";
 
 afterEach(() => {
   setUiLang("zh");
@@ -26,38 +25,36 @@ function rowHtml(html: string, id: string): string {
 }
 
 describe("settings › features", () => {
-  beforeEach(() => stubReviewLessons(true));
-
   it("disables every row's controls while any row is writing", () => {
-    // lessons_auto 连写 3 个键时去点别的行：别的行也禁用，不会点了弹回原样。
+    // fewer_interrupts 连写几个键时去点别的行：别的行也禁用，不会点了弹回原样。
     const rows = patch("ci_triage", { state: "partial", on: 1, total: 2 });
-    const html = renderToStaticMarkup(createElement(FeatureList, { rows, busyId: "lessons_auto", onToggle: () => undefined, onOpenAdvanced: () => undefined }));
+    const html = renderToStaticMarkup(createElement(FeatureList, { rows, busyId: "fewer_interrupts", onToggle: () => undefined, onOpenAdvanced: () => undefined }));
     const controls = html.match(/<(input|button)[^>]*data-testid="feature-(toggle|all-on|all-off)-[^"]*"[^>]*>/g) ?? [];
-    expect(controls.length).toBeGreaterThanOrEqual(11);
+    expect(controls.length).toBeGreaterThanOrEqual(10);
     for (const c of controls) expect(c).toContain('disabled=""');
   });
 
-  it("renders 11 rows, all switches off but switching on a usage limit, each with the 3.0 mark", () => {
+  it("renders 9 rows, all switches off but switching on a usage limit, each with the 3.0 mark", () => {
     const html = render(defaults());
     for (const id of FEATURE_IDS) {
       const row = rowHtml(html, id);
       expect(row, id).toContain(id === "routing_switch" ? 'data-state="on"' : 'data-state="off"');
       expect(row, id).toContain(S.set.new3);
     }
-    expect(html.match(/data-testid="feature-row-/g)).toHaveLength(11);
+    expect(html.match(/data-testid="feature-row-/g)).toHaveLength(9);
     expect(html.match(/checked=""/g)).toHaveLength(1);
     expect(html).toContain('data-testid="feature-toggle-ci_triage"');
-    expect(html).toContain('data-testid="feature-toggle-lessons_auto"');
+    expect(html).toContain('data-testid="feature-toggle-fewer_interrupts"');
   });
 
   it("shows a half-on row as partial with two buttons, not as a switch", () => {
-    const html = render(patch("lessons_auto", { state: "partial", on: 1, total: 3 }));
-    const row = rowHtml(html, "lessons_auto");
+    const html = render(patch("fewer_interrupts", { state: "partial", on: 1, total: 2 }));
+    const row = rowHtml(html, "fewer_interrupts");
     expect(row).toContain('data-state="partial"');
-    expect(row).toContain("1/3");
-    expect(row).toContain('data-testid="feature-all-on-lessons_auto"');
-    expect(row).toContain('data-testid="feature-all-off-lessons_auto"');
-    expect(row).not.toContain('data-testid="feature-toggle-lessons_auto"');
+    expect(row).toContain("1/2");
+    expect(row).toContain('data-testid="feature-all-on-fewer_interrupts"');
+    expect(row).toContain('data-testid="feature-all-off-fewer_interrupts"');
+    expect(row).not.toContain('data-testid="feature-toggle-fewer_interrupts"');
   });
 
   it("says the feature is off but running somewhere", () => {
@@ -91,7 +88,7 @@ describe("settings › features", () => {
 
   it("has no text in the row state: titles come from S", () => {
     setUiLang("en");
-    const en = render(patch("lessons_auto", { state: "partial", on: 2, total: 3, otherScopes: { repos: 1, products: 0, differing: 1 } }));
+    const en = render(patch("fewer_interrupts", { state: "partial", on: 1, total: 2, otherScopes: { repos: 1, products: 0, differing: 1 } }));
     expect(HAN.test(en.replace(/<[^>]+>/g, ""))).toBe(false);
     setUiLang("zh");
     expect(render(defaults())).toContain(S.set.feat.ci_triage.title);
@@ -101,17 +98,5 @@ describe("settings › features", () => {
   it("says review comments never post anything outside", () => {
     expect(STRINGS.zh.set.feat.review_comments.desc).toContain("不对外发任何东西");
     expect(STRINGS.en.set.feat.review_comments.desc).toContain("does not post anything outside");
-  });
-});
-
-describe("settings › features with pre-review and lessons switched off (BTL-308)", () => {
-  it("has no pre-review or lessons row; the other nine stay", () => {
-    stubReviewLessons(false);
-    const html = render(defaults());
-    expect(html).not.toContain('data-testid="feature-row-prereview"');
-    expect(html).not.toContain('data-testid="feature-row-lessons_auto"');
-    expect(html).not.toContain(S.set.feat.prereview.title);
-    expect(html).not.toContain(S.set.feat.lessons_auto.title);
-    expect(html.match(/data-testid="feature-row-/g)).toHaveLength(9);
   });
 });

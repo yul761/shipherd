@@ -9,7 +9,6 @@ function shipherdSentence(n: NowNotice, t: UiStrings["turn"]["shipherd"]): strin
     case "approval":
       return n.startup ? t.approvalStartup : t.approval;
     case "claude_limited":
-    case "model_unavailable":
     case "session_limited":
     case "limit_blocked":
     case "model_switched":

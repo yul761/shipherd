@@ -4,7 +4,7 @@ import { briefForTool } from "../brief/brief-tool";
 import type { SessionActivity } from "../../shared/activity";
 import {
   sanitizeTask, taskMessage,
-  type ControlRequest, type PreReviewAt, type SendAnswers, type SessionCapacity, type ControlResult, type FeatureControlRequest, type InboxControlOp, type StartModel,
+  type ControlRequest, type SendAnswers, type SessionCapacity, type ControlResult, type FeatureControlRequest, type InboxControlOp, type StartModel,
 } from "../../shared/control";
 import { effectiveStatus, type Block, type Feature, type FeatureRepo, type OpenSessionResult, type Session, type Ticket, type TicketRepo } from "../../shared/types";
 import type { BlocksRepo } from "../db/blocks-repo";
@@ -15,12 +15,9 @@ import { endSessionRefusal } from "./end-guard";
 import type { SessionsRepo } from "../db/sessions-repo";
 import type { SessionModelChoice } from "../routing/routing-service";
 import type { TicketsRepo } from "../db/tickets-repo";
-import { noPreReview, type PreReviewView } from "../../shared/prereview";
-import { resultForSession } from "../prereview/delivery";
 import { admitOrRefuse, type AdmissionGate } from "./admission";
 import type { StackControl } from "./stack-control";
 import { ownersOf, prRows, shipherdControl, type ShipherdControlDeps } from "./shipherd-control";
-import { preReviewControl, preReviewField, ticketPreReviewField, type PreReviewOps } from "./prereview-control";
 import type { TicketControl } from "./ticket-control";
 import type { InboxService } from "../inbox/inbox-service";
 import type { DeliverResult } from "../sessions/pty-manager";
@@ -82,16 +79,8 @@ export interface ControlHandlerDeps {
   inbox?: Pick<InboxService, "ask" | "report">;
   /** Shipherd 总控的请求（BTL-190 第 5 点）；不给就拒绝。 */
   shipherd?: ShipherdControlDeps;
-  /** 开发 session 的 submit_evidence、pre_review_result（工作流 G）、pre_review_respond（BTL-296）；不给就拒绝。 */
-  preReview?: {
-    submit(sessionId: string, raw: unknown): Promise<{ ok: boolean; message: string }>;
-    latest(sessionId: string, at?: PreReviewAt): PreReviewView | null;
-    respond(sessionId: string, raw: unknown, at?: PreReviewAt): { ok: boolean; message: string };
-  };
-  /** lessons 工具（BTL-274）：这个 ticket 的仓库的规矩全文。不给就拒绝。 */
-  lessons?: (t: Ticket, q: { paths?: string[]; query?: string; cwd?: string }) => unknown;
-  /** 总控的预审工具和 list_tickets / list_sessions 的 preReview（BTL-271）；不给就没有。 */
-  preReviewOps?: PreReviewOps;
+  /** 开发 session 的 submit_evidence；不给就拒绝。 */
+  submitEvidence?: (sessionId: string, raw: unknown) => Promise<{ ok: boolean; message: string }>;
   /** 设置里的 ticket 号格式：create_ticket 的号不对时告诉总控（不给用默认格式）。 */
   ticketPattern?: () => string;
   /**
@@ -323,9 +312,7 @@ export function controlHandler(d: ControlHandlerDeps): (req: ControlRequest, met
       ...visible(d.sessions.listByFeature(f.id)).map((s) => ({ ...sessionRow(null, s, caller), ticket: null, fixes: fixes(s) })),
       ...own.flatMap((t) => visible(d.sessions.listByTicket(t.key)).map((s) => ({ ...sessionRow(t, s, caller), ticket: t.key, fixes: null }))),
     ];
-    // BTL-271：「等 CI」和「预审中」分开：每个 session 最近一次预审。
-    const pre = d.preReviewOps?.status.forSessions(rows.map((r) => r.id)) ?? null;
-    return pre ? rows.map((r) => ({ ...r, preReview: pre.has(r.id) ? preReviewField(pre.get(r.id)!) : null })) : rows;
+    return rows;
   };
 
   /**
@@ -504,33 +491,22 @@ export function controlHandler(d: ControlHandlerDeps): (req: ControlRequest, met
 
     if (req.op === "list_tickets") {
       const blockName = new Map((d.blocks?.list(f.id) ?? []).map((b) => [b.id, b.name]));
-      // BTL-271：每个 ticket 的预审状态，一次查完。
-      const pre = d.preReviewOps?.status.forTickets(own.map((t) => t.key)) ?? null;
       return ok(own.map((t) => ({
         key: t.key, title: t.title, status: effectiveStatus(t), feature: (t.blockId != null && blockName.get(t.blockId)) || null,
         repos: t.repos.map((r) => ({ name: name(r), dir: d.ticketService.workDir(r), branch: r.branch })),
-        ...(pre && { preReview: ticketPreReviewField(pre.get(t.key) ?? { overall: noPreReview(t.key), items: [] }) }),
         ...(d.workflow && { workflow: d.workflow.summary(t.key) }),
       })));
     }
 
-    if (req.op === "pre_review_status" || req.op === "pre_review_run" || req.op === "pre_review_queue" || req.op === "pre_review_queue_act") {
-      // 只看、只动这个 epic 的；重跑、取消、插队要是这个 epic 开着的总控自己发的。
-      const keys = new Set(own.map((t) => t.key));
-      const h = req.from ? d.sessions.head(req.from) : null;
-      const canAct = !!h && h.featureId === f.id && h.coordinator && h.ticketKey === null && !!d.sessionService.termIdOf(h.id);
-      return preReviewControl(d.preReviewOps, { owns: (key) => key !== null && keys.has(key), known: (key) => !!d.tickets.get(key), canAct }, req);
-    }
-
     // BTL-271：epic 总控也看得到自己 epic 的 PR 和一个 PR 的评估（和 Shipherd 总控同一份数据）。
     if (req.op === "list_prs") {
-      if (!d.shipherd) return fail(M().ctlPreReviewUnavailable);
+      if (!d.shipherd) return fail(M().ctlAssessUnavailable);
       const keys = new Set(own.map((t) => t.key));
       return ok(prRows(d, d.shipherd, ownersOf(d), (key) => keys.has(key)));
     }
     if (req.op === "pr_assessment") {
       const a = d.shipherd?.assessment;
-      if (!a) return fail(M().ctlPreReviewUnavailable);
+      if (!a) return fail(M().ctlAssessUnavailable);
       const v = a.view(req.pr, (key) => own.some((t) => t.key === key));
       return v ? ok(v) : fail(M().ctlNoSuchPr(req.pr));
     }
@@ -626,36 +602,14 @@ export function controlHandler(d: ControlHandlerDeps): (req: ControlRequest, met
     return ok({ id: r.id, note: r.noCoordinator ? M().ctlReportNoCoordinator : r.queued ? M().ctlReportQueued : M().ctlReportStored });
   };
 
-  /** 证据和预审结果（工作流 G）：调用的必须是这个 ticket 的 session（和 ask_user 一样核对 from），按它自己的 head 记。 */
-  const preReviewRequest = async (req: Extract<ControlRequest, { op: "submit_evidence" | "pre_review_result" | "pre_review_respond" }>, t: Ticket): Promise<ControlResult> => {
-    if (!d.preReview) return fail(M().ctlPreReviewUnavailable);
+  /** 完成证据：调用的必须是这个 ticket 的 session（和 ask_user 一样核对 from），按它自己的 head 记。 */
+  const evidenceRequest = async (req: Extract<ControlRequest, { op: "submit_evidence" }>, t: Ticket): Promise<ControlResult> => {
+    if (!d.submitEvidence) return fail(M().ctlEvidenceUnavailable);
     const h = req.from ? d.sessions.head(req.from) : null;
     if (!h) return fail(M().ctlInboxNoSession);
     if (h.ticketKey !== t.key) return fail(M().ctlInboxNotYours);
-    if (req.op === "pre_review_result") {
-      const v = d.preReview.latest(h.id, { sha: req.sha, id: req.id });
-      return v ? ok(resultForSession(v, currentLang())) : fail(M().ctlNoPreReview);
-    }
-    if (req.op === "pre_review_respond") {
-      const r = d.preReview.respond(h.id, { answers: req.answers }, { sha: req.sha, id: req.id });
-      return r.ok ? ok({ note: r.message }) : fail(r.message);
-    }
-    const r = await d.preReview.submit(h.id, req.evidence);
+    const r = await d.submitEvidence(h.id, req.evidence);
     return r.ok ? ok({ note: r.message }) : fail(r.message);
-  };
-
-  /** lessons 工具（BTL-274）：调用的必须是这个 ticket 的 session（和预审一样核对 from）。只读。 */
-  const lessonsRequest = (req: Extract<ControlRequest, { op: "lessons" }>, t: Ticket): ControlResult => {
-    if (!d.lessons) return fail(M().ctlLessonsUnavailable);
-    const h = req.from ? d.sessions.head(req.from) : null;
-    if (!h) return fail(M().ctlInboxNoSession);
-    if (h.ticketKey !== t.key) return fail(M().ctlInboxNotYours);
-    try {
-      return ok(d.lessons(t, { paths: req.paths, query: req.query, cwd: h.cwd }));
-    } catch (e) {
-      d.log?.("control: lessons lookup failed", e);
-      return fail(M().ctlLessonsUnavailable);
-    }
   };
 
   /** brain_remember（BTL-280 第 2 步）：调用者和 ask_user 一样核对；写到哪一层、能不能写由 BrainService 按范围目录判断。 */
@@ -699,8 +653,7 @@ export function controlHandler(d: ControlHandlerDeps): (req: ControlRequest, met
     if ("featureId" in req) return featureRequest(req as NonInbox<typeof req>, meta);
     const t = d.tickets.get(req.ticketKey);
     if (!t || t.archivedAt !== null) return fail(M().ctlTicketGone(req.ticketKey));
-    if (req.op === "lessons") return lessonsRequest(req, t);
     if (req.op === "workflow_step_done") return d.workflow ? d.workflow.ticketStep(req, t) : fail(WF().ctlOff);
-    return preReviewRequest(req, t);
+    return evidenceRequest(req, t);
   };
 }

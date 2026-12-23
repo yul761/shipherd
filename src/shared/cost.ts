@@ -2,7 +2,7 @@
  * 成本熔断（工作流 L，设计 addendum 第 4 节）：每个 session / ticket 的花费上限和到上限以后怎么办。
  * 上限经契约 4.2 的三层（全局 → 产品 → 仓库）配置；默认都不设，和 2.1.0 一样。
  */
-import type { PolicyScope } from "./admission-policy";
+import type { PolicyScope } from "./policy-scope";
 
 export const COST_UNITS = ["usd", "tokens"] as const;
 export type CostUnit = (typeof COST_UNITS)[number];

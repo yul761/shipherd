@@ -6,8 +6,6 @@ import { S, setUiLang } from "../strings";
 import { EpicLevelPicker } from "./EpicLevel";
 import { AutomationLevelView } from "./FeatureSettings";
 
-import { stubReviewLessons } from "../review-lessons-switch.testkit";
-
 afterEach(() => {
   setUiLang("zh");
   vi.unstubAllGlobals();
@@ -73,14 +71,3 @@ describe("epic level dropdown (BTL-247)", () => {
     expect(picker("manual", "semi")).toMatch(/<option value="manual" selected="">/);
   });
 });
-
-describe("settings › automation level with pre-review and lessons switched off (BTL-308)", () => {
-  it("semi-automatic does not promise a pre-review; with the switch on it does", () => {
-    stubReviewLessons(false);
-    expect(option(level(state()), "semi")).toContain(S.set.auto.semiDescBare);
-    expect(option(level(state()), "semi")).not.toContain("预审");
-    stubReviewLessons(true);
-    expect(option(level(state()), "semi")).toContain(S.set.auto.levels.semi.desc);
-  });
-});
-

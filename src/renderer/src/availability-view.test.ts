@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { NowNotice } from "../../shared/types";
 import { S, STRINGS } from "./strings";
-import { availabilityButtons, availabilityRows, ciReasonText, limitLine, noticeShown, noticeText, openCommentsNotice, resetClock } from "./availability-view";
+import { availabilityRows, ciReasonText, limitLine, noticeText, openCommentsNotice, resetClock } from "./availability-view";
 import { pickTab } from "./page-tabs";
 import { TICKET_TABS } from "./ticket-tabs";
 
@@ -30,11 +30,8 @@ describe("noticeText", () => {
   const hit = { kind: "usage_limit" as const, resetsAt: at, message: "m", at: 1, source: "headless" as const, job: null, sessionId: null };
 
   it("texts and actions for each kind", () => {
-    expect(noticeText({ kind: "claude_limited", hit, retryAt: at, lessonsPaused: true }, S, now)).toEqual({ text: "Claude 用量已达上限，14:30 恢复，复盘已暂停", actions: ["resume", "health"] });
-    expect(noticeText({ kind: "claude_limited", hit, retryAt: at, lessonsPaused: false }, S, now).text).toBe("Claude 用量已达上限，14:30 恢复");
-    expect(noticeText({ kind: "model_unavailable", hit: { ...hit, kind: "model_unavailable", resetsAt: null }, retryAt: null }, S, now)).toEqual({ text: "复盘用的模型不可用：模型不可用，Shipherd 会稍后重试", actions: ["retry", "health"] });
-    expect(noticeText({ kind: "lessons_paused" }, S, now)).toEqual({ text: "复盘队列已手动暂停", actions: ["resume"] });
-    expect(noticeText({ kind: "lessons_failing", count: 4 }, S, now)).toEqual({ text: "复盘连续 4 次分析失败", actions: ["lessons"] });
+    expect(noticeText({ kind: "claude_limited", hit, retryAt: at }, S, now)).toEqual({ text: "Claude 用量已达上限，14:30 恢复", actions: ["health"] });
+    expect(noticeText({ kind: "claude_limited", hit, retryAt: at }, S, now).text).toBe("Claude 用量已达上限，14:30 恢复");
     expect(noticeText({ kind: "shared_mcp_failed", error: "exited (1)" }, S, now).text).toMatch(/共享 MCP 起不来（exited \(1\)）/);
     const target = { page: "ticket" as const, key: "A-1", sessionId: "s" };
     expect(noticeText({ kind: "session_limited", target, title: "通知中心", limit: hit }, S, now)).toEqual({ text: "通知中心：用量已达上限，14:30 恢复", actions: ["open"] });
@@ -45,50 +42,29 @@ describe("noticeText", () => {
 describe("availabilityRows", () => {
   const now = new Date(2026, 9, 31, 9, 5).getTime();
   const at = new Date(2026, 9, 31, 14, 30).getTime();
-  const hit = { kind: "usage_limit" as const, resetsAt: at, message: "limit msg", at: new Date(2026, 9, 31, 9, 0).getTime(), source: "headless" as const, job: "lessons", sessionId: null };
+  const hit = { kind: "usage_limit" as const, resetsAt: at, message: "limit msg", at: new Date(2026, 9, 31, 9, 0).getTime(), source: "headless" as const, job: "judge", sessionId: null };
 
   it("for ok shows only state", () => {
-    const rows = availabilityRows({ state: "ok", current: null, lastHit: null, retryAt: null, lessonsPause: null }, S, now);
+    const rows = availabilityRows({ state: "ok", current: null, lastHit: null, retryAt: null }, S, now);
     expect(rows).toEqual([["状态", "正常", "ok", true]]);
   });
 
-  it("for a usage limit shows current, retry time and paused lessons", () => {
-    const rows = availabilityRows({ state: "limited", current: hit, lastHit: hit, retryAt: at, lessonsPause: { reason: "limit", since: 1, until: at } }, S, now);
+  it("for a usage limit shows current, retry time and the last hit", () => {
+    const rows = availabilityRows({ state: "limited", current: hit, lastHit: hit, retryAt: at }, S, now);
     expect(rows).toEqual([
       ["状态", "受限", "warn", true],
-      ["当前", "用量已达上限 · 09:00 · 后台 · lessons · limit msg", "warn", false],
+      ["当前", "用量已达上限 · 09:00 · 后台 · judge · limit msg", "warn", false],
       ["重试时间", "14:30", "muted", true],
       ["上次受限", "用量已达上限 · 09:00", "muted", true],
-      ["复盘队列", "暂停到 14:30", "warn", true],
     ]);
   });
 
-  it("a session hit names the source", () => {
-    const rows = availabilityRows({ state: "limited", current: { ...hit, source: "session", job: null, sessionId: "s" }, lastHit: null, retryAt: null, lessonsPause: null }, S, now);
+  it("a session hit names the source; an empty message is omitted", () => {
+    const rows = availabilityRows({ state: "limited", current: { ...hit, source: "session", job: null, sessionId: "s", message: "  " }, lastHit: null, retryAt: null }, S, now);
     expect(rows[1][1]).toContain("session");
     expect(rows[1][1]).not.toContain("后台");
-    expect(rows[2]).toEqual(["复盘队列", "运行中", "ok", true]);
-  });
-
-  it("a manual pause shows paused by you and no time", () => {
-    const rows = availabilityRows({ state: "ok", current: null, lastHit: null, retryAt: null, lessonsPause: { reason: "manual", since: 1, until: null } }, S, now);
-    expect(rows[1]).toEqual(["复盘队列", "已手动暂停", "muted", true]);
-  });
-
-  it("current row shows the hit time, tone follows state, empty message is omitted", () => {
-    const rows = availabilityRows({ state: "model_unavailable", current: { ...hit, kind: "model_unavailable", resetsAt: null, message: "  " }, lastHit: null, retryAt: null, lessonsPause: null }, S, now);
-    expect(rows[1]).toEqual(["当前", "模型不可用 · 09:00 · 后台 · lessons", "danger", false]);
-  });
-
-  it("a pause without an end time says just paused", () => {
-    const rows = availabilityRows({ state: "limited", current: hit, lastHit: null, retryAt: null, lessonsPause: { reason: "limit", since: 1, until: null } }, S, now);
-    expect(rows[rows.length - 1]).toEqual(["复盘队列", "已暂停", "warn", true]);
-  });
-
-  it("buttons follow pause and current", () => {
-    expect(availabilityButtons({ state: "ok", current: null, lastHit: null, retryAt: null, lessonsPause: null })).toEqual({ resume: false, pause: true });
-    expect(availabilityButtons({ state: "ok", current: null, lastHit: null, retryAt: null, lessonsPause: { reason: "manual", since: 1, until: null } })).toEqual({ resume: true, pause: false });
-    expect(availabilityButtons({ state: "limited", current: hit, lastHit: hit, retryAt: at, lessonsPause: { reason: "limit", since: 1, until: at } })).toEqual({ resume: true, pause: true });
+    expect(rows[1][1]).not.toContain("limit msg");
+    expect(rows).toHaveLength(2);
   });
 });
 
@@ -213,37 +189,5 @@ describe("info flow notices (BTL-272)", () => {
     expect(noticeText({ ...c, dropped: 4 }, STRINGS.zh, now).text).toContain("已经有 4 轮等太久、不再处理了");
     expect(noticeText({ ...c, dropped: 4 }, STRINGS.en, now).text).toContain("4 rounds waited too long and were dropped");
     expect(noticeText({ ...c, dropped: 1 }, STRINGS.en, now).text).toContain("1 round waited too long and was dropped");
-  });
-});
-
-describe("notices and availability with pre-review and lessons switched off (BTL-308)", () => {
-  const now = new Date(2026, 9, 31, 9, 5).getTime();
-  const at = new Date(2026, 9, 31, 14, 30).getTime();
-  const hit = { kind: "usage_limit" as const, resetsAt: at, message: "m", at: 1, source: "headless" as const, job: null, sessionId: null };
-
-  it("hides the lessons-queue notices and keeps the others", () => {
-    for (const n of [{ kind: "lessons_paused" }, { kind: "lessons_failing", count: 2 }, { kind: "model_unavailable", hit, retryAt: null }] as const) {
-      expect(noticeShown(n, false), n.kind).toBe(false);
-      expect(noticeShown(n, true), n.kind).toBe(true);
-    }
-    expect(noticeShown({ kind: "claude_limited", hit, retryAt: at, lessonsPaused: true }, false)).toBe(true);
-    expect(noticeShown({ kind: "check_promoted", eventId: 1, batchId: 5, names: ["a"], at: 1 }, false)).toBe(true);
-  });
-
-  it("drops the lessons wording and the buttons that lead to the lessons queue or the lessons; keeps look-at-checks", () => {
-    const limited = { kind: "claude_limited" as const, hit, retryAt: at, lessonsPaused: true };
-    expect(noticeText(limited, S, now, false)).toEqual({ text: "Claude 用量已达上限，14:30 恢复", actions: ["health"] });
-    expect(noticeText(limited, S, now, true)).toEqual({ text: "Claude 用量已达上限，14:30 恢复，复盘已暂停", actions: ["resume", "health"] });
-    const promoted = { kind: "check_promoted" as const, eventId: 1, batchId: 5, names: ["a"], at: 1 };
-    expect(noticeText(promoted, S, now, true).actions).toContain("checks");
-    expect(noticeText(promoted, S, now, false).actions).toEqual(noticeText(promoted, S, now, true).actions);
-  });
-
-  it("the health page has no lessons-queue row and no pause or resume buttons", () => {
-    const v = { state: "limited" as const, current: hit, lastHit: null, retryAt: at, lessonsPause: { reason: "limit" as const, since: 1, until: at } };
-    expect(availabilityRows(v, S, now, false).map((r) => r[0])).not.toContain("复盘队列");
-    expect(availabilityRows(v, S, now, true).map((r) => r[0])).toContain("复盘队列");
-    expect(availabilityButtons(v, false)).toEqual({ resume: false, pause: false });
-    expect(availabilityButtons(v, true)).toEqual({ resume: true, pause: true });
   });
 });

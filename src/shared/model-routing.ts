@@ -26,9 +26,6 @@ export const TASK_IDS = [
   "needs_you", "stuck_judge", "conv_qa", "conv_relay",
   "handoff", "feature_summary",
   "handoff_refresh",
-  "lesson_analyze", "lesson_enrich", "lesson_cluster", "lesson_conflict", "lesson_clarity", "lesson_sample_review", "lesson_classify", "lesson_merge",
-  "check_draft", "repo_scan_infer", "backtest_judge",
-  "pre_review", "evidence_verify", "pr_brief",
   "comment_classify", "ci_classify",
   "permission_profile", "intake_classify", "intake_fetch",
   "model_probe",
@@ -75,20 +72,6 @@ export const TASKS: Readonly<Record<TaskId, TaskDef>> = Object.fromEntries(
     t("handoff", "session", "wait", { legacy: "session" }),
     t("feature_summary", "session", "wait", { legacy: "session" }),
     t("handoff_refresh", "mid", "fallback", { legacy: "sonnet" }),
-    t("lesson_analyze", "mid", "fallback"),
-    t("lesson_enrich", "mid", "fallback"),
-    t("lesson_cluster", "mid", "fallback"),
-    t("lesson_conflict", "high", "wait"),
-    t("lesson_clarity", "mid", "fallback"),
-    t("lesson_sample_review", "mid", "wait", { reviewer: true }),
-    t("lesson_classify", "low", "fallback"),
-    t("lesson_merge", "low", "fallback", { legacy: "haiku" }),
-    t("check_draft", "high", "wait"),
-    t("repo_scan_infer", "mid", "fallback"),
-    t("backtest_judge", "mid", "fallback"),
-    t("pre_review", "high", "wait", { reviewer: true, legacy: "opus" }),
-    t("evidence_verify", "high", "wait", { reviewer: true }),
-    t("pr_brief", "mid", "fallback"),
     t("comment_classify", "mid", "fallback"),
     t("ci_classify", "low", "fallback"),
     t("permission_profile", "low", "fallback"),
@@ -312,5 +295,4 @@ export type RoutingAction =
   | { op: "dismissError"; id: number }
   | { op: "addRule"; rule: Omit<LimitRule, "id" | "source" | "enabled"> }
   | { op: "removeRule"; id: string }
-  | { op: "toggleRule"; id: string; enabled: boolean }
-  | { op: "rerunDegraded" };
+  | { op: "toggleRule"; id: string; enabled: boolean };

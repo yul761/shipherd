@@ -45,23 +45,13 @@
 //   -p：从 stdin 读 prompt，按 --json-schema 回预设的 handoff、刷新结果、feature 汇总或卡住判断；stream-json 的 MCP 探测只回 init。
 //     需要你的判断（schema 里有 needs_user）：回复是 /fake-ask 的问话就说需要你（理由是那句问话），别的都失败退出（Shipherd 当作不需要你）；
 //     FAKE_CLAUDE_JUDGE_DELAY_MS 设了就等这么久才失败（像真的 Haiku 要判断几秒）。
-//     规矩补填（schema 里有 enriched）：每条规矩补上 globs ["src/**"]，正文提到 console 的算 checkable；运行记录记一行 lesson enrich <条数>；
-//     合并相似规矩（schema 里有 merges）：给的几条（两条以上）合成一条「合并：<第一条>」；运行记录记一行 lesson merge <条数>；
-//     规矩准入（schema 里有 groups / conflicts / clarity / classified / reviews / principles）：没有重复和冲突、都清楚、
-//       提到 console 的算 checkable、抽查都通过、不归原则；运行记录记一行 admission <键> <条数>；
-//     review 经验的分析（schema 里有 findings）：每次重新读 FAKE_CLAUDE_LESSONS_FILE 里的模式，运行记录记一行 lessons <模式>：
-//       没有这个文件或 ok → 回 { findings: [] }，带花费、时长和 modelUsage；
-//       fail → stdout 一个 is_error 的结果（result 是 boom，带花费），stderr 一行 fake lessons stderr: boom，退出 1；
-//       limit:<秒级时间戳> → stdout 一个 is_error 的结果“Claude AI usage limit reached|<时间戳>”（CLI 撞额度的格式），退出 1；
-//     预审（schema 里有 violations）：没有违规；证据核对（items）：每条 consistent；简报摘要（只有 summary）：一句固定的话；
-//     仓库现状的模型补全（schema 里有 inferred_checks）：回一条测试命令和一条 lint 命令，记一行 repo scan infer；FAKE_CLAUDE_INFER=fail 时失败退出；
 //     FAKE_CLAUDE_SUMMARY_GATE 指向的文件存在时，feature 汇总等到文件被删掉才回答：e2e 用它控制归档前要等多久。
 //   -p 不带 --json-schema：分叉讨论（UI 重做第 5 层）。运行记录写 fork-run <参数 JSON> 和 fork-session <回的 id>；
 //     回「分叉回答：<prompt 的最后一行>」，最后一行提到「结论」（conclusionAsk）时回「结论：把 X 改成 Y」；
 //     --fork-session 或者没有 --resume 时 session_id 是新的，只有 --resume X 时就是 X；usage 读了缓存，每一轮花 0.02；
 //     total_cost_usd 和真的 CLI 一样是累计的：续 X 时是 X 的累计加 0.02，--fork-session 还带着被分叉 session 以前的花费（开发 session 当它花过 1.00）；
 //     modelUsage 也是累计的，和 total 对得上（每 0.02 一轮 FORK_USAGE 的 token），按份额拆出来每一轮正好 0.02；
-//     FAKE_CLAUDE_FORK=limit[:<秒级时间戳>] 时照复盘分析 limit: 的写法回撞额度（没给时间就是一小时后），退出 1。
+//     FAKE_CLAUDE_FORK=limit[:<秒级时间戳>] 时照 CLI 撞额度的格式回“Claude AI usage limit reached|<时间戳>”（没给时间就是一小时后），退出 1。
 "use strict";
 const fs = require("node:fs");
 const os = require("node:os");
@@ -205,40 +195,6 @@ function denyReason(outputs) {
   return null;
 }
 
-/** 复盘分析的模式：FAKE_CLAUDE_LESSONS_FILE 的内容，每次重新读（e2e 中途会改）；没有这个文件就是 ok。 */
-function lessonsMode() {
-  const file = process.env.FAKE_CLAUDE_LESSONS_FILE;
-  try {
-    return (file ? fs.readFileSync(file, "utf8").trim() : "") || "ok";
-  } catch {
-    return "ok";
-  }
-}
-
-/** review 经验的分析（--json-schema 里有 findings），按 lessonsMode 回答。 */
-function lessonsAnalysis() {
-  const mode = lessonsMode();
-  log(`lessons ${mode}`);
-  const result = (r) => process.stdout.write(`${JSON.stringify({ type: "result", ...r })}\n`);
-  const limit = /^limit:(\d+)$/.exec(mode);
-  if (mode === "ok") {
-    // 不提炼规矩，回空的。
-    const none = { findings: [] };
-    result({ subtype: "success", is_error: false, session_id: `lessons-${Date.now()}`, result: JSON.stringify(none), structured_output: none, permission_denials: [], total_cost_usd: 0.0123, duration_ms: 1500, modelUsage: { "claude-fake-lessons": { inputTokens: 1200, outputTokens: 80, costUSD: 0.0123 } } });
-  } else if (mode === "fail") {
-    // 带 JSON 的失败：Shipherd 记成 claude_error，错误信息是 result，花费照记，stderr 也留下。
-    result({ is_error: true, result: "boom", total_cost_usd: 0.0042 });
-    process.stderr.write("fake lessons stderr: boom\n");
-    process.exitCode = 1;
-  } else if (limit) {
-    result({ subtype: "success", is_error: true, result: `Claude AI usage limit reached|${limit[1]}`, session_id: "lessons-limit" });
-    process.exitCode = 1;
-  } else {
-    process.stderr.write(`fake claude: unknown lessons mode ${JSON.stringify(mode)}\n`);
-    process.exitCode = 2;
-  }
-}
-
 /** 分叉讨论的用量：一轮读了开发 session 的缓存。 */
 const FORK_USAGE = { input_tokens: 100, cache_read_input_tokens: 9000, cache_creation_input_tokens: 0, output_tokens: 50 };
 /** 分叉讨论每一轮自己的花费；开发 session（fake claude 没记过它的累计）当它以前花过 FORK_PARENT_SPEND。 */
@@ -276,7 +232,7 @@ const FORK_CONCLUSION = "结论：把 X 改成 Y";
  * 分叉讨论（-p 不带 --json-schema）：运行记录写 fork-run <参数 JSON> 和 fork-session <回的 id>。
  * --fork-session 或者没有 --resume：一个新 id；只有 --resume X：接着 X（和真的 CLI 一样）。
  * total_cost_usd 也和真的 CLI 一样是累计的：没有 --resume 从 0 起；--resume X（带不带 --fork-session）从 X 的累计起，再加这一轮的 FORK_RUN_COST。
- * FAKE_CLAUDE_FORK=limit[:<秒级时间戳>]：照复盘分析 limit: 的写法回撞额度（没给时间就是一小时后），退出 1。
+ * FAKE_CLAUDE_FORK=limit[:<秒级时间戳>]：照 CLI 撞额度的格式回“Claude AI usage limit reached|<时间戳>”（没给时间就是一小时后），退出 1。
  */
 function forkRun(input) {
   log(`fork-run ${JSON.stringify(args)}`);
@@ -338,68 +294,7 @@ function headless() {
       }, Number(process.env.FAKE_CLAUDE_JUDGE_DELAY_MS) || 0);
       return;
     }
-    if (props.findings) {
-      lessonsAnalysis();
-      return;
-    }
-    if (props.enriched) {
-      // 规矩补填（lesson_enrich，工作流 D）：prompt 里每条 "#id " 开头的规矩补一项；正文提到 console 的算能写成检查。
-      const lines = [...input.matchAll(/^#(\d+) \[[^\]]*\] (.*)$/gm)];
-      const enriched = lines.map((m) => ({
-        id: Number(m[1]), globs: ["src/**"], lang: "ts", layer: null, strength: "should",
-        checkability: /console/i.test(m[2]) ? "checkable" : "prose", checkability_reason: "fake enrich",
-      }));
-      log(`lesson enrich ${enriched.length}`);
-      process.stdout.write(`${JSON.stringify({ type: "result", subtype: "success", is_error: false, session_id: `enrich-${Date.now()}`, result: JSON.stringify({ enriched }), structured_output: { enriched }, permission_denials: [], total_cost_usd: 0 })}\n`);
-      return;
-    }
-    if (props.checkable) {
-      // 从规矩起草检查（check_draft）：规矩里有 "prose" 就说写不成检查，否则给一条禁止 console.log( 的检查。
-      const draft = /prose/i.test(input)
-        ? { checkable: false, reason: "fake: needs judgement" }
-        : { checkable: true, reason: "fake: a pattern is enough", check: { type: "forbidden_pattern", name: "no console.log", params: { pattern: "console\\.log\\(" }, globs: ["src/**"], severity: "block", message: "Use the logger instead." } };
-      log(`check draft ${draft.checkable}`);
-      process.stdout.write(`${JSON.stringify({ type: "result", subtype: "success", is_error: false, session_id: `draft-${Date.now()}`, result: JSON.stringify(draft), structured_output: draft, permission_denials: [], total_cost_usd: 0 })}\n`);
-      return;
-    }
-    if (props.merges) {
-      // 合并相似规矩（lesson_merge，BTL-274）：给的几条合成一条，文字是「合并：」加第一条。
-      const lines = [...input.matchAll(/^#(\d+) \((.*?)\) (.*)$/gm)];
-      const out = { merges: lines.length >= 2 ? [{ ids: lines.map((m) => Number(m[1])), text: `合并：${lines[0][3]}`, why: "fake merge" }] : [] };
-      log(`lesson merge ${lines.length}`);
-      process.stdout.write(`${JSON.stringify({ type: "result", subtype: "success", is_error: false, session_id: `merge-${Date.now()}`, result: JSON.stringify(out), structured_output: out, permission_denials: [], total_cost_usd: 0 })}\n`);
-      return;
-    }
-    // 规矩准入的几步（工作流 D）：没有重复、没有冲突、都清楚、提到 console 的能写成检查、抽查都通过、不归原则。
-    const admissionKey = ["groups", "conflicts", "clarity", "classified", "reviews", "principles"].find((k) => props[k]);
-    if (admissionKey) {
-      const ids = [...input.matchAll(/^#(\d+) \[[^\]]*\] (.*)$/gm)].map((m) => ({ id: Number(m[1]), text: m[2] }));
-      const answer = {
-        groups: () => [],
-        conflicts: () => [],
-        principles: () => [],
-        clarity: () => ids.map((l) => ({ id: l.id, answer: "yes", scope_clear: true, reason: "fake: clear" })),
-        classified: () => ids.map((l) => ({ id: l.id, checkability: /console/i.test(l.text) ? "checkable" : "prose", reason: "fake classify", covered_by: null })),
-        reviews: () => ids.map((l) => ({ id: l.id, reasonable: true, follows: true, scope_ok: true, note: "fake: fine" })),
-      }[admissionKey]();
-      const out = { [admissionKey]: answer };
-      log(`admission ${admissionKey} ${ids.length}`);
-      process.stdout.write(`${JSON.stringify({ type: "result", subtype: "success", is_error: false, session_id: `admission-${Date.now()}`, result: JSON.stringify(out), structured_output: out, permission_denials: [], total_cost_usd: 0 })}\n`);
-      return;
-    }
-    // 预审三步（工作流 G）：预审（schema 里有 violations）回「没有违规」；交叉核对（items）每条都 consistent；
-    // 简报摘要（只有 summary）回一句固定的话。运行记录各记一行。
     const reply = (tag, out) => process.stdout.write(`${JSON.stringify({ type: "result", subtype: "success", is_error: false, session_id: `${tag}-${Date.now()}`, result: JSON.stringify(out), structured_output: out, permission_denials: [], total_cost_usd: 0 })}\n`);
-    if (props.violations) {
-      log(`pre-review files=${(input.match(/^- \S+ \(\+\d+ -\d+\)$/gm) || []).length}`);
-      // FAKE_CLAUDE_PREREVIEW_GATE 那个文件在时先不回答（e2e 看「预审中」、侧栏指示和队列页，删掉文件再放行）。
-      const gate = process.env.FAKE_CLAUDE_PREREVIEW_GATE;
-      const held = () => gate !== undefined && fs.existsSync(gate);
-      const answer = () => (held() ? setTimeout(answer, 50) : reply("prereview", { violations: [], summary: "Fake pre-review: no rule is broken." }));
-      if (held()) log("pre-review held");
-      answer();
-      return;
-    }
     // 信息流转的抽要点（conv_relay，BTL-272）：items 的每一项有 quote。默认一条都不抽；FAKE_CLAUDE_FLOW_FILE 指向的文件存在时原样回它（每次重读）。
     const flowItem = props.items && props.items.items && props.items.items.properties;
     if (flowItem && flowItem.quote) {
@@ -407,36 +302,6 @@ function headless() {
       const out = file && fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : { items: [] };
       log(`infoflow extract ${out.items.length}`);
       reply("flow", out);
-      return;
-    }
-    if (props.items && !props.summary) {
-      const ids = [...input.matchAll(/^### id=(\d+) /gm)].map((m) => Number(m[1]));
-      log(`evidence verify ${ids.length}`);
-      reply("verify", { items: ids.map((id) => ({ id, verdict: "consistent", reason: "fake: matches the diff" })) });
-      return;
-    }
-    if (props.summary && Object.keys(props).length === 1) {
-      log("brief summary");
-      reply("brief", { summary: "Fake brief: adds a greeting to the app." });
-      return;
-    }
-    if (props.inferred_checks) {
-      // 仓库现状的模型补全（repo_scan_infer）：回一条测试命令和一条 lint 命令；FAKE_CLAUDE_INFER=fail 时失败退出。
-      log(`repo scan infer cwd=${process.cwd()}`);
-      if (process.env.FAKE_CLAUDE_INFER === "fail") {
-        process.stderr.write("fake infer failed\n");
-        process.exitCode = 1;
-        return;
-      }
-      const answer = {
-        inferred_checks: [
-          { dir: "", category: "test", tool: "check-sh", command: "./tools/check.sh", changedFiles: false, evidence: ".gitlab-ci.yml" },
-          { dir: "", category: "lint", tool: "make-verify", command: "make verify", changedFiles: false, evidence: ".gitlab-ci.yml" },
-        ],
-        profiles: [{ dir: "", testAll: "./tools/check.sh", lint: "make verify", fastest: "make verify" }],
-        notes: "fake: read the CI file",
-      };
-      process.stdout.write(`${JSON.stringify({ type: "result", subtype: "success", is_error: false, session_id: `infer-${Date.now()}`, result: JSON.stringify(answer), structured_output: answer, permission_denials: [], total_cost_usd: 0 })}\n`);
       return;
     }
     // prompt 的第一行有中文就当中文，否则英文（Shipherd 按界面语言出 prompt）。

@@ -128,15 +128,13 @@ export const MANUAL_TRIGGERS: ReadonlySet<string> = new Set([
   IPC.ticketsSetStatus, IPC.ticketsClose, IPC.ticketsReopen, IPC.ticketsCloseRetry, IPC.ticketsSwitchBranch, IPC.ticketsRecheckCleanup,
   IPC.sessionsOpen, IPC.sessionOpenFix, IPC.sessionsRefresh, IPC.sessionsWake, IPC.sessionsSwitchModel, IPC.sessionsCloseIdle,
   IPC.activityDismiss, IPC.ptyKill, IPC.handoffsRun, IPC.featuresSummaryRun, IPC.featuresOpenSession,
-  IPC.shipherdOpenSession, IPC.jobsRunNightly, IPC.ciResend, IPC.followupsSetStatus, IPC.availabilityAct,
+  IPC.shipherdOpenSession, IPC.jobsRunNightly, IPC.ciResend, IPC.followupsSetStatus,
   // 熔断停下的「继续并提高上限」（工作流 L）
   IPC.costResume,
   // 评论：「送进 session」「再回复」推动工作；改分类、忽略不算（recordInvoke 里按 op 分）。
   IPC.loopCommentsAct,
   // 栈（工作流 K）：「现在 rebase」「从备份恢复」推动工作；改层的模式（开 draft / 降级）也是。
   IPC.stacksRebase, IPC.stacksRestore, IPC.stacksLayerMode,
-  // 「重新预审」「贴到 PR」（工作流 G）：用户亲手推一步。
-  IPC.preReviewRun, IPC.briefPost,
   // 自动接活（工作流 N）：「现在拉一次」、手动开工、重试、允许并行、选仓库推动工作；「跳过」不算（recordInvoke 里按 op 分）。
   IPC.intakePoll, IPC.intakeAct,
   // 「谁该动」（UI 重做第 1 层）：从看板上把 CI 结论或评论送给 agent，和 ciResend 一样推动工作；被拒（ok: false）不算。
@@ -153,28 +151,23 @@ export const COUNTED_ELSEWHERE: ReadonlySet<string> = new Set([IPC.inboxAnswer, 
 /** 不算人介入：只读的、配置和整理（搭环境，不是推动一次工作）。 */
 export const NOT_TRIGGERS: ReadonlySet<string> = new Set([
   // 只读
-  IPC.ticketsList, IPC.ticketsGlance, IPC.ticketsArchived, IPC.featuresList, IPC.featuresArchived, IPC.shipherdView, IPC.dailyBrief,
+  IPC.ticketsList, IPC.policyLayers, IPC.ticketsGlance, IPC.ticketsArchived, IPC.featuresList, IPC.featuresArchived, IPC.shipherdView, IPC.dailyBrief,
   IPC.messagesList, IPC.metricsView, IPC.sessionsUnclaimed, IPC.sessionsUnclaimedCount, IPC.usageSummary, IPC.healthGet, IPC.dialogPickDir, IPC.diagSnapshot, IPC.diagExport,
   // 发送反馈（BTL-254）：开浏览器、存诊断，不推动工作
   IPC.feedbackOpen, IPC.feedbackDiagPreview, IPC.feedbackDiagSave,
   // 终端里点链接（BTL-257）：开浏览器，不推动工作
   IPC.linkOpen,
-  IPC.mergeEvents, IPC.prWatchList, IPC.prStages, IPC.prOpen, IPC.lessonsState, IPC.lessonsRuns, IPC.lessonsPending, IPC.lessonsBatches,
-  // 复盘某次运行的详情：只是查看（名字里的 run 不是「去跑」），详情页跟着推送重取，算触发的话每次重取都写一行。
-  IPC.lessonsRun,
-  IPC.lessonsBatch, IPC.policiesGet, IPC.checksView, IPC.checksHits, IPC.configStatus, IPC.availabilityGet, IPC.routingView,
+  IPC.mergeEvents, IPC.prWatchList, IPC.prStages, IPC.prOpen,
+  IPC.availabilityGet, IPC.routingView,
   IPC.sessionsLimits, IPC.nowView, IPC.inboxList, IPC.followupsList, IPC.handoffsList, IPC.settingsGet, IPC.settingsFeaturePolicy,
   IPC.externalAuditList, IPC.memoryView, IPC.memoryWhy, IPC.memUsageHistory, IPC.appAutostartGet, IPC.appKeepAwakeGet,
-  IPC.clipboardRead, IPC.admissionState, IPC.wizardEstimate, IPC.calibrationSample, IPC.calibrationStats,
+  IPC.clipboardRead,
   IPC.costView, IPC.costBreakers, IPC.backgroundStatus,
   IPC.convList, IPC.convSearch,
   // 分叉讨论（UI 重做第 5 层）：只读的旁路讨论，问、重问、写进记忆都不推动开发 session；汇报分页只读。
   IPC.forkAsk, IPC.forkReaskFull, IPC.forkList, IPC.forkRemember, IPC.inboxReports,
   IPC.clipboardRead, IPC.loopPolicyGet, IPC.loopCommentsList, IPC.loopFlakyList, IPC.loopEffect,
-  IPC.prAssessment, IPC.prPolicyGet, IPC.reviewEffect, IPC.reviewQueue,
-  // 预审徽标和队列（BTL-271）：只读；取消、插队只是排预审的先后（和 backgroundAct 一样），不推动开发。
-  IPC.preReviewStatus, IPC.preReviewQueue, IPC.preReviewQueueAct,
-  IPC.baselinesView, IPC.baselinesRules, IPC.baselinesSummary, IPC.legacyView, IPC.legacyViolations, IPC.checkExportList, IPC.backtestView,
+  IPC.prAssessment, IPC.prPolicyGet, IPC.reviewQueue,
   IPC.interruptsState, IPC.profilesGet, IPC.turnBoard,
   // 关闭框打开时列出开着的 PR（BTL-270）：只读，真关的是 tickets:close
   IPC.ticketsClosePreview,
@@ -185,22 +178,14 @@ export const NOT_TRIGGERS: ReadonlySet<string> = new Set([
   IPC.featuresCreate, IPC.featuresRename, IPC.featuresAddRepo, IPC.featuresRemoveRepo, IPC.featuresArchive, IPC.featuresUnarchive,
   IPC.reposScan,
   IPC.sessionsClaim, IPC.sessionsDismiss, IPC.sessionsHide, IPC.sessionsUnhide, IPC.sessionsDeleteHidden, IPC.sessionsPin, IPC.sessionsDismissLimit,
-  // 配置、复盘和检查的整理
-  IPC.healthInstallHooks, IPC.healthUninstallHooks, IPC.lessonsAct, IPC.policiesSet, IPC.checksAct, IPC.checksDraft,
-  IPC.configExport, IPC.configImportPreview, IPC.configImportRetarget, IPC.configImportApply, IPC.configBackupNow, IPC.configOpenBackups,
+  IPC.healthInstallHooks, IPC.healthUninstallHooks,
   IPC.routingAct, IPC.settingsSet, IPC.settingsReset, IPC.settingsDetectTrackerTools, IPC.settingsPolicyPatch,
   IPC.appAutostartSet, IPC.appKeepAwakeSet, IPC.appLanguage, IPC.clipboardWrite,
-  // 规矩的初始化向导、校准和原则（工作流 D）：和 lessonsAct 一样是整理规矩、搭环境，不是推动一次工作
-  IPC.wizardAct, IPC.calibrationAct, IPC.principlesRegroup,
   // 花费上限、手动停 / 恢复一种后台任务（工作流 L）
   IPC.costSet, IPC.backgroundAct,
   IPC.loopPolicySet, IPC.loopFlakyAct,
-  // 预审和就绪的策略（工作流 G）；重新生成简报只是换一份给人看的摘要，不推动工作。
-  IPC.prPolicySet, IPC.briefRegenerate,
-  // 仓库现状和检查的整理（扫描、采用、存量扫描、导出成 lint）：搭检查，和 checksAct、reposScan 一样不算推动一次工作。
-  IPC.baselinesAct, IPC.legacyAct, IPC.checkExportAct,
-  // 回测、清除复查、撤销自动升降级、阈值复查（工作流 F）：整理检查
-  IPC.backtestAct,
+  // 就绪和风险的策略（工作流 G）
+  IPC.prPolicySet,
   // 打断与通知的设置（工作流 J）：权限档案、默认答案、webhook、测试通知都是搭环境
   IPC.interruptsAct, IPC.profilesScan,
   // 栈（工作流 K）：只读和策略、移出跟踪

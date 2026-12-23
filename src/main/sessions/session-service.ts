@@ -4,7 +4,6 @@ import type { RecordEvent } from "../metrics/events";
 import type { SessionActivity } from "../../shared/activity";
 import { sanitizePrefill } from "../../shared/text";
 import type { Pr } from "../../shared/handoff";
-import type { CheckAbsenceReason } from "../../shared/checks";
 import {
   effectiveStatus,
   type Feature,
@@ -85,8 +84,6 @@ export interface SessionServiceDeps {
   shipherdWorkspace?: string;
   /** Shipherd 总控的 --mcp-config 文件。 */
   shipherdMcpConfig?: (termId: string) => string | null;
-  /** 复盘分析 session 的工作目录（~/.shipherd/workspaces/_lessons）；不给就开不了复盘分析 session。 */
-  lessonsWorkspace?: string;
   /**
    * 交互 session 的 --settings 文件：直接启用仓库 .mcp.json 里的 server，不停在选择对话框上（用户在 dirs 里禁用过的照旧禁用）。
    * 返回 null 时不加 --settings。
@@ -96,19 +93,9 @@ export interface SessionServiceDeps {
    * coordinator：epic 总控、全局总控（用户发话、开始 / 清空 / 压缩时送大脑的变化摘要，BTL-280）。
    */
   mcpSettings?: (dirs: string[], sessionId: string, o?: { coordinator?: boolean }) => string | null;
-  /**
-   * 这个 session 为什么跑不了确定性检查（addendum 第 7 节）；null = 能跑，或者根本没有打开的检查。
-   * 每次启动都记到 session 行上（新开和恢复都算）；不给就不记。
-   */
-  checksAbsence?: () => CheckAbsenceReason | null;
   /** Shipherd 的 session 说明文件（--append-system-prompt-file）；不给或返回 null 时不加。 */
-  /** repoPaths：这个 session 涉及的仓库路径，用来挑要送进去的规矩。 */
-  /** ticketKey：给了时按它所在 epic 的自动化档位决定预审那段（BTL-247）。 */
-  /**
-   * session 说明的路径。session：这次开的终端 id 和它能改到的目录（worktree、仓库本身）：说明里写不下全文的规矩，
-   * 主进程按它写一份补送清单，编辑时 hook 补送（BTL-274）。
-   */
-  guidePath?: (kind: GuideKind, repoPaths: string[], ticketKey?: string, session?: { termId: string; editDirs: string[] }) => string | null;
+  /** session 说明的路径。repoPaths：这个 session 涉及的仓库路径。 */
+  guidePath?: (kind: GuideKind, repoPaths: string[], ticketKey?: string) => string | null;
   /** feature（设计文档 2026-10-26）；不给就没有 feature 总控。 */
   features?: FeaturesRepo;
   /** epic 里的 feature（BTL-246，内部叫 block）；不给 FeatureView 里 blocks 是空的。 */
@@ -161,12 +148,10 @@ interface WorkspaceTarget {
   /** 这个终端的 --mcp-config 文件。 */
   mcpConfig: (termId: string) => string | null;
   guideKind: GuideKind;
-  /** 送规矩用的仓库路径（只有修复 session 非空）。 */
+  /** 只有修复 session 非空。 */
   guideRepoPaths: string[];
-  /** 这个 session 会改到的目录（编辑时补送规矩用，BTL-274）；只有修复 session 有。 */
-  editDirs?: string[];
   /** 新建 session 时这一行的角色。 */
-  row: Pick<NewSession, "coordinator" | "featureId" | "fixesSession" | "shipherd" | "lessonRunId"> & { model?: SessionModel | null };
+  row: Pick<NewSession, "coordinator" | "featureId" | "fixesSession" | "shipherd"> & { model?: SessionModel | null };
 }
 
 type Claude = { path: string; pathValue: string };
@@ -253,10 +238,7 @@ export class SessionService {
     const mcpConfigPath = this.configPath(ticket.key, () => this.d.mcpConfig?.(ticket.key, { featureId: ticket.featureId }, termId) ?? null, claudePath, launch.viaCmd);
     const settingsPath = this.configPath(ticket.key, () => this.d.mcpSettings?.([cwd, ...ticket.repos.map((r) => r.repoPath)], termId) ?? null, claudePath, launch.viaCmd, "MCP approval settings");
     // ticket 总控去掉了（BTL-246）：以前的 ticket 总控从「隐藏的 session」里恢复时，按普通 ticket session 开（工具、说明都是 ticket 的）。
-    // 传 ticket.key：预审那段按它所在 epic 的自动化档位（BTL-247）。
-    const guidePath = this.configPath(ticket.key, () => this.d.guidePath?.("ticket", ticket.repos.map((r) => r.repoPath), ticket.key, {
-      termId, editDirs: [cwd, ...ticket.repos.flatMap((r) => [this.d.ticketService.workDir(r), r.repoPath])],
-    }) ?? null, claudePath, launch.viaCmd, "session guide");
+    const guidePath = this.configPath(ticket.key, () => this.d.guidePath?.("ticket", ticket.repos.map((r) => r.repoPath), ticket.key) ?? null, claudePath, launch.viaCmd, "session guide");
     const addDirs: string[] = [];
     let args: string[];
     let model: SessionModel | null | undefined;
@@ -287,7 +269,6 @@ export class SessionService {
       throw e;
     }
     this.launches.set(termId, { sessionId: termId, cwd, claudeArgs: args, mcpConfigPath: mcpConfigPath ?? null, settingsPath: settingsPath ?? null, addDirs, model: model ?? null });
-    this.noteChecks(termId);
     this.d.opened?.(termId);
     if (prefill) this.prefill(termId, prefill);
     return { ok: true, termId, alreadyOpen: false };
@@ -469,53 +450,11 @@ export class SessionService {
     return this.d.sessions.listShipherd().find((s) => !s.replacedBy && !s.dismissed) ?? null;
   }
 
-  /** Shipherd 总控页：它的 session（分显示的和隐藏的）和工作目录，以及复盘分析 session。 */
+  /** Shipherd 总控页：它的 session（分显示的和隐藏的）和工作目录。 */
   shipherdView(): ShipherdView {
     const heads = this.openHeads();
     const { sessions, hiddenSessions } = this.split(this.d.sessions.listShipherd(), heads);
-    const lessonRows = this.d.sessions.listLessonSessions();
-    const roots = this.d.sessions.rootsOf(lessonRows.map((s) => s.id));
-    const lessonSessions = lessonRows.map((s) => this.view(s, heads, roots));
-    return { workspaceDir: this.d.shipherdWorkspace ?? "", sessions: this.markCurrent(sessions, "shipherd", heads), hiddenSessions, lessonSessions };
-  }
-
-  /**
-   * 复盘分析 session（lessons visibility 任务 7）：在 _lessons 工作目录里看一次复盘运行，仓库用 --add-dir 加进来，没有 Shipherd 的 MCP。
-   * 这次运行已经有终端开着就返回它；有关着的 session 就接着它打开，什么都不发；都没有就新开一个，把「先读 file」作为第一条消息发进去。
-   */
-  async openLessonRun(req: { runId: number; repoPath: string; file: string; label: string }): Promise<OpenSessionResult> {
-    await this.d.ready();
-    const workspace = this.d.lessonsWorkspace;
-    if (!workspace) return { ok: false, reason: "no_ticket" };
-    const head = this.d.sessions.forLessonRun(req.runId);
-    const running = head ? this.openHeads().get(head.id) : undefined;
-    if (running) return { ok: true, termId: running, alreadyOpen: true };
-    const claude = this.d.claude();
-    if (!claude.path) return { ok: false, reason: "claude_missing" };
-    const cwd = head?.cwd || workspace;
-    try {
-      mkdirSync(cwd, { recursive: true });
-    } catch (e) {
-      this.d.log?.(`${req.label}: cannot create ${cwd}`, e);
-      return { ok: false, reason: "no_repo" };
-    }
-    // 用户点了打开：隐藏着的也重新显示。
-    if (head?.dismissed) this.d.sessions.undismiss(head.id);
-    const termId = this.startInWorkspace({
-      label: req.label, workspace, repoPaths: [req.repoPath], dirs: [req.repoPath],
-      mcpConfig: () => null,
-      guideKind: "lessons",
-      guideRepoPaths: [],
-      row: { lessonRunId: req.runId },
-    }, { path: claude.path, pathValue: claude.pathValue }, head);
-    if (!head) {
-      // 和修复 session 一样不等：等输入框就绪可能要十几秒，界面先切到新终端。
-      this.d.submit?.(termId, M().lessonRunTask(req.file)).then(
-        (res) => res === "sent" || this.d.log?.(`lesson run task for ${termId} not delivered (${res})`),
-        (e: unknown) => this.d.log?.(`lesson run task for ${termId} failed`, e),
-      );
-    }
-    return { ok: true, termId, alreadyOpen: false };
+    return { workspaceDir: this.d.shipherdWorkspace ?? "", sessions, hiddenSessions };
   }
 
   /** 恢复 sessionId 这个 session（属于这里、终端还开着时直接用那个终端），或者新开一个。start 返回终端 id。 */
@@ -605,14 +544,12 @@ export class SessionService {
     // 恢复时 from 里没有 fixes，从这一行记的 fixesSession 看它是不是修复 session。
     const fixes = from.fixes ?? from.head?.fixesSession ?? undefined;
     let guideRepoPaths: string[] = [];
-    let editDirs: string[] | undefined;
     const dirs = this.d.tickets.listByFeature(feature.id).flatMap((t) => t.repos.map((r) => this.d.ticketService.workDir(r)));
     if (fixes) {
       // 被修的 session 有 ticket 就用那个 ticket 的仓库，否则用 feature 的。
       const stuck = this.d.sessions.head(fixes);
       const ticket = stuck?.ticketKey ? this.d.tickets.get(stuck.ticketKey) : null;
       guideRepoPaths = (ticket ?? feature).repos.map((r) => r.repoPath);
-      editDirs = ticket ? ticket.repos.flatMap((r) => [this.d.ticketService.workDir(r), r.repoPath]) : [...dirs, ...guideRepoPaths];
     }
     return this.startInWorkspace({
       label: `feature ${feature.id}`,
@@ -623,7 +560,6 @@ export class SessionService {
       mcpConfig: (termId) => this.d.featureMcpConfig?.(feature.id, termId) ?? null,
       guideKind: fixes ? "ticket" : "coordinator",
       guideRepoPaths,
-      editDirs,
       row: { coordinator: !fixes, featureId: feature.id, fixesSession: fixes ?? null, model: fixes ? "sonnet" : null },
     }, claude, from.head ?? null);
   }
@@ -665,7 +601,7 @@ export class SessionService {
     const mcpConfigPath = this.configPath(target.label, () => target.mcpConfig(termId), claudePath, launch.viaCmd);
     const coordinator = target.guideKind === "coordinator" || target.guideKind === "shipherd";
     const settingsPath = this.configPath(target.label, () => this.d.mcpSettings?.([cwd, ...target.repoPaths], termId, { coordinator }) ?? null, claudePath, launch.viaCmd, "MCP approval settings");
-    const guidePath = this.configPath(target.label, () => this.d.guidePath?.(target.guideKind, target.guideRepoPaths, undefined, { termId, editDirs: target.editDirs ?? [] }) ?? null, claudePath, launch.viaCmd, "session guide");
+    const guidePath = this.configPath(target.label, () => this.d.guidePath?.(target.guideKind, target.guideRepoPaths) ?? null, claudePath, launch.viaCmd, "session guide");
     const addDirs = this.workspaceAddDirs(target, claudePath, launch.viaCmd);
     let args: string[];
     let model: SessionModel | null | undefined;
@@ -689,7 +625,6 @@ export class SessionService {
       throw e;
     }
     this.launches.set(termId, { sessionId: termId, cwd, claudeArgs: args, mcpConfigPath: mcpConfigPath ?? null, settingsPath: settingsPath ?? null, addDirs, model: model ?? null });
-    this.noteChecks(termId);
     this.d.opened?.(termId);
     return termId;
   }
@@ -700,18 +635,6 @@ export class SessionService {
     const l = termId ? this.launches.get(termId) : undefined;
     // /clear 之后终端 id 不变、head 换了：启动参数里的 --session-id 指向清掉之前的对话，不能拿来分叉。
     return l && l.sessionId === sessionId ? l : null;
-  }
-
-  /** 启动时记下「没有检查」（或清掉上次的）：session 按钮上的标记、预审（G）的覆盖情况都读它。出错只写日志。 */
-  private noteChecks(termId: string): void {
-    if (!this.d.checksAbsence) return;
-    try {
-      const reason = this.d.checksAbsence();
-      this.d.sessions.setChecksAbsent(termId, reason);
-      if (reason) this.d.log?.(`session ${termId}: checks absent (${reason})`);
-    } catch (e) {
-      this.d.log?.(`session ${termId}: checks state not recorded (${e instanceof Error ? e.message : String(e)})`);
-    }
   }
 
   /** 工作区之外要另外加的目录（同样的存在、cmd.exe 检查）。 */

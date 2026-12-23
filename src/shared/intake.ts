@@ -3,7 +3,7 @@
  * 来源里的 ticket → 分类（大小、风险、要不要先澄清）→ 选档位 → 自动开 session 或进队列 → 只在需要人决定时提醒。
  * 三层策略（契约 4.2）的 enabled 默认关，都不配时和以前完全一样。
  */
-import type { PolicyScope } from "./admission-policy";
+import type { PolicyScope } from "./policy-scope";
 import type { Tier } from "./model-routing";
 
 /** 规则版本：规则改了就加一，分类结果和用户改分类的记录都带着它（校准用）。 */
@@ -259,8 +259,6 @@ export interface IntakeView {
   /** 来源配了、至少一层开了。 */
   active: boolean;
   source: IntakeSourceKind;
-  /** 自动开工要求 G 的预审开着。 */
-  preReviewOn: boolean;
   lastPollAt: number | null;
   lastPollError: string | null;
   polling: boolean;

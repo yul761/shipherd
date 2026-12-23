@@ -344,7 +344,7 @@ describe("TurnService.board", () => {
     const s = new TurnService(failingPr({
       tickets: () => [ticket("BTL-1", { sessions: [sv("s1")] }), ticket("BTL-2")],
       ciUndelivered: () => [prCi, branchCi],
-      notices: () => [notice(prCi), notice(branchCi), { kind: "lessons_paused" }],
+      notices: () => [notice(prCi), notice(branchCi), { kind: "shared_mcp_failed", error: "x" }],
     }));
     const b = s.board(null);
     expect(b.items.find((i) => i.ticketKey === "BTL-1")?.turn).toMatchObject({ kind: "unattended", why: "ci_undelivered" });

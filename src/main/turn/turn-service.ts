@@ -68,7 +68,7 @@ export interface TurnServiceDeps {
   notices(): NowNotice[];
   reviews(): ReviewRequestRow[];
   reviewScope(): ReviewRequestScope;
-  /** lessonsRepo.repos() 的 slug ∪ ticket_prs 里出现过的 slug */
+  /** 记下的仓库 slug ∪ ticket_prs 里出现过的 slug */
   registeredSlugs(): string[];
   /** 不带 filter 的 board（首页）被取时调，做 R9 的补查。 */
   /** 切到首页时（turn:home-opened）：补查一次请你 review 的 PR。 */

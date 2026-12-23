@@ -6,7 +6,7 @@ import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unl
 import { join } from "node:path";
 import { MESSAGE_LIMIT, sanitizeTask, TASK_LIMIT } from "../../shared/control";
 import {
-  DONE_SUFFIX, MAIN_SUFFIX, MSG_SUFFIX, messageFileName, messageIdOf, TAKEN_SUFFIX, wakesTarget, isPreReviewResult, type MailboxFile,
+  DONE_SUFFIX, MAIN_SUFFIX, MSG_SUFFIX, messageFileName, messageIdOf, TAKEN_SUFFIX, wakesTarget, type MailboxFile,
 } from "../../shared/mailbox";
 import { PATROL_ETA_REASONS, type MailboxAttempt, type MailboxBlockReason, type MessageKind, type MessageScope, type MessageView, type Session } from "../../shared/types";
 import type { NewSessionMessage, SessionMessage, SessionMessagesRepo } from "../db/session-messages-repo";
@@ -318,7 +318,7 @@ export class Mailbox {
     this.fs = d.fs ?? realMailboxFs;
   }
 
-  /** 送达时调：按 ref 的前缀分发（汇报标成 answered、预审写 deliveredAt 之类）。 */
+  /** 送达时调：按 ref 的前缀分发（汇报标成 answered、之类）。 */
   on(prefix: string, fn: (m: SessionMessage) => void): void {
     this.handlers.set(prefix, fn);
   }
@@ -889,10 +889,9 @@ export class Mailbox {
       // 用户自己在对话 tab 里说的话不看这个：它就是用户在回答。
       // 判断完、确实在等用户时，自己的总控发来的指示也送（BTL-269 A2），每一条注明是不是在替用户回答。
       // 给总控的回复、它管的 session 的汇报也送（BTL-279：总控在等用户时一直收不到汇报），注明不是用户的回答。
-      // 预审结果也送（BTL-296：停在问用户的 session 12 小时后才收到结果，期间照样开了 PR、请了 review），注明不是用户的回答。
       // Shipherd 的别的消息接着等。
       list = queued.filter(
-        (m) => m.kind === "user" || ((waiting !== null || judgedLong) && (this.fromController(m, head) || this.forController(m, head) || isPreReviewResult(m))),
+        (m) => m.kind === "user" || ((waiting !== null || judgedLong) && (this.fromController(m, head) || this.forController(m, head))),
       );
       if (list.length === 0) {
         this.block(head, queued, held);

@@ -2,7 +2,7 @@
  * 栈式 PR（工作流 K，设计 addendum `2026-11-17-ws-k-stacks-design.md`）：本地维护的栈、整栈 rebase 的策略和界面用的视图。
  * 策略经契约 4.2 的三层（全局 → 产品 → 仓库）配置；本地写操作（autoRebase）默认关，对外动作另受 B 的开关控制。
  */
-import type { PolicyScope } from "./admission-policy";
+import type { PolicyScope } from "./policy-scope";
 
 export const STACK_MERGE_METHODS = ["auto", "squash", "merge"] as const;
 export type StackMergeMethod = (typeof STACK_MERGE_METHODS)[number];

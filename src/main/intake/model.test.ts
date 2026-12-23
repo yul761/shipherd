@@ -3,7 +3,7 @@ import type { ExecOptions, HeadlessExecResult } from "../handoff/headless-exec";
 import type { IncomingTicket } from "../../shared/intake";
 import { TASKS } from "../../shared/model-routing";
 import { classifyByModel, classifyPrompt, fetchFromTracker } from "./model";
-import type { ExecRun } from "../prereview/model";
+import type { ExecRun } from "../handoff/headless-exec";
 
 const route = { task: "intake_classify" as const, requestedTier: "mid" as const, actualModel: "fake-mid", fallbackFrom: null, degraded: false, sameModelReview: false };
 const ok = (value: unknown): HeadlessExecResult => ({ ok: true, value, rawText: "", result: {} as never, route });

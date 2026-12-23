@@ -43,14 +43,13 @@ describe("RoutingService", () => {
     expect(s.plan("needs_you")).toMatchObject({ mode: "legacy", model: "haiku" });
     expect(s.onFailure(null, "API Error: 402 Payment Required", 402, "needs_you")).toBeNull();
     expect(repo.unrecognized()).toHaveLength(1);
-    expect(s.lessonsBlockedUntil()).toBeNull();
   });
 
   it("an unknown error: suspected → listed → confirmed → recognised next time (acceptance 2)", async () => {
     const { s, repo } = setup([reg("M1", "mid"), reg("M2", "mid")]);
     const text = "Gateway: team allotment exhausted for org 42 (billing)";
     expect(classifyLimitDetailed({ text, apiStatus: null, now: 0 })).toBeNull();
-    const hit = s.onFailure("M1", text, null, "lesson_analyze");
+    const hit = s.onFailure("M1", text, null, "comment_classify");
     expect(hit).toMatchObject({ kind: "usage_limit" });
     expect(s.health.get("M1")).toMatchObject({ state: "limited", suspected: true });
     const [u] = repo.unrecognized();
@@ -65,12 +64,12 @@ describe("RoutingService", () => {
   it("correlated: the same model failing three times while another succeeds", () => {
     const { s, repo, tick } = setup([reg("M1", "mid"), reg("M2", "mid")]);
     const text = "something odd happened";
-    expect(s.onFailure("M1", text, null, "lesson_analyze")).toBeNull();
+    expect(s.onFailure("M1", text, null, "comment_classify")).toBeNull();
     tick(10);
     s.onSuccess("M2", Date.now());
     tick(10);
-    expect(s.onFailure("M1", text, null, "lesson_analyze")).toBeNull();
-    expect(s.onFailure("M1", text, null, "lesson_analyze")).toMatchObject({ kind: "usage_limit" });
+    expect(s.onFailure("M1", text, null, "comment_classify")).toBeNull();
+    expect(s.onFailure("M1", text, null, "comment_classify")).toMatchObject({ kind: "usage_limit" });
     expect(repo.unrecognized()[0]).toMatchObject({ signal: "correlated" });
   });
 
@@ -105,21 +104,13 @@ describe("RoutingService", () => {
     expect(s.health.usable("M")).toBe(false);
   });
 
-  it("lessons gate closes only when lesson_analyze can run nowhere", () => {
-    const { s } = setup([reg("M", "mid"), reg("L", "low")]);
-    s.onLimit("M", { kind: "rate_limit", resetsAt: null, message: "x" }, { task: null, accountLevel: false });
-    expect(s.lessonsBlockedUntil()).toBeNull();
-    s.onLimit("L", { kind: "rate_limit", resetsAt: null, message: "x" }, { task: null, accountLevel: false });
-    expect(s.lessonsBlockedUntil()).not.toBeNull();
-  });
-
   it("Now-page attention: limited models and fallbacks in the last hour, only when configured", () => {
     expect(setup().s.attention()).toBeNull();
     const { s, tick } = setup([reg("H", "high"), reg("M", "mid")]);
     expect(s.attention()).toBeNull();
-    s.event("fallback", { task: "pr_brief", model: "H", toModel: "M" });
+    s.event("fallback", { task: "intake_fetch", model: "H", toModel: "M" });
     tick(2 * 3_600_000);
-    s.event("fallback", { task: "pr_brief", model: "H", toModel: "M" });
+    s.event("fallback", { task: "intake_fetch", model: "H", toModel: "M" });
     s.onLimit("H", { kind: "rate_limit", resetsAt: null, message: "x" }, { task: null, accountLevel: false });
     expect(s.attention()).toEqual({ limited: ["H"], fallbacks: 1 });
   });
@@ -163,7 +154,7 @@ describe("RoutingService", () => {
     repo.upsertModel(reg("M", "mid"));
     const usage = new UsageRepo(db);
     let now = Date.UTC(2026, 10, 30, 12);
-    usage.record([{ messageId: "a", at: now - 1000, sessionId: null, agentId: null, source: "headless", job: "lessons", model: "M", task: "lesson_analyze", input: 1, cacheWrite5m: 0, cacheWrite1h: 0, cacheRead: 0, output: 1, context: 0, costUsd: 50 }]);
+    usage.record([{ messageId: "a", at: now - 1000, sessionId: null, agentId: null, source: "headless", job: "comments", model: "M", task: "comment_classify", input: 1, cacheWrite5m: 0, cacheWrite1h: 0, cacheRead: 0, output: 1, context: 0, costUsd: 50 }]);
     const timers: { fn: () => void; ms: number }[] = [];
     let changes = 0;
     const s = new RoutingService({
@@ -175,14 +166,14 @@ describe("RoutingService", () => {
       onChange: () => void changes++,
     });
     const end = s.spend().periodEnd; // 周期按本地时间算
-    expect(s.plan("lesson_analyze")).toMatchObject({ mode: "wait", until: end });
+    expect(s.plan("comment_classify")).toMatchObject({ mode: "wait", until: end });
     const t = timers.at(-1)!;
     expect(t.ms).toBeLessThanOrEqual(86_400_000);
     now = end + 2_000;
     const before = changes;
     t.fn();
     expect(changes).toBeGreaterThan(before);
-    expect(s.plan("lesson_analyze")).toMatchObject({ mode: "routed" });
+    expect(s.plan("comment_classify")).toMatchObject({ mode: "routed" });
   });
 
   it("manual probe recovers a model", async () => {
@@ -252,7 +243,7 @@ describe("RoutingService", () => {
     expect(parseMaxConcurrent('{"high":1,"mid":0,"low":2.5}')).toEqual({ high: 1 });
     const { s } = setup([], { effort: '{"needs_you":"low","mid":"medium"}', maxConcurrent: '{"high":1}' });
     expect(s.effortFor("needs_you", "low")).toBe("low");
-    expect(s.effortFor("pr_brief", "mid")).toBe("medium");
+    expect(s.effortFor("comment_classify", "mid")).toBe("medium");
     expect(s.effortFor("model_probe", null)).toBe("low");
     const r1 = await s.acquire("high");
     let second = false;
@@ -271,8 +262,8 @@ describe("RoutingService", () => {
 describe("RoutingService.plan minLevel (workstream L)", () => {
   it("treats only the requested tier as soft, so fallback tasks step down one tier", () => {
     const { s } = setup([reg("H1", "high"), reg("M1", "mid"), reg("L1", "low")]);
-    expect(s.plan("lesson_analyze")).toMatchObject({ mode: "routed", candidates: [{ model: "M1" }, { model: "L1" }] });
-    const p = s.plan("lesson_analyze", { minLevel: "soft" });
+    expect(s.plan("comment_classify")).toMatchObject({ mode: "routed", candidates: [{ model: "M1" }, { model: "L1" }] });
+    const p = s.plan("comment_classify", { minLevel: "soft" });
     expect(p).toMatchObject({ mode: "routed", requestedTier: "mid" });
     expect(p.mode === "routed" && p.candidates.map((c) => c.model)).toEqual(["L1"]);
   });

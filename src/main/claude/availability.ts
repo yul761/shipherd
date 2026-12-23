@@ -1,15 +1,12 @@
-import type { AvailabilityHit, AvailabilityView, LessonsPause, LessonsPauseReason } from "../../shared/availability";
+import type { AvailabilityHit, AvailabilityView } from "../../shared/availability";
 import type { AvailabilityRepo, StoredAvailability } from "../db/availability-repo";
 import { isPauseKind } from "./limits";
 
 export const RESUME_SLACK_MS = 60_000;
 export const BACKOFF_MINUTES = [10, 20, 40, 80, 120];
 export const HIT_DEDUPE_MS = 60_000;
-export const MODEL_RETRY_MS = 3_600_000;
 /** setTimeout 的上限：更大的延时会溢出并立刻触发。 */
 const MAX_TIMER_MS = 2 ** 31 - 1;
-
-export type LessonsGate = { paused: false } | { paused: true; reason: LessonsPauseReason; until: number | null; message: string | null };
 
 export interface ClaudeAvailabilityDeps {
   repo: AvailabilityRepo;
@@ -20,9 +17,12 @@ export interface ClaudeAvailabilityDeps {
   log?: (msg: string, err?: unknown) => void;
 }
 
-/** Claude 账号的可用状态：限流 / 模型不可用的记录、复盘队列的暂停和自动恢复。 */
+/** 模型不可用以后过多久再试它（路由的健康状态用）。 */
+export const MODEL_RETRY_MS = 3_600_000;
+
+/** Claude 账号的可用状态：限流和模型不可用的记录、到点自动恢复。模型不可用只记成最近一次，不当作账号受限。 */
 export class ClaudeAvailability {
-  private s: StoredAvailability = { current: null, lastHit: null, retryAt: null, backoffStep: 0, lessonsPause: null };
+  private s: StoredAvailability = { current: null, lastHit: null, retryAt: null, backoffStep: 0 };
   private timer: unknown = null;
   private subs = new Set<() => void>();
   private setTimer: (fn: () => void, ms: number) => unknown;
@@ -35,10 +35,7 @@ export class ClaudeAvailability {
     this.log = d.log ?? (() => undefined);
     const stored = d.repo.load();
     if (stored) this.s = stored;
-    const now = d.now();
-    const p = this.s.lessonsPause;
-    const expired = (this.s.retryAt !== null && this.s.retryAt <= now) || (p !== null && p.reason !== "manual" && p.until !== null && p.until <= now);
-    if (expired) {
+    if (this.s.retryAt !== null && this.s.retryAt <= d.now()) {
       this.clearAuto();
       this.persist(false);
     }
@@ -65,13 +62,6 @@ export class ClaudeAvailability {
       this.s.current = h;
       this.s.lastHit = h;
       this.s.retryAt = retryAt;
-      this.setPause("limit", now, retryAt);
-    } else if (h.job === "lessons") {
-      const retryAt = now + MODEL_RETRY_MS;
-      this.s.current = h;
-      this.s.lastHit = h;
-      this.s.retryAt = retryAt;
-      this.setPause("model", now, retryAt);
     } else {
       this.s.lastHit = h;
     }
@@ -79,59 +69,22 @@ export class ClaudeAvailability {
   }
 
   /**
-   * 一次成功：清掉限流 / 模型不可用的暂停。运行开始得比当前这次撞限还早（startedAt < current.at）时，它的成功说明不了现在，什么都不改。
-   * 撞限时给了重置时间、还没到（resetsAt 或 retryAt 在将来）：只有 lessons 自己的成功才清，别的 job（judge 等，可能用的是别的模型 / 额度）不清。
+   * 一次成功：清掉限流。运行开始得比当前这次撞限还早（startedAt < current.at）时，它的成功说明不了现在，什么都不改。
+   * 撞限时给了重置时间、还没到（resetsAt 或 retryAt 在将来）：不清（这次成功用的可能是别的模型 / 额度）。
    */
-  noteSuccess(startedAt: number, job: string | null): void {
+  noteSuccess(startedAt: number): void {
     const s = this.s;
     if (s.current !== null && startedAt < s.current.at) return;
     const resetsAt = s.current?.resetsAt ?? null;
-    if (job !== "lessons" && resetsAt !== null && Math.max(resetsAt, s.retryAt ?? 0) > this.d.now()) return;
-    const keepModel = s.lessonsPause?.reason === "model" && job !== "lessons";
-    let changed = false;
-    if (s.current !== null && !(keepModel && s.current.kind === "model_unavailable")) {
-      s.current = null;
-      changed = true;
-    }
-    if (s.retryAt !== null && !keepModel) {
-      s.retryAt = null;
-      changed = true;
-    }
-    if (s.lessonsPause?.reason === "limit" || (s.lessonsPause?.reason === "model" && job === "lessons")) {
-      s.lessonsPause = null;
-      changed = true;
-    }
-    if (s.backoffStep !== 0) {
-      s.backoffStep = 0;
-      changed = true;
-    }
-    if (changed) this.commit();
-  }
-
-  lessonsGate(now: number): LessonsGate {
-    const p = this.s.lessonsPause;
-    if (p === null || (p.until !== null && p.until <= now)) return { paused: false };
-    if (p.reason === "manual") return { paused: true, reason: "manual", until: null, message: null };
-    return { paused: true, reason: p.reason, until: p.until, message: this.s.current?.message ?? this.s.lastHit?.message ?? null };
-  }
-
-  pauseLessons(): void {
-    this.s.lessonsPause = { reason: "manual", since: this.d.now(), until: null };
-    this.commit();
-  }
-
-  resumeLessons(): void {
-    this.s.current = null;
-    this.s.retryAt = null;
-    this.s.lessonsPause = null;
-    this.s.backoffStep = 0;
+    if (resetsAt !== null && Math.max(resetsAt, s.retryAt ?? 0) > this.d.now()) return;
+    if (s.current === null && s.retryAt === null && s.backoffStep === 0) return;
+    this.s = { ...s, current: null, retryAt: null, backoffStep: 0 };
     this.commit();
   }
 
   view(): AvailabilityView {
     const c = this.s.current;
-    const state = c === null ? "ok" : isPauseKind(c.kind) ? "limited" : "model_unavailable";
-    return { state, current: c, lastHit: this.s.lastHit, retryAt: this.s.retryAt, lessonsPause: this.s.lessonsPause };
+    return { state: c === null ? "ok" : "limited", current: c, lastHit: this.s.lastHit, retryAt: this.s.retryAt };
   }
 
   subscribe(fn: () => void): () => void {
@@ -143,17 +96,9 @@ export class ClaudeAvailability {
     this.disarm();
   }
 
-  /** 手动暂停优先：限流 / 模型的暂停不覆盖它。 */
-  private setPause(reason: LessonsPauseReason, since: number, until: number): void {
-    if (this.s.lessonsPause?.reason === "manual") return;
-    const p: LessonsPause = { reason, since, until };
-    this.s.lessonsPause = p;
-  }
-
   private clearAuto(): void {
     this.s.current = null;
     this.s.retryAt = null;
-    if (this.s.lessonsPause?.reason !== "manual") this.s.lessonsPause = null;
   }
 
   private disarm(): void {

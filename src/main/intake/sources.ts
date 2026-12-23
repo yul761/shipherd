@@ -3,7 +3,7 @@
 import { readFile } from "node:fs/promises";
 import type { IncomingTicket } from "../../shared/intake";
 import { fetchFromTracker } from "./model";
-import type { ExecRun } from "../prereview/model";
+import type { ExecRun } from "../handoff/headless-exec";
 
 export interface IntakeSource {
   kind: "file" | "tracker";

@@ -1,15 +1,13 @@
 import { useState, type ReactNode } from "react";
 import type { IntakeEffect } from "../../../shared/intake";
 import type { LoopEffect } from "../../../shared/loop";
-import type { ReviewEffectView, ReviewGroupStats } from "../../../shared/review-effect";
 import { INTERRUPT_CATEGORIES, type CompareSide, type GroupMetrics, type KeyCount, type MetricsOverview, type TrendPoint } from "../../../shared/metrics";
-import { api, reviewLessonsUi } from "../api";
+import { api } from "../api";
 import {
   barWidths, compare, comparisonText, DAY_CHOICES, DASH, fmtDay, fmtDuration, fmtNumber, fmtTokens, fmtUsd,
   groupName, interventionName, interventionRows, lineGeometry, spendName,
 } from "../effect-view";
 import { EFFECT_TABS, type EffectTabId } from "../shipherd-self-view";
-import { dayString, enoughSample } from "../review-view";
 import { S } from "../strings";
 import { useStateRefetch } from "./useStateRefetch";
 import { IntakeEffectSection } from "./IntakeQueue";
@@ -55,7 +53,7 @@ export function Cards({ o }: { o: MetricsOverview }) {
       />
       <Card
         testId="effect-card-comments" title={E().cardComments} value={fmtNumber(comments)}
-        sub={E().cardCommentsSub(fmtNumber(b.commentsHuman), fmtNumber(b.commentsCopilot), fmtNumber(b.commentsAvoidable))}
+        sub={E().cardCommentsSub(fmtNumber(b.commentsHuman), fmtNumber(b.commentsCopilot))}
         mine={comments} base={base && { value: baseComments, text: fmtNumber(baseComments) }}
       />
       <Card
@@ -370,76 +368,6 @@ export function LoopEffectSection({ e }: { e: LoopEffect }) {
   );
 }
 
-const RV = () => S.rv;
-
-function ReviewGroupRow({ label, g }: { label: string; g: ReviewGroupStats }) {
-  const ok = enoughSample(g);
-  return (
-    <tr>
-      <th scope="row">{label}</th>
-      <td>{fmtNumber(g.prs, 0)}</td>
-      {ok ? (
-        <>
-          <td>{fmtNumber(g.humanComments)}</td>
-          <td>{fmtNumber(g.rounds)}</td>
-          <td>{fmtDuration(g.firstReviewMs)}</td>
-          <td>{fmtDuration(g.submitToMergeMs)}</td>
-        </>
-      ) : <td colSpan={4} className="muted">{RV().effSmall}</td>}
-    </tr>
-  );
-}
-
-/** Review 效果（工作流 G）：每 PR 的可避免评论按周、Shipherd 和其他 PR / 带不带简报的对比、规矩上线前后、评论落点。 */
-export function ReviewEffectSection({ v }: { v: ReviewEffectView }) {
-  // 预审和复盘停用（BTL-308）：简报（预审产出的）分组、规矩上线前后、评论落点（按规矩归类）都不显示，只留每周趋势和 Shipherd / 其他 PR 对比。
-  const reviewLessons = reviewLessonsUi();
-  const points = v.weeks.map((w) => ({ start: dayString(w.weekStart), prs: w.prs, perPr: w.perPr }));
-  const cols = RV().effCols;
-  return (
-    <section className="effect-section" data-testid="effect-review">
-      <h3>{RV().effTitle}</h3>
-      <p className="muted">{RV().effIntro}</p>
-      <div className="effect-trends">
-        <TrendChart title={RV().effWeeks} points={points} value={(p) => p.perPr} format={(x) => fmtNumber(x)} readout={RV().effWeekPoint} />
-      </div>
-      <h4>{RV().effGroups}</h4>
-      <table className="ticket-table" data-testid="effect-review-groups">
-        <thead>
-          <tr><th>{cols.group}</th><th>{cols.prs}</th><th>{cols.comments}</th><th>{cols.rounds}</th><th>{cols.firstReview}</th><th>{cols.toMerge}</th></tr>
-        </thead>
-        <tbody>
-          <ReviewGroupRow label={RV().effGroup.shipherd} g={v.shipherd} />
-          <ReviewGroupRow label={RV().effGroup.others} g={v.others} />
-          {reviewLessons && <ReviewGroupRow label={RV().effGroup.withBrief} g={v.withBrief} />}
-          {reviewLessons && <ReviewGroupRow label={RV().effGroup.withoutBrief} g={v.withoutBrief} />}
-        </tbody>
-      </table>
-      {reviewLessons && <>
-      <h4>{RV().effLessons}</h4>
-      {v.lessons.length === 0 ? <p className="muted">{RV().effLessonsNone}</p> : (
-        <table className="ticket-table" data-testid="effect-review-lessons">
-          <thead>
-            <tr><th>{RV().effLessonCols.text}</th><th>{RV().effLessonCols.confirmed}</th><th>{RV().effLessonCols.before}</th><th>{RV().effLessonCols.after}</th></tr>
-          </thead>
-          <tbody>
-            {v.lessons.map((l) => (
-              <tr key={l.lessonId}>
-                <td>{l.text}</td>
-                <td>{dateText(l.confirmedAt)}</td>
-                <td>{fmtNumber(l.before.perPr)} <span className="muted">({l.before.prs})</span></td>
-                <td>{fmtNumber(l.after.perPr)} <span className="muted">({l.after.prs})</span></td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
-      <p className="muted" data-testid="effect-review-landing">{RV().effLanding(v.landing.confirmedBefore, v.landing.notYet, v.landing.unattributed)}</p>
-      </>}
-    </section>
-  );
-}
-
 /** 概况 tab：基线说明；一个 Shipherd 的 PR 都没有时的空状态。 */
 export function EffectOverview({ o }: { o: MetricsOverview }) {
   return (
@@ -484,13 +412,12 @@ export function EffectReworkTab({ o }: { o: MetricsOverview }) {
   );
 }
 
-/** 自动化的效果 tab：自动改、review、接单三块，谁的数据到了就先显示谁；都还没到就是「加载中」。 */
-export function EffectAutomationTab({ loop, review, intake }: { loop: LoopEffect | null; review: ReviewEffectView | null; intake: IntakeEffect | null }) {
-  if (!loop && !review && !intake) return <p className="empty">{S.loading}</p>;
+/** 自动化的效果 tab：自动改、接单两块，谁的数据到了就先显示谁；都还没到就是「加载中」。 */
+export function EffectAutomationTab({ loop, intake }: { loop: LoopEffect | null; intake: IntakeEffect | null }) {
+  if (!loop && !intake) return <p className="empty">{S.loading}</p>;
   return (
     <>
       {loop && <LoopEffectSection e={loop} />}
-      {review && <ReviewEffectSection v={review} />}
       {intake && <IntakeEffectSection e={intake} />}
     </>
   );
@@ -501,7 +428,6 @@ export function EffectPage() {
   const [days, setDays] = useState<number>(30);
   const o = useStateRefetch(`metrics:${days}`, () => api.metrics(days));
   const loop = useStateRefetch(`loop-effect:${days}`, () => api.loopEffect(days));
-  const review = useStateRefetch(`review-effect:${days}`, () => api.reviewEffect(days));
   const intake = useStateRefetch(`intake-effect:${days}`, () => api.intakeEffect(days));
   const loading = <p className="empty">{S.loading}</p>;
   const content: Record<EffectTabId, ReactNode> = {
@@ -509,7 +435,7 @@ export function EffectPage() {
     trend: o ? <EffectTrendTab o={o} /> : loading,
     spend: o ? <EffectSpendTab o={o} /> : loading,
     rework: o ? <EffectReworkTab o={o} /> : loading,
-    automation: <EffectAutomationTab loop={loop} review={review} intake={intake} />,
+    automation: <EffectAutomationTab loop={loop} intake={intake} />,
   };
   const tabs: PageTab[] = EFFECT_TABS.map((id) => ({ id, label: S.lay.effectTabs[id], content: content[id] }));
   return (

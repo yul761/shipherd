@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import { tempDir } from "../main/test-utils";
-import { classifyBypass, classifyGateCommand, classifyPrState, classifyPush, classifyShip, gatePrCreate, HOOK_PREFILTER_WORDS } from "./gate-command";
+import { classifyGateCommand, classifyPrState, classifyPush, classifyShip, gatePrCreate, HOOK_PREFILTER_WORDS } from "./gate-command";
 import { PREFILTER_MAX_CHARS, PREFILTER_READ_CHUNK, PREFILTER_READ_TIMEOUT_SEC, prefilterBashHook } from "./hook-prefilter";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -26,9 +26,9 @@ function testFiles(): string[] {
   return out;
 }
 
-/** 分类函数里有任何一个认得出这条命令（PreToolUse 的闸门和 push 前检查，加上 PostToolUse 用的两个）。 */
+/** 分类函数里有任何一个认得出这条命令（PreToolUse 的闸门，加上 PostToolUse 用的两个）。 */
 const recognised = (c: string): boolean =>
-  classifyGateCommand(c) !== null || gatePrCreate(c) !== null || classifyPush(c) !== null || classifyBypass(c).length > 0 || classifyShip(c).length > 0 || classifyPrState(c).length > 0;
+  classifyGateCommand(c) !== null || gatePrCreate(c) !== null || classifyPush(c) !== null || classifyShip(c).length > 0 || classifyPrState(c).length > 0;
 
 /** Claude Code 的 PreToolUse 输入（Windows 的路径带反斜杠）。 */
 const payload = (command: string) =>
@@ -114,10 +114,7 @@ describe("prefilterBashHook (BTL-292)", () => {
   });
 
   it.runIf(hasShell)("needs every word: each one alone is what lets a recognised command through", () => {
-    const only: Record<string, string> = {
-      git: "git push origin main", gh: "gh pr merge 12", HUSKY: "export HUSKY=0", LEFTHOOK: "export LEFTHOOK=0", SKIP: "export SKIP=lint",
-      SHIPHERD: "unset SHIPHERD_SESSION", ".shipherd": "rm ~/.shipherd/checks/snapshot.json", ".claude": "rm /w/.claude/settings.json",
-    };
+    const only: Record<string, string> = { git: "git push origin main", gh: "gh pr merge 12" };
     expect(Object.keys(only).sort()).toEqual([...HOOK_PREFILTER_WORDS].sort());
     for (const [w, c] of Object.entries(only)) {
       expect(recognised(c), c).toBe(true);
@@ -127,14 +124,13 @@ describe("prefilterBashHook (BTL-292)", () => {
   });
 
   it("never has two backslashes in a row (Windows hands the command to Git Bash through a command line that folds them)", () => {
-    expect(prefilterBashHook('"C:/Program Files/Shipherd/shipherd-hook.exe" gate+check-push')).not.toContain("\\\\");
+    expect(prefilterBashHook('"C:/Program Files/Shipherd/shipherd-hook.exe" gate+ship')).not.toContain("\\\\");
   });
 
   it.runIf(hasShell)("starts the hook for quoted, escaped and multi-line spellings it cannot read in the shell", () => {
     const tricky = [
       "g''it push origin main", 'g""it merge feat', "g\\it push", '"git" push', "'gh' pr merge 12", "git\\\npush",
-      "cd /w &&\n git push", "echo ok; git push", "HUSKY=0 npm run commit", "SKIP=lint pre-commit run", "export LEFTHOOK=0",
-      "rm ~/.shipherd/checks/snapshot.json", "echo {} > .claude/settings.json", "unset SHIPHERD_SESSION", "cat 'a b' && ls",
+      "cd /w &&\n git push", "echo ok; git push", "cat 'a b' && ls",
       "C:\\tools\\x.exe", "printf '%s' \"$X\"",
     ];
     const ran = runsHook(tricky.map(payload));
@@ -274,7 +270,7 @@ describe("prefilterBashHook (BTL-292)", () => {
   });
 
   it("feeds the hook through a pipe, not a here-doc (no temp file to fail on, the command never touches the disk)", () => {
-    expect(prefilterBashHook('"C:/Program Files/Shipherd/shipherd-hook.exe" gate+check-push')).not.toContain("<<");
+    expect(prefilterBashHook('"C:/Program Files/Shipherd/shipherd-hook.exe" gate+ship')).not.toContain("<<");
   });
 
   it.runIf(hasShell)("passes the hook's exit code through", () => {

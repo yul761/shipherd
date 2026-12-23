@@ -4,26 +4,15 @@ import { join } from "node:path";
 import { capModel, familyOf } from "../../shared/default-model";
 import type { Lang } from "../../shared/i18n";
 import { SUBAGENT_MODEL_DEFAULT } from "./spawn";
-import type { SessionLesson } from "../../shared/lessons";
-
-/** 说明里写不下全文的规矩（BTL-274）：索引一行，全文在旁边的文件里、也能用 lessons 工具查，编辑匹配的文件时 hook 补送。 */
-export interface GuideIndex {
-  rows: { id: number; label: string; title: string; globs: string[]; lang: string | null }[];
-  /** 索引也放不下的条数。 */
-  more: number;
-  /** 所有没写全文的规矩（全文文件用）。 */
-  rest: { id: number; label: string; text: string; why: string; globs: string[]; lang: string | null }[];
-}
 
 /**
- * ticket：ticket session 和修复 session；coordinator：feature 总控；shipherd：Shipherd 总控（BTL-190 第 5 点），只看不建。lessons：复盘分析 session（看一次复盘运行），没有 Shipherd 的 MCP 工具，也不会被换新。
+ * ticket：ticket session 和修复 session；coordinator：feature 总控；shipherd：Shipherd 总控（BTL-190 第 5 点），只看不建。
  */
-export type GuideKind = "ticket" | "coordinator" | "shipherd" | "lessons";
+export type GuideKind = "ticket" | "coordinator" | "shipherd";
 
 /** 每段一个函数，按语言返回一段文字（返回 null 表示这个 kind 不需要）；后续计划往里加段落。 */
-/** 段落按开关取舍用的（BTL-308）：reviewLessons 是预审和复盘的内部开关。 */
+/** 段落取舍、措辞要看的设置。 */
 export interface GuideSwitches {
-  reviewLessons: boolean;
   /** 设置里的默认模型；没设是空字符串。 */
   defaultModel: string;
 }
@@ -48,9 +37,9 @@ function subagentLine(zh: boolean, def: string): string {
 }
 
 export const GUIDE_SECTIONS: Array<(lang: Lang, kind: GuideKind, sw: GuideSwitches) => string | null> = [
-  // Shipherd 总控和复盘分析 session 不 push，没有自己的 PR。
+  // Shipherd 总控不 push，没有自己的 PR。
   (lang, kind) =>
-    kind === "shipherd" || kind === "lessons"
+    kind === "shipherd"
       ? null
       : lang === "zh"
       ? "Shipherd 会在后台盯着你的 PR 和 CI。push 之后不要循环查 CI（不要 gh run watch、gh pr checks --watch、sleep 轮询），直接结束这一轮；CI 跑完后 Shipherd 会把结果发给你。"
@@ -71,9 +60,9 @@ export const GUIDE_SECTIONS: Array<(lang: Lang, kind: GuideKind, sw: GuideSwitch
       ? "用 start_session 开子 session 时一般不用传 model；范围小、目标明确的活可以传 sonnet。"
       : "When you open a child session with start_session you can usually leave model out; small, well-defined work can take sonnet.";
   },
-  // 提问和汇报（BTL-190 第 2+3 点）：有 shipherd-sessions 的 session 都有 ask_user 和 report；Shipherd 总控的写在它自己那一段里，复盘分析 session 没有这些工具。
+  // 提问和汇报（BTL-190 第 2+3 点）：有 shipherd-sessions 的 session 都有 ask_user 和 report；Shipherd 总控的写在它自己那一段里。
   (lang, kind) =>
-    kind === "shipherd" || kind === "lessons"
+    kind === "shipherd"
       ? null
       : lang === "zh"
       ? "需要用户回答一个具体的问题、做一个决定时，调用 shipherd-sessions 的 ask_user（问题、可选的几个选项、背景），然后结束这一轮，等回答送进来；" +
@@ -82,7 +71,7 @@ export const GUIDE_SECTIONS: Array<(lang: Lang, kind: GuideKind, sw: GuideSwitch
         "Do not use it for \"shall I continue?\" or \"anything else?\"; when you are done, just stop. When you finish a piece of work or get blocked, send one line with report (kind done or blocked) and your coordinator will get it; use progress for updates along the way.",
   // feature 总控：子 session 的问题和汇报 Shipherd 已经处理了。
   (lang, kind) =>
-    kind === "ticket" || kind === "shipherd" || kind === "lessons"
+    kind === "ticket" || kind === "shipherd"
       ? null
       : lang === "zh"
         ? "子 session 用 ask_user 提的问题会直接摆在用户面前，不用你再转述一遍；它们 done / blocked 的汇报会在你停下来时自动送到。"
@@ -148,38 +137,26 @@ export const GUIDE_SECTIONS: Array<(lang: Lang, kind: GuideKind, sw: GuideSwitch
       : lang === "zh"
         ? "做完自我 review（code-review 这类 skill）以后，用 report（kind 用 progress）一句话说明找到了什么、改了什么；Shipherd 会把它放进这个 PR 的进度时间线。"
         : "After you finish a self-review (a skill like code-review), send one line with report (kind progress) saying what you found and what you changed; Shipherd puts it on this PR's progress timeline.",
-  // 换新：复盘分析 session 之外的都可能被换新（它也没有记忆工具）。
-  (lang, kind) =>
-    kind === "lessons"
-      ? null
-      : lang === "zh"
+  // 换新：所有 session 都可能被换新。
+  (lang) =>
+    lang === "zh"
       ? "上下文太长时 Shipherd 会替你写 handoff、清空、再让你从记忆里接上，这时按它的话做就行。重要的决定和约定随时用 remember 写进记忆。"
       : "Shipherd may refresh a session whose context grows too long: it writes a handoff for you, clears the session, and has you pick up from memory; just follow what it says. Save important decisions and agreements to memory with remember as you go.",
-  // 预审看得见、查得到（BTL-271）：两级总控。预审停用时（BTL-308）不写。
-  (lang, kind, sw) =>
-    (kind !== "coordinator" && kind !== "shipherd") || !sw.reviewLessons
-      ? null
-      : lang === "zh"
-        ? "预审的状态在 list_tickets、list_sessions、list_prs 的 preReview 里（queued / paused / running 是在等预审，不是在等 CI）。" +
-          "用户问预审了没有、结果怎样，用 pre_review_status（ticket 或 pr）；要重新预审用 pre_review_run；预审排着不动时用 pre_review_queue 看谁在跑、谁在排、为什么停着；要取消或提前一次，用 pre_review_queue_act（会作废已经花了额度的预审，要用户确认）。"
-        : "Pre-review state is in preReview on list_tickets, list_sessions and list_prs (queued, paused or running means it is waiting on pre-review, not on CI). " +
-          "When the user asks whether something was pre-reviewed or how it went, use pre_review_status (ticket or pr); to pre-review again, use pre_review_run; when pre-reviews are not moving, pre_review_queue shows what is running, what is queued and why it is stopped; to cancel one or move it forward, use pre_review_queue_act (it throws away a pre-review that already spent quota, so the user confirms it).",
   // 工作流程（BTL-273）：两级总控能看、能设。epic 总控只能改自己的 epic 和它的 ticket。
-  (lang, kind, sw) =>
+  (lang, kind) =>
     kind !== "coordinator" && kind !== "shipherd"
       ? null
       : lang === "zh"
-        ? `用户想定 ticket 的做法（写完直接合、${sw.reviewLessons ? "要不要预审、" : ""}要不要 Copilot review、谁来合并）时，用 get_workflow 看现在的流程，list_workflow_presets 看能用的步骤和预设，set_workflow 设好。` +
+        ? `用户想定 ticket 的做法（写完直接合、要不要 Copilot review、谁来合并）时，用 get_workflow 看现在的流程，list_workflow_presets 看能用的步骤和预设，set_workflow 设好。` +
           "流程按 全局 → 产品/仓库 → epic → ticket 一层层覆盖；Shipherd 会按流程提醒 session 下一步，开 PR、合并的顺序不对会被拦住。" +
           "流程里没有合并这一步时，由用户自己合，你也别合。" +
           (kind === "coordinator" ? "你只能改这个 epic 和它的 ticket；全局、产品、仓库那几层要在全局总控里改。" : "")
-        : `When the user wants to decide how tickets get done (merge right after writing, ${sw.reviewLessons ? "whether to pre-review, " : ""}whether Copilot reviews, who merges), check the current one with get_workflow, see the steps and presets with list_workflow_presets, and set it with set_workflow. ` +
+        : `When the user wants to decide how tickets get done (merge right after writing, whether Copilot reviews, who merges), check the current one with get_workflow, see the steps and presets with list_workflow_presets, and set it with set_workflow. ` +
           "Workflows layer global → product/repo → epic → ticket, each overriding the one before; Shipherd nudges sessions to the next step and stops a PR or merge that comes out of order. " +
           "When a workflow has no merge step, the user merges; don't merge it yourself." +
           (kind === "coordinator" ? " You can change only this epic and its tickets; the global, product and repo layers are changed from the global control." : ""),
   // 大脑账本（BTL-280 第 2 步）：有 shipherd-sessions 的三种 session 都有 brain_search、brain_why、brain_remember。
   (lang, kind) => {
-    if (kind === "lessons") return null;
     const zh = lang === "zh";
     const where =
       kind === "ticket" ? (zh ? "ticket、epic 或 product（你自己的）" : "ticket, epic or product (your own)")
@@ -198,97 +175,15 @@ export const GUIDE_SECTIONS: Array<(lang: Lang, kind: GuideKind, sw: GuideSwitch
 export interface GuideOptions {
   /** 设置里的默认模型（BTL-311）。 */
   defaultModel?: string;
-  /** 原则的案例文件（有原则行时）。 */
-  casesFile?: string;
-  /** 写不下全文的规矩（BTL-274）。 */
-  index?: GuideIndex;
-  /** 没写全文的规矩的全文文件（有 index 时 writeSessionGuide 写）。 */
-  restFile?: string;
-  /** 这个 session 有 lessons 工具（ticket session 有，修复 session 没有 Shipherd 的 MCP）。 */
-  lessonsTool?: boolean;
-  /** 编辑时补送的 hook 装着（没装时不写「会补送」，否则是假话）。 */
-  drip?: boolean;
-  /** 有自动预审（G）时才写「开 PR 之前会自动跑一次预审」；没有时不写，否则是假话。 */
-  preReview?: boolean;
-  /** 预审和复盘的内部开关（BTL-308）：false 时总控的预审段落、流程段里的「要不要预审」都不写。不给当作开着。 */
-  reviewLessons?: boolean;
-  /** 仓库相关的几行（WS-M I 的 watcher 规定），放在最后。 */
+  /** 仓库相关的几行（WS-M I 的 watcher 规定、工作流程），放在最后。 */
   extra?: string[];
-  /** 仓库档案（工作流 E2）：在规矩后面、extra 前面，只给 ticket session。 */
-  profile?: string;
 }
 
-/** 仓库档案（工作流 E2，7.8）：只给 ticket session 和修复 session，只有这个 ticket 的仓库；文字已经按字数上限排好。 */
-function profileSection(lang: Lang, kind: GuideKind, profile: string): string | null {
-  if (kind !== "ticket" || !profile.trim()) return null;
-  const head =
-    lang === "zh"
-      ? "下面是 Shipherd 扫描到的仓库现状：装依赖、跑测试、lint、类型检查时优先用这些仓库自己的命令，不要自己猜。"
-      : "Below is what Shipherd found about the repo: when you install, run tests, lint or type check, use the repo's own commands listed here instead of guessing.";
-  return `${head}\n\n${profile.trim()}`;
-}
-
-const scopeText = (zh: boolean, globs: readonly string[], lang: string | null): string => {
-  const parts = [...(globs.length ? [globs.join(", ")] : []), ...(lang ? [lang] : [])];
-  return parts.length ? (zh ? `（范围：${parts.join(" · ")}）` : ` (scope: ${parts.join(" · ")})`) : zh ? "（整个仓库）" : " (whole repo)";
-};
-
-/** 用户确认过的规矩，只给 ticket session 和修复 session。全文写不下的列成索引（BTL-274）：一条都不静默丢。 */
-function lessonsSection(lang: Lang, kind: GuideKind, lessons: SessionLesson[], opts: GuideOptions): string | null {
-  const index = opts.index && (opts.index.rows.length > 0 || opts.index.more > 0) ? opts.index : null;
-  if (kind !== "ticket" || (lessons.length === 0 && !index)) return null;
-  const zh = lang === "zh";
-  const head = zh
-    ? "下面是从这个仓库以前的 review 里总结出来、用户确认过的规矩。写代码时就照着做；做自我 review 时逐条对照，在 report 里写明对照的结果（哪几条相关、有没有违反、改了什么）。"
-    : "Below are rules distilled from this repo's earlier reviews and confirmed by the user. Follow them when you write code; in your self-review, check against them one by one, and say in your report what you found (which ones apply, whether any was violated, what you changed).";
-  const lines = lessons.map((l) => (l.cases?.length ? `- [${l.label}] ${l.text} ${zh ? `（${l.cases.length} 个案例）` : `(${l.cases.length} cases)`}` : `- [${l.label}] ${l.text}`));
-  const out = [head, ...lines];
-  if (opts.casesFile && lessons.some((l) => l.cases?.length))
-    out.push(
-      zh
-        ? `带案例数的是原则：和你在做的事相关时，读 ${opts.casesFile} 里它的案例（这个仓库以前被指出过的具体规矩）。`
-        : `Lines with a case count are principles: when one is relevant to what you are doing, read its cases (the specific rules this repo was given in earlier reviews) in ${opts.casesFile}.`,
-    );
-  if (index) {
-    const where = [
-      ...(opts.lessonsTool ? [zh ? "用 lessons 工具查（传你要改的文件路径，或者关键词、#编号）" : "look them up with the lessons tool (pass the file paths you are about to change, or a keyword or #id)"] : []),
-      ...(opts.restFile ? [zh ? `读 ${opts.restFile}` : `read ${opts.restFile}`] : []),
-    ];
-    out.push(
-      zh
-        ? `还有 ${index.rows.length + index.more} 条规矩这里只列标题和适用范围。改到匹配范围的文件之前，先${where.join("，或者")}，拿到全文再动手。${opts.drip ? "编辑匹配的文件时 Shipherd 也会把全文补送给你。" : ""}`
-        : `${index.rows.length + index.more} more rules are listed here only by title and scope. Before you change a file in a matching scope, ${where.join(", or ")} to get the full text first.${opts.drip ? " Shipherd also sends the full text when you edit a matching file." : ""}`,
-    );
-    out.push(...index.rows.map((r) => `- #${r.id} [${r.label}] ${r.title}${scopeText(zh, r.globs, r.lang)}`));
-    if (index.more > 0) out.push(zh ? `- 还有 ${index.more} 条，用上面的办法查。` : `- ${index.more} more: look them up the same way.`);
-  }
-  if (opts.preReview) out.push(zh ? "开 PR 之前会自动跑一次预审，对照的就是这些规矩。" : "A pre-review runs automatically before a PR is opened, against these same rules.");
-  return out.join("\n");
-}
-
-export function sessionGuide(lang: Lang, kind: GuideKind, lessons: SessionLesson[] = [], opts: GuideOptions = {}): string {
-  const sw: GuideSwitches = { reviewLessons: opts.reviewLessons !== false, defaultModel: opts.defaultModel ?? "" };
+export function sessionGuide(lang: Lang, kind: GuideKind, opts: GuideOptions = {}): string {
+  const sw: GuideSwitches = { defaultModel: opts.defaultModel ?? "" };
   const parts = GUIDE_SECTIONS.map((s) => s(lang, kind, sw)).filter((s): s is string => !!s);
-  const l = lessonsSection(lang, kind, lessons, opts);
-  if (l) parts.push(l);
-  const p = profileSection(lang, kind, opts.profile ?? "");
-  if (p) parts.push(p);
   parts.push(...(opts.extra ?? []));
   return parts.join("\n\n") + "\n";
-}
-
-/** 没写全文的规矩的全文文件：每条一节，带编号和适用范围。 */
-export function restText(lang: Lang, rest: GuideIndex["rest"]): string {
-  const zh = lang === "zh";
-  const parts = rest.map((l) => [`## #${l.id} [${l.label}]${scopeText(zh, l.globs, l.lang)}`, l.text, ...(l.why.trim() ? [zh ? `原因：${l.why}` : `Why: ${l.why}`] : [])].join("\n"));
-  return `# ${zh ? "说明里只列了标题的规矩（全文）" : "Rules listed by title in the guide (full text)"}\n\n${parts.join("\n\n")}\n`;
-}
-
-/** 原则的案例文件：每个原则一节，下面是它的规矩。 */
-export function casesText(lang: Lang, lessons: SessionLesson[]): string {
-  const zh = lang === "zh";
-  const parts = lessons.filter((l) => l.cases?.length).map((l) => [`## [${l.label}] ${l.text}`, ...l.cases!.map((c) => `- ${c}`)].join("\n"));
-  return `# ${zh ? "原则的案例" : "Cases for the principles"}\n\n${parts.join("\n\n")}\n`;
 }
 
 /** 内容没变就不重写。touch：会被 pruneSessionGuides 清理的文件把修改时间改成现在，还在用的不会被当成 30 天没用删掉。 */
@@ -309,26 +204,10 @@ function writeIfChanged(dir: string, file: string, text: string, touch: boolean)
 
 const short = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 12);
 
-/**
- * lessons、extra 和仓库档案都为空：写 <mcpDir>/guide-<kind>-<lang>.md。不然写 guide-<kind>-<lang>-<内容 sha256 前 12 位>.md。内容没变就不重写，返回路径。
- * 有原则行时案例写进旁边的 lessons-cases-<内容 sha256 前 12 位>.md，说明里写它的路径。
- */
-export function writeSessionGuide(mcpDir: string, lang: Lang, kind: GuideKind, lessons: SessionLesson[] = [], opts: Omit<GuideOptions, "casesFile" | "restFile"> = {}): string {
-  let casesFile: string | undefined;
-  let restFile: string | undefined;
-  if (kind === "ticket" && lessons.some((l) => l.cases?.length)) {
-    const cases = casesText(lang, lessons);
-    casesFile = join(mcpDir, `lessons-cases-${short(cases)}.md`);
-    writeIfChanged(mcpDir, casesFile, cases, true);
-  }
-  if (kind === "ticket" && opts.index?.rest.length) {
-    const rest = restText(lang, opts.index.rest);
-    restFile = join(mcpDir, `lessons-rest-${short(rest)}.md`);
-    writeIfChanged(mcpDir, restFile, rest, true);
-  }
-  const text = sessionGuide(lang, kind, lessons, { ...opts, casesFile, restFile });
-  const hasIndex = kind === "ticket" && !!opts.index && (opts.index.rows.length > 0 || opts.index.more > 0);
-  const hash = lessons.length > 0 || hasIndex || (opts.extra?.length ?? 0) > 0 || (kind === "ticket" && !!opts.profile?.trim()) ? `-${short(text)}` : "";
+/** extra 为空：写 <mcpDir>/guide-<kind>-<lang>.md。不然写 guide-<kind>-<lang>-<内容 sha256 前 12 位>.md。内容没变就不重写，返回路径。 */
+export function writeSessionGuide(mcpDir: string, lang: Lang, kind: GuideKind, opts: GuideOptions = {}): string {
+  const text = sessionGuide(lang, kind, opts);
+  const hash = (opts.extra?.length ?? 0) > 0 ? `-${short(text)}` : "";
   const file = join(mcpDir, `guide-${kind}-${lang}${hash}.md`);
   writeIfChanged(mcpDir, file, text, hash !== "");
   return file;
@@ -346,7 +225,7 @@ export function pruneSessionGuides(mcpDir: string, now: number): number {
   }
   let n = 0;
   for (const name of names) {
-    if (!/^guide-[a-z]+-[a-z]+-[0-9a-f]{12}\.md$/.test(name) && !/^lessons-(cases|rest)-[0-9a-f]{12}\.md$/.test(name)) continue;
+    if (!/^guide-[a-z]+-[a-z]+-[0-9a-f]{12}\.md$/.test(name)) continue;
     try {
       const file = join(mcpDir, name);
       if (now - statSync(file).mtimeMs <= GUIDE_MAX_AGE_MS) continue;

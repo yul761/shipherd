@@ -10,7 +10,6 @@
 export const WORKFLOW_STEPS = [
   "implement",
   "self_review",
-  "pre_review",
   "open_pr",
   "ci_green",
   "bot_review",
@@ -87,7 +86,7 @@ export type WorkflowPresetId = (typeof WORKFLOW_PRESETS)[number];
 export const isWorkflowPresetId = (v: unknown): v is WorkflowPresetId => typeof v === "string" && (WORKFLOW_PRESETS as readonly string[]).includes(v);
 
 /**
- * 内置预设。fast：写完 → 开 PR → CI 绿 → 总控合并。strict：用户描述的上班流程：写完、自审、预审、开 PR、CI 绿、Copilot review、
+ * 内置预设。fast：写完 → 开 PR → CI 绿 → 总控合并。strict：用户描述的上班流程：写完、自审、开 PR、CI 绿、Copilot review、
  * 处理评论、有必要再请一次 Copilot（最多两轮），最后由用户自己合。
  */
 export const WORKFLOW_PRESET_STEPS: Record<WorkflowPresetId, WorkflowStep[]> = {
@@ -95,7 +94,6 @@ export const WORKFLOW_PRESET_STEPS: Record<WorkflowPresetId, WorkflowStep[]> = {
   strict: [
     { id: "implement" },
     { id: "self_review" },
-    { id: "pre_review" },
     { id: "open_pr" },
     { id: "ci_green" },
     { id: "bot_review", bot: "copilot" },
@@ -122,6 +120,16 @@ export type WorkflowProblem =
   | { code: "re_review_needs_bot" }
   | { code: "bad_option"; step: WorkflowStepId; option: string }
   | { code: "too_long"; step: WorkflowStepId | null };
+
+/** 删掉了的步骤（BTL-314：预审）：以前存进库里的流程还带着它，读的时候跳过。 */
+const RETIRED_STEPS: readonly unknown[] = ["pre_review"];
+
+/** 库里读出来的流程：去掉已经删掉的步骤，别的原样。给 parseWorkflow 之前用；新写进来的流程不走这里（写了按不认识的步骤拒）。 */
+export function withoutRetiredSteps(raw: unknown): unknown {
+  const o = raw as { steps?: unknown } | null;
+  if (!o || typeof o !== "object" || !Array.isArray(o.steps)) return raw;
+  return { ...o, steps: o.steps.filter((s) => !RETIRED_STEPS.includes(typeof s === "string" ? s : (s as { id?: unknown } | null)?.id)) };
+}
 
 /**
  * 从不可信的输入（MCP、IPC、库里存的 JSON）解析一个流程。合规返回 { ok: true, workflow }（规整过：去掉空的 note、不认识的键）；
@@ -206,16 +214,6 @@ export function presetOf(w: Workflow): WorkflowPresetId | null {
   return null;
 }
 
-/**
- * 预审停用时（BTL-308，内部开关关着）生效的流程：去掉 pre_review 这一步，当作跳过；别的步骤照旧往下走。
- * 去掉以后一步不剩的是 null（等于没有流程）。库里存的那份不动。
- */
-export function withoutPreReview(w: Workflow): Workflow | null {
-  if (!w.steps.some((s) => s.id === "pre_review")) return w;
-  const steps = w.steps.filter((s) => s.id !== "pre_review");
-  return steps.length === 0 ? null : { ...w, steps };
-}
-
 export const stepOf = (w: Workflow, id: WorkflowStepId): WorkflowStep | null => w.steps.find((s) => s.id === id) ?? null;
 export const hasStep = (w: Workflow | null, id: WorkflowStepId): boolean => w !== null && w.steps.some((s) => s.id === id);
 
@@ -238,7 +236,7 @@ export interface WorkflowStepProgress {
   state: WorkflowStepState;
   /** 完成的时间；没完成为 null。 */
   doneAt: number | null;
-  /** 完成时记的一句（预审 id、PR 号、session 自己写的说明……）。 */
+  /** 完成时记的一句（PR 号、session 自己写的说明……）。 */
   detail: string | null;
   /** bot_review / re_review：已经请过几轮。 */
   rounds?: number;
@@ -287,18 +285,6 @@ export function progressOf(w: Workflow, done: ReadonlyMap<WorkflowStepId, { at: 
 }
 
 /** 一个步骤前面还没完成的步骤（闸门用）。 */
-/** 流程里 a 排在 b 前面（两步都在）。 */
-export function stepBefore(w: Workflow, a: WorkflowStepId, b: WorkflowStepId): boolean {
-  const i = w.steps.findIndex((s) => s.id === a);
-  const j = w.steps.findIndex((s) => s.id === b);
-  return i >= 0 && j >= 0 && i < j;
-}
-
-/**
- * 开 PR 要不要先过预审：预审排在开 PR 前面才要。开 PR 的提醒和 gh pr create 的闸门都用它（排在后面的预审是对 PR 做的，开 PR 时不查）。
- */
-export const preReviewGatesPr = (w: Workflow): boolean => stepBefore(w, "pre_review", "open_pr");
-
 export function pendingBefore(w: Workflow, step: WorkflowStepId, done: ReadonlySet<WorkflowStepId>): WorkflowStepId[] {
   const i = w.steps.findIndex((s) => s.id === step);
   const before = i < 0 ? w.steps : w.steps.slice(0, i);

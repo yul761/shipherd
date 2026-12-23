@@ -20,7 +20,6 @@ export interface MetricAverages {
   cycleTicketMs: number | null;
   commentsHuman: number | null;
   commentsCopilot: number | null;
-  commentsAvoidable: number | null;
   interventions: number | null;
   /** 归到 PR 的等人时间。 */
   waitHumanMs: number | null;

@@ -16,7 +16,7 @@ function interactiveModels(s: Sandbox): string[] {
 }
 
 /**
- * 工作流 N 验收：设置页「自动接活」配一个 JSON 文件来源、仓库映射（总开关关着时什么都不发生），再在全局一层打开总开关、最多同时 1 个；预审打开。
+ * 工作流 N 验收：设置页「自动接活」配一个 JSON 文件来源、仓库映射（总开关关着时什么都不发生），再在全局一层打开总开关、最多同时 1 个。
  * 文件里三个 ticket，规则就能分完（不调模型）：
  * - E2E-31 文档类、信息全 → 小、低风险，自动开 session；
  * - E2E-32 功能、没写验收标准 → 只提醒（「现在」页一条），不开 session；
@@ -26,8 +26,6 @@ function interactiveModels(s: Sandbox): string[] {
  */
 test("intake: a file source is sorted, a complete ticket starts, a missing one only alerts, the rest queue", async ({ makeSandbox, launch }) => {
   const s = makeSandbox();
-  // 预审和复盘的内部开关（BTL-308）：默认关，这条用例要用预审、复盘的界面，打开它跑。
-  s.env.SHIPHERD_REVIEW_LESSONS = "1";
   const file = join(s.dir, "intake.json");
   writeFileSync(file, JSON.stringify({
     tickets: [
@@ -39,7 +37,7 @@ test("intake: a file source is sorted, a complete ticket starts, a missing one o
   const { page } = await launch(s);
   await completeWizard(page, s);
 
-  // 1. 登记两个模型（档位映射到哪个模型由路由决定），预审打开（自动开工要它）。
+  // 1. 登记两个模型（档位映射到哪个模型由路由决定）。
   await openSettingsGroup(page, "routing");
   for (const [name, tier] of [["claude-fake-high", "high"], ["claude-fake-mid", "mid"]] as const) {
     await page.getByTestId("new-model-name").fill(name);
@@ -47,9 +45,6 @@ test("intake: a file source is sorted, a complete ticket starts, a missing one o
     await page.getByRole("button", { name: S.rt.addModel, exact: true }).click();
     await expect(page.getByTestId("registry-row").filter({ hasText: name })).toHaveCount(1);
   }
-  await openSettingsGroup(page, "review");
-  await page.getByTestId("review-enabled").check();
-  await expect(page.getByTestId("review-enabled")).toBeChecked();
 
   // 2. 「自动接活」：先配来源和仓库映射，总开关还关着——什么都不拉、不开 session、进度页没有队列（工作流 R）。
   await openSettingsGroup(page, "intake");
@@ -118,7 +113,7 @@ test("intake: a file source is sorted, a complete ticket starts, a missing one o
 
   // 8. 效果页：分类 3 个，自动开工 2 个，改了 1 个（33%）。
   await sidebar(page, S.effectNav).click();
-  // 评论与 CI、Review、intake 的效果在「自动化的效果」页签里。
+  // 评论与 CI、intake 的效果在「自动化的效果」页签里。
   await openTab(page, S.lay.effectTabs.automation);
   const card = page.getByTestId("effect-intake");
   await expect(card).toBeVisible();

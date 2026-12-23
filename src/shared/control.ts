@@ -94,22 +94,6 @@ export type StackControlOp =
   | { op: "stack_layer_mode"; stack: number; branch: string; mode: "draft" | "branch" };
 
 /**
- * 预审（BTL-271）：epic 总控和 Shipherd 总控都有。ticket、pr 给且只给一个（pr 是 ticket_prs 的 id 或 PR 链接）。
- * epic 总控只能看、只能动自己 epic 里的 ticket 和 PR；Shipherd 总控不限。pre_review_queue 只看队列；epic 总控的队列只列自己 epic 的条目（position 是全队的第几，total 是全队条数）。
- * pre_review_queue_act 取消（cancel）或插队（front）一次预审，给且只给一个预审 id；会作废花了钱的预审，所以和只读的 pre_review_queue 分开、要确认。
- * epic 总控的 front 只排到自己 epic 的最前，越不过别的 epic；Shipherd 总控排到全队最前。
- */
-export type PreReviewRef = { ticket: string; pr?: undefined } | { pr: string; ticket?: undefined };
-export type PreReviewControlOp =
-  | ({ op: "pre_review_status" } & PreReviewRef)
-  | ({ op: "pre_review_run" } & PreReviewRef)
-  | { op: "pre_review_queue" }
-  | ({ op: "pre_review_queue_act" } & ({ cancel: number; front?: undefined } | { front: number; cancel?: undefined }));
-
-export const isPreReviewOp = (op: unknown): op is PreReviewControlOp["op"] =>
-  op === "pre_review_status" || op === "pre_review_run" || op === "pre_review_queue" || op === "pre_review_queue_act";
-
-/**
  * ticket 的关闭和后续事项（BTL-270）：feature 总控和 Shipherd 总控都有。close_ticket 是不做了（和 done 做完了分开），
  * 可以顺便关掉开着的 PR、结束 ticket 的 session；reopen_ticket 撤销关闭。set_ticket_status 设手动状态，auto 是清掉手动状态，
  * closed 要给 reason（走 close_ticket）。list_followups 列没处理完的后续事项（all 连处理过的一起），resolve_followup 标成完成或忽略。
@@ -121,27 +105,18 @@ export type TicketStatusControlOp =
   | { op: "list_followups"; ticket?: string; all?: boolean }
   | { op: "resolve_followup"; followup: string; status: "done" | "ignored"; reason: string };
 
-/** ticket 的 session 的请求（ticket 总控 BTL-246 起没有了，只剩 ask_user、report 和下面两个）。 */
+/** ticket 的 session 的请求（ticket 总控 BTL-246 起没有了，只剩 ask_user、report 和下面几个）。 */
 export type TicketControlRequest =
   | ({ v: 1; ticketKey: string; from: string | null } & InboxControlOp)
   | ({ v: 1; ticketKey: string; from: string | null } & BrainControlOp)
-  /** 开发 session 交完成证据（工作流 G）：参数原样带过来，主进程按 parseSubmitEvidence 验。 */
+  /** 开发 session 交完成证据：参数原样带过来，主进程按 parseSubmitEvidence 验。 */
   | { v: 1; ticketKey: string; from: string | null; op: "submit_evidence"; evidence: Record<string, unknown> }
-  /** 开发 session 取自己最近一次预审的结果（工作流 G）。只读。 */
-  | ({ v: 1; ticketKey: string; from: string | null; op: "pre_review_result" } & PreReviewAt)
-  /** 开发 session 答复预审的建议项（BTL-296）：原样带过来，主进程按 parseShouldAnswers 验。sha：哪个提交的预审（前缀），没给是最近一次。 */
-  | ({ v: 1; ticketKey: string; from: string | null; op: "pre_review_respond"; answers: unknown[] } & PreReviewAt)
-  /** 开发 session 查这个 ticket 的仓库的规矩全文（BTL-274）：按要改的文件（适用范围）、关键词或 #编号。只读。 */
-  | { v: 1; ticketKey: string; from: string | null; op: "lessons"; paths?: string[]; query?: string }
   /** 开发 session 标做完流程里的一步（BTL-273）。 */
   | ({ v: 1; ticketKey: string; from: string | null } & WorkflowTicketOp);
 
-/** lessons 工具一次最多带几个路径、关键词多长。 */
-export const LESSONS_TOOL_MAX_PATHS = 50;
 /** close_ticket 的 pr_urls 最多几个、每个最长多少：超了直接拒绝，不截断（BTL-270 审查）。 */
 export const CLOSE_TICKET_MAX_PR_URLS = 50;
 export const CLOSE_TICKET_PR_URL_MAX = 2048;
-export const LESSONS_TOOL_MAX_QUERY = 200;
 
 /**
  * feature 的规划（features.brief；界面上叫 epic）在 feature 记忆的 handoff 里最多占这么多字符：规划优先，但总要给约定和进度留位置，
@@ -163,7 +138,6 @@ export type FeatureControlRequest =
   | ({ v: 1; featureId: number; from: string | null } & BrainControlOp)
   | ({ v: 1; featureId: number; from: string | null } & WorkflowCoordinatorOp)
   | ({ v: 1; featureId: number; from: string | null } & StackControlOp)
-  | ({ v: 1; featureId: number; from: string | null } & PreReviewControlOp)
   /** BTL-271：epic 总控也能看自己 epic 的 PR 和一个 PR 的评估（和 Shipherd 总控同一份，只是只列自己的）。 */
   | { v: 1; featureId: number; from: string | null; op: "list_prs" }
   | { v: 1; featureId: number; from: string | null; op: "pr_assessment"; pr: string }
@@ -220,7 +194,6 @@ export type ShipherdControlRequest =
   | ({ v: 1; shipherd: true; from: string | null } & BrainControlOp)
   | ({ v: 1; shipherd: true; from: string | null } & WorkflowCoordinatorOp)
   | ({ v: 1; shipherd: true; from: string | null } & StackControlOp)
-  | ({ v: 1; shipherd: true; from: string | null } & PreReviewControlOp)
   | ({ v: 1; shipherd: true; from: string | null } & TicketStatusControlOp)
   /** epic（内部是 features 表）和它们里面 feature 的进度（BTL-246）。 */
   | { v: 1; shipherd: true; from: string | null; op: "list_epics" }
@@ -241,7 +214,7 @@ export type ShipherdControlRequest =
   | { v: 1; shipherd: true; from: string | null; op: "daily_brief"; day?: string }
   /** 效果总览（ws-h）：和「效果」页同一份 MetricsOverview。只读。 */
   | { v: 1; shipherd: true; from: string | null; op: "metrics_overview"; days?: number }
-  /** 一个 PR 的就绪条件、风险理由、预审和简报（ws-g）。pr 是 ticket_prs 的 id 或 PR 链接。只读。 */
+  /** 一个 PR 的就绪条件、风险理由（ws-g）。pr 是 ticket_prs 的 id 或 PR 链接。只读。 */
   | { v: 1; shipherd: true; from: string | null; op: "pr_assessment"; pr: string };
 
 export type ControlRequest = TicketControlRequest | FeatureControlRequest | ShipherdControlRequest;
@@ -305,23 +278,6 @@ function brainOp<B extends object>(base: B, o: Record<string, unknown>): (B & Br
 export const isStackOp = (op: unknown): op is StackControlOp["op"] => op === "list_stacks" || op === "stack_define" || op === "stack_rebase" || op === "stack_layer_mode";
 
 const okId = (x: unknown): x is number => typeof x === "number" && Number.isSafeInteger(x) && x > 0;
-
-/** 预审的四个请求（BTL-271）；不合规返回 null。pr 给数字（list_prs 的 prId）时转成字符串。 */
-export function preReviewOp<B extends object>(base: B, o: Record<string, unknown>): (B & PreReviewControlOp) | null {
-  if (o.op === "pre_review_queue") return o.cancel === undefined && o.front === undefined ? { ...base, op: "pre_review_queue" } : null;
-  if (o.op === "pre_review_queue_act") {
-    const given = (["cancel", "front"] as const).filter((k) => o[k] !== undefined);
-    if (given.length !== 1 || !okId(o[given[0]])) return null;
-    const id = o[given[0]] as number;
-    return given[0] === "cancel" ? { ...base, op: "pre_review_queue_act", cancel: id } : { ...base, op: "pre_review_queue_act", front: id };
-  }
-  if (o.op !== "pre_review_status" && o.op !== "pre_review_run") return null;
-  const pr = okId(o.pr) ? String(o.pr) : o.pr;
-  const given = (["ticket", "pr"] as const).filter((k) => o[k] !== undefined);
-  if (given.length !== 1) return null;
-  if (given[0] === "ticket") return okName(o.ticket, 200) && o.ticket.trim() ? { ...base, op: o.op, ticket: o.ticket.trim() } : null;
-  return okName(pr, 500) && pr.trim() ? { ...base, op: o.op, pr: pr.trim() } : null;
-}
 
 function stackOp<B extends object>(base: B, o: Record<string, unknown>): (B & StackControlOp) | null {
   if (o.op === "list_stacks") return { ...base, op: "list_stacks" };
@@ -389,38 +345,6 @@ function ticketStatusOp<B extends object>(base: B, o: Record<string, unknown>): 
 const isSessionOp = (op: unknown) => op === "session_activity" || op === "end_session" || op === "refresh_session";
 
 /** 主进程按运行时类型检查请求（文件谁都能写）：不合规返回 null。ticketKey 和 featureId 必须正好有一个。 */
-/**
- * pre_review_result、pre_review_respond 的 sha 参数（BTL-296）：选哪个提交的预审（栈里几个分支同一个 session 时用），7–40 位十六进制前缀。
- * 没给是 undefined（最近一次），不合规是 false。MCP 那边和主进程共用这一个判断。
- */
-export function preReviewShaArg(x: unknown): string | undefined | false {
-  if (x === undefined || x === null || x === "") return undefined;
-  return typeof x === "string" && /^[0-9a-f]{7,40}$/i.test(x) ? x.toLowerCase() : false;
-}
-
-/**
- * pre_review_result、pre_review_respond 定哪一次预审：id 是预审编号（闸门拦下时的提示里写着，能唯一定位那一次），
- * sha 是提交前缀；都没给是最近一次。
- */
-export interface PreReviewAt {
-  sha?: string;
-  id?: number;
-}
-
-/** sha、id 两个参数一起验（MCP 那边和主进程共用）：不合规是 false。id 是正整数（数字或数字串都认）。 */
-export function preReviewAtArg(args: { sha?: unknown; id?: unknown }): PreReviewAt | false {
-  const sha = preReviewShaArg(args.sha);
-  if (sha === false) return false;
-  const raw = args.id;
-  let id: number | undefined;
-  if (raw !== undefined && raw !== null && raw !== "") {
-    const n = typeof raw === "number" ? raw : typeof raw === "string" && /^\d{1,15}$/.test(raw.trim()) ? Number(raw.trim()) : NaN;
-    if (!Number.isSafeInteger(n) || n < 1) return false;
-    id = n;
-  }
-  return { ...(sha && { sha }), ...(id !== undefined && { id }) };
-}
-
 const isDay = (v: unknown): v is string => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v);
 
 export function parseControlRequest(raw: unknown): ControlRequest | null {
@@ -440,7 +364,6 @@ export function parseControlRequest(raw: unknown): ControlRequest | null {
     const base = { v: 1 as const, featureId: o.featureId as number, from };
     if (isInboxOp(o.op)) return inboxOp(base, o);
     if (o.op === "brain_remember") return brainOp(base, o);
-    if (isPreReviewOp(o.op)) return preReviewOp(base, o);
     if (o.op === "list_prs") return { ...base, op: "list_prs" };
     if (o.op === "pr_assessment") return okName(o.pr, 500) ? { ...base, op: "pr_assessment", pr: o.pr } : null;
     if (o.op === "list_tickets") return { ...base, op: "list_tickets" };
@@ -512,18 +435,6 @@ export function parseControlRequest(raw: unknown): ControlRequest | null {
   const base = { v: 1 as const, ticketKey: o.ticketKey, from };
   if (isInboxOp(o.op)) return inboxOp(base, o);
   if (o.op === "brain_remember") return brainOp(base, o);
-  if (o.op === "pre_review_result" || o.op === "pre_review_respond") {
-    const at = preReviewAtArg(o);
-    if (at === false) return null;
-    if (o.op === "pre_review_result") return { ...base, op: "pre_review_result", ...at };
-    return Array.isArray(o.answers) ? { ...base, op: "pre_review_respond", answers: o.answers, ...at } : null;
-  }
-  if (o.op === "lessons") {
-    const paths = o.paths;
-    if (paths !== undefined && (!Array.isArray(paths) || paths.length > LESSONS_TOOL_MAX_PATHS || !paths.every((x) => typeof x === "string" && x.length > 0 && x.length <= 4096))) return null;
-    if (o.query !== undefined && (typeof o.query !== "string" || o.query.length > LESSONS_TOOL_MAX_QUERY)) return null;
-    return { ...base, op: "lessons", ...(paths !== undefined && { paths: paths as string[] }), ...(o.query !== undefined && { query: o.query as string }) };
-  }
   if (o.op === "workflow_step_done") {
     const w = parseWorkflowTicketOp(o);
     return w && { ...base, ...w };
@@ -543,7 +454,6 @@ function parseShipherdRequest(o: Record<string, unknown>, from: string | null): 
   if (isInboxOp(o.op)) return inboxOp(base, o);
   if (o.op === "brain_remember") return brainOp(base, o);
   if (isStackOp(o.op)) return stackOp(base, o);
-  if (isPreReviewOp(o.op)) return preReviewOp(base, o);
   if (isTicketStatusOp(o.op)) return ticketStatusOp(base, o);
   if (isWorkflowCoordinatorOp(o.op)) {
     const w = parseWorkflowCoordinatorOp(o);
