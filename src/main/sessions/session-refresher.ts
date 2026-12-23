@@ -368,14 +368,17 @@ export class SessionRefresher {
     await this.waitForMemory(run);
     const tailPath = await this.saveTail(run);
     // 重开会结束终端和它的后台任务：先确认停着、用户没动过；有后台任务就这次不换模型。
-    if (this.d.relaunch && this.d.activity(run.headId)?.background !== true) {
+    if (this.d.relaunch) {
       const quiet = await this.untilQuiet(run);
       if (typeof quiet === "string") return this.fail(run, `before reopening: ${quiet}`);
       this.alive();
       if (!quiet()) return this.fail(run, "before reopening: the session is no longer idle");
-      const term = await this.d.relaunch(this.d.head(run.termId)?.id ?? run.headId);
-      if (term === false) return this.fail(run, "reopening with the default model failed");
-      if (term !== null) run.termId = term;
+      // 后台任务要看 untilQuiet 重读过的活动：guard 把只剩后台任务的 session 当作停着。
+      if (this.d.activity(run.headId)?.background !== true) {
+        const term = await this.d.relaunch(this.d.head(run.termId)?.id ?? run.headId);
+        if (term === false) return this.fail(run, "reopening with the default model failed");
+        if (term !== null) run.termId = term;
+      }
     }
     const beforeClear = await this.untilQuiet(run);
     if (typeof beforeClear === "string") return this.fail(run, `before /clear: ${beforeClear}`);

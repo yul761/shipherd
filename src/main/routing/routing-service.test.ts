@@ -225,6 +225,14 @@ describe("RoutingService", () => {
     expect(s.effortFor("model_probe", null)).toBeNull();
   });
 
+  it("unconfigured, falls back from a full model name too", () => {
+    const { s } = setup();
+    expect(s.nextModel("claude-sonnet-5-5")).toBe("haiku");
+    expect(s.nextModel("claude-opus-5-5")).toBe("sonnet");
+    expect(s.nextModel("sonnet[1m]")).toBe("haiku");
+    expect(s.nextModel("my-own-model")).toBeNull();
+  });
+
   it("validates settings-page actions", async () => {
     const { s } = setup();
     expect(await s.act({ op: "addModel", model: reg("bad name", "high") })).not.toBeNull();
