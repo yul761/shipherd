@@ -42,7 +42,8 @@ function parseAction(raw: unknown): GateAction | null {
       // repo 是 4.2.2 加的：旧 hook 的请求里没有，当作 null。
       if (!okNullable(a.pr) || (a.repo !== undefined && !okNullable(a.repo))) return null;
       if (a.nodeId !== undefined && !okNullable(a.nodeId)) return null;
-      return { kind: "pr_merge", dir, pr: a.pr, repo: a.repo ?? null, ...(a.nodeId !== undefined && { nodeId: a.nodeId }) };
+      if (a.host !== undefined && !okStr(a.host)) return null;
+      return { kind: "pr_merge", dir, pr: a.pr, repo: a.repo ?? null, ...(a.nodeId !== undefined && { nodeId: a.nodeId }), ...(a.host !== undefined && { host: a.host }) };
     case "local_merge":
       return okStr(a.source) && (a.pull === undefined || a.pull === true) ? { kind: "local_merge", dir, source: a.source, ...(a.pull && { pull: true as const }) } : null;
     case "push":

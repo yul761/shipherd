@@ -135,13 +135,13 @@ export function prInfo(cwd: string, pr: string | null, timeoutMs: number): Promi
   });
 }
 
-/** GraphQL id（`PR_…`）是哪个 PR：返回它的链接。查不到、gh 用不了、超时都返回 null，从不抛错。只读。 */
-export function prUrlOfNode(cwd: string, id: string, timeoutMs: number): Promise<string | null> {
+/** GraphQL id（`PR_…`）是哪个 PR：返回它的链接。host 是 GHE 的主机名，不写由 gh 自己定。查不到、gh 用不了、超时都返回 null，从不抛错。只读。 */
+export function prUrlOfNode(cwd: string, id: string, timeoutMs: number, host?: string): Promise<string | null> {
   const bin = ghBinary();
   if (bin === null) return Promise.resolve(null);
   const query = "query($id:ID!){node(id:$id){... on PullRequest{url}}}";
   return new Promise((done) => {
-    execFile(bin, ["api", "graphql", "-f", `query=${query}`, "-f", `id=${id}`, "--jq", ".data.node.url"], { cwd, timeout: timeoutMs, windowsHide: true }, (err, stdout) => {
+    execFile(bin, ["api", "graphql", ...(host ? [`--hostname=${host}`] : []), "-f", `query=${query}`, "-f", `id=${id}`, "--jq", ".data.node.url"], { cwd, timeout: timeoutMs, windowsHide: true }, (err, stdout) => {
       const url = String(stdout).trim();
       done(!err && /^https?:\/\//.test(url) ? url : null);
     });

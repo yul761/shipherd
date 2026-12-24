@@ -892,6 +892,38 @@ describe("MergeGate: other ways to merge (BTL-326)", () => {
     "git checkout dms-3 && git push origin HEAD:main",
   ];
 
+  it("asks the host in --hostname which pull request a GraphQL id is", async () => {
+    const prUrlOfNode = vi.fn(async () => pr.url);
+    const t = start({ prUrlOfNode });
+    const c = (host: string) => `gh api --hostname ${host} graphql -f query='mutation{mergePullRequest(input:{pullRequestId:"PR_7"}){clientMutationId}}'`;
+    expect(await t.sh(c("ghe.corp"), COORD)).toEqual(ALLOWED);
+    expect(prUrlOfNode).toHaveBeenCalledWith(t.repoPath, "PR_7", expect.any(Number), "ghe.corp");
+    prUrlOfNode.mockClear();
+    expect(await t.sh(c('"$H"'))).toEqual(DENIED());
+    expect(prUrlOfNode).not.toHaveBeenCalled();
+  });
+
+  it("fetches what git pull will merge before checking it for conflicts", async () => {
+    // 别人推了新的 dms-3，改了 dms-1 也改的那一行；本机的 origin/dms-3 是旧的，或者根本没有。
+    for (const tracking of ["stale", "missing"]) {
+      const t = start();
+      const other = copyRepo(t.repoPath);
+      run(t.repoPath, "remote", "add", "origin", other);
+      run(t.repoPath, "fetch", "-q", "origin");
+      run(other, "checkout", "-q", "dms-3");
+      commitFile(other, "app.txt", "three\n", "newer");
+      if (tracking === "missing") run(t.repoPath, "update-ref", "-d", "refs/remotes/origin/dms-3");
+      expect(await t.sh("git merge dms-1", COORD), tracking).toEqual(ALLOWED);
+      expect(await t.sh("git pull origin dms-3", COORD), tracking).toMatchObject({ decision: "deny", reason: expect.stringContaining("app.txt") });
+    }
+  });
+
+  it("checks the local branch when the pulled one can't be fetched and has no tracking ref", async () => {
+    const t = start();
+    expect(await t.sh("git merge dms-1", COORD)).toEqual(ALLOWED);
+    expect(await t.sh("git pull origin dms-2", COORD)).toMatchObject({ decision: "deny", reason: expect.stringContaining("app.txt") });
+  });
+
   it("stops a ticket session with the same words as gh pr merge, and lets the coordinator through", async () => {
     const t = start();
     for (const c of API_MERGES) expect(await t.sh(c), c).toEqual(DENIED());

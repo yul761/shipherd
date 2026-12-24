@@ -137,6 +137,7 @@ describe("classifyGateCommand", () => {
     expect(classifyGateCommand(`gh api graphql -f query='mutation{enablePullRequestAutoMerge(input:{pullRequestId:"PR_4"}){clientMutationId}}'`)).toEqual(by("PR_4"));
     expect(classifyGateCommand(`gh api graphql -f id="$ID" -f query='mutation($id:ID!){mergePullRequest(input:{pullRequestId:$id}){clientMutationId}}'`)).toEqual(by("$ID"));
     expect(classifyGateCommand("gh api graphql -f query='mutation{mergePullRequest(input:$input){clientMutationId}}'")).toEqual(by(null));
+    expect(classifyGateCommand(`gh api --hostname ghe.corp graphql -f query='mutation{mergePullRequest(input:{pullRequestId:"PR_5"}){clientMutationId}}'`)).toEqual({ ...by("PR_5"), host: "ghe.corp" });
   });
 
   it("leaves gh api reads alone (BTL-326)", () => {

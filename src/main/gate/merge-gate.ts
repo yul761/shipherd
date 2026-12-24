@@ -163,6 +163,8 @@ interface Merge {
   prUrl: string | null;
   /** 目标分支在哪个 remote 上（`-R` 选了 upstream 时是 upstream）；不写是 origin。 */
   remote?: string;
+  /** `git pull <remote> <分支>` 从哪个 remote 拉：pull 自己会先 fetch，算冲突前也要先拉到最新的。 */
+  pullFrom?: string;
 }
 
 /**
@@ -383,7 +385,8 @@ export class MergeGate {
   /** mergePullRequest 只写了 PR 的 GraphQL id：先问 gh 它是哪个 PR，再和 `gh pr merge <链接>` 一样查。 */
   private async prByNode(req: GateRequest, a: Extract<GateAction, { kind: "pr_merge" }>, nodeId: string | null): Promise<Merge | null> {
     if (nodeId === null || /[$`]/.test(nodeId)) throw new UnknownPr("the pull request id in the command can't be read (a shell variable or substitution)");
-    const url = (await this.d.prUrlOfNode?.(req.cwd, nodeId, PR_TIMEOUT_MS)) ?? null;
+    if (a.host && /[$`]/.test(a.host)) throw new UnknownPr(`the host ${a.host} in the command uses a shell variable or substitution`);
+    const url = (await this.d.prUrlOfNode?.(req.cwd, nodeId, PR_TIMEOUT_MS, a.host)) ?? null;
     const slug = url === null ? null : prUrlRepo(url);
     if (url === null || slug === null) throw new UnknownPr(`gh couldn't find the pull request ${nodeId}`);
     return this.prIn(req, { ...a, pr: url, repo: slug }, slug);
@@ -474,11 +477,12 @@ export class MergeGate {
   }
 
   /** `git merge origin/x`、`git pull origin x`、`refs/heads/x` 合的是 ticket 的分支 x 时按 x 认；ref 仍用命令里写的那个提交。 */
-  private sourceOf(repo: string, { source, pull }: Extract<GateAction, { kind: "local_merge" }>): { branch: string; ref: string } {
+  private sourceOf(repo: string, { source, pull }: Extract<GateAction, { kind: "local_merge" }>): { branch: string; ref: string; pullFrom?: string } {
     // git pull 的第一段一定是远端名（`git pull . feat/x` 的不是，那时整个名字先对得上）。
     if (pull && this.ticketOf(repo, source) !== null) return { branch: source, ref: source };
     const short = source.replace(pull ? /^[^/]+\// : /^(?:refs\/heads\/|(?:refs\/remotes\/)?(?:origin|upstream)\/)/, "");
-    return { branch: short !== source && this.ticketOf(repo, short) !== null ? short : source, ref: source };
+    if (short === source || this.ticketOf(repo, short) === null) return { branch: source, ref: source };
+    return { branch: short, ref: source, ...(pull && { pullFrom: source.slice(0, source.indexOf("/")) }) };
   }
 
   /** 这个动作要合并什么进哪里；不算合并进目标分支的（只推自己的 branch、把 main 合进自己的 branch）返回 null。 */
@@ -496,11 +500,11 @@ export class MergeGate {
     const cur = await this.branchAt(dir, repo, after);
     const target = a.kind === "local_merge" ? cur : a.target === "HEAD" ? cur : a.target;
     const pushed = a.kind === "push" ? this.pushSource(a, cur) : "";
-    const { branch, ref } = a.kind === "local_merge" ? this.sourceOf(repo, a) : { branch: pushed, ref: pushed };
+    const { branch, ref, pullFrom } = a.kind === "local_merge" ? this.sourceOf(repo, a) : { branch: pushed, ref: pushed };
     // 推目标分支自己（在 main 上 git push origin main）：合进它的那些合并已经审核过了，再审只会重复记录、把冲突算到 main 头上。
     if (branch === target || (a.kind === "local_merge" && (branch === `origin/${target}` || branch === `upstream/${target}`))) return null;
     if (!(await this.isMergeTarget(repo, target))) return null;
-    return { repo, branch, ref, target, kind: "local", prUrl: null };
+    return { repo, branch, ref, target, kind: "local", prUrl: null, ...(pullFrom && { pullFrom }) };
   }
 
   /** push 推的是哪个分支：source（HEAD 是当前分支）。旧版 hook 没写 `src:` 时不带 source，那时按当前分支算。 */
@@ -530,9 +534,11 @@ export class MergeGate {
       g.fetchQuiet(repo, target, FETCH_TIMEOUT_MS, remote),
       m.kind === "pr" ? g.fetchQuiet(repo, branch, FETCH_TIMEOUT_MS, remote) : null,
       viaOther ? g.fetchQuiet(repo, branch, FETCH_TIMEOUT_MS) : null,
+      m.pullFrom ? g.fetchQuiet(repo, branch, FETCH_TIMEOUT_MS, m.pullFrom) : null,
     ]);
     const upstream = await g.upstreamRef(repo, target, remote);
-    let ref = m.ref;
+    // 拉不到、本地也没有 <remote>/<branch> 时用本地的同名分支：写着不存在的 ref 算不出冲突，等于没查。
+    let ref = m.pullFrom ? await g.upstreamRef(repo, branch, m.pullFrom) : m.ref;
     if (m.kind === "pr") {
       ref = viaOther && headOnRemote ? await g.upstreamRef(repo, m.ref, remote) : await g.upstreamRef(repo, m.ref);
       // 没网、两边都没 fetch 成：origin 上没有、remote 上有的，用 remote 的。

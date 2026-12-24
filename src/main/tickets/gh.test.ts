@@ -26,6 +26,9 @@ describe.skipIf(process.platform === "win32")("prUrlOfNode (BTL-326)", () => {
     const args = readFileSync(join(dir, "args.txt"), "utf8");
     expect(args).toContain("id=PR_7");
     expect(args).not.toContain("mutation");
+    expect(args).not.toContain("--hostname");
+    await prUrlOfNode(dir, "PR_7", 5000, "ghe.corp");
+    expect(readFileSync(join(dir, "args.txt"), "utf8")).toContain("--hostname=ghe.corp");
   });
 
   it("is null when gh fails or the node isn't a pull request", async () => {

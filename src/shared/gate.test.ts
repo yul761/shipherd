@@ -63,12 +63,12 @@ describe("parseGateRequest", () => {
   it("carries every step of the command, a GraphQL PR id and --detach; rejects bad steps (BTL-326)", () => {
     const steps = [
       { kind: "switch", dir: null, branch: "main", create: false, detach: true },
-      { kind: "pr_merge", dir: null, pr: null, repo: null, nodeId: "PR_1" },
+      { kind: "pr_merge", dir: null, pr: null, repo: null, nodeId: "PR_1", host: "ghe.corp" },
       { kind: "pr_merge", dir: null, pr: null, repo: null, nodeId: null },
       { kind: "local_merge", dir: null, source: "origin/x", pull: true },
     ];
     expect(parseGateRequest({ ...base, steps })?.steps).toEqual(steps);
     expect(parseGateRequest(base)).not.toHaveProperty("steps");
-    for (const bad of ["x", [{ kind: "nope" }], [{ ...steps[1], nodeId: 3 }], Array(21).fill(steps[0])]) expect(parseGateRequest({ ...base, steps: bad })).toBeNull();
+    for (const bad of ["x", [{ kind: "nope" }], [{ ...steps[1], nodeId: 3 }], [{ ...steps[1], host: 3 }], Array(21).fill(steps[0])]) expect(parseGateRequest({ ...base, steps: bad })).toBeNull();
   });
 });

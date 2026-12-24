@@ -3,8 +3,8 @@
 
 export type GateAction =
   /** repo：`-R/--repo` 写的仓库，或 PR 参数是链接时链接里的 owner/repo；都没有是 null（gh 按 dir 所在的仓库找）。 */
-  /** nodeId：`gh api graphql` 的 mergePullRequest 按 GraphQL id 认 PR（这时 pr、repo 都是 null）；命令里读不出 id 时是 null。别的写法没有这个字段。 */
-  | { kind: "pr_merge"; dir: string | null; pr: string | null; repo: string | null; nodeId?: string | null }
+  /** nodeId：`gh api graphql` 的 mergePullRequest 按 GraphQL id 认 PR（这时 pr、repo 都是 null）；命令里读不出 id 时是 null。别的写法没有这个字段。host：查这个 id 要问的主机（`--hostname`），没写就没有这个字段。 */
+  | { kind: "pr_merge"; dir: string | null; pr: string | null; repo: string | null; nodeId?: string | null; host?: string }
   /** `git merge`；pull：写了远端分支的 `git pull`（source 是 `origin/x`）。 */
   | { kind: "local_merge"; dir: string | null; source: string; pull?: true }
   /** source：推的是哪个本地分支（可能是 HEAD，即当前分支）。没写 `src:` 时和 target 同名。 */
@@ -223,7 +223,7 @@ function ghApiMerge(args: string[], dir: string | null, env: string | null): Gat
   if (endpoint === "graphql") {
     const query = fields.find((f) => f.startsWith("query="));
     if (!query || !/\b(?:mergePullRequest|enablePullRequestAutoMerge)\s*\(/.test(query)) return null;
-    return { kind: "pr_merge", dir, pr: null, repo: null, nodeId: graphqlPrId(query, fields) };
+    return { kind: "pr_merge", dir, pr: null, repo: null, nodeId: graphqlPrId(query, fields), ...(host && { host }) };
   }
   if (method !== "PUT") return null;
   // 完整 URL：https://api.github.com/repos/…，GHE 是 https://HOST/api/v3/repos/…
