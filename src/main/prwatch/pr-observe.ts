@@ -2,7 +2,7 @@
 import type { StageEvent } from "../db/pr-stage-repo";
 import type { TicketPr } from "../db/ticket-prs-repo";
 import { whoOf } from "../loop/comment-rules";
-import { isOfficialAiLogin, reviewerKind, type PrComment, type PrStatus, type ReviewAuthors } from "../tickets/gh";
+import { reviewerKind, type PrComment, type PrStatus, type ReviewAuthors } from "../tickets/gh";
 import type { BranchTarget } from "./pr-schedule";
 
 export interface Observation { event: Omit<StageEvent, "id">; dedupeKey: string }
@@ -82,7 +82,7 @@ export function prObservations(
   }
   /** null：现在还分不出是不是 Copilot。 */
   const kindOf = (login: string, reviewId: string | null, prLevel = false) => {
-    const isBot = /\[bot\]$/i.test(login) || isOfficialAiLogin(login) || (bots !== null && ((reviewId !== null && bots.botReviewIds.has(reviewId)) || bots.botLogins.has(login.toLowerCase())));
+    const isBot = /\[bot\]$/i.test(login) || (bots !== null && ((reviewId !== null && bots.botReviewIds.has(reviewId)) || bots.botLogins.has(login.toLowerCase())));
     const unknown = bots === null || (prLevel && bots.commentsUnknown === true);
     if (!isBot && unknown && reviewerKind(login, pr?.author ?? "") === "copilot") return null;
     return whoOf(login, pr?.author ?? "", isBot ? "Bot" : "");

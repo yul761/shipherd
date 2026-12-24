@@ -26,24 +26,24 @@ const kinds = (o: ReturnType<typeof prObservations>, kind: string) => o.filter((
 
 const botsOf = (botReviewIds: string[] = [], botLogins: string[] = []) => ({ botReviewIds: new Set(botReviewIds), botLogins: new Set(botLogins) });
 describe("prObservations", () => {
-  it("calls a login like Copilot's Copilot only when GitHub marks it a bot; the official accounts are bots by name (BTL-327)", () => {
+  it("calls a login like Copilot's Copilot only when GitHub marks it a bot; the official account names included (BTL-327)", () => {
     const p = pr({
       reviews: [{ id: "f1", author: "my-copilot-fan", state: "COMMENTED", body: "x", submittedAt: 10 }],
       comments: [comment("c1", { author: "my-copilot-fan" }), comment("c2", { author: "chatgpt-codex-connector" }), comment("c3", { author: "copilot-preview" })],
     });
-    const o = prObservations(s, prev(), next(), p, [comment("i1", { author: "Copilot", reviewId: "rb" }), comment("i2", { author: "copilot-next", reviewId: "rb" })], 1000, botsOf(["rb"], ["copilot-preview"]), { sha: "a1", result: "pending" });
+    const o = prObservations(s, prev(), next(), p, [comment("i1", { author: "Copilot", reviewId: "rb" }), comment("i2", { author: "copilot-next", reviewId: "rb" })], 1000, botsOf(["rb"], ["copilot-preview", "chatgpt-codex-connector"]), { sha: "a1", result: "pending" });
     expect(o.filter((x) => x.event.data.who !== undefined).map((x) => [x.event.data.author, x.event.data.who])).toEqual([
       ["my-copilot-fan", "human"], ["my-copilot-fan", "human"], ["chatgpt-codex-connector", "copilot"], ["copilot-preview", "copilot"], ["Copilot", "copilot"], ["copilot-next", "copilot"],
     ]);
   });
 
-  it("leaves an unofficial Copilot-looking login for a later round while it can't ask who is a bot (BTL-327)", () => {
+  it("leaves a Copilot-looking login, official names too, for a later round while it can't ask who is a bot (BTL-327)", () => {
     const p = pr({ reviews: [], comments: [comment("c1", { author: "my-copilot-fan" }), comment("c2", { author: "copilot-pull-request-reviewer" })] });
-    expect(keys(prObservations(s, prev(), next(), p, [], 1000, null, { sha: "a1", result: "pending" }))).toEqual(["3:opened:b:7", "3:comment:b:c2"]);
+    expect(keys(prObservations(s, prev(), next(), p, [], 1000, null, { sha: "a1", result: "pending" }))).toEqual(["3:opened:b:7"]);
   });
 
   it("records a PR on its first read with its CI, reviews and comments, all carrying the PR id", () => {
-    const o = prObservations(s, unread(), next(), pr(), [comment("i1", { reviewId: "r1", path: "a.ts", line: 3 })], 1000, null, null);
+    const o = prObservations(s, unread(), next(), pr(), [comment("i1", { reviewId: "r1", path: "a.ts", line: 3 })], 1000, botsOf(["r1"]), null);
     expect(keys(o)).toEqual(["3:opened:b:7", "3:ci:b:a1:pending:1000", "3:review:b:r1:COMMENTED", "3:review:b:r2:APPROVED", "3:comment:b:c1", "3:comment:b:i1"]);
     expect(o.every((x) => x.event.prId === 11 && x.event.repoId === 3 && x.event.ticketKey === "BTL-1" && x.event.branch === "b")).toBe(true);
     expect(o[1].event).toMatchObject({ kind: "ci", at: 1000, data: { result: "pending", sha: "a1" } });
@@ -71,7 +71,7 @@ describe("prObservations", () => {
   });
 
   it("repeats reviews and comments but not push or CI when nothing changed", () => {
-    const o = prObservations(s, prev(), next(), pr(), [], 1000, null, { sha: "a1", result: "pending" });
+    const o = prObservations(s, prev(), next(), pr(), [], 1000, botsOf(["r1"]), { sha: "a1", result: "pending" });
     expect(keys(o)).toEqual(["3:opened:b:7", "3:review:b:r1:COMMENTED", "3:review:b:r2:APPROVED", "3:comment:b:c1"]);
   });
 

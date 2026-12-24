@@ -4,10 +4,8 @@ import { api } from "../api";
 import { reportError } from "../errors";
 import { canCategorize, commentActions, commentSnippet, commentWhere } from "../loop-view";
 import { S } from "../strings";
+import { STALE_HOLD_MS } from "../turn-card-actions";
 import { useStateRefetch } from "./useStateRefetch";
-
-/** 说过「没有送」之后，那条的发送按钮停用这么久。 */
-const STALE_HOLD_MS = 1000;
 
 /** ticket 页「评论」标签（工作流 I）：每个 PR 的 review 评论、分类、状态，能送进 session、改分类、忽略、再回复。 */
 export function TicketComments({ ticketKey }: { ticketKey: string }) {

@@ -40,7 +40,8 @@ export interface TurnDodItem { id: number; text: string; met: boolean; noPr?: st
 export interface TurnItem {
   /** 别人请你 review 的 PR 不属于任何 ticket，这里为 null。 */
   ticketKey: string | null;
-  pr: { repo: string; number: number; title: string; url: string } | null;
+  /** seen：可以一键送出的评论的指纹（CommentLoop.sendableSeen），「发给 agent」带回去核对（BTL-327）。 */
+  pr: { repo: string; number: number; title: string; url: string; seen?: string } | null;
   featureId: number | null;
   turn: Turn;
   /** 进入这个状态的时间（epoch ms），用来显示「12 分钟前」。 */
@@ -89,9 +90,10 @@ export type CiSendSkip = CiUndeliveredReason | "delivered" | "not_open" | "not_s
  * - not_found：找不到这个 ticket 或 PR；
  * - not_sendable：这个 PR 现在不是可以发给 agent 的状态（不是 unattended，或 canSend 为假），什么都没发；
  * - no_comments：要求修改，但没有可以送的评论；
+ * - comments_changed：要送的评论在页面拼好以后变过，什么都没发（BTL-327）；
  * - 其余是 CI 重发的跳过原因（busy、no_session 等）。
  */
-export type TurnSendReason = "not_found" | "not_sendable" | "no_comments" | CiSendSkip;
+export type TurnSendReason = "not_found" | "not_sendable" | "no_comments" | "comments_changed" | CiSendSkip;
 
 export type TurnFilter = { featureId?: number; ticketKey?: string };
 

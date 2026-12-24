@@ -5,7 +5,7 @@ import {
   type TurnDodItem,
 } from "../../shared/turn";
 
-export interface BoardPr { repo: string; number: number; title: string; url: string; turn: Turn; since: number; mergedAt: number | null; dod?: TurnDodItem[] }
+export interface BoardPr { repo: string; number: number; title: string; url: string; turn: Turn; since: number; mergedAt: number | null; dod?: TurnDodItem[]; seen?: string }
 export interface BoardTicket {
   key: string;
   name: string;
@@ -45,7 +45,7 @@ interface TicketCalc {
 type Bar = ScopeTurnRow["bar"];
 const emptyBar = (): Bar => ({ done: 0, agent: 0, you: 0, external: 0, idle: 0 });
 const live = (o: TurnOwner) => o === "you" || o === "agent" || o === "external";
-const prRef = (p: { repo: string; number: number; title: string; url: string }) => ({ repo: p.repo, number: p.number, title: p.title, url: p.url });
+const prRef = (p: Pick<BoardPr, "repo" | "number" | "title" | "url" | "seen">) => ({ repo: p.repo, number: p.number, title: p.title, url: p.url, ...(p.seen && { seen: p.seen }) });
 /** PR 条目带上的字段：PR 本身和验收对照表。 */
 const prFields = (p: BoardPr) => ({ pr: prRef(p), ...(p.dod && { dod: p.dod }) });
 

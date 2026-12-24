@@ -437,10 +437,10 @@ export function turnFilterArg(v: unknown): TurnFilter | null {
   return normTurnFilter(f);
 }
 
-/** turn:send-to-agent：取 ticketKey 和 pr 的 repo、number（TurnItem.pr 带着的 title、url 等别的键不看）。 */
-export function turnSendArg(v: unknown): { ticketKey: string; pr: { repo: string; number: number } } {
+/** turn:send-to-agent：取 ticketKey 和 pr 的 repo、number、seen（TurnItem.pr 带着的 title、url 等别的键不看）。 */
+export function turnSendArg(v: unknown): { ticketKey: string; pr: { repo: string; number: number; seen?: string } } {
   if (plainObj(v) && shortStr(v.ticketKey) && plainObj(v.pr) && shortStr(v.pr.repo) && turnPosInt(v.pr.number)) {
-    return { ticketKey: v.ticketKey, pr: { repo: v.pr.repo, number: v.pr.number } };
+    return { ticketKey: v.ticketKey, pr: { repo: v.pr.repo, number: v.pr.number, ...(shortStr(v.pr.seen) && { seen: v.pr.seen }) } };
   }
   throw new Error("invalid turn send target");
 }

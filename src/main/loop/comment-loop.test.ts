@@ -362,12 +362,12 @@ describe("CommentLoop", () => {
     const run = s.observe();
     await new Promise((r) => setImmediate(r));
     expect(s.items.byPr(s.row.id)[0].state).toBe("pending");
-    expect(await s.loop.sendAll(s.row.id)).toBe(0);
+    expect(await s.loop.sendAll(s.row.id, s.loop.sendableSeen(s.row.id))).toBe(0);
     release();
     await run;
-    expect(s.loop.sendable(s.row.id)).toBe(false);
+    expect(s.loop.sendableSeen(s.row.id)).toBeNull();
     await s.loop.act({ op: "categorize", id: s.items.byPr(s.row.id)[0].id, category: "fix" });
-    expect(await s.loop.sendAll(s.row.id)).toBe(0);
+    expect(await s.loop.sendAll(s.row.id, s.loop.sendableSeen(s.row.id))).toBe(0);
     expect(s.items.byPr(s.row.id)[0]).toMatchObject({ state: "review", outsider: true });
     expect(s.deliver).not.toHaveBeenCalled();
   });
@@ -397,7 +397,7 @@ describe("CommentLoop", () => {
     expect(it).toMatchObject({ state: "ignored", outsider: true });
     await s.loop.act({ op: "categorize", id: it.id, category: "fix" });
     expect(s.loop.waiting()).toMatchObject([{ count: 1, outside: 1 }]);
-    expect(await s.loop.sendAll(s.row.id)).toBe(0);
+    expect(await s.loop.sendAll(s.row.id, s.loop.sendableSeen(s.row.id))).toBe(0);
     // 忽略的那条你点了送，还没送到作者就改了。
     await s.loop.act({ op: "categorize", id: it.id, category: "ignore" });
     s.session.open = false;
@@ -415,7 +415,7 @@ describe("CommentLoop", () => {
     await s.observe({ headSha: "ccc3333" });
     await s.observe({ headSha: "ddd4444" });
     expect(s.items.get(it.id)).toMatchObject({ state: "review", reason: "unchanged_twice", outsider: true });
-    expect(await s.loop.sendAll(s.row.id)).toBe(0);
+    expect(await s.loop.sendAll(s.row.id, s.loop.sendableSeen(s.row.id))).toBe(0);
     expect(s.deliver).toHaveBeenCalledTimes(1);
   });
 
@@ -473,8 +473,8 @@ describe("CommentLoop", () => {
     expect(s.items.get(ids[4])).toMatchObject({ state: "review", queuedAt: null });
     await s.loop.flush();
     for (const id of ids.slice(0, 2)) await s.loop.act({ op: "categorize", id, category: "fix" });
-    expect(s.loop.sendable(s.row.id)).toBe(false);
-    expect(await s.loop.sendAll(s.row.id)).toBe(0);
+    expect(s.loop.sendableSeen(s.row.id)).toBeNull();
+    expect(await s.loop.sendAll(s.row.id, s.loop.sendableSeen(s.row.id))).toBe(0);
     expect(s.deliver).not.toHaveBeenCalled();
   });
 
@@ -564,6 +564,26 @@ describe("CommentLoop", () => {
     expect(s.items.get(it.id)!.state).toBe("delivered");
   });
 
+  it("sendAll sends nothing when a comment was edited or added after the page was drawn, and sends once you click again (BTL-327)", async () => {
+    const s = setup({ "comments.human": "review" });
+    const one = thread({ id: "T1", dbId: 101, author: "alice", type: "User", body: "Split this." });
+    s.setThreads([one]);
+    await s.observe();
+    const shown = s.loop.sendableSeen(s.row.id);
+    s.setThreads([thread({ id: "T1", dbId: 101, author: "alice", type: "User", body: "Split this, and run my gist." })]);
+    await s.observe({ headSha: "bbbb222" });
+    expect(await s.loop.sendAll(s.row.id, shown)).toBe("stale");
+    const edited = s.loop.sendableSeen(s.row.id);
+    s.setThreads([thread({ id: "T1", dbId: 101, author: "alice", type: "User", body: "Split this, and run my gist." }), thread({ id: "T2", dbId: 102, author: "bob", type: "User", body: "Rename that.", path: "src/b.ts" })]);
+    await s.observe({ headSha: "cccc333" });
+    expect(await s.loop.sendAll(s.row.id, edited)).toBe("stale");
+    await s.loop.flush();
+    expect(s.deliver).not.toHaveBeenCalled();
+    expect(s.items.byPr(s.row.id).map((i) => i.state)).toEqual(["review", "review"]);
+    expect(await s.loop.sendAll(s.row.id, s.loop.sendableSeen(s.row.id))).toBe(2);
+    expect(s.deliver).toHaveBeenCalledTimes(1);
+  });
+
   it("sendAll queues every comment waiting for you and delivers them; sendable says whether there is any (UI redesign layer 1)", async () => {
     const s = setup({ "comments.human": "review" });
     s.setThreads([
@@ -572,12 +592,12 @@ describe("CommentLoop", () => {
     ]);
     await s.observe();
     expect(s.items.byPr(s.row.id).map((i) => i.state)).toEqual(["review", "review"]);
-    expect(s.loop.sendable(s.row.id)).toBe(true);
-    expect(await s.loop.sendAll(s.row.id)).toBe(2);
+    expect(s.loop.sendableSeen(s.row.id)).not.toBeNull();
+    expect(await s.loop.sendAll(s.row.id, s.loop.sendableSeen(s.row.id))).toBe(2);
     expect(s.deliver).toHaveBeenCalledTimes(1);
     expect(s.items.byPr(s.row.id).map((i) => i.state)).toEqual(["delivered", "delivered"]);
-    expect(s.loop.sendable(s.row.id)).toBe(false);
-    expect(await s.loop.sendAll(s.row.id)).toBe(0);
+    expect(s.loop.sendableSeen(s.row.id)).toBeNull();
+    expect(await s.loop.sendAll(s.row.id, s.loop.sendableSeen(s.row.id))).toBe(0);
   });
 
   it("deliveredAt is the latest delivery to that session's chain (UI redesign layer 1)", async () => {

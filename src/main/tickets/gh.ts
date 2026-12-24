@@ -416,11 +416,6 @@ function firstCommitOf(v: unknown): number | null {
   return times.length > 0 ? Math.min(...times) : null;
 }
 
-/** 官方的 AI reviewer 账号：名字归它们的 App 所有，普通用户注册不了，不用问就知道是 Bot。 */
-export function isOfficialAiLogin(login: string): boolean {
-  return ["copilot", "chatgpt-codex-connector", "copilot-pull-request-reviewer"].includes(login.toLowerCase().replace(/\[bot\]$/, ""));
-}
-
 /** 纯函数：login 归类。PR 作者 → author；含 copilot 或在 AI_REVIEWERS 里 → copilot；[bot] 结尾或在 BOT_LOGINS 里 → bot；其余 human。 */
 export function reviewerKind(login: string, prAuthor: string): "copilot" | "human" | "author" | "bot" {
   if (login === prAuthor) return "author";

@@ -50,7 +50,7 @@ function setup(o: Opts = {}) {
     branchRuns: vi.fn<typeof Gh.branchRuns>(async () => null),
     failedLogDetail: vi.fn<typeof Gh.failedLogDetail>(async (_cwd, runId) => ({ log: `log of ${runId}`, error: null, permanent: false, missing: false })),
     reviewComments: vi.fn<typeof Gh.reviewComments>(async () => []),
-    reviewAuthors: vi.fn<typeof Gh.reviewAuthors>(async () => ({ botReviewIds: new Set(), botLogins: new Set() })),
+    reviewAuthors: vi.fn<typeof Gh.reviewAuthors>(async () => ({ botReviewIds: new Set(["PRR_kwCopilot1"]), botLogins: new Set(["copilot-pull-request-reviewer"]) })),
     issueCommentBots: vi.fn<typeof Gh.issueCommentBots>(async () => new Set<string>()),
   };
   const git = { firstCommitAt: vi.fn<typeof Git.firstCommitAt>(async () => null) };
@@ -1449,12 +1449,13 @@ describe("PrWatcher: stages", () => {
     expect(s.events("comment")).toEqual([]);
   });
 
-  it("a Copilot-only review does not trigger the REST reviews call; a human one never calls reviewComments", async () => {
+  it("asks once who is a bot for a Copilot review, official account names included; a human one never calls reviewComments", async () => {
     const s = setup();
     s.link();
     s.gh.prStatus.mockResolvedValue(pr({ reviews: [copilot] }));
     await s.w.check();
-    expect(s.gh.reviewAuthors).not.toHaveBeenCalled();
+    await repeat(s);
+    expect(s.gh.reviewAuthors).toHaveBeenCalledTimes(1);
     const h = setup();
     h.link();
     h.gh.prStatus.mockResolvedValue(pr({ reviews: [review, { ...copilot, state: "PENDING" }] }));
@@ -1494,7 +1495,7 @@ describe("PrWatcher: stages", () => {
     expect(s.events("pr_opened")).toHaveLength(1);
   });
 
-  it("a merged or closed read fetches no failed logs, inline comments or review authors", async () => {
+  it("a merged or closed read fetches no failed logs or inline comments; it asks who is a bot only for the Copilot review", async () => {
     for (const state of ["MERGED", "CLOSED"] as const) {
       const s = setup();
       s.link();
@@ -1505,7 +1506,7 @@ describe("PrWatcher: stages", () => {
       expect(s.prs.get(1)).toMatchObject({ state: state.toLowerCase(), ci: "failing", failed: [check("test", "failing", 4)] });
       expect(s.gh.failedLogDetail).not.toHaveBeenCalled();
       expect(s.gh.reviewComments).not.toHaveBeenCalled();
-      expect(s.gh.reviewAuthors).not.toHaveBeenCalled();
+      expect(s.gh.reviewAuthors).toHaveBeenCalledTimes(1);
       // review 照常记。
       expect(s.events("review").map((e) => e.data.id)).toEqual(["PRR_kwHuman1", "PRR_kwCopilot1"]);
     }

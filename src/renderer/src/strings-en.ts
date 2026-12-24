@@ -116,7 +116,7 @@ export const EN: UiStrings = {
       sendNot: (reason: string) => `Not sent: ${reason}`,
       prOpenNot: "This PR link can't be opened",
       fixNot: (reason: string) => `Fix session not opened: ${reason}`,
-      sendReason: { not_found: "this PR is gone", not_sendable: "it cannot be sent right now", no_comments: "there are no comments to send" },
+      sendReason: { not_found: "this PR is gone", not_sendable: "it cannot be sent right now", no_comments: "there are no comments to send", comments_changed: "the comments just changed and the page has been refreshed. Read them under Comments, then click once more to send" },
     },
     ago: (d: string) => `${d} ago`,
     reviewAgo: (d: string) => `asked ${d} ago`,

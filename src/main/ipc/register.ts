@@ -141,7 +141,7 @@ export interface IpcDeps {
   /** 单个 ticket 的概览（agent 最后说的话、上下文占用、链根）。 */
   ticketGlance: (ticketKey: string) => TicketGlance;
   /** 首页「发给 agent」：只有 you/unattended 且 canSend 时才走现有的递送路径。 */
-  turnSendToAgent: (item: { ticketKey: string; pr: { repo: string; number: number } }) => Promise<{ ok: boolean; reason?: TurnSendReason }>;
+  turnSendToAgent: (item: { ticketKey: string; pr: { repo: string; number: number; seen?: string } }) => Promise<{ ok: boolean; reason?: TurnSendReason }>;
   /** 切到首页：补查请你 review 的 PR（turn:board 本身不触发查询）。 */
   turnHomeOpened: () => void;
   /** 每个通道处理时读了哪些表（BTL-298 后续 7，见 diag/page-reads.ts）。 */

@@ -60,6 +60,11 @@ describe("runCardAction", () => {
     const d1 = fail("not_found");
     expect(await runCardAction({ id: "send", primary: true }, item(unattended, { pr }), d1, S)).toEqual({ message: S.hm.act.sendNot(S.hm.act.sendReason.not_found) });
     expect(d1.onChanged).not.toHaveBeenCalled();
+    // 评论变过：按钮要停一下，带回去的是卡片上的指纹（BTL-327）。
+    const changed = fail("comments_changed");
+    expect(await runCardAction({ id: "send", primary: true }, item(unattended, { pr: { ...pr, seen: "abc" } }), changed, S))
+      .toEqual({ message: S.hm.act.sendNot(S.hm.act.sendReason.comments_changed), hold: true });
+    expect(changed.turnSendToAgent).toHaveBeenCalledWith({ ticketKey: "BTL-1", pr: { repo: "acme/app", number: 12, seen: "abc" } });
     expect(await runCardAction({ id: "send", primary: true }, item(unattended, { pr }), fail("delivered"), S))
       .toEqual({ message: S.hm.act.sendNot(ciReasonText("delivered", S)) });
     expect(await runCardAction({ id: "send", primary: true }, item(unattended, { pr }), deps({ turnSendToAgent: vi.fn(async () => ({ ok: false })) }), S))

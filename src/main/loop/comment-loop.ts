@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { CommentItem, CommentItemsRepo } from "../db/comment-items-repo";
 import type { TicketPr, TicketPrsRepo } from "../db/ticket-prs-repo";
 import type { ExternalActions } from "../external/actions";
@@ -492,16 +493,29 @@ export class CommentLoop {
     return best;
   }
 
-  /** 有没有可以一键送出的评论：state 是 review 或 pending，不是仓库外的人写的。 */
-  sendable(prId: number): boolean {
+  /**
+   * 可以一键送出的评论（state 是 review 或 pending，不是仓库外的人写的）现在的指纹；一条都没有为 null。
+   * 首页的板子带着它，点「发给 agent」时带回来：对不上就是评论在板子拼好以后变过（BTL-327）。
+   */
+  sendableSeen(prId: number): string | null {
     const id = this.primaryId(prId);
-    return id !== null && this.d.items.byPr(id).some(bulkSendable);
+    if (id === null) return null;
+    const rows = this.d.items.byPr(id).filter(bulkSendable).sort((a, b) => a.id - b.id).map((i) => [i.id, i.body]);
+    return rows.length === 0 ? null : createHash("sha256").update(JSON.stringify(rows)).digest("hex").slice(0, 16);
   }
 
-  /** 首页「发给 agent」：review / pending 的条目都按 send 的规则改成 queued，再 flush 一次；返回排上的条数。 */
-  async sendAll(prId: number): Promise<number> {
+  /**
+   * 首页「发给 agent」：review / pending 的条目都按 send 的规则改成 queued，再 flush 一次；返回排上的条数。
+   * seen 是点的时候页面上的 sendableSeen：和现在的不一样就一条都不送，让页面刷新，返回 "stale"。
+   */
+  async sendAll(prId: number, seen: string | null): Promise<number | "stale"> {
     const id = this.primaryId(prId);
-    if (id === null) return 0;
+    const current = this.sendableSeen(prId);
+    if (id === null || current === null) return 0;
+    if (current !== seen) {
+      this.d.changed();
+      return "stale";
+    }
     const now = this.d.now();
     let n = 0;
     for (const i of this.d.items.byPr(id)) if (bulkSendable(i) && this.queueForSend(i, SENDABLE, now)) n++;

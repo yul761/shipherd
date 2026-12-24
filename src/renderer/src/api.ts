@@ -186,8 +186,8 @@ export const api = {
   turnHomeOpened: () => call<void>(IPC.turnHomeOpened),
   viewsRefresh: () => call<void>(IPC.viewsRefresh),
   // 可以直接传 TurnItem.pr（带 title、url）：只发 repo 和 number。
-  turnSendToAgent: (item: { ticketKey: string; pr: { repo: string; number: number } }) =>
-    call<{ ok: boolean; reason?: TurnSendReason }>(IPC.turnSendToAgent, { ticketKey: item.ticketKey, pr: { repo: item.pr.repo, number: item.pr.number } }),
+  turnSendToAgent: (item: { ticketKey: string; pr: { repo: string; number: number; seen?: string } }) =>
+    call<{ ok: boolean; reason?: TurnSendReason }>(IPC.turnSendToAgent, { ticketKey: item.ticketKey, pr: { repo: item.pr.repo, number: item.pr.number, seen: item.pr.seen } }),
   inbox: (scope: InboxScope) => call<InboxView>(IPC.inboxList, scope),
   answerInbox: (id: number, text: string) => call<boolean>(IPC.inboxAnswer, id, text),
   /** 「总控已代答」（BTL-269 A2）：改答案或者知道了；不能改了返回 false。 */

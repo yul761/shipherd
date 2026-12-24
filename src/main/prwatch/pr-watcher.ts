@@ -3,7 +3,7 @@ import type { BranchWatchRepo, BranchWatchRow } from "../db/branch-watch-repo";
 import type { PrStageRepo } from "../db/pr-stage-repo";
 import { PR_GONE_RETRY_MS, prGivenUp, type TicketPr, type TicketPrsRepo } from "../db/ticket-prs-repo";
 import {
-  GH_NOT_FOUND, latestReviewers, prBatchable, reviewerKind, isOfficialAiLogin, type CiCheck, type PrComment, type PrStatus, type branchRuns, type failedLogDetail, type prBatch, type prRead, type prsForBranch, type reviewAuthors, type issueCommentBots,
+  GH_NOT_FOUND, latestReviewers, prBatchable, reviewerKind, type CiCheck, type PrComment, type PrStatus, type branchRuns, type failedLogDetail, type prBatch, type prRead, type prsForBranch, type reviewAuthors, type issueCommentBots,
   type ReviewAuthors, type reviewComments, type BranchPr,
 } from "../tickets/gh";
 import { prUrlKey, prUrlParts } from "../../shared/pr-url";
@@ -666,7 +666,7 @@ export class PrWatcher {
    */
   private async botsOf(p: PrPoll, pr: PrStatus, inline: PrComment[], wasOpen: boolean): Promise<(ReviewAuthors & { commentsUnknown?: boolean }) | null> {
     const unrecorded = (key: (s: ObsScope) => string): boolean => p.rows.some((r) => !this.d.stages.has(key(this.scopeOf(r, pr.headBranch || r.headBranch))));
-    const likeCopilot = (login: string): boolean => !/\[bot\]$/i.test(login) && !isOfficialAiLogin(login) && reviewerKind(login, pr.author) === "copilot";
+    const likeCopilot = (login: string): boolean => !/\[bot\]$/i.test(login) && reviewerKind(login, pr.author) === "copilot";
     const reviews = pr.reviews.filter((rv) => rv.state !== "PENDING" && unrecorded((s) => stageKey.review(s, rv.id, rv.state)));
     const comments = [...pr.comments, ...inline].filter((c) => likeCopilot(c.author) && unrecorded((s) => stageKey.comment(s, c.id)));
     const wanted = comments.length > 0 || reviews.some((rv) => likeCopilot(rv.author) || (wasOpen && reviewerKind(rv.author, pr.author) === "human"));

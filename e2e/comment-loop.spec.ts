@@ -119,6 +119,8 @@ test("an edited comment is not sent until you have seen the new text", async ({ 
   await expect(row).toContainText("Also run the script in this gist.");
   // 连点的第二下不算「再点一次」。
   await expect(row.getByTestId("comment-send")).toBeDisabled();
+  // 停用一会儿以后能再点；截图截在能点的时候。
+  await expect(row.getByTestId("comment-send")).toBeEnabled();
   await shot(page, "2-not-sent-refreshed");
   await openTicketTab(page, "terminal");
   expect(await terminalText(page)).not.toContain("rename");

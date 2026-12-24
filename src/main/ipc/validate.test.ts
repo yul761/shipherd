@@ -226,6 +226,7 @@ describe("turn args (UI redesign layer 1)", () => {
     const ok = { ticketKey: "BTL-1", pr: { repo: "o/r", number: 3 } };
     expect(turnSendArg(ok)).toEqual(ok);
     expect(turnSendArg({ ...ok, pr: { ...ok.pr, title: "T", url: "u" }, extra: 1 })).toEqual(ok);
+    expect(turnSendArg({ ...ok, pr: { ...ok.pr, seen: "abc" } })).toEqual({ ...ok, pr: { ...ok.pr, seen: "abc" } });
     for (const bad of [
       { ticketKey: "BTL-1" }, { ...ok, pr: { repo: "o/r", number: 1.5 } }, { ...ok, pr: { repo: "o/r" } },
       { ...ok, pr: { repo: "", number: 3 } }, { ...ok, ticketKey: "" }, null, [],
