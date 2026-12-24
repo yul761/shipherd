@@ -1912,7 +1912,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     productsOf: (slug) => productsRepo.productsOf(slug),
     productName: (id) => productsRepo.product(id)?.name ?? null,
     slugOf: (path) => repoIdentity.slugOf(path),
-    slugKnown: (path) => repoIdentity.known(path),
+    slugKnown: (path) => repoIdentity.remotesKnown(path),
     slugNames: (path) => [repoIdentity.rawSlugOf(path), ...repoIdentity.remoteSlugsOf(path)].flatMap((s) => (s === null ? [] : repoRenamesRepo.namesOf(s))),
     prs: ticketPrs,
     stages: prStages,

@@ -58,7 +58,7 @@ export interface WorkflowServiceDeps {
   productName(id: number): string | null;
   findProduct?(ref: string): number | null;
   slugOf(path: string): string | null;
-  /** slugOf 给 null 时：确定没有远端为 true；这次没查出来（git 超时、盘没挂上）为 false。 */
+  /** slugNames 查全了没有：origin 和 upstream 都有结论（包括确定没有）为 true；有一个这次没查出来（git 超时、盘没挂上）为 false。先调 slugNames 再问。 */
   slugKnown(path: string): boolean;
   /** 这个仓库所有已知的名字（origin、upstream、改名前后的）；认不出来为空。 */
   slugNames(path: string): string[];
@@ -207,8 +207,9 @@ export class WorkflowService {
     if (!this.d.repo.hasRepoOrProductLayer()) return false;
     return t.repos.some((r) => {
       const names = this.d.slugNames(r.repoPath);
-      if (names.length === 0) return !this.d.slugKnown(r.repoPath);
-      return names.some((slug) => has({ kind: "repo", slug }) || this.d.productsOf(slug).some((p) => has({ kind: "product", productId: p.id })));
+      if (names.some((slug) => has({ kind: "repo", slug }) || this.d.productsOf(slug).some((p) => has({ kind: "product", productId: p.id })))) return true;
+      // 查到了一个 remote 的名字不代表另一个也查到了：没查全就可能漏了一层。
+      return !this.d.slugKnown(r.repoPath);
     });
   }
 

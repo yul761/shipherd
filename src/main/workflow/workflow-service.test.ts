@@ -46,6 +46,8 @@ function setup(o: { tickets?: Ticket[] } = {}) {
   let current: string | null = "coord-4";
   const unread = new Set<string>();
   const otherNames: string[] = [];
+  /** 有一个 remote 没查出来，但另一个查到了名字的仓库。 */
+  const partial = new Set<string>();
   const mk = () =>
     new WorkflowService({
       repo,
@@ -53,9 +55,9 @@ function setup(o: { tickets?: Ticket[] } = {}) {
       featureName: (id) => (id === 4 ? "4.3.0" : null),
       productsOf: (slug) => (slug === "o/a" ? [{ id: 9, name: "Shipherd" }] : []),
       productName: (id) => (id === 9 ? "Shipherd" : null),
-      slugOf: (p) => (unread.has(p) ? null : p === "/r/a" ? "o/a" : p === "/r/b" ? "o/b" : null),
-      slugKnown: (p) => !unread.has(p),
-      slugNames: (p) => (unread.has(p) ? [] : p === "/r/a" ? ["o/a", ...otherNames] : p === "/r/b" ? ["o/b"] : []),
+      slugOf: (p) => (unread.has(p) || partial.has(p) ? null : p === "/r/a" ? "o/a" : p === "/r/b" ? "o/b" : null),
+      slugKnown: (p) => !unread.has(p) && !partial.has(p),
+      slugNames: (p) => (unread.has(p) ? [] : partial.has(p) ? ["up/a"] : p === "/r/a" ? ["o/a", ...otherNames] : p === "/r/b" ? ["o/b"] : []),
       prs: { byTicket: (k) => prs.filter((p) => p.ticketKey === k) },
       stages: { forTicket: (k) => events.filter((e) => e.ticketKey === k) },
       mailbox: {
@@ -96,6 +98,7 @@ function setup(o: { tickets?: Ticket[] } = {}) {
     unread,
     /** /r/a 的别的名字（改名前后、upstream）。 */
     otherNames,
+    partial,
   };
 }
 
@@ -556,6 +559,17 @@ describe("WorkflowService: gate", () => {
     expect(t.svc.merge({ ticketKey: "X-1", sessionId: "coord-4" })).toBeNull();
     t.otherNames.push("o/old");
     expect(t.svc.merge({ ticketKey: "X-1", sessionId: "coord-4" })).toContain("先别合并");
+  });
+
+  it("when origin can't be read but upstream can, a workflow set on origin still holds the merge (BTL-322 review)", () => {
+    const t = setup();
+    t.sessions.set("coord-4", session({ id: "coord-4", featureId: 4 }));
+    t.partial.add("/r/a");
+    expect(t.svc.merge({ ticketKey: "X-1", sessionId: "coord-4" })).toBeNull();
+    t.svc.setLayer({ kind: "repo", slug: "o/a" }, presetWorkflow("strict"));
+    expect(t.svc.merge({ ticketKey: "X-1", sessionId: "coord-4" })).toContain("读不出");
+    t.partial.clear();
+    expect(t.svc.merge({ ticketKey: "X-1", sessionId: "coord-4" })).toContain("用户自己合");
   });
 
   it("without a GitHub remote the default also lets the coordinator merge locally (BTL-322)", () => {
