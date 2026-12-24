@@ -75,7 +75,7 @@ describe("TurnService.board", () => {
 
   it("carries the ticket's acceptance criteria onto its cards, and holds a mergeable PR back until all have evidence (BTL-318)", () => {
     const green = (met: boolean) => new TurnService(failingPr({
-      prRow: () => row({ ci: "pass", review: "approved" } as Partial<TicketPr>),
+      prs: () => [watched({ ci: "passing", review: "approved" })], prRow: () => row({ ci: "passing", review: "approved" }),
       dod: () => ({ items: [{ id: 4, text: "login", updatedAt: 1, met, stale: false, evidence: [] }], met: met ? 1 : 0, total: 1 }),
     })).board(null).items[0];
     expect(green(true).dod).toEqual([{ id: 4, text: "login", met: true }]);
