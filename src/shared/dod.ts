@@ -24,16 +24,21 @@ export interface DodView {
   total: number;
 }
 
-const BULLET = /^\s*(?:[-*+•]\s+(?:\[[ xX]?\]\s*)?|\d{1,3}[.)、]\s*|\[[ xX]?\]\s*)/;
+/** 编号后面紧跟数字的不是编号（「1.5 s」）。 */
+const BULLET = /^\s*(?:[-*+•]\s+(?:\[[ xX]?\]\s*)?|\d{1,3}(?:[.)](?!\d)\s*|、\s*)|\[[ xX]?\]\s*)/;
+/** 列表前面的标题行：markdown 标题，或以冒号结尾。 */
+const HEADING = /^\s*#|[:：]\s*$/;
 
-/** 一段话拆成条目：有项目符号、编号、勾选框的按它们拆（续行接在上一条后面，前面的标题行丢掉）；一个都没有就整段当一条。 */
+/** 一段话拆成条目：有项目符号、编号、勾选框的按它们拆（续行接在上一条后面，前面的标题行丢掉，别的行各算一条）；一个都没有就整段当一条。 */
 function split(text: string): string[] {
   const lines = text.split(/\r?\n/);
   if (!lines.some((l) => BULLET.test(l))) return [text.trim()];
   const out: string[] = [];
   for (const line of lines) {
     if (BULLET.test(line)) out.push(line.replace(BULLET, "").trim());
-    else if (line.trim() && out.length) out[out.length - 1] = `${out[out.length - 1]} ${line.trim()}`;
+    else if (!line.trim()) continue;
+    else if (out.length) out[out.length - 1] = `${out[out.length - 1]} ${line.trim()}`;
+    else if (!HEADING.test(line)) out.push(line.trim());
   }
   return out;
 }
@@ -43,6 +48,11 @@ export function parseDodInput(raw: unknown): string[] | null {
   const list = typeof raw === "string" ? split(raw) : Array.isArray(raw) ? raw.map((x) => (typeof x === "string" ? x.trim() : "")) : [];
   const out = list.filter(Boolean);
   return out.length > DOD_LIMITS.items || out.some((s) => s.length > DOD_LIMITS.text) ? null : out;
+}
+
+/** 「一行一条」的输入框（新建 ticket）。 */
+export function parseDodLines(raw: string): string[] | null {
+  return parseDodInput(raw.split(/\r?\n/).map((l) => l.replace(BULLET, "")));
 }
 
 const place = (t: ReviewTarget): string => `${t.repoSlug.toLowerCase()}\n${t.branch}`;
@@ -63,16 +73,28 @@ export function computeDod(items: readonly DodItem[], evidence: readonly Evidenc
   for (const e of newest) head.set(place(e.target), e.target.headSha);
   for (const h of heads) head.set(place(h), h.headSha);
 
+  const repoName = (slug: string) => slug.slice(slug.lastIndexOf("/") + 1).toLowerCase();
+  /** 有相关的 PR 时证据要对着 PR 的提交：同仓库同分支优先，其次同仓库、或同名仓库的同名分支（fork）。 */
+  const isCurrent = (t: ReviewTarget): boolean => {
+    const exact = heads.filter((h) => place(h) === place(t));
+    const related = exact.length
+      ? exact
+      : heads.filter((h) => h.repoSlug.toLowerCase() === t.repoSlug.toLowerCase() || (h.branch === t.branch && repoName(h.repoSlug) === repoName(t.repoSlug)));
+    return related.length ? related.some((h) => h.headSha === t.headSha) : head.get(place(t)) === t.headSha;
+  };
+
   const out = items.map((item): DodItemStatus => {
     const mine = newest.filter((e) => e.dodId === item.id && (e.kind === "ui" || e.kind === "check"));
-    const current = mine.filter((e) => e.createdAt >= item.updatedAt && head.get(place(e.target)) === e.target.headSha);
+    const current = mine.filter((e) => e.createdAt >= item.updatedAt && isCurrent(e.target));
     const last = new Map<string, EvidenceItem>();
     for (const e of current) last.set(place(e.target), e);
     const picked = current.filter((e) => {
       const l = last.get(place(e.target))!;
       return e.sessionId === l.sessionId && e.createdAt === l.createdAt;
     });
-    return { ...item, met: picked.some(proves), stale: current.length === 0 && mine.length > 0, evidence: picked };
+    // 最近一次里有没通过的检查：这一条不算做到，别的证据盖不过去。
+    const failed = picked.some((e) => e.kind === "check" && e.claimed === "fail");
+    return { ...item, met: !failed && picked.some(proves), stale: current.length === 0 && mine.length > 0, evidence: picked };
   });
   return { items: out, met: out.filter((i) => i.met).length, total: out.length };
 }

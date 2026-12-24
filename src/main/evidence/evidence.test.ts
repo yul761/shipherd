@@ -119,6 +119,13 @@ describe("submit_evidence against the ticket's acceptance criteria", () => {
     expect(r2.message).toContain("All 2 acceptance criteria");
   });
 
+  it("says so when the PR Shipherd knows is on another commit than the one submitted", async () => {
+    const t = dodSetup();
+    Object.assign(t.deps, { prHead: () => "f".repeat(40) });
+    const r = await t.submit({ checks: [{ ...check, dod: t.a }] });
+    expect(r.message).toContain("fffffff");
+  });
+
   it("records nothing when an item number is wrong or a screenshot is not a readable image", async () => {
     const t = dodSetup();
     const wrong = await t.submit({ checks: [{ ...check, dod: 999 }] });

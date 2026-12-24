@@ -21,7 +21,10 @@ export class DodService {
   view(ticketKey: string): DodView {
     const items = this.d.dod.list(ticketKey);
     if (items.length === 0) return { items: [], met: 0, total: 0 };
-    const heads = this.d.prs.byTicket(ticketKey).flatMap((p) => (p.state !== "closed" && p.headBranch && p.headSha ? [{ repoSlug: p.slug, branch: p.headBranch, headSha: p.headSha }] : []));
+    // 同一分支上合掉的旧 PR 不能盖过开着的：只要有开着的 PR，就只对照开着的。
+    const prs = this.d.prs.byTicket(ticketKey).filter((p) => p.state !== "closed");
+    const open = prs.filter((p) => p.state === "open");
+    const heads = (open.length ? [...prs.filter((p) => p.state !== "open" && !open.some((o) => o.slug === p.slug && o.headBranch === p.headBranch)), ...open] : prs).flatMap((p) => (p.headBranch && p.headSha ? [{ repoSlug: p.slug, branch: p.headBranch, headSha: p.headSha }] : []));
     return computeDod(items, this.d.evidence.forTicket(ticketKey), heads);
   }
 

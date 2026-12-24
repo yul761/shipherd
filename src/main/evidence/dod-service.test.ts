@@ -10,7 +10,7 @@ describe("DodService", () => {
     const db = memDb();
     const dod = new DodRepo(db);
     const evidence = new EvidenceRepo(db);
-    const prs = [pr, { ...pr, headSha: "dead", state: "closed" as const }];
+    const prs = [pr, { ...pr, headSha: "h1", state: "merged" as const }, { ...pr, headSha: "dead", state: "closed" as const }];
     let changes = 0;
     const s = new DodService({ dod, evidence, prs: { byTicket: () => prs }, now: () => 100, changed: () => void changes++ });
     const add = (headSha: string, dodId: number) => evidence.add({ prId: null, ticketKey: "T-1", sessionId: "s", target: { repoSlug: "o/a", branch: "b", headSha }, kind: "ui", category: null, name: "p", command: null, claimed: null, summary: "", createdAt: 200, dodId, image: "x" });

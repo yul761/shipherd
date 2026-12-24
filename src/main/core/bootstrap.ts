@@ -1873,6 +1873,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     git: git.git,
     openPrFor: (ticketKey, target) =>
       (ticketKey ? ticketPrs.byTicket(ticketKey) : ticketPrs.all()).find((p) => p.state === "open" && p.slug === target.repoSlug && p.headBranch === target.branch) ?? null,
+    prHead: (key, target) => ticketPrs.byTicket(key).find((p) => p.state === "open" && p.slug === target.repoSlug && p.headBranch === target.branch)?.headSha ?? null,
     lang: () => currentLang(),
     changed: dodChanged,
     now: Date.now,

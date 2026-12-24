@@ -14,6 +14,8 @@ export interface SubmitEvidenceDeps {
   /** ticket 的验收条件（BTL-318）和现在的对照结果。 */
   dod(ticketKey: string): DodItem[];
   status(ticketKey: string): DodView;
+  /** 这个分支开着的 PR 现在记下的头提交；没有 PR 为 null。 */
+  prHead?(ticketKey: string, target: ReviewTarget): string | null;
   /** 截图复制进数据目录，返回文件名；读不到或不是图片为 null。 */
   saveImage(path: string): Promise<string | null>;
   lang(): Lang;
@@ -68,6 +70,8 @@ export async function submitEvidence(d: SubmitEvidenceDeps, sessionId: string, r
   if (items.length && place.ticketKey) {
     const view = d.status(place.ticketKey);
     message += `\n${view.met === view.total ? m.dodAll(view.total) : m.dodMissing(view.met, view.total, missingLines(view))}`;
+    const prHead = d.prHead?.(place.ticketKey, target);
+    if (prHead && prHead !== head) message += `\n${m.prBehind(prHead.slice(0, 7), head.slice(0, 7))}`;
   }
   return { ok: true, message };
 }

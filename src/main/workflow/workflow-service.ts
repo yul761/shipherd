@@ -579,7 +579,9 @@ export class WorkflowService {
     const prev = this.d.repo.notice(key);
     const ready = this.mergeReady(t, w, current);
     if (ready === null) {
-      if (prev && this.d.mailbox.withdraw(ref)) this.d.repo.setNotice(key, null, this.d.now());
+      // 缺证据时记录一律清掉：说过「可以合」以后又加了条件，补齐了要再告诉总控一次。
+      const pulled = prev !== null && this.d.mailbox.withdraw(ref);
+      if (pulled || (prev && this.d.missingEvidence?.(t.key))) this.d.repo.setNotice(key, null, this.d.now());
       return;
     }
     const sig = ready.map((p) => `${p.id}@${p.headSha}`).join(",");

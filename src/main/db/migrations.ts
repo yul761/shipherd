@@ -2013,4 +2013,6 @@ export const MIGRATIONS: string[] = [
   CREATE INDEX ticket_dod_ticket ON ticket_dod (ticket_key);
   `,
   addColumns("pr_evidence", ["dod_id INTEGER", "image TEXT"]),
+  // 验收对照按 ticket 读证据，turn 页每次重算都读（BTL-318）。
+  "CREATE INDEX pr_evidence_ticket ON pr_evidence (ticket_key)",
 ];

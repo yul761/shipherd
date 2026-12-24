@@ -887,4 +887,20 @@ describe("WorkflowService: acceptance-criteria evidence (BTL-318)", () => {
     await t.svc.evaluate("X-1");
     expect(t.sent.filter((m) => m.to === "coord-4")).toHaveLength(1);
   });
+
+  it("tells the coordinator again once a criterion added after the merge notice is proven", async () => {
+    const t = setup();
+    t.svc.setLayer({ kind: "global" }, { steps: ["open_pr", "ci_green", { id: "merge", mergeBy: "coordinator" }] });
+    t.prs.push(pr({ id: 1, ticketKey: "X-1", repoId: 1, headSha: "aaaaaaa1", ci: "passing" }));
+    const toCoordinator = () => t.sent.filter((m) => m.to === "coord-4").length;
+    await t.svc.evaluate("X-1");
+    expect(toCoordinator()).toBe(1);
+    // 已经送到了（撤不回）。
+    t.queued.clear();
+    t.dod.missing = lacking;
+    await t.svc.evaluate("X-1");
+    t.dod.missing = null;
+    await t.svc.evaluate("X-1");
+    expect(toCoordinator()).toBe(2);
+  });
 });
