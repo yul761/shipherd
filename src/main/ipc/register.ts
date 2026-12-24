@@ -1,3 +1,4 @@
+import { parseDodInput } from "../../shared/dod";
 import type { TicketGlance } from "../../shared/ticket-glance";
 import type { DailyBriefView } from "../../shared/daily-brief";
 import type { TurnBoard, TurnFilter, TurnSendReason } from "../../shared/turn";
@@ -234,7 +235,12 @@ export function registerIpc(d: IpcDeps): void {
 
   handle(IPC.ticketsList, () => (d.views ? d.views.tickets() : d.sessionService.ticketViews()));
   handle(IPC.ticketsCreate, async (raw: unknown) => {
-    const t = await d.ticketService.create(createTicketArg(raw));
+    const input = createTicketArg(raw);
+    // 验收条件超了上限就什么都不建（BTL-318）。
+    const criteria = parseDodInput(input.dod ?? "");
+    if (criteria === null) throw new TicketError("invalid_dod", M().ctlDodTooMany);
+    const t = await d.ticketService.create(input);
+    if (criteria.length > 0) d.dod?.edit(t.key, { add: criteria });
     d.notify();
     return t;
   });

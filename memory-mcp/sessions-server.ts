@@ -196,6 +196,9 @@ const EMPTY_SCHEMA = { type: "object", properties: {}, additionalProperties: fal
 /**
  * 开发 session（member 作用域）的完成证据（BTL-318 在它上面做验收）。
  */
+/** 证据对应哪几条验收条件（BTL-318）：一个编号或一组。 */
+const DOD_REF = { type: ["integer", "array"], items: { type: "integer" } } as const;
+
 const EVIDENCE_SCHEMA = {
   type: "object",
   properties: {
@@ -209,6 +212,7 @@ const EVIDENCE_SCHEMA = {
           command: { type: "string" },
           result: { type: "string", enum: ["pass", "fail"] },
           output: { type: "string" },
+          dod: DOD_REF,
         },
         required: ["name", "category", "command", "result", "output"],
         additionalProperties: false,
@@ -216,11 +220,11 @@ const EVIDENCE_SCHEMA = {
     },
     acceptance: {
       type: "array", maxItems: EVIDENCE_LIMITS.acceptance,
-      items: { type: "object", properties: { criterion: { type: "string" }, how: { type: "string" } }, required: ["criterion", "how"], additionalProperties: false },
+      items: { type: "object", properties: { criterion: { type: "string" }, how: { type: "string" }, dod: DOD_REF }, required: ["criterion", "how"], additionalProperties: false },
     },
     ui: {
       type: "array", maxItems: EVIDENCE_LIMITS.ui,
-      items: { type: "object", properties: { path: { type: "string" }, note: { type: "string" } }, required: ["path"], additionalProperties: false },
+      items: { type: "object", properties: { path: { type: "string" }, note: { type: "string" }, dod: DOD_REF }, required: ["path"], additionalProperties: false },
     },
     notRun: {
       type: "array", maxItems: EVIDENCE_LIMITS.notRun,
@@ -242,7 +246,8 @@ export const SUBMIT_EVIDENCE_TOOL = {
   description:
     "做完、提交以后、开 PR 之前交完成证据：跑了哪些检查（name、category 是 test / lint / typecheck / build / other、实际的命令、pass 或 fail、" +
     `输出摘要，最多 ${EVIDENCE_LIMITS.output} 字），每条验收条件怎么满足的（acceptance），UI 改动的截图路径（ui，可选），没跑的检查和原因（notRun），其他取舍（notes）。` +
-    "证据记在你 worktree 当前的提交上，ticket 页能看到。worktree 有未提交的改动时会被拒收：先提交再交。",
+    "证据记在你 worktree 当前的提交上，ticket 页能看到。worktree 有未提交的改动时会被拒收：先提交再交。" +
+    "ticket 有验收条件（DoD）时要逐条交：在 checks、ui 里用 dod 写它证明哪几条（条目编号）。界面的条目交截图（ui，png / jpg / gif / webp，8 MB 以内），后端的条目交实际跑过、通过的检查和它的输出（checks）。只有带 dod 的截图和带输出的 pass 检查算证据，文字说明不算。提交一变要重新交；缺一条这个 PR 就不算 ready，返回值会列出还缺哪几条。",
   inputSchema: {
     ...EVIDENCE_SCHEMA,
     properties: {
@@ -261,7 +266,8 @@ export const SUBMIT_EVIDENCE_TOOL_EN = {
   description:
     "Hand in your completion evidence once the work is done and committed, before opening a PR: the checks you ran (name, category test / lint / typecheck / build / other, the actual command, pass or fail, " +
     `a summary of the output, at most ${EVIDENCE_LIMITS.output} characters), how each acceptance criterion is met (acceptance), screenshot paths for UI changes (ui, optional), checks you did not run and why (notRun), and other trade-offs (notes). ` +
-    "It is recorded against your worktree's current commit and shown on the ticket page. It is refused while the worktree has uncommitted changes: commit first.",
+    "It is recorded against your worktree's current commit and shown on the ticket page. It is refused while the worktree has uncommitted changes: commit first. " +
+    "When the ticket has acceptance criteria, prove them item by item: set dod (the item ids) on the checks and ui entries. Show UI items with screenshots (ui; png / jpg / gif / webp, up to 8 MB) and backend items with checks you actually ran that passed, with their output. Only a screenshot with dod and a passing check with output count; prose does not. After a new commit they must be handed in again; the PR is not ready while any item lacks proof, and the reply lists what is still missing.",
   inputSchema: {
     ...SUBMIT_EVIDENCE_TOOL.inputSchema,
     properties: {

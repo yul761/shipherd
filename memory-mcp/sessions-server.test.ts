@@ -8,7 +8,7 @@ import { closeBrainReaders } from "../src/main/brain/brain-reader";
 import { BrainStore } from "../src/main/brain/brain-store";
 import { MESSAGE_LIMIT, REASON_LIMIT } from "../src/shared/control";
 import {
-  BRAIN_TOOLS, BRAIN_TOOLS_EN, SHIPHERD_TOOLS, SHIPHERD_TOOLS_EN, FEATURE_SEND_TOOL, FEATURE_SEND_TOOL_EN, FEATURE_TOOLS, FEATURE_TOOLS_EN, FEATURE_PR_TOOLS, FEATURE_PR_TOOLS_EN, INBOX_TOOLS, INBOX_TOOLS_EN, MEMBER_TOOLS, MEMBER_TOOLS_EN, STACK_TOOLS, STACK_TOOLS_EN, TICKET_TOOLS, TICKET_TOOLS_EN, SessionsServer,
+  BRAIN_TOOLS, BRAIN_TOOLS_EN, SHIPHERD_TOOLS, SHIPHERD_TOOLS_EN, FEATURE_SEND_TOOL, FEATURE_SEND_TOOL_EN, FEATURE_TOOLS, FEATURE_TOOLS_EN, FEATURE_PR_TOOLS, FEATURE_PR_TOOLS_EN, INBOX_TOOLS, INBOX_TOOLS_EN, SUBMIT_EVIDENCE_TOOL, SUBMIT_EVIDENCE_TOOL_EN, MEMBER_TOOLS, MEMBER_TOOLS_EN, STACK_TOOLS, STACK_TOOLS_EN, TICKET_TOOLS, TICKET_TOOLS_EN, SessionsServer,
   type SessionsServerOptions,
 } from "./sessions-server";
 import { serveStdio } from "./stdio";
@@ -451,6 +451,14 @@ describe("ask_user and report for every Shipherd session (BTL-190 2+3)", () => {
     expect(INBOX_TOOLS_EN.map((t) => [t.name, t.inputSchema.required])).toEqual(INBOX_TOOLS.map((t) => [t.name, t.inputSchema.required]));
     expect(INBOX_TOOLS[0].description).toContain("要我继续吗");
     expect(INBOX_TOOLS_EN[0].description).toContain("shall I continue?");
+  });
+
+  it("submit_evidence lets each proof name the acceptance criteria it covers, in both languages (BTL-318)", () => {
+    for (const tool of [SUBMIT_EVIDENCE_TOOL, SUBMIT_EVIDENCE_TOOL_EN]) {
+      const p = tool.inputSchema.properties;
+      for (const list of [p.checks, p.acceptance, p.ui]) expect(list.items.properties).toHaveProperty("dod");
+      expect(tool.description).toContain("dod");
+    }
   });
 
   it("a member sends submit_evidence cleaned up; nothing well formed means nothing is sent (ws-g)", async () => {

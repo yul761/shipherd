@@ -285,10 +285,12 @@ export function createTicketArg(v: unknown): CreateTicketInput {
   const key = ticketKeyArg(o.key);
   if (!optString(o.title, 500) || !optString(o.repoPath, 4096) || !optString(o.branch, 250)) throw new Error("invalid ticket");
   if (!workModeOpt(o.workMode)) throw new Error("invalid work mode");
+  if (!optString(o.dod, 100_000)) throw new Error("invalid acceptance criteria");
   return {
     key, title: o.title, repoPath: o.repoPath, workMode: o.workMode, branch: o.branch,
     repoPaths: o.repoPaths === undefined ? undefined : repoPathsArg(o.repoPaths),
     featureId: o.featureId === undefined ? undefined : featureIdArg(o.featureId),
+    ...(o.dod !== undefined && { dod: o.dod }),
   };
 }
 

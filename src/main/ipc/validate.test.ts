@@ -88,6 +88,8 @@ describe("feature IPC arguments (design 2026-10-26)", () => {
     expect(createTicketArg({ key: "DMS-1", title: "t", repoPath: "/a", workMode: "branch", branch: "b" })).toEqual({
       key: "DMS-1", title: "t", repoPath: "/a", workMode: "branch", branch: "b", repoPaths: undefined, featureId: undefined,
     });
+    expect(createTicketArg({ key: "DMS-1", dod: "a\nb" })).toMatchObject({ dod: "a\nb" });
+    expect(() => createTicketArg({ key: "DMS-1", dod: ["a"] })).toThrow();
     for (const bad of [{ key: "DMS-1", featureId: "2" }, { key: "DMS-1", repoPaths: [""] }, { key: "DMS-1", workMode: "copy" }, { key: "" }]) {
       expect(() => createTicketArg(bad), JSON.stringify(bad)).toThrow();
     }

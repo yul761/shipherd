@@ -31,6 +31,7 @@ export function NewTicketDialog({ onClose, onCreated, onRestored, feature, conte
   /** ticket 号格式不对时的提示（失焦或提交时检查）。 */
   const [keyError, setKeyError] = useState<string | null>(null);
   const [title, setTitle] = useState("");
+  const [dod, setDod] = useState("");
   const [repoPaths, setRepoPaths] = useState<string[]>(feature?.repos[0] ? [feature.repos[0].repoPath] : []);
   const [workMode, setWorkMode] = useState<WorkMode>("worktree");
   const [branch, setBranch] = useState("");
@@ -97,6 +98,7 @@ export function NewTicketDialog({ onClose, onCreated, onRestored, feature, conte
       const paths = repoPaths.map((p) => p.trim()).filter(Boolean);
       const t = await api.createTicket({
         key, title, workMode, branch: branch || undefined,
+        ...(dod.trim() && { dod }),
         ...(paths.length > 0 && { repoPaths: paths }),
         ...(feature && { featureId: feature.id }),
       });
@@ -146,6 +148,10 @@ export function NewTicketDialog({ onClose, onCreated, onRestored, feature, conte
           </p>
         )}
         <label>{S.title}<input value={title} onChange={(e) => setTitle(e.target.value)} /></label>
+        <label>
+          {S.dod.newTicket}
+          <textarea value={dod} onChange={(e) => setDod(e.target.value)} rows={3} data-testid="new-ticket-dod" />
+        </label>
         {feature ? (
           <fieldset>
             <legend>{S.pickFeatureRepos}</legend>
