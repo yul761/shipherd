@@ -15,12 +15,12 @@ function setup() {
 describe("settings IPC handlers", () => {
   it("saves a normalized value, notifies, and rejects keys that are not editable", () => {
     const { h, settings, notify } = setup();
-    h.set("nightlyTime", " 7:05 ");
-    expect(settings.get("nightlyTime")).toBe("07:05");
+    h.set("flowDailyAsks", " 0120 ");
+    expect(settings.get("flowDailyAsks")).toBe("120");
     expect(notify).toHaveBeenCalledTimes(1);
     expect(() => h.set("notASetting", "x")).toThrow(SettingError);
     expect(() => h.reset(42)).toThrow(SettingError);
-    expect(h.get().nightlyTime).toBe("07:05");
+    expect(h.get().flowDailyAsks).toBe("120");
   });
 
   it("no longer offers the brief thresholds (the brief is gone)", () => {
@@ -64,21 +64,9 @@ describe("settings IPC handlers", () => {
     expect(toggled).toEqual([]);
     h.set("memoryEnabled", "0");
     h.set("memoryEnabled", "0");
-    h.set("nightlyTime", "18:00");
+    h.set("flowDailyAsks", "50");
     expect(toggled).toEqual([false]);
     h.reset("memoryEnabled");
     expect(toggled).toEqual([false, true]);
-  });
-
-  it("tells the hub when the shared MCP switch is saved or reset (WS-M H)", () => {
-    const settings = new SettingsRepo(memDb());
-    const changed = vi.fn();
-    const h = settingsHandlers({ settings, notify: () => {}, memoryToggled: () => {}, sharedMcpChanged: changed });
-    h.set("nightlyTime", "08:00");
-    expect(changed).not.toHaveBeenCalled();
-    h.set("sharedMcp", "1");
-    h.reset("sharedMcp");
-    expect(changed).toHaveBeenCalledTimes(2);
-    expect(settings.get("sharedMcp")).toBe(SETTING_DEFAULTS.sharedMcp);
   });
 });

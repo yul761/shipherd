@@ -136,6 +136,10 @@ export const IPC = {
   stacksLayerMode: "stacks:layerMode",
   stacksRestore: "stacks:restore",
   stacksRemove: "stacks:remove",
+  /** 设置 → 工作流程里栈的开关（BTL-317）。 */
+  stacksSwitchesGet: "stacks:switchesGet",
+  stacksSwitchesSet: "stacks:setSwitches",
+  stacksSwitchesFollow: "stacks:followSwitches",
   /** 信箱（BTL-245）：Shipherd 总控的或一个 feature 的消息（MessageScope），状态已排队 / 已送达 / 已回复。 */
   messagesList: "messages:list",
   memoryView: "memory:view",
@@ -196,6 +200,7 @@ export const INVOKE_CHANNELS: readonly string[] = [
   IPC.loopCommentsList, IPC.loopCommentsAct,
   IPC.interruptsState, IPC.interruptsAct, IPC.profilesGet, IPC.profilesScan,
   IPC.stacksList, IPC.stacksRebase, IPC.stacksLayerMode, IPC.stacksRestore, IPC.stacksRemove,
+  IPC.stacksSwitchesGet, IPC.stacksSwitchesSet, IPC.stacksSwitchesFollow,
   IPC.prAssessment, IPC.reviewQueue,
 
   IPC.memoryView, IPC.memoryWhy, IPC.memUsageHistory, IPC.convList, IPC.convSearch,

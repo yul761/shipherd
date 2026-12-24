@@ -811,7 +811,7 @@ export const EN: UiStrings = {
     none: "No stacks yet. An epic coordinator makes one with create_ticket's stack_on, or turns branches into a stack with stack_define.",
     noUpdateRefs: "This computer's git has no --update-refs (it needs 2.38 or later), so Shipherd rebases one layer at a time, which is slower.",
     repoTrunk: (repo: string, trunk: string) => `${repo} · trunk ${trunk}`,
-    autoRebaseOff: "\"Let Shipherd rebase stacks\" is off for this repo: Shipherd only watches and does not change the branches.",
+    autoRebaseOff: "\"Rebase stacks automatically\" is off for this repo (Settings → Workflow): Shipherd only watches and does not change the branches.",
     confirmLine: (why, branches, push = true, toSession = true) => {
       if (why === "remote_ahead") {
         const then = toSession ? "hands the conflict to the session" : "leaves the conflict to you (Hand conflicts to the session is off)";
@@ -947,6 +947,29 @@ export const EN: UiStrings = {
     queueIntro: "Open PRs: not ready first, then higher risk, then the ones waiting longest.",
     queueNone: "No PRs are waiting for review.",
     missing: (items: string) => `Missing: ${items}`,
+  },
+  actionSwitches: {
+    githubHeading: "Act on GitHub",
+    githubIntro: "For each one you turn on, Shipherd does it as you, and it stays on GitHub. All off by default.",
+    actions: {
+      comment_reply: "Reply to review comments",
+      comment_resolve: "Resolve comments",
+      pr_review_request: "Ask Copilot / Codex to review",
+      ci_rerun: "Rerun failed CI",
+      branch_push: "Push branches",
+      force_push: "Force push (rewrites remote branches)",
+      pr_open: "Open PRs",
+      pr_title_edit: "Edit PR titles",
+      pr_description_edit: "Edit PR descriptions",
+      pr_label: "Add or remove PR labels",
+    },
+    overviewIssue: "Post the stack overview as an issue",
+    localHeading: "Change local branches",
+    localIntro: "When on, Shipherd rewrites your local branches. Off by default.",
+    autoRebase: "Rebase stacks automatically",
+    others: (names: string) => `${names} has its own earlier setting that differs.`,
+    join: ", ",
+    follow: "Use this everywhere",
   },
   mobile: {
     heading: "Phone",

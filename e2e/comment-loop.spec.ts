@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { S } from "../src/renderer/src/strings";
-import { completeWizard, expect, FAKE_GH_ORIGIN, ghCalls, makeGitRepo, terminalText, test, unsupportedGhCalls, type FakeGhFixture, type PrViewFixture, newButton, openTicketTab } from "./fixtures";
+import { completeWizard, expect, FAKE_GH_ORIGIN, ghCalls, makeGitRepo, terminalText, test, unsupportedGhCalls, type FakeGhFixture, type PrViewFixture, newButton, openTicketTab, turnOnSwitches } from "./fixtures";
 
 const url = "https://github.com/acme/app/pull/41";
 const view = (sha: string): PrViewFixture => ({
@@ -25,11 +25,11 @@ const fixture = (sha: string, outdated: boolean): FakeGhFixture => ({
 
 /**
  * 工作流 I 验收：Copilot 的行内评论（带修改建议，规则判成「要改」）自动送进停着的 session；
- * push 之后评论位置过时了（GitHub 标 outdated），Shipherd 判定已处理；默认不替你回复，也不 resolve。
+ * push 之后评论位置过时了（GitHub 标 outdated），Shipherd 判定已处理，以 gh 回复并 resolve 这个 thread（设置 → 工作流程里两个开关都开着）。
  * 走真实的路径：PrWatcher 读 PR → CommentLoop.observe → gh api graphql 拉 thread → 规则分类 → 信箱（Mailbox.send，停着的直接输入）。
  * Windows 上跳过：假 gh 是 sh 包装，resolveGh 只认 gh.exe。
  */
-test("a Copilot comment reaches the session and counts as handled after the push, with nothing written to GitHub", async ({ makeSandbox, launch }) => {
+test("a Copilot comment reaches the session, and after the push it is replied to and resolved", async ({ makeSandbox, launch }) => {
   test.skip(process.platform === "win32", "the fake gh is an sh wrapper; resolveGh only accepts gh.exe on Windows");
   const s = makeSandbox({ gh: fixture("aaaa1111aaaa", false) });
   const repo = makeGitRepo(join(s.dir, "proj", "app"), FAKE_GH_ORIGIN);
@@ -37,6 +37,7 @@ test("a Copilot comment reaches the session and counts as handled after the push
 
   const { page } = await launch(s);
   await completeWizard(page, s);
+  await turnOnSwitches(page, ["external-comment_reply", "external-comment_resolve"]);
 
   await (await newButton(page, "newTicket")).click();
   await page.getByLabel(S.ticketKey, { exact: true }).fill("E2E-8");
@@ -55,10 +56,15 @@ test("a Copilot comment reaches the session and counts as handled after the push
   await openTicketTab(page, "overview");
   await expect(page.getByTestId("comment-row").getByTestId("comment-state")).toContainText(S.lp.state.delivered);
 
-  // session「push 了」：新的 head，评论位置过时。下一轮核对：已处理。
+  // session「push 了」：新的 head，评论位置过时。下一轮核对：已处理，回复并 resolve。
   s.setGh(fixture("bbbb2222bbbb", true));
-  await expect(page.getByTestId("comment-row").getByTestId("comment-state")).toContainText(S.lp.state.addressed, { timeout: 90_000 });
-  expect(ghCalls(s).some((a) => a[1] === "repos/{owner}/{repo}/pulls/41/comments/501/replies")).toBe(false);
-  expect(ghCalls(s).some((a) => a[0] === "api" && a[1] === "graphql" && a.includes("id=PRRT_1"))).toBe(false);
+  const replied = (): boolean => ghCalls(s).some((a) => a[0] === "api" && a[1] === "repos/{owner}/{repo}/pulls/41/comments/501/replies");
+  const resolved = (): boolean => ghCalls(s).some((a) => a[0] === "api" && a[1] === "graphql" && a.includes("id=PRRT_1"));
+  await expect.poll(replied, { timeout: 60_000 }).toBe(true);
+  await expect.poll(resolved, { timeout: 30_000 }).toBe(true);
+  const reply = ghCalls(s).find((a) => a[1] === "repos/{owner}/{repo}/pulls/41/comments/501/replies")!;
+  expect(reply.find((x) => x.startsWith("body="))).toContain("bbbb222");
+  await expect(page.getByTestId("comment-row").getByTestId("comment-state")).toContainText(S.lp.state.addressed);
+  await expect(page.getByTestId("comment-row").getByTestId("comment-state")).toContainText(S.lp.replied);
   expect(unsupportedGhCalls(s)).toEqual([]);
 });

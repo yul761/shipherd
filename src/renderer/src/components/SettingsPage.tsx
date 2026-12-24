@@ -4,6 +4,7 @@ import type { HealthReport } from "../../../shared/types";
 import { api, mobileUi } from "../api";
 import { savedTab, saveTab } from "../local-prefs";
 import { S } from "../strings";
+import { ActionSwitches } from "./ActionSwitches";
 import { BasicSettings } from "./BasicSettings";
 import { HealthSettings } from "./HealthSettings";
 import { MobileSettings } from "./MobileSettings";
@@ -80,7 +81,12 @@ export function SettingsPage({ onRerunWizard, section, nonce, onOpenShipherd }: 
       </div>
       {tab === "basic" &&
         (report ? <BasicSettings report={report} onHealth={applyHealth} onRerunWizard={onRerunWizard} aboutKey={aboutKey} /> : <p className="empty">{error ?? S.loading}</p>)}
-      {tab === "workflow" && <WorkflowSettings onAskClaude={() => void askClaude(onOpenShipherd)} />}
+      {tab === "workflow" && (
+        <>
+          <WorkflowSettings onAskClaude={() => void askClaude(onOpenShipherd)} />
+          <ActionSwitches />
+        </>
+      )}
       {tab === "health" && (
         <HealthSettings
           report={report}

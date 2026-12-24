@@ -379,6 +379,12 @@ export function stackIdArg(v: unknown): number {
   return posInt(v, "stack id");
 }
 
+export function stackSwitchesArg(v: unknown): { autoRebase?: boolean; overviewIssue?: boolean } {
+  const o = objArg(v, "stack switches", ["autoRebase", "overviewIssue"]);
+  if (Object.values(o).some((x) => x !== undefined && typeof x !== "boolean")) throw new Error("invalid stack switches");
+  return o as { autoRebase?: boolean; overviewIssue?: boolean };
+}
+
 export function stackLayerModeArg(v: unknown): { layerId: number; mode: StackLayerMode } {
   const o = objArg(v, "stack layer mode", ["layerId", "mode"]);
   if (o.mode !== "draft" && o.mode !== "branch") throw new Error("invalid stack layer mode");

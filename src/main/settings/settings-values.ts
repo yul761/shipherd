@@ -6,8 +6,7 @@ import vm from "node:vm";
 import type { EditableSettingKey } from "../../shared/settings";
 import { SETTING_DEFAULTS, type SettingsRepo } from "../db/settings-repo";
 import { M } from "../strings";
-import { NOTIFY_EVENTS, NOTIFY_FORMATS } from "../../shared/interrupts";
-import { BgSettingError, normalizeBgSetting } from "../background/bg-settings";
+import { NOTIFY_EVENTS } from "../../shared/interrupts";
 
 export class SettingError extends Error {
   readonly code = "invalid_setting";
@@ -204,34 +203,6 @@ export function normalizeTicketPattern(value: string): string {
 /** 渲染进程提交的设置值：规范化后返回，不合法时抛 SettingError（界面显示 message）。 */
 export function normalizeSetting(key: EditableSettingKey, value: string): string {
   switch (key) {
-    case "nightlyTime": {
-      const t = parseTime(value);
-      if (!t) throw new SettingError(M().timeFormat);
-      return `${String(t.h).padStart(2, "0")}:${String(t.m).padStart(2, "0")}`;
-    }
-    case "workingDays": {
-      const tokens = value.split(/[\s,]+/).filter(Boolean);
-      if (tokens.some((t) => !/^[0-6]$/.test(t))) throw new SettingError(M().workingDays);
-      return [...new Set(tokens.map(Number))].sort((a, b) => a - b).join(",");
-    }
-    case "trackerTools": {
-      const tools = parseToolList(value);
-      const bad = tools.find((t) => !TRACKER_TOOL_RE.test(t));
-      if (bad !== undefined) throw new SettingError(M().trackerTool(bad.slice(0, 60)));
-      return tools.join("\n");
-    }
-    case "headlessProjectMcp":
-      return normalizeFlag(value);
-    case "handoffPrompt":
-    case "refreshPrompt":
-      if (!value.trim()) throw new SettingError(M().promptEmpty);
-      if (value.length > 20_000) throw new SettingError(M().promptTooLong);
-      return value;
-    case "auditRetentionDays": {
-      const t = value.trim();
-      if (!/^\d{1,4}$/.test(t) || Number(t) < 1 || Number(t) > 3650) throw new SettingError(M().retention);
-      return String(Number(t));
-    }
     case "claudePath": {
       const t = value.trim();
       if (!t) return "";
@@ -252,14 +223,6 @@ export function normalizeSetting(key: EditableSettingKey, value: string): string
     case "autoResumeAfterRestart":
     case "flowExtract":
     case "flowAutoApply":
-    case "memoryMonitor":
-    case "backgroundPriority":
-    case "orphanCleanup":
-    case "hibernateEnabled":
-    case "hibernateEndWatchers":
-    case "memoryPressureEnabled":
-    case "sharedMcp":
-    case "winBundledConpty":
     case "externalCommentReply":
     case "externalCommentResolve":
     case "externalPrDescriptionEdit":
@@ -270,36 +233,8 @@ export function normalizeSetting(key: EditableSettingKey, value: string): string
     case "externalForcePush":
     case "externalCiRerun":
     case "externalIssuePost":
-    case "externalPushNotification":
     case "externalPrReviewRequest":
-    case "permissionProfiles":
-    case "interruptChoiceRule":
-    case "interruptChoiceDefaults":
-    case "interruptSelfServe":
-    case "notifyDetails":
       return normalizeFlag(value);
-    case "notifyFormat": {
-      const t = value.trim();
-      if (!(NOTIFY_FORMATS as readonly string[]).includes(t)) throw new SettingError(M().interrupts.notifyFormat);
-      return t;
-    }
-    case "notifyEvents":
-      return normalizeNotifyEvents(value);
-    case "notifyQuietHours":
-      return normalizeQuietHours(value);
-    case "hibernateYouMinutes":
-    case "hibernateCiMinutes":
-    case "hibernateReviewMinutes":
-    case "hibernateIdleMinutes": {
-      const t = value.trim();
-      if (!HIBERNATE_MINUTES_RE.test(t) || (Number(t) !== 0 && Number(t) < MIN_HIBERNATE_MINUTES)) throw new SettingError(M().hibernateMinutes);
-      return String(Number(t));
-    }
-    case "memoryPressureFreePercent": {
-      const t = value.trim();
-      if (!/^\d{1,2}$/.test(t) || Number(t) < 1 || Number(t) > MAX_PRESSURE_PERCENT) throw new SettingError(M().memoryPressureFreePercent);
-      return String(Number(t));
-    }
     case "flowDailyAsks": {
       const t = value.trim();
       if (!FLOW_DAILY_ASKS_RE.test(t) || Number(t) < 1 || Number(t) > MAX_FLOW_DAILY_ASKS) throw new SettingError(M().flowDailyAsks);
@@ -319,58 +254,11 @@ export function normalizeSetting(key: EditableSettingKey, value: string): string
       if (!REFRESH_THRESHOLD_RE.test(t)) throw new SettingError(M().refreshThreshold);
       return String(Number(t));
     }
-    case "dailyBriefNotify":
-      return value.trim() === "1" ? "1" : "0";
-    case "dailyBriefTime":
-    case "shipherdPatrolTime": {
-      if (!value.trim()) return "";
-      const t = parseTime(value);
-      if (!t) throw new SettingError(M().timeFormat);
-      return `${String(t.h).padStart(2, "0")}:${String(t.m).padStart(2, "0")}`;
-    }
-    case "idleCloseMinutes": {
-      const t = value.trim();
-      if (!IDLE_CLOSE_RE.test(t) || (Number(t) !== 0 && Number(t) < MIN_IDLE_CLOSE_MINUTES)) throw new SettingError(M().idleCloseMinutes);
-      return String(Number(t));
-    }
-    case "sessionMemoryReserveMb":
-    case "sessionMemoryEstimateMb":
-    case "sessionMaxRunning": {
-      const t = value.trim();
-      // 保留线留空 = 自动（物理内存的 10%，限在 512–2048 MB，见 autoReserveMb）。
-      if (key === "sessionMemoryReserveMb" && t === "") return "";
-      const [min, max] = SESSION_LIMITS[key];
-      if (!/^\d{1,7}$/.test(t) || Number(t) < min || Number(t) > max) throw new SettingError(M()[key]);
-      return String(Number(t));
-    }
-    case "refreshMemoryMb": {
-      const t = value.trim();
-      if (!MEMORY_MB_RE.test(t) || (Number(t) !== 0 && Number(t) < MIN_REFRESH_MEMORY_MB)) throw new SettingError(M().refreshMemoryMb);
-      return String(Number(t));
-    }
-    case "reviewRequestScope": {
-      const t = value.trim();
-      if (t !== "all" && t !== "registered") throw new SettingError(M().reviewRequestScope);
-      return t;
-    }
     case "language": {
       const t = value.trim();
       if (!(LANG_SETTINGS as readonly string[]).includes(t)) throw new SettingError(M().language);
       return t;
     }
-    case "routingAutoSwitch":
-      return value.trim() === "1" ? "1" : "0";
-    case "bgWindow":
-    case "bgHours":
-    case "bgIdleMinutes":
-    case "bgYield":
-    case "bgKinds":
-      try {
-        return normalizeBgSetting(key, value);
-      } catch (e) {
-        if (e instanceof BgSettingError) throw new SettingError(e.message);
-        throw e;
-      }
     default: {
       // IPC 层已经用 isEditableSetting 拦过；这里再兜一次，免得以后新增的调用方绕过。
       const unknown: never = key;
@@ -524,7 +412,7 @@ export function trackerTools(s: SettingsRepo): string[] {
   return parseToolList(s.get("trackerTools")).filter((t) => TRACKER_TOOL_RE.test(t));
 }
 
-/** 审计的保留天数（auditRetentionDays，对外动作的审计用）：与 normalizeSetting 同一个范围，1–3650 的整数，否则回退 90。 */
+/** 审计的保留天数（auditRetentionDays，对外动作的审计用）：范围 1–3650 的整数，否则回退 90。 */
 export function auditRetentionDays(s: Pick<SettingsRepo, "get">): number {
   const t = s.get("auditRetentionDays").trim();
   const n = Number(t);

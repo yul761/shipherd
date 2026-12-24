@@ -1,19 +1,14 @@
 /**
- * 就绪度、风险（工作流 G，设计 §6）的三层策略：扁平的点分键，每个键能在全局 / 产品 / 仓库任一层单独覆盖（契约 4.2）。
- * 路径类（`risk.paths.*`）的列表是**额外**的 glob：各层**取并集**加在内置列表上（风险路径常常是「这个仓库还多一个目录」）；
- * `risk.paths.<类>.builtin = false` 去掉内置列表（迁移那一类没有这个键：迁移一定是高风险，只能加路径）。
+ * 就绪度、风险（工作流 G，设计 §6）的策略：扁平的点分键，都用默认值（BTL-317）。
+ * 路径类（`risk.paths.*`）的列表是内置 glob 之外的**额外** glob。
  */
 
 export type PrPolicyGroup = "readiness" | "risk";
-export const PR_POLICY_GROUPS: readonly PrPolicyGroup[] = ["readiness", "risk"];
 
 export type PrPolicyKeyDef =
   | { key: string; group: PrPolicyGroup; kind: "bool"; default: boolean }
   | { key: string; group: PrPolicyGroup; kind: "int"; min: number; max: number; default: number }
   | { key: string; group: PrPolicyGroup; kind: "list"; union?: boolean; default: readonly string[] };
-
-export const PR_LIST_MAX = 100;
-export const PR_LIST_ITEM_MAX = 200;
 
 /** 路径类别：内置 glob（代码里的默认，页面上显示）。 */
 export const RISK_PATH_CLASSES = ["migration", "auth", "publicApi", "config", "ci", "lowRisk", "generated", "ui"] as const;
@@ -75,77 +70,10 @@ export type PrValue = boolean | number | string | string[];
 
 /** 生效的策略：扁平键 → 值（类型见 PR_POLICY_KEYS）。 */
 export type PrPolicy = Record<PrPolicyKey, PrValue>;
-export type PrPolicyOverrides = Partial<PrPolicy>;
-
-const DEFS = new Map<string, PrPolicyKeyDef>(PR_POLICY_KEYS.map((d) => [d.key, d]));
 
 export const PR_POLICY_DEFAULTS = Object.fromEntries(
   PR_POLICY_KEYS.map((d) => [d.key, d.kind === "list" ? [...d.default] : d.default]),
 ) as unknown as PrPolicy;
-
-export function prKeyDef(key: string): PrPolicyKeyDef | undefined {
-  return DEFS.get(key);
-}
-
-export class PrPolicyError extends Error {
-  constructor(readonly key: string, readonly problem: "unknown_key" | "bad_value") {
-    super(`${problem}: ${key}`);
-  }
-}
-
-/** 类型映射三个列表的格式：`键=值`（label=type、prefix=type、type=level）。 */
-export const TYPE_LEVELS = ["low", "medium", "high"] as const;
-const TYPE_ITEM = /^[^=\s][^=]*=[^=\s][^=]*$/;
-
-export function checkPrValue(key: string, v: unknown): PrValue {
-  const d = DEFS.get(key);
-  if (!d) throw new PrPolicyError(key, "unknown_key");
-  switch (d.kind) {
-    case "bool":
-      if (typeof v !== "boolean") throw new PrPolicyError(key, "bad_value");
-      return v;
-    case "int":
-      if (typeof v !== "number" || !Number.isSafeInteger(v) || v < d.min || v > d.max) throw new PrPolicyError(key, "bad_value");
-      return v;
-    case "list": {
-      if (!Array.isArray(v) || v.length > PR_LIST_MAX) throw new PrPolicyError(key, "bad_value");
-      const out: string[] = [];
-      for (const x of v) {
-        if (typeof x !== "string") throw new PrPolicyError(key, "bad_value");
-        const s = x.trim();
-        if (!s) continue;
-        if (s.length > PR_LIST_ITEM_MAX) throw new PrPolicyError(key, "bad_value");
-        if (key.startsWith("risk.types.") && !TYPE_ITEM.test(s)) throw new PrPolicyError(key, "bad_value");
-        if (key === "risk.types.floors" && !(TYPE_LEVELS as readonly string[]).includes(s.split("=")[1]!.trim())) throw new PrPolicyError(key, "bad_value");
-        if (!out.includes(s)) out.push(s);
-      }
-      return out;
-    }
-  }
-}
-
-export function parsePrOverrides(v: unknown): PrPolicyOverrides {
-  if (!v || typeof v !== "object" || Array.isArray(v)) throw new PrPolicyError("", "bad_value");
-  const out: Record<string, PrValue> = {};
-  for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
-    if (x === undefined || x === null) continue;
-    out[k] = checkPrValue(k, x);
-  }
-  return out as PrPolicyOverrides;
-}
-
-export function sanitizePrOverrides(v: unknown): PrPolicyOverrides {
-  if (!v || typeof v !== "object" || Array.isArray(v)) return {};
-  const out: Record<string, PrValue> = {};
-  for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
-    try {
-      out[k] = checkPrValue(k, x);
-    } catch {
-      // 跳过。
-    }
-  }
-  return out as PrPolicyOverrides;
-}
 
 // ---------------------------------------------------------------- 给计算用的、已经展开的策略
 
@@ -233,23 +161,3 @@ export function expandPrPolicy(flat: PrPolicy, unions?: Partial<Record<RiskPathC
 
 /** 默认策略展开后的样子（单测和没有数据库时用）。 */
 export const defaultPrPolicy = (): ResolvedPrPolicy => expandPrPolicy(PR_POLICY_DEFAULTS);
-
-export type PrScope = { kind: "global" } | { kind: "product"; productId: number } | { kind: "repo"; slug: string };
-
-export interface PrKeyView {
-  key: PrPolicyKey;
-  group: PrPolicyGroup;
-  effective: PrValue;
-  origin: { kind: "default" } | { kind: "global" } | { kind: "product"; productId: number; name: string } | { kind: "repo"; slug: string };
-  override: PrValue | null;
-}
-
-export interface PrPolicyView {
-  scope: PrScope;
-  keys: PrKeyView[];
-  /** 路径类别的内置 glob（页面上显示）。 */
-  builtinPaths: Readonly<Record<RiskPathClass, readonly string[]>>;
-  /** 路径类别各层并集后的额外 glob。 */
-  unions: Record<RiskPathClass, string[]>;
-  conflicts: { key: string; products: { id: number; name: string; value: PrValue }[] }[];
-}

@@ -19,7 +19,7 @@ import type { CommentAction, CommentItemView, PrCommentsView } from "../../share
 import type { MemoryView, WhyEntry } from "../../shared/memory";
 import type { SessionLimitView, SwitchModelResult } from "../../shared/model-routing";
 import type { InterruptsAction, InterruptsActResult, InterruptsState, ProfileScan } from "../../shared/interrupts";
-import type { StackActionResult, StackLayerMode, StacksFilter, StacksView } from "../../shared/stacks";
+import type { StackActionResult, StackLayerMode, StackSwitches, StacksFilter, StacksView } from "../../shared/stacks";
 import type { EditableSettingKey, EditableSettings } from "../../shared/settings";
 import type { DiagSnapshot } from "../../shared/diag";
 import type { MobileBridgeView, PairStartResult, SetRelayResult } from "../../shared/mobile-bridge";
@@ -164,6 +164,9 @@ export const api = {
   stacksLayerMode: (layerId: number, mode: StackLayerMode) => call<StackActionResult>(IPC.stacksLayerMode, { layerId, mode }),
   stacksRestore: (stackId: number) => call<StackActionResult>(IPC.stacksRestore, stackId),
   stacksRemove: (stackId: number) => call<StackActionResult>(IPC.stacksRemove, stackId),
+  stackSwitches: () => call<StackSwitches>(IPC.stacksSwitchesGet),
+  setStackSwitches: (patch: { autoRebase?: boolean; overviewIssue?: boolean }) => call<void>(IPC.stacksSwitchesSet, patch),
+  followStackSwitches: () => call<void>(IPC.stacksSwitchesFollow),
   interruptsState: () => call<InterruptsState>(IPC.interruptsState),
   interruptsAct: (a: InterruptsAction) => call<InterruptsActResult>(IPC.interruptsAct, a),
   profilesGet: () => call<ProfileScan>(IPC.profilesGet),

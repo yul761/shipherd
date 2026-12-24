@@ -22,8 +22,10 @@ describe("external action settings (contract 4.8)", () => {
     expect(EXTERNAL_ACTION_SETTINGS.branch_push).toBe("externalBranchPush");
     for (const kind of EXTERNAL_ACTIONS) {
       const key = EXTERNAL_ACTION_SETTINGS[kind];
-      expect(EDITABLE_SETTINGS).toContain(key);
       expect(SETTING_DEFAULTS[key]).toBe("0");
+      // 推送通知定死为关（BTL-317），其余都能在设置里开。
+      if (key === "externalPushNotification") continue;
+      expect(EDITABLE_SETTINGS).toContain(key);
       expect(normalizeSetting(key, " 1 ")).toBe("1");
       expect(() => normalizeSetting(key, "yes")).toThrow();
     }

@@ -5,8 +5,7 @@ import { taskMessage } from "../shared/control";
 import { SettingsRepo } from "./db/settings-repo";
 import { handoffCommandPath, handoffCommandStatus, installHandoffCommand } from "./handoff/command";
 import { buildPrompt, retryPrompt } from "./handoff/prompt";
-import { BEFORE_BTL320_HANDOFF_PROMPT, BEFORE_BTL320_HANDOFF_PROMPT_EN, BEFORE_BTL320_REFRESH_PROMPT, BEFORE_BTL320_REFRESH_PROMPT_EN } from "./handoff/previous-prompts";
-import { DEFAULT_HANDOFF_PROMPT, defaultHandoffPrompt, defaultRefreshPrompt, handoffCommandBody } from "./handoff/templates";
+import { defaultHandoffPrompt, defaultRefreshPrompt, handoffCommandBody } from "./handoff/templates";
 import { setLang } from "./i18n";
 import { handoffSummaryFor } from "./memory/notes";
 import { memDb, tempDir } from "./test-utils";
@@ -15,63 +14,25 @@ import { memDb, tempDir } from "./test-utils";
 const hasChinese = (s: string) => /[一-鿿\u3000-\u303f\uff00-\uffef]/.test(s);
 const URL_LINE = { zh: "PR 的 url 照 gh 输出的原样复制，不要自己拼或猜。", en: "Copy each PR url exactly as gh prints it; never build or guess one." } as const;
 
-const shippedHandoff = (lang: "zh" | "en") => (lang === "zh" ? BEFORE_BTL320_HANDOFF_PROMPT : BEFORE_BTL320_HANDOFF_PROMPT_EN);
-const shippedRefresh = (lang: "zh" | "en") => (lang === "zh" ? BEFORE_BTL320_REFRESH_PROMPT : BEFORE_BTL320_REFRESH_PROMPT_EN);
-
 afterEach(() => setLang("zh"));
 
 describe("prompts follow the language (design 2026-10-26 i18n)", () => {
-  it("serves the English default prompts in English, also when the Chinese default was saved unchanged", () => {
+  it("serves the English default prompts in English", () => {
     const settings = new SettingsRepo(memDb());
     setLang("en");
     expect(settings.get("handoffPrompt")).toBe(defaultHandoffPrompt("en"));
     expect(settings.get("refreshPrompt")).toBe(defaultRefreshPrompt("en"));
-    settings.set("handoffPrompt", DEFAULT_HANDOFF_PROMPT);
-    expect(settings.get("handoffPrompt")).toBe(defaultHandoffPrompt("en"));
     settings.set("handoffPrompt", "my own prompt {{ticket}}");
     expect(settings.get("handoffPrompt")).toBe("my own prompt {{ticket}}");
     setLang("zh");
     expect(settings.get("refreshPrompt")).toBe(defaultRefreshPrompt("zh"));
   });
 
-  it("a saved copy of the refresh default from before the PR-url line still counts as the default", () => {
-    const settings = new SettingsRepo(memDb());
+  it("the default prompts say to copy each PR url exactly and no longer mention the brief", () => {
     for (const lang of ["zh", "en"] as const) {
-      setLang(lang);
-      const old = shippedRefresh(lang).replace(lang === "zh" ? URL_LINE.zh : ` ${URL_LINE.en}`, "");
-      expect(old).not.toBe(defaultRefreshPrompt(lang));
-      settings.set("refreshPrompt", old);
-      expect(settings.get("refreshPrompt")).toBe(defaultRefreshPrompt(lang));
-    }
-  });
-
-  it("the handoff prompt says to copy each PR url exactly; a saved copy of the default from before that line still counts as the default", () => {
-    const settings = new SettingsRepo(memDb());
-    for (const lang of ["zh", "en"] as const) {
-      setLang(lang);
       expect(defaultHandoffPrompt(lang)).toContain(URL_LINE[lang]);
-      const old = shippedHandoff(lang).replace(lang === "zh" ? URL_LINE.zh : ` ${URL_LINE.en}`, "");
-      for (const saved of [old, shippedHandoff(lang)]) {
-        settings.set("handoffPrompt", saved);
-        expect(settings.get("handoffPrompt")).toBe(defaultHandoffPrompt(lang));
-      }
-    }
-  });
-
-  it("no longer mentions the brief, and still treats a saved copy of the old default as the default", () => {
-    const settings = new SettingsRepo(memDb());
-    for (const lang of ["zh", "en"] as const) {
-      setLang(lang);
       expect(defaultHandoffPrompt(lang)).not.toMatch(/简报|brief/i);
       expect(handoffCommandBody(lang)).not.toMatch(/简报|brief/i);
-      // 旧版本的默认 prompt 原样存下来过（点过保存但没改）：照样当成默认，跟着语言和新文字走。
-      // 那个版本还没有“PR 的 url 照原样复制”那句。
-      const old = lang === "zh"
-        ? BEFORE_BTL320_HANDOFF_PROMPT.replace("供之后的 session 和记忆使用。", "供明天早上的简报使用。").replace(URL_LINE.zh, "")
-        : BEFORE_BTL320_HANDOFF_PROMPT_EN.replace("for later sessions and memory.", "for tomorrow morning's brief.").replace(` ${URL_LINE.en}`, "");
-      expect(old).not.toBe(defaultHandoffPrompt(lang));
-      settings.set("handoffPrompt", old);
-      expect(settings.get("handoffPrompt")).toBe(defaultHandoffPrompt(lang));
     }
   });
 

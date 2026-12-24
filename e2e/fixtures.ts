@@ -618,3 +618,13 @@ export async function openSettingsTab(page: Page, tab: SettingsTabId): Promise<v
   await page.getByTestId(`settings-tab-${tab}`).click();
   await expect(page.getByTestId(`settings-tab-${tab}`)).toHaveAttribute("aria-selected", "true");
 }
+
+/** 设置 →「工作流程」：打开几个开关（data-testid：external-<动作>、stack-autoRebase、stack-overview）。 */
+export async function turnOnSwitches(page: Page, ids: readonly string[]): Promise<void> {
+  await openSettingsTab(page, "workflow");
+  for (const id of ids) {
+    const box = page.getByTestId("action-switches").getByTestId(id);
+    await box.click();
+    await expect(box).toBeChecked();
+  }
+}

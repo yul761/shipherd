@@ -4,7 +4,8 @@ import type { TurnBoard, TurnFilter, TurnSendReason } from "../../shared/turn";
 import type { ReviewQueueItem, TicketAssessmentView } from "../../shared/assess";
 import type { CommentAction, CommentItemView, PrCommentsView } from "../../shared/loop";
 import type { MemoryHistoryPoint } from "../../shared/mem-usage";
-import type { StackActionResult, StackLayerMode, StacksFilter, StacksView } from "../../shared/stacks";
+import type { StackActionResult, StackLayerMode, StackSwitches, StacksFilter, StacksView } from "../../shared/stacks";
+import type { stackSwitches } from "../stacks/stack-switches";
 import { IPC } from "../../shared/ipc";
 import {
   type AutostartState, type CiItemRef, type InboxView, type MergeEvent, type DeliverNowResult, type MessageScope, type MessageView, type NowView, type OpenSessionRequest, type RefreshSessionResult, type TicketStatus, type ManualTicketStatus, type WatchedPr, type TicketView, type FeatureView,
@@ -45,7 +46,7 @@ import type { DevSender } from "../conversation/dev-send";
 import { settingsHandlers } from "./settings-handlers";
 import { interruptsActionArg, type InterruptsFacade } from "../interrupts/facade";
 import type { InterruptsActResult, InterruptsState, ProfileScan } from "../../shared/interrupts";
-import { addRepoArg, closeRetryArg, closeTicketArg, commentActionArg, switchModelArg, boolArg, ciItemArg, turnFilterArg, turnSendArg, createFeatureArg, createTicketArg, dirArg, featureIdArg, featureNameArg, inboxAnswerArg, inboxBehalfArg, inboxIdArg, inboxScopeArg, messageScopeArg, prStagesScopeArg, prUrlArg, openShipherdArg, openFeatureArg, openFixArg, repoIdArg, sessionIdArg, sessionIdsArg, ticketKeyArg, updateRepoArg, updateTicketArg, versionArg, relayUrlArg, stacksFilterArg, stackIdArg, stackLayerModeArg, reportsPageArg, feedbackOpenArg, linkUrlArg, messageIdArg, flowIdArg, flowActArg } from "./validate";
+import { addRepoArg, closeRetryArg, closeTicketArg, commentActionArg, switchModelArg, boolArg, ciItemArg, turnFilterArg, turnSendArg, createFeatureArg, createTicketArg, dirArg, featureIdArg, featureNameArg, inboxAnswerArg, inboxBehalfArg, inboxIdArg, inboxScopeArg, messageScopeArg, prStagesScopeArg, prUrlArg, openShipherdArg, openFeatureArg, openFixArg, repoIdArg, sessionIdArg, sessionIdsArg, ticketKeyArg, updateRepoArg, updateTicketArg, versionArg, relayUrlArg, stacksFilterArg, stackIdArg, stackLayerModeArg, stackSwitchesArg, reportsPageArg, feedbackOpenArg, linkUrlArg, messageIdArg, flowIdArg, flowActArg } from "./validate";
 import { M } from "../strings";
 import type { ClaudeAvailability } from "../claude/availability";
 import type { AvailabilityView } from "../../shared/availability";
@@ -98,6 +99,8 @@ export interface IpcDeps {
     restore(stackId: number): Promise<StackActionResult>;
     remove(stackId: number): StackActionResult;
   };
+  /** 设置 → 工作流程里栈的两个开关（BTL-317）。 */
+  stackSwitches: ReturnType<typeof stackSwitches>;
   /** 就绪和风险（工作流 G）。 */
   review: {
     ticket(ticketKey: string): TicketAssessmentView;
@@ -195,8 +198,6 @@ export interface IpcDeps {
   notify: () => void;
   /** 记忆开关真的变了之后调用（on 是新的状态）：通知记忆标签，打开时补同步一次。 */
   memoryToggled: (on: boolean) => void;
-  /** 共享 MCP 开关变了（WS-M H）。 */
-  sharedMcpChanged?: () => void;
   /** ticket 归档之后：清掉它留下的 MCP 配置文件。 */
   onArchived?: (ticketKey: string) => void;
   /** feature 归档之后：清掉 feature 总控的 MCP 配置文件。 */
@@ -509,6 +510,9 @@ export function registerIpc(d: IpcDeps): void {
     d.notify();
     return r;
   });
+  handle(IPC.stacksSwitchesGet, (): StackSwitches => d.stackSwitches.get());
+  handle(IPC.stacksSwitchesSet, (raw: unknown): void => d.stackSwitches.set(stackSwitchesArg(raw)));
+  handle(IPC.stacksSwitchesFollow, (): void => d.stackSwitches.followGlobal());
   handle(IPC.interruptsState, (): InterruptsState => d.interrupts.state());
   handle(IPC.interruptsAct, async (raw: unknown): Promise<InterruptsActResult> => {
     const r = await d.interrupts.act(interruptsActionArg(raw));

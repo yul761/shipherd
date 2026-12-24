@@ -66,6 +66,7 @@ import { linkedOpen as anyLinkedOpen, prGivenUp, TicketPrsRepo } from "../db/tic
 import { SecretsRepo } from "../db/secrets-repo";
 import { SessionsRepo } from "../db/sessions-repo";
 import { SettingsRepo } from "../db/settings-repo";
+import { PINNED_SETTINGS } from "../settings/pinned";
 import { TicketsRepo } from "../db/tickets-repo";
 import { UsageRepo } from "../db/usage-repo";
 import { headlessUsageRow } from "../usage/headless-usage";
@@ -207,7 +208,7 @@ import {
   flowDailyAsks, memoryPressureFreePercent, memoryPressureOn, refreshThreshold, scheduleConfig, sessionAdmission, SettingError, trackerTools,
 } from "../settings/settings-values";
 import { AssessRepo } from "../db/assess-repo";
-import { PrPolicies } from "../assess/policies";
+import { defaultPrPolicy } from "../../shared/pr-policy";
 import { AssessmentService } from "../assess/assessment-service";
 import { filesFromCompare, localChangedFiles } from "../assess/diff";
 import { EvidenceRepo } from "../evidence/evidence-repo";
@@ -239,6 +240,7 @@ import { CiTriage } from "../loop/ci-triage";
 import { CommentLoop } from "../loop/comment-loop";
 import { StacksRepo } from "../db/stacks-repo";
 import { StackPolicyService } from "../stacks/stack-policy";
+import { STACK_USER_KEYS, stackSwitches } from "../stacks/stack-switches";
 import { StackService, stackMailRepoIdOf, stackMailRef, stackTicketLive, type OwnedBranch, type StackMailTo } from "../stacks/stack-service";
 import { StackControl } from "../control/stack-control";
 import { prStateFromEnvelope, ticketsForPrCommands, type PrCommandDeps } from "../prwatch/pr-command";
@@ -247,7 +249,7 @@ import { closeWiring } from "../tickets/ticket-close-wiring";
 import { closePreview, closeTicket, prRefreshOptions, reopenTicket, retryClose, setTicketStatus, type TicketCloseDeps } from "../tickets/ticket-close";
 import { prClose } from "../stacks/gh-stack";
 import { classifyCommentsByModel } from "../loop/comment-model";
-import { LoopPolicies } from "../loop/policies";
+import { LOOP_POLICY_DEFAULTS, type LoopPolicy } from "../../shared/loop-policy";
 import { CiTriageRepo } from "../db/ci-triage-repo";
 import { CommentItemsRepo } from "../db/comment-items-repo";
 import { commentOnPr, replyToReviewComment, rerunFailed, resolveReviewThread, reviewThreads, runInfo } from "../tickets/gh-loop";
@@ -519,7 +521,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
   const features = new FeaturesRepo(db);
   const blocks = new BlocksRepo(db);
   const featureForCwd = (cwd: string): number | null => features.byWorkspace(cwd)?.id ?? null;
-  const settings = new SettingsRepo(db);
+  const settings = new SettingsRepo(db, PINNED_SETTINGS);
   const applyLanguage = () => applyLangSetting(settings.get("language"));
   applyLanguage();
   const handoffs = new HandoffsRepo(db);
@@ -1869,9 +1871,8 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
       ticketBranch: tickets.getRepo(repoId)?.branch ?? null,
     });
   };
-  // 评论闭环和 CI 分类（工作流 I）：三层策略（契约 4.2），模型经路由（comment_classify / ci_classify），对外动作过 4.8 的开关。
-  const loopPolicies = new LoopPolicies({ db, products: { productsOf: (slug) => productsRepo.productsOf(slug), product: (id) => productsRepo.product(id) }, now: Date.now });
-  const loopPolicyFor = (slug: string | null) => loopPolicies.forSlug(slug);
+  // 评论闭环和 CI 分类（工作流 I）：策略定死成默认值（BTL-317），模型经路由（comment_classify / ci_classify），对外动作过 4.8 的开关。
+  const loopPolicyFor = (): LoopPolicy => LOOP_POLICY_DEFAULTS;
   const ciTriageRepo = new CiTriageRepo(db);
   const commentItems = new CommentItemsRepo(db);
   const prGhDir = (pr: { repoId: number | null }): string => {
@@ -1946,9 +1947,9 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
   // 评论闭环排着队的评论跟在 CI 后面递（同一个时机；CI 递出去了 session 就忙了，评论等它下次停下来）。
   const flushCi = (): Promise<void> => ciDelivery.flush().then(ciStuckChanged).catch((e: unknown) => logger("ci delivery: flush failed", e))
     .then(() => commentLoop.flush()).catch((e: unknown) => logger("comment loop: flush failed", e));
-  // 栈式 PR（工作流 K）：三层策略（契约 4.2），对外动作只经 4.8 的开关（branch_push、pr_open、issue_post）。
+  // 栈式 PR（工作流 K）：分层策略里只读用户还能改的两项（autoRebase、overview），其余定死成默认值（BTL-317），对外动作只经 4.8 的开关（branch_push、pr_open、issue_post）。
   const stackPolicy = new StackPolicyService({
-    db, productsOf: (slug) => productsRepo.productsOf(slug), productName: (id) => productsRepo.product(id)?.name ?? null, now: Date.now, onChange: () => notify(),
+    db, productsOf: (slug) => productsRepo.productsOf(slug), productName: (id) => productsRepo.product(id)?.name ?? null, now: Date.now, onChange: () => notify(), userKeys: STACK_USER_KEYS,
   });
   /** 这个仓库里的这个分支是哪个 ticket 的：ticket 仓库的分支优先，其次是 hook 记下的推送（branch_owners）。 */
   const stackOwned = (repoPath: string, branch: string): OwnedBranch | null => {
@@ -2009,10 +2010,9 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     repos: () => [...new Set(tickets.list().filter((t) => t.archivedAt === null).flatMap((t) => t.repos.map((r) => r.repoPath)))],
   });
   // 证据、就绪、风险（工作流 G）。
-  const prPolicies = new PrPolicies({ db, products: { productsOf: (slug) => productsRepo.productsOf(slug), product: (id) => productsRepo.product(id) }, now: Date.now });
   const assessRepo = new AssessRepo(db);
   const evidenceRepo = new EvidenceRepo(db);
-  const prPolicyFor = (slug: string) => prPolicies.forSlug(slug);
+  const prPolicyFor = () => defaultPrPolicy();
   /** PR 的改动：本地仓库里算（有这个提交时），不行就走 GitHub compare。 */
   const prFilesOf = async (pr: TicketPr): Promise<DiffFile[] | null> => {
     if (!pr.headSha || !pr.baseBranch) return null;
@@ -2061,7 +2061,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
   });
   const openPrIds = (): number[] => ticketPrs.all().filter((p) => p.state === "open").map((p) => p.id);
   const reassessAll = (): void => void assessment.assessAll(openPrIds()).catch((e: unknown) => logger("assess: reassessing open PRs failed", e));
-  prPolicies.onChange(reassessAll);
   // 就绪条件换过版本的：启动时按现在的条件把开着的 PR 重算一遍。
   reassessAll();
   // 工作流程（BTL-273）：分层的步骤、每一步的进度、提醒下一步、请 bot review、开 PR 和合并的顺序。
@@ -2962,12 +2961,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     },
     languageChanged: applyLanguage,
     settingChanged: onSettingChanged,
-    // 共享 MCP（WS-M H）：打开就启动 hub（之后开的 session 用它）；关掉时接着它的 session 退完了再停。
-    sharedMcpChanged: () => {
-      if (sharedMcpOn(settings)) {
-        if (existsSync(bundledHubPath())) mcpHub.start();
-      } else mcpHub.stopWhenIdle();
-    },
     onFeatureArchived: (id) => {
       removeFeatureMcpConfig(paths.mcp, id);
       inboxService.dismissScope({ featureId: id });
@@ -2996,6 +2989,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
       comments: (key) => commentLoop.list(key),
       act: (a) => commentLoop.act(a),
     },
+    stackSwitches: stackSwitches({ policy: stackPolicy, settings }),
     stacks: {
       view: (filter) => stackService.view(filter),
       rebaseNow: (id) => stackService.rebaseNow(id),

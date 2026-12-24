@@ -1,4 +1,4 @@
-import { DEFAULT_HANDOFF_PROMPT, DEFAULT_REFRESH_PROMPT, defaultHandoffPrompt, defaultRefreshPrompt, PREVIOUS_HANDOFF_PROMPTS, PREVIOUS_REFRESH_PROMPTS } from "../handoff/templates";
+import { DEFAULT_HANDOFF_PROMPT, DEFAULT_REFRESH_PROMPT, defaultHandoffPrompt, defaultRefreshPrompt } from "../handoff/templates";
 import { currentLang } from "../i18n";
 import type { Lang } from "../../shared/i18n";
 import type { Db } from "./database";
@@ -155,25 +155,17 @@ export type SettingKey = keyof typeof SETTING_DEFAULTS;
 
 type PromptKey = "handoffPrompt" | "refreshPrompt";
 const PROMPT_DEFAULTS: Record<PromptKey, (l: Lang) => string> = { handoffPrompt: defaultHandoffPrompt, refreshPrompt: defaultRefreshPrompt };
-const LANGS: Lang[] = ["zh", "en"];
-/** 以前版本的默认值：存的是它们也当作没改过。 */
-const PREVIOUS_PROMPT_DEFAULTS: Record<PromptKey, readonly string[]> = { handoffPrompt: PREVIOUS_HANDOFF_PROMPTS, refreshPrompt: PREVIOUS_REFRESH_PROMPTS };
-
 export class SettingsRepo {
-  constructor(private readonly db: Db) {}
+  /** pinned：这些项不读库里的值，一律给默认值（settings/pinned.ts）。测试不传，读什么存什么。 */
+  constructor(private readonly db: Db, private readonly pinned: ReadonlySet<SettingKey> = new Set()) {}
 
   get(key: SettingKey): string {
-    const row = this.db.prepare(`SELECT value FROM settings WHERE key = ?`).get(key) as { value: string } | undefined;
-    const lang = PROMPT_DEFAULTS[key as PromptKey];
-    if (lang) {
-      // 提示词跟着语言走（设计文档 2026-10-26）：没存过，或者存的就是某种语言的默认值（没改过，包括以前版本的默认值），都给当前语言的默认值。
-      const v = row?.value;
-      const unchanged = v === undefined || LANGS.some((l) => lang(l) === v) || PREVIOUS_PROMPT_DEFAULTS[key as PromptKey].includes(v);
-      return unchanged ? lang(currentLang()) : (v as string);
-    }
-    return row?.value ?? SETTING_DEFAULTS[key];
+    const row = this.pinned.has(key) ? undefined : (this.db.prepare(`SELECT value FROM settings WHERE key = ?`).get(key) as { value: string } | undefined);
+    if (row) return row.value;
+    // 提示词没有覆盖值时跟着语言走（设计文档 2026-10-26）。
+    const prompt = PROMPT_DEFAULTS[key as PromptKey];
+    return prompt ? prompt(currentLang()) : SETTING_DEFAULTS[key];
   }
-
   set(key: SettingKey, value: string): void {
     this.db.prepare(`INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).run(key, value);
   }

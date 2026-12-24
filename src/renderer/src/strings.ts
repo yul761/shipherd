@@ -826,7 +826,7 @@ const ZH = {
     none: "还没有栈。epic 总控用 create_ticket 的 stack_on，或者 stack_define 把几个分支定成栈。",
     noUpdateRefs: "这台电脑的 git 不支持 --update-refs（要 2.38 以上），Shipherd 会一层一层 rebase，慢一些。",
     repoTrunk: (repo: string, trunk: string) => `${repo} · trunk ${trunk}`,
-    autoRebaseOff: "这个仓库没开「允许 Shipherd 自动 rebase 栈」：Shipherd 只看，不改分支。",
+    autoRebaseOff: "这个仓库没开「自动 rebase 栈」（设置 → 工作流程）：Shipherd 只看，不改分支。",
     confirmLine: (why: "ready_pr" | "handoff" | "remote_ahead", branches: string, push = true, toSession = true) => {
       if (why === "remote_ahead") {
         const then = toSession ? "会把冲突交给 session 解" : "会把冲突留给你解（「冲突交给 session」关着）";
@@ -959,6 +959,30 @@ const ZH = {
     queueIntro: "打开的 PR：没就绪的在前，风险高的在前，等得久的在前。",
     queueNone: "没有等 review 的 PR。",
     missing: (items: string) => `缺：${items}`,
+  },
+  /** 设置 → 工作流程里的开关（BTL-317）。 */
+  actionSwitches: {
+    githubHeading: "在 GitHub 上动手",
+    githubIntro: "开了哪项，Shipherd 就会用你的账号做哪项，并在 GitHub 上留下记录。默认全关。",
+    actions: {
+      comment_reply: "回复 review 评论",
+      comment_resolve: "把评论标成已解决",
+      pr_review_request: "请 Copilot / Codex review",
+      ci_rerun: "重跑失败的 CI",
+      branch_push: "推送分支",
+      force_push: "强推（改写远端分支）",
+      pr_open: "开 PR",
+      pr_title_edit: "改 PR 标题",
+      pr_description_edit: "改 PR 描述",
+      pr_label: "加减 PR label",
+    },
+    overviewIssue: "把栈的总览发成 issue",
+    localHeading: "改本地分支",
+    localIntro: "开了以后 Shipherd 会改写你本地的分支。默认关。",
+    autoRebase: "自动 rebase 栈",
+    others: (names: string) => `${names} 以前单独设过，和这里不一样。`,
+    join: "、",
+    follow: "都跟这里一样",
   },
   /** 手机桥（BTL-302）：设置 → 手机。 */
   mobile: {
