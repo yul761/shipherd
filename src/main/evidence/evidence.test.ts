@@ -27,7 +27,7 @@ function setup(o: { sha?: string; dirty?: string; branch?: string } = {}) {
     openPrFor: () => null,
     dod: () => [],
     status: () => ({ items: [], met: 0, total: 0 }),
-    saveImage: () => null,
+    saveImage: async () => null,
     lang: () => "en",
     changed: () => void state.changes++,
     now: () => state.now,
@@ -112,7 +112,7 @@ describe("submit_evidence against the ticket's acceptance criteria", () => {
     expect(r.message).not.toContain("login works");
     const [row] = t.repo.forTicket("T-1");
     expect(row).toMatchObject({ kind: "ui", dodId: t.a, name: "shot.png" });
-    expect(t.images.dataUrl(row.image!)).toBe(`data:image/png;base64,${png.toString("base64")}`);
+    expect(await t.images.dataUrl(row.image!)).toBe(`data:image/png;base64,${png.toString("base64")}`);
 
     const r2 = await t.submit({ checks: [{ ...check, dod: [t.a, t.b] }] });
     expect(t.repo.forTicket("T-1").slice(1).map((e) => e.dodId)).toEqual([t.a, t.b]);
@@ -129,8 +129,8 @@ describe("submit_evidence against the ticket's acceptance criteria", () => {
     expect(t.repo.forTicket("T-1")).toEqual([]);
   });
 
-  it("only hands out images it stored itself", () => {
+  it("only hands out images it stored itself", async () => {
     const t = dodSetup();
-    expect(t.images.dataUrl("../shot.png")).toBeNull();
+    expect(await t.images.dataUrl("../shot.png")).toBeNull();
   });
 });

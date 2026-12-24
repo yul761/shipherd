@@ -2678,7 +2678,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
         if (!tickets.get(key)) throw new Error(M().ctlNoTicket(key));
         dodService.edit(key, edit);
       },
-      image: async (name) => dodImages.dataUrl(name),
+      image: (name) => dodImages.dataUrl(name),
     },
     ticketClose,
     feedback,

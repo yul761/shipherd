@@ -15,7 +15,7 @@ export interface SubmitEvidenceDeps {
   dod(ticketKey: string): DodItem[];
   status(ticketKey: string): DodView;
   /** 截图复制进数据目录，返回文件名；读不到或不是图片为 null。 */
-  saveImage(path: string): string | null;
+  saveImage(path: string): Promise<string | null>;
   lang(): Lang;
   changed(ticketKey: string | null): void;
   now(): number;
@@ -50,7 +50,7 @@ export async function submitEvidence(d: SubmitEvidenceDeps, sessionId: string, r
   const images = new Map<string, string>();
   for (const u of args.ui ?? []) {
     if (!u.dod) continue;
-    const file = d.saveImage(resolve(place.cwd, u.path));
+    const file = await d.saveImage(resolve(place.cwd, u.path));
     if (!file) return { ok: false, message: m.badImage(u.path) };
     images.set(u.path, file);
   }
