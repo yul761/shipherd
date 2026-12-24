@@ -65,7 +65,7 @@ describe("live store + memo: only what changed re-renders (BTL-277)", () => {
   const dots = new Map();
   const tree = (b: TurnBoard) =>
     createElement(LiveStoreContext.Provider, { value: store },
-      createElement(LiveSidebar, { youCount: 2, dots, route: { page: "home" }, onNavigate: noop }),
+      createElement(LiveSidebar, { youCount: 2, dots, route: { page: "home" }, onNavigate: noop, keepAwake: false, onKeepAwake: noop }),
       createElement(LiveHomePage, {
         state: { board: b, error: null, reload: noop }, firstRun: null,
         onFix: noop, onOpen: noop, onNewTicket: noop, onNewFeature: noop, onGo: noop, onOpenTicket: noop, onChanged: noop, onResumeSetup: noop,

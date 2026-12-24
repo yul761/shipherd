@@ -56,6 +56,7 @@ export function App() {
   const routeRef = useRef(route);
   routeRef.current = route;
   const [showNewFeature, setShowNewFeature] = useState(false);
+  const [keepAwake, setKeepAwake] = useState(false);
   const [showNew, setShowNew] = useState(false);
   const [error, setError] = useState<string | null>(null);
   /** 跳到 ticket 页时要在那里执行的打开请求（执行一次后清空）。 */
@@ -73,6 +74,11 @@ export function App() {
   }, [page]);
 
   useEffect(() => onError(setError), []);
+  // 防休眠开关：托盘菜单里改了、或者合上盖子自动关掉，主进程都会通知。
+  useEffect(() => {
+    api.keepAwake().then(setKeepAwake, reportError);
+    return api.onKeepAwakeChanged(setKeepAwake);
+  }, []);
   /**
    * 发送反馈（BTL-254）：菜单、设置「关于」、向导失败的步骤都打开这一个对话框。
    * 应用菜单（BTL-253 / 254）：「检查更新…」在主进程查，这里打开设置 › 关于看结果；「发送反馈…」打开反馈对话框。
@@ -161,6 +167,7 @@ export function App() {
     if (lastDots.current && sameDots(lastDots.current, next)) return lastDots.current;
     return (lastDots.current = next);
   }, [turn.board]);
+  const onKeepAwake = useCallback((on: boolean) => void api.setKeepAwake(on).then(setKeepAwake, reportError), []);
   /** 「开修复 session」（首页、ticket 页、feature 页的卡片）：开好了去 feature 页的「总控」看它的终端（修复 session 在那里），失败报到全局错误条。 */
   const fixSeq = useRef(0);
   const openFix = useCallback((featureId: number, stuckSessionId: string) => {
@@ -177,7 +184,10 @@ export function App() {
   return (
     <LiveStoreContext.Provider value={live}>
     <div className="app">
-      <LiveSidebar youCount={turn.board?.counts.you ?? null} dots={dots} route={route} onNavigate={setRoute} />
+      <LiveSidebar
+        youCount={turn.board?.counts.you ?? null} dots={dots} route={route} onNavigate={setRoute}
+        keepAwake={keepAwake} onKeepAwake={onKeepAwake}
+      />
       <main className="main">
         {error && (
           <div className="error-banner">

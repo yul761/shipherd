@@ -29,10 +29,10 @@ describe("Sidebar", () => {
   const tickets = [ticket("BTL-9", { title: long })];
   const render = (youCount: number | null, dots = new Map<string, Dot>(), route: ComponentProps<typeof Sidebar>["route"] = { page: "home" }) =>
     renderToStaticMarkup(createElement(Sidebar, {
-      tickets, features, youCount, dots, route, onNavigate: () => {},
+      tickets, features, youCount, dots, route, onNavigate: () => {}, keepAwake: false, onKeepAwake: () => {},
     }));
 
-  it("has exactly four entries: your turn, the work tree, the coordinator and settings", () => {
+  it("has four navigation entries: your turn, the work tree, the coordinator and settings", () => {
     const html = render(null);
     const order = [S.home, S.workTree, "Feature 11", "BTL-11", "Feature 12", "BTL-12", "BTL-9", S.shipherdNav, S.settings];
     let at = -1;
@@ -42,10 +42,23 @@ describe("Sidebar", () => {
       at = i;
     }
     for (const gone of [S.newTicket, S.allWork, S.unclaimed, S.archived]) expect(html).not.toContain(gone);
-    expect(html).not.toContain('type="checkbox"');
     // 没有 feature 上面的一层了：每个 feature 直接列在树的第一层。
     expect(html).not.toContain("epic-group");
     expect(html.split('class="feature-group"').length - 1).toBe(2);
+  });
+
+  // 防休眠开关（BTL-328）：在侧栏最下面，样子和提示同 4.5.0。
+  it("puts the keep-awake switch at the bottom of the sidebar, below settings", () => {
+    const at = (keepAwake: boolean) => renderToStaticMarkup(createElement(Sidebar, {
+      tickets, features, youCount: null, dots: new Map<string, Dot>(), route: { page: "home" }, onNavigate: () => {}, keepAwake, onKeepAwake: () => {},
+    }));
+    const off = at(false);
+    expect(off.indexOf('class="keep-awake"')).toBeGreaterThan(off.indexOf(S.settings));
+    expect(off).toContain(`title="${renderToStaticMarkup(createElement("i", null, S.keepAwakeHint)).slice(3, -4)}"`);
+    expect(off).toContain(`<input type="checkbox"/>${S.keepAwake}</label>`);
+    const on = at(true);
+    expect(on).toContain('class="keep-awake active"');
+    expect(on).toContain(`<input type="checkbox" checked=""/>${S.keepAwakeOn}</label>`);
   });
 
   it("keeps your turn highlighted on the archived and unclaimed pages", () => {

@@ -202,6 +202,8 @@ export const api = {
   autostart: () => call<AutostartState>(IPC.appAutostartGet),
   language: () => call<Lang>(IPC.appLanguage),
   setAutostart: (on: boolean) => call<AutostartState>(IPC.appAutostartSet, on),
+  keepAwake: () => call<boolean>(IPC.appKeepAwakeGet),
+  setKeepAwake: (on: boolean) => call<boolean>(IPC.appKeepAwakeSet, on),
   // 更新提示（BTL-253）
   updateState: () => call<UpdateView>(IPC.updateState),
   checkUpdates: () => call<UpdateCheckResult>(IPC.updateCheck),
@@ -228,6 +230,7 @@ export const api = {
     return stateBus.subscribe(cb, scopes);
   },
   onTurnChanged: (cb: () => void) => window.shipherd.on(IPC.turnChanged, cb),
+  onKeepAwakeChanged: (cb: (on: boolean) => void) => window.shipherd.on(IPC.appKeepAwakeChanged, cb),
   /** 实况窗口（BTL-190 第 7 点）：开着的 session 新的一次工具调用、记忆读写、回合开始 / 结束。 */
   onActivityEvent: (cb: (e: ActivityEvent) => void) => window.shipherd.on(IPC.activityEvent, cb),
   /** 记忆写进了 StateCore（ticketKey），或记忆开关变了（null：所有 ticket）。 */

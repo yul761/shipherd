@@ -341,6 +341,9 @@ export const EN: UiStrings = {
   fixSessionFor: (ticket: string | null) => (ticket ? `Fix ${ticket}` : "Fix"),
   unclaimed: "Unclaimed sessions",
   settings: "Settings",
+  keepAwake: "Keep awake",
+  keepAwakeOn: "Keeping awake",
+  keepAwakeHint: "While on, the computer won't sleep when idle and the screen stays on, so sessions can keep running with the lid open. Turns off when you close the lid or quit Shipherd.",
   ticketKey: "Ticket id",
   ticketKeyHint: (example: string | null, suggested: "feature" | "all" | null, custom: string | null) =>
     `Format: ${custom ? `matches the Ticket id pattern setting, ${custom}` : "PREFIX-NUMBER, where the prefix is two or more capital letters or digits starting with a letter"}${example ? `, e.g. ${example}` : ""}.` +

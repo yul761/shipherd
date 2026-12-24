@@ -5,7 +5,7 @@ import { dotKey, youBadge, type Dot } from "../sidebar-view";
 import { useCollapsed } from "./useCollapsed";
 import { S } from "../strings";
 
-// 侧栏：轮到你、工作树、全局总控、设置。
+// 侧栏：轮到你、工作树、全局总控、设置，最下面是防休眠开关。
 // 树里每个节点的点只表示谁该动（第 1 层的 turn:board 算出来，App 传进 dots）。
 
 /** 侧栏只用到名字（BTL-277：App 传名字的投影，session 的活动变了侧栏不跟着重画）。 */
@@ -22,6 +22,9 @@ interface Props {
   dots: Map<string, Dot>;
   route: Route;
   onNavigate: (r: Route) => void;
+  /** 防休眠开关（托盘菜单里也有同一个）。 */
+  keepAwake: boolean;
+  onKeepAwake: (on: boolean) => void;
 }
 
 /** 侧栏「轮到你」按钮的描述（轮到你的个数）的元素 id。 */
@@ -41,7 +44,7 @@ function DotMark({ dot }: { dot: Dot | null }) {
 }
 
 /** 侧栏（BTL-242 起 memo）：App 每次刷新都重画，列表没变时这里不跟着画。 */
-export const Sidebar = memo(function Sidebar({ tickets, features, youCount, dots, route, onNavigate }: Props) {
+export const Sidebar = memo(function Sidebar({ tickets, features, youCount, dots, route, onNavigate, keepAwake, onKeepAwake }: Props) {
   const badge = youCount !== null && youCount > 0 ? youCount : 0;
   const activeKey = route.page === "ticket" ? route.key : null;
   const activeFeature = route.page === "feature" ? route.id : null;
@@ -73,6 +76,10 @@ export const Sidebar = memo(function Sidebar({ tickets, features, youCount, dots
       </div>
       <button className={cls("nav shipherd", route.page === "shipherd")} onClick={() => onNavigate({ page: "shipherd" })}>{S.shipherdNav}</button>
       <button className={cls("nav", route.page === "settings")} onClick={() => onNavigate({ page: "settings" })}>{S.settings}</button>
+      <label className={cls("keep-awake", keepAwake)} title={S.keepAwakeHint}>
+        <input type="checkbox" checked={keepAwake} onChange={(e) => onKeepAwake(e.target.checked)} />
+        {keepAwake ? S.keepAwakeOn : S.keepAwake}
+      </label>
     </nav>
   );
 });

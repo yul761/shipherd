@@ -346,6 +346,9 @@ const ZH = {
   fixSessionFor: (ticket: string | null) => (ticket ? `修复 ${ticket}` : "修复"),
   unclaimed: "未认领 session",
   settings: "设置",
+  keepAwake: "防止休眠",
+  keepAwakeOn: "防休眠中",
+  keepAwakeHint: "开着的时候电脑不会因为闲置而睡眠，屏幕也不熄，适合开着盖子让 session 自己跑。合上盖子或退出 Shipherd 时自动关掉。",
   ticketKey: "Ticket 号",
   /** custom：设置里改过的 ticket 号格式（正则）；用默认格式时为 null。 */
   ticketKeyHint: (example: string | null, suggested: "feature" | "all" | null, custom: string | null) =>

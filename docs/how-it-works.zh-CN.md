@@ -173,7 +173,7 @@ Shipherd 开的每个 session 都有两个工具，`ask_user` 和 `report`，所
 - **有消息时恢复关着的 session。** 总控给它开的、关着的 session 发消息（比如重启后），Shipherd 先看内存再在后台恢复它并送到；你点 × 结束的不恢复。打开 **设置 → 基本 → 重启后自动恢复之前在工作的 session**（默认关），Shipherd 重启后会恢复上次在工作的 session；见[配置 Shipherd](configuration.zh-CN.md)。
 - **换新不丢对话。** session 换新时（↻ 按钮、总控的 `refresh_session`，或者上下文太长时自动换新），Shipherd 先让它写 handoff，等记忆真的存好，同时把最近几轮对话存到 `~/.shipherd/refresh/<session>.md`，不调用模型。`/clear` 之后 session 会 recall 那份 handoff、读这个文件，然后接着做换新前在做的事；如果当时在等什么，就说一句在等什么并继续等。不会再停住等你的下一条指令。
 - **合并后清理 worktree。** 一旦 handoff 报告某个 ticket 的 PR 已合并，Shipherd 就用 `git worktree remove` 删掉这个 ticket 的 worktree。分支保留，在那里再开 session 时会重建 worktree。有未提交改动或未跟踪文件的 worktree，或者自己的 session 还在终端里运行的，Shipherd 不会删。这时 ticket 页会说明原因，并给一个 **重新检查** 按钮，那个终端退出时 Shipherd 也会再试一次。被 `.gitignore` 忽略的文件（`node_modules`、本地的 `.env`）会随 worktree 一起删掉。
-- **防止休眠。** 想在你离开、盖子开着的时候让 session 继续跑，就勾上托盘菜单里的 **防止休眠**。开着时电脑空闲也不会睡眠，屏幕保持亮着。取消勾选、电脑睡眠（合上盖子）或 Shipherd 退出时它会关掉，Shipherd 每次启动时它都是关的。合上盖子照样会让 Mac 睡眠；Windows 上取决于你的合盖设置。
+- **防止休眠。** 想在你离开、盖子开着的时候让 session 继续跑，就勾上侧栏底部的 **防止休眠**（托盘菜单里也有同一个）。开着时电脑空闲也不会睡眠，屏幕保持亮着。取消勾选、电脑睡眠（合上盖子）或 Shipherd 退出时它会关掉，Shipherd 每次启动时它都是关的。合上盖子照样会让 Mac 睡眠；Windows 上取决于你的合盖设置。
 
 ## 状态和晚间交接
 
