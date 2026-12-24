@@ -225,7 +225,7 @@ Switching is on; there is no setting to turn it off.
 
 ## Readiness and risk
 
-Each PR's readiness and risk show on the ticket page and on the epic pages. Dev sessions hand in completion evidence with `submit_evidence` (the checks they ran with commands and output, how each acceptance criterion is met, screenshots for UI changes, checks not run and why); it shows under **CI · review · risk · readiness** on the ticket's **Overview** tab.
+Each PR's readiness and risk show on the ticket page and on the epic pages. Dev sessions hand in completion evidence with `submit_evidence` (the checks they ran with commands and output, how each acceptance criterion is met, screenshots for UI changes, checks not run and why); it shows under **CI · review · risk · readiness** on the ticket's **Overview** tab. A ticket with [acceptance criteria](how-it-works.md#acceptance-criteria-and-evidence) also needs evidence item by item, and readiness gets one more condition for how many are proven.
 
 Each PR gets a **readiness** (four conditions: CI and blocking checks, no open review comments, mergeable, a description that says what, why and how it was verified) and a **risk level** (low, medium, high, with the reasons: migrations, auth, public API, config, CI config, large diffs, several repos, failing CI, ticket type). Both are computed without a model and never act on GitHub: they only explain and sort the "Needs review" list.
 
