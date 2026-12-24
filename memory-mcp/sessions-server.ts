@@ -9,6 +9,7 @@ import {
 import type { Lang } from "../src/shared/i18n";
 import { MANUAL_TICKET_STATUSES } from "../src/shared/types";
 import { EVIDENCE_CATEGORIES, EVIDENCE_LIMITS, parseSubmitEvidence } from "../src/shared/evidence";
+import { isDodEdit, type DodEdit } from "../src/shared/dod";
 import { isModelName } from "../src/shared/model-routing";
 import { WORKFLOW_STEPS } from "../src/shared/workflow";
 import { WORKFLOW_STEP_NOTE_LIMIT, isWorkflowCoordinatorOp, parseWorkflowCoordinatorOp, parseWorkflowTicketOp } from "../src/shared/workflow-control";
@@ -693,6 +694,7 @@ export const FEATURE_TOOLS = [
         branch: { type: "string", description: "分支名（可选，默认按 Shipherd 设置里的分支模板生成）" },
         stack_on: { type: "string", description: "可选：同一个 epic 里另一个 ticket 的号。新 ticket 的分支从那个 ticket 的分支开出来，并接到它所在的栈顶上（没有栈就新建）；只能接在栈顶" },
         feature: { type: "string", description: "可选：放进 epic 里的哪个 feature（list_features 里的名字或 id）" },
+        dod: { type: ["string", "array"], items: { type: "string" }, description: "验收条件（DoD）：用户的要求或 Jira 里的验收条件原样带进来。一个数组一条一项；也可以整段文字，能按列表符号或编号拆就拆，不能就整段算一条。ticket session 要逐条交证据，缺一条这个 ticket 的 PR 就不算 ready" },
       },
       required: ["ticket"],
       additionalProperties: false,
@@ -782,6 +784,22 @@ export const FEATURE_TOOLS = [
       additionalProperties: false,
     },
   },
+  {
+    name: "edit_dod",
+    description:
+      "看或改一个 ticket 的验收条件（DoD）。只给 ticket 是读出现在的条目（编号、文字、有没有证据）。用户改了要求时用 add / update / remove。改过文字的那一条要重新交证据；改完记得告诉那个 ticket 的 session。",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ticket: { type: "string", description: "ticket 号（list_tickets 里的 key）" },
+        add: { type: "array", items: { type: "string" }, description: "要加的条目" },
+        update: { type: "array", items: { type: "object", properties: { id: { type: "integer" }, text: { type: "string" } }, required: ["id", "text"] }, description: "按编号改文字" },
+        remove: { type: "array", items: { type: "integer" }, description: "要删掉的编号" },
+      },
+      required: ["ticket"],
+      additionalProperties: false,
+    },
+  },
   dailyBriefTool(`每日简报（只含本 epic）：用户问进度、昨天做到哪了时先调这个。${BRIEF_FIELDS_ZH}`, "可选：YYYY-MM-DD"),
   ...WORKFLOW_TOOLS,
 ] as const;
@@ -812,6 +830,7 @@ export const FEATURE_TOOLS_EN = [
         branch: { type: "string", description: "the branch name (optional; by default made from the branch template in Shipherd's settings)" },
         stack_on: { type: "string", description: "optional: another ticket of this epic. The new ticket's branch starts from that ticket's branch and goes on top of its stack (a new stack if it has none); only the top of a stack can take a new layer" },
         feature: { type: "string", description: "optional: the feature of the epic to put it in (name or id in list_features)" },
+        dod: { type: ["string", "array"], items: { type: "string" }, description: "acceptance criteria (definition of done): pass the user's requirements or the Jira acceptance criteria as they are. An array is one item each; a block of text is split on bullets or numbers, or kept whole as one item. The ticket session must give evidence item by item, and the ticket's PR is not ready while any item lacks it" },
       },
     },
   },
@@ -884,6 +903,20 @@ export const FEATURE_TOOLS_EN = [
       properties: {
         ticket: { type: "string", description: "the ticket id (key in list_tickets)" },
         feature: { type: ["string", "null"], description: "the feature's name or id; null means no feature" },
+      },
+    },
+  },
+  {
+    ...FEATURE_TOOLS[12],
+    description:
+      "Read or change a ticket's acceptance criteria (definition of done). With only ticket it returns the current items (id, text, whether it has evidence). Use add / update / remove when the user changes the requirements. An item whose text changed needs new evidence; tell that ticket's session afterwards.",
+    inputSchema: {
+      ...FEATURE_TOOLS[12].inputSchema,
+      properties: {
+        ticket: { type: "string", description: "the ticket id (key in list_tickets)" },
+        add: { type: "array", items: { type: "string" }, description: "items to add" },
+        update: { type: "array", items: { type: "object", properties: { id: { type: "integer" }, text: { type: "string" } }, required: ["id", "text"] }, description: "new text by id" },
+        remove: { type: "array", items: { type: "integer" }, description: "ids to remove" },
       },
     },
   },
@@ -1365,6 +1398,7 @@ const TEXT = {
     noReplyCreate: "Shipherd 没有及时回应（可能没在运行，或者还在建 worktree）。ticket 也可能已经建好：重试之前先用 list_tickets 看一下。",
     needTicket: "create_ticket 需要字符串参数 ticket",
     badCreateArgs: `title、branch、stack_on、feature 必须是字符串，repos 必须是最多 ${MAX_CREATE_REPOS} 个字符串的数组`,
+    badDodArgs: "参数不对：add 是字符串数组，update 是 {id, text} 数组，remove 是编号数组",
     badBlockArgs: (tool: string): string =>
       tool === "create_feature" ? `create_feature 需要字符串参数 name（不能为空，最多 ${BLOCK_NAME_LIMIT} 字）；description 最多 ${BLOCK_DESCRIPTION_LIMIT} 字；before 是名字或 id`
       : tool === "reorder_features" ? "reorder_features 需要参数 order：全部 feature 的名字或 id 组成的数组"
@@ -1415,6 +1449,7 @@ const TEXT = {
     noReplyCreate: "Shipherd did not answer in time (it may not be running, or it is still creating worktrees). The ticket may already exist: check with list_tickets before retrying.",
     needTicket: "create_ticket needs a string argument, ticket",
     badCreateArgs: `title, branch, stack_on and feature must be strings, and repos an array of at most ${MAX_CREATE_REPOS} strings`,
+    badDodArgs: "Bad arguments: add is an array of strings, update an array of {id, text}, remove an array of ids",
     badBlockArgs: (tool: string): string =>
       tool === "create_feature" ? `create_feature needs a string name (not empty, at most ${BLOCK_NAME_LIMIT} characters); description at most ${BLOCK_DESCRIPTION_LIMIT} characters; before is a name or id`
       : tool === "reorder_features" ? "reorder_features needs order: an array with the name or id of every feature"
@@ -1760,9 +1795,9 @@ export class SessionsServer {
         return typeof args.session === "string" && args.session ? ({ ...base, op: "refresh_session", session: args.session } as ControlRequest) : toolError(this.text.needRefresh);
       case "create_ticket": {
         if (typeof args.ticket !== "string") return toolError(this.text.needTicket);
-        const { title, repos, branch, stack_on, feature } = args;
+        const { title, repos, branch, stack_on, feature, dod } = args;
         const okRepos = repos === undefined || (Array.isArray(repos) && repos.length <= MAX_CREATE_REPOS && repos.every((r) => typeof r === "string"));
-        if ((title !== undefined && typeof title !== "string") || (branch !== undefined && typeof branch !== "string") || (stack_on !== undefined && typeof stack_on !== "string") || (feature !== undefined && typeof feature !== "string") || !okRepos) {
+        if ((title !== undefined && typeof title !== "string") || (branch !== undefined && typeof branch !== "string") || (stack_on !== undefined && typeof stack_on !== "string") || (feature !== undefined && typeof feature !== "string") || !okRepos || (dod !== undefined && typeof dod !== "string" && !(Array.isArray(dod) && dod.every((x) => typeof x === "string")))) {
           return toolError(this.text.badCreateArgs);
         }
         return {
@@ -1772,6 +1807,18 @@ export class SessionsServer {
           ...(typeof branch === "string" && branch.trim() && { branch: branch.trim() }),
           ...(typeof stack_on === "string" && stack_on.trim() && { stack_on: stack_on.trim() }),
           ...(typeof feature === "string" && feature.trim() && { feature: feature.trim() }),
+          ...(dod !== undefined && { dod: dod as string | string[] }),
+        };
+      }
+      case "edit_dod": {
+        if (typeof args.ticket !== "string") return toolError(this.text.needTicket);
+        if (!isDodEdit(args)) return toolError(this.text.badDodArgs);
+        const e = args as unknown as DodEdit;
+        return {
+          ...base, op: "edit_dod", ticket: args.ticket,
+          ...(e.add !== undefined && { add: e.add }),
+          ...(e.update !== undefined && { update: e.update }),
+          ...(e.remove !== undefined && { remove: e.remove }),
         };
       }
       case "list_features":

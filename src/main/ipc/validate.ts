@@ -1,4 +1,4 @@
-import { DOD_LIMITS, type DodEdit } from "../../shared/dod";
+import { isDodEdit, type DodEdit } from "../../shared/dod";
 import { isModelName } from "../../shared/model-routing";
 import { CONTEXT_LIMIT, REASON_LIMIT, TASK_LIMIT } from "../../shared/control";
 import { CONV_LIST_MAX, CONV_QUERY_MAX, type ConvListOpts } from "../../shared/conversation";
@@ -294,15 +294,8 @@ export function createTicketArg(v: unknown): CreateTicketInput {
 
 /** 验收条件的一次增改（BTL-318）。 */
 export function dodEditArg(v: unknown): DodEdit {
-  const o = v as { add?: unknown; update?: unknown; remove?: unknown } | null;
-  if (!o || typeof o !== "object") throw new Error("invalid acceptance criteria edit");
-  const id = (x: unknown) => Number.isSafeInteger(x) && (x as number) > 0;
-  const text = (x: unknown) => typeof x === "string" && x.trim().length > 0 && x.length <= DOD_LIMITS.text;
-  const list = (x: unknown, ok: (i: unknown) => boolean) => x === undefined || (Array.isArray(x) && x.length <= DOD_LIMITS.items && x.every(ok));
-  if (!list(o.add, text) || !list(o.remove, id) || !list(o.update, (u) => !!u && id((u as { id: unknown }).id) && text((u as { text: unknown }).text))) {
-    throw new Error("invalid acceptance criteria edit");
-  }
-  return o as DodEdit;
+  if (!isDodEdit(v)) throw new Error("invalid acceptance criteria edit");
+  return v;
 }
 
 /** 为卡住的 session 开修复 session。 */

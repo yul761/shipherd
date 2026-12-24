@@ -88,3 +88,14 @@ export interface DodEdit {
   update?: readonly { id: number; text: string }[];
   remove?: readonly number[];
 }
+
+/** 这个对象是不是一次合法的增改（IPC 和总控请求文件都用它把关）。 */
+export function isDodEdit(v: unknown): v is DodEdit {
+  const o = v as { add?: unknown; update?: unknown; remove?: unknown } | null;
+  if (!o || typeof o !== "object") return false;
+  const id = (x: unknown) => Number.isSafeInteger(x) && (x as number) > 0;
+  const text = (x: unknown) => typeof x === "string" && x.trim().length > 0 && x.length <= DOD_LIMITS.text;
+  const list = (x: unknown, ok: (i: unknown) => boolean) => x === undefined || (Array.isArray(x) && x.length <= DOD_LIMITS.items && x.every(ok));
+  return list(o.add, text) && list(o.remove, id)
+    && list(o.update, (u) => !!u && id((u as { id: unknown }).id) && text((u as { text: unknown }).text));
+}

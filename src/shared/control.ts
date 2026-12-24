@@ -1,3 +1,4 @@
+import { isDodEdit, type DodEdit } from "./dod";
 import { isWorkflowCoordinatorOp, parseWorkflowCoordinatorOp, parseWorkflowTicketOp, type WorkflowCoordinatorOp, type WorkflowTicketOp } from "./workflow-control";
 import type { Lang } from "./i18n";
 import { BRAIN_REMEMBER_MAX, BRAIN_SCOPE_REF_MAX, isBrainRememberKind, type BrainKind } from "./brain";
@@ -143,7 +144,9 @@ export type FeatureControlRequest =
   | { v: 1; featureId: number; from: string | null; op: "list_repos" }
   /** 每日简报（BTL-319）：只看自己 epic 的那部分。只读。 */
   | { v: 1; featureId: number; from: string | null; op: "daily_brief"; day?: string }
-  | { v: 1; featureId: number; from: string | null; op: "create_ticket"; ticket: string; title?: string; repos?: string[]; branch?: string; stack_on?: string; feature?: string }
+  | { v: 1; featureId: number; from: string | null; op: "create_ticket"; ticket: string; title?: string; repos?: string[]; branch?: string; stack_on?: string; feature?: string; dod?: string | string[] }
+  /** 改一个 ticket 的验收条件（BTL-318）。只给 ticket 时读出现在的条目。 */
+  | ({ v: 1; featureId: number; from: string | null; op: "edit_dod"; ticket: string } & DodEdit)
   /**
    * epic 里的 feature（BTL-246 层级 A′，内部叫 block）：feature 是名字或 id（统一成字符串）。
    * reorder_features 的 order 要把这个 epic 的每个 feature 正好列一次；set_ticket_feature 的 feature 为 null 时移出所有 feature。
@@ -366,7 +369,19 @@ export function parseControlRequest(raw: unknown): ControlRequest | null {
       const w = parseWorkflowCoordinatorOp(o);
       return w && { ...base, ...w };
     }
+    if (o.op === "edit_dod") {
+      if (!okName(o.ticket, 200) || !isDodEdit(o)) return null;
+      const e = o as unknown as DodEdit;
+      return {
+        ...base, op: "edit_dod", ticket: o.ticket,
+        ...(e.add !== undefined && { add: e.add }),
+        ...(e.update !== undefined && { update: e.update }),
+        ...(e.remove !== undefined && { remove: e.remove }),
+      };
+    }
     if (o.op === "create_ticket") {
+      const strings = (v: unknown) => Array.isArray(v) && v.length <= 1000 && v.every((x) => typeof x === "string" && x.length <= 20_000);
+      if (o.dod !== undefined && !(typeof o.dod === "string" && o.dod.length <= 100_000) && !strings(o.dod)) return null;
       if (!okName(o.ticket, 200)) return null;
       if (o.title !== undefined && (typeof o.title !== "string" || o.title.length > 500)) return null;
       if (o.branch !== undefined && !okName(o.branch, 250)) return null;
@@ -381,6 +396,7 @@ export function parseControlRequest(raw: unknown): ControlRequest | null {
         ...(o.branch !== undefined && { branch: o.branch as string }),
         ...(o.stack_on !== undefined && { stack_on: o.stack_on as string }),
         ...(feature !== undefined && { feature }),
+        ...(o.dod !== undefined && { dod: o.dod as string | string[] }),
       };
     }
     if (o.op === "list_features") return { ...base, op: "list_features" };

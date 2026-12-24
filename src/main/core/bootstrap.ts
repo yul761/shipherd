@@ -2841,7 +2841,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     requestsDir: paths.controlRequests,
     resultsDir: paths.controlResults,
     handle: controlHandler({
-      tickets, sessions, features, blocks, ticketService, sessionService, notify,
+      tickets, sessions, features, blocks, ticketService, sessionService, notify, dod: dodService,
       activity: (id) => activityMonitor.get(id),
       activityOutput: (id) => activityMonitor.output(id),
       refresher,

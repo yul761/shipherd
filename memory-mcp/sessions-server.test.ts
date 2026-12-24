@@ -140,7 +140,7 @@ describe("shipherd-sessions for a feature coordinator (design 2026-10-26)", () =
     const list = (await server.handle({ jsonrpc: "2.0", id: 1, method: "tools/list" })) as { result: { tools: { name: string }[] } };
     expect(list.result.tools.map((t) => t.name)).toEqual([
       "list_tickets", "list_repos", "create_ticket", "start_session", "list_sessions", "session_activity", "end_session", "refresh_session",
-      "list_features", "create_feature", "reorder_features", "set_ticket_feature", "daily_brief", "get_workflow", "set_workflow", "list_workflow_presets", "send_message",
+      "list_features", "create_feature", "reorder_features", "set_ticket_feature", "edit_dod", "daily_brief", "get_workflow", "set_workflow", "list_workflow_presets", "send_message",
       "list_stacks", "stack_define", "stack_rebase", "stack_layer_mode", "ask_user", "report",
       "list_prs", "pr_assessment",
       "close_ticket", "reopen_ticket", "set_ticket_status",

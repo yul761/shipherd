@@ -1,3 +1,6 @@
+import { DodRepo } from "../evidence/dod-repo";
+import { DodService } from "../evidence/dod-service";
+import { EvidenceRepo } from "../evidence/evidence-repo";
 import { mkdirSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -61,8 +64,11 @@ async function setup(o: { memoryEnabled?: () => boolean; sessionModel?: ControlH
   const logs: string[] = [];
   /** 假的换新：precheck 返回 refusal；refresh 永远不结束（证明 refresh_session 不等它）。 */
   const refresh = { refusal: null as RefreshRefusal | null, prechecked: [] as [string, RefreshTrigger][], started: [] as [string, RefreshTrigger][] };
+  const dod = new DodService({
+    dod: new DodRepo(db), evidence: new EvidenceRepo(db), prs: { byTicket: () => [] }, now: () => 1, changed: () => undefined,
+  });
   const handle = controlHandler({
-    tickets, sessions, features, ticketService, sessionService,
+    tickets, sessions, features, ticketService, sessionService, dod,
     refresher: {
       precheck: (id, trigger) => (refresh.prechecked.push([id, trigger]), refresh.refusal),
       refresh: (id, trigger) => (refresh.started.push([id, trigger]), new Promise<RefreshResult>(() => undefined)),
@@ -88,7 +94,7 @@ async function setup(o: { memoryEnabled?: () => boolean; sessionModel?: ControlH
   renameSync(makeRepo(), api);
   const feature = await featureService.create({ name: "full", repoPaths: [web, api] });
   await ticketService.create({ key: "FULL-1", featureId: feature.id, repoPaths: [web, api], workMode: "worktree" });
-  return { handle, sessionService, sessions, tickets, spawned, submitted, notified: () => notified, web, api, activities, outputs, ticketService, killed, refresh, logs, feature };
+  return { handle, dod, sessionService, sessions, tickets, spawned, submitted, notified: () => notified, web, api, activities, outputs, ticketService, killed, refresh, logs, feature };
 }
 
 /** 新库里第一个 feature 的 id；ticket FULL-1 在它下面。 */
@@ -105,6 +111,31 @@ describe("controlHandler", () => {
       { op: "session_activity", session: "s-2" }, { op: "end_session", session: "s-2", reason: "r" }, { op: "refresh_session", session: "s-2" },
     ]) expect(parseControlRequest({ ...ticket, ...rest }), rest.op).toBeNull();
     expect(parseControlRequest({ v: 1, featureId: 1, from: "s-1", op: "start_session", ticket: "FULL-1", repo: "api", task: "t" })).not.toBeNull();
+  });
+
+  it("create_ticket stores the acceptance criteria, splitting a pasted list; edit_dod changes them (BTL-318)", async () => {
+    const { handle, sessionService, dod } = await setup();
+    await sessionService.openFeature({ featureId: 1 });
+    const texts = (key: string) => dod.view(key).items.map((i) => i.text);
+    const req = (o: object) => parseControlRequest({ ...base, from: "s-1", ...o })!;
+    expect((await handle(req({ op: "create_ticket", ticket: "FULL-2", repos: ["api"], dod: "- login works\n- returns 200" }))).ok).toBe(true);
+    expect(texts("FULL-2")).toEqual(["login works", "returns 200"]);
+    expect((await handle(req({ op: "create_ticket", ticket: "FULL-3", repos: ["api"], dod: ["one"] }))).ok).toBe(true);
+    expect(texts("FULL-3")).toEqual(["one"]);
+    // 超过上限：什么都不建，不悄悄截掉要求
+    const tooMany = await handle(req({ op: "create_ticket", ticket: "FULL-4", repos: ["api"], dod: Array.from({ length: 51 }, (_, i) => `c${i}`) }));
+    expect(tooMany.ok).toBe(false);
+    expect(dod.view("FULL-4").total).toBe(0);
+
+    const [first, second] = dod.view("FULL-2").items;
+    const r = await handle(req({ op: "edit_dod", ticket: "FULL-2", add: ["new one"], update: [{ id: first.id, text: "login screen works" }], remove: [second.id] }));
+    expect(r).toMatchObject({ ok: true, value: { items: [{ id: first.id, text: "login screen works", met: false }, { text: "new one", met: false }] } });
+    expect(await handle(req({ op: "edit_dod", ticket: "FULL-2", remove: [999] }))).toMatchObject({ ok: false });
+    // 别的 epic 的 ticket 动不了；不是开着的总控发的只能读
+    expect((await handle(req({ op: "edit_dod", ticket: "NOPE-1", add: ["x"] }))).ok).toBe(false);
+    expect((await handle({ ...req({ op: "edit_dod", ticket: "FULL-2", add: ["x"] }), from: "someone" })).ok).toBe(false);
+    expect(await handle({ ...req({ op: "edit_dod", ticket: "FULL-2" }), from: "someone" })).toMatchObject({ ok: true });
+    expect(texts("FULL-2")).toEqual(["login screen works", "new one"]);
   });
 
   it("hands the task without the recall hint while memory is off (R36)", async () => {
