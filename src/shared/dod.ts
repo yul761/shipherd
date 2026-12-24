@@ -78,15 +78,16 @@ export function proves(e: EvidenceItem): boolean {
 type Standing = "counts" | "no_pr" | "void";
 
 /**
- * 一份证据现在算不算数，看它那个仓库的 PR（同仓库的，或者从 fork 开的：同名仓库、同名分支）：
+ * 一份证据现在算不算数，看它那个仓库的 PR（这个仓库自己没有 PR 时，看从 fork 开的：同名仓库、同名分支）：
  * - 有开着的 PR：只认开着的 PR 的当前提交，已合并的不再认；还没读到提交的 PR 什么都不认；
  * - 没有开着的、有合并了的：认合并时的提交；
  * - 只剩关掉没合的：那个分支上的一律不算；
  * - 没有 PR（或者只有别的分支关掉的 PR）：认这个分支最近一次交证据的提交。
  */
 function standing(t: ReviewTarget, prs: readonly DodPr[], newestSha: ReadonlyMap<string, string>): Standing {
-  const repos = new Set([slugKey(t.repoSlug), ...prs.filter((p) => p.branch === t.branch && repoName(p.repoSlug) === repoName(t.repoSlug)).map((p) => slugKey(p.repoSlug))]);
-  const mine = prs.filter((p) => repos.has(slugKey(p.repoSlug)));
+  const own = prs.filter((p) => slugKey(p.repoSlug) === slugKey(t.repoSlug));
+  const upstream = new Set(prs.filter((p) => p.branch === t.branch && repoName(p.repoSlug) === repoName(t.repoSlug)).map((p) => slugKey(p.repoSlug)));
+  const mine = own.length ? own : prs.filter((p) => upstream.has(slugKey(p.repoSlug)));
   const open = mine.filter((p) => p.state === "open");
   const live = open.length ? open : mine.filter((p) => p.state === "merged");
   if (live.length) {
@@ -127,15 +128,28 @@ export function computeDod(items: readonly DodItem[], evidence: readonly Evidenc
   return { items: out, met: out.filter((i) => i.met).length, total: out.length };
 }
 
-/** 清单里一条最多这么多字：50 条加上说明还在信箱一条消息的上限（TASK_LIMIT）以内。全文在 session-guide 里。 */
-const MISSING_TEXT = 100;
+/** 缺口清单默认最多这么多字：加上前面的说明还在信箱一条消息的上限（TASK_LIMIT，8000）以内。 */
+const MISSING_BUDGET = 7000;
 
-/** 给 session 看的缺口清单，每条带编号（submit_evidence 用它指认）。 */
-export function missingLines(view: DodView): string {
-  return view.items.filter((i) => !i.met).map((i) => {
-    const text = i.text.replace(/\s+/g, " ");
-    return `[${i.id}] ${text.length > MISSING_TEXT ? `${text.slice(0, MISSING_TEXT)}…` : text}`;
-  }).join("\n");
+/** 截到 max 个字符（含省略号），不切开 emoji。 */
+const clip = (text: string, max: number): string =>
+  text.length <= max ? text : `${text.slice(0, max - 1).replace(/[\uD800-\uDBFF]$/, "")}…`;
+
+/**
+ * 给 session 看的缺口清单，每条带编号（submit_evidence 用它指认）。
+ * 放得下就给全文；放不下时只截长的，短的省下来的字数分给长的。
+ */
+export function missingLines(view: DodView, budget = MISSING_BUDGET): string {
+  const rows = view.items.filter((i) => !i.met).map((i) => ({ tag: `[${i.id}] `, text: i.text.replace(/\s+/g, " ") }));
+  let left = budget - rows.reduce((n, r) => n + r.tag.length + 1, 0);
+  let max = Infinity;
+  const lengths = rows.map((r) => r.text.length).sort((a, b) => a - b);
+  for (const [k, n] of lengths.entries()) {
+    const share = Math.floor(left / (lengths.length - k));
+    if (n > share) { max = Math.max(share, 1); break; }
+    left -= n;
+  }
+  return rows.map((r) => r.tag + clip(r.text, max)).join("\n");
 }
 
 /** 对验收条件的一次增改（界面和总控共用）。 */

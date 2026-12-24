@@ -144,6 +144,16 @@ describe("submit_evidence against the ticket's acceptance criteria", () => {
     expect(r.message).toContain("fffffff");
   });
 
+  it("says the evidence will count by itself when the PR was only just linked (BTL-323)", async () => {
+    const t = dodSetup();
+    const pr = t.prs.link({ ticketKey: "T-1", url: "https://github.com/o/app/pull/1", slug: "o/app", repoId: null, number: 1, headBranch: "feat/x", state: "open", source: "branch", linkedAt: 1 }).pr;
+    Object.assign(t.deps, { openPrFor: () => pr, prHead: () => t.prs.get(pr.id)!.headSha });
+    const proof = { checks: [{ ...check, dod: [t.a, t.b] }] };
+    expect((await t.submit(proof)).message).toContain("has not read the pull request yet");
+    t.prs.update(pr.id, { headSha: SHA, checkedAt: 1 });
+    expect((await t.submit(proof)).message).not.toContain("has not read");
+  });
+
   it("records nothing when an item number is wrong or a screenshot is not a readable image", async () => {
     const t = dodSetup();
     const wrong = await t.submit({ checks: [{ ...check, dod: 999 }] });

@@ -104,9 +104,9 @@ The session proves them item by item with `submit_evidence` (putting `dod` ids o
 With several PRs or repositories, each repository is judged on its own:
 
 - It has an open PR: only the current commit of an open PR counts; evidence on merged PRs no longer does. With several open PRs, evidence on each counts against that PR's own current commit, and proving an item on one of them is enough. A PR that was just linked and not read yet proves nothing.
-- No open PR, but a merged one: evidence for the merged commit still counts.
+- No open PR, but a merged one: evidence for the merged commit still counts. Evidence from a new branch after the merge counts once that branch has a PR.
 - The PR was closed without merging: evidence on that branch does not count. If a new PR is opened, the new one is used.
-- No PR yet: the last commit evidence was handed in for on that branch counts, and the Overview and the acceptance card say that the repository has no PR yet.
+- No PR yet: the last commit evidence was handed in for on that branch counts, and the Overview and the acceptance card say that this evidence has no PR yet. A draft that Shipherd closed itself (a stack layer turned back into a plain branch) is treated the same way.
 
 On the Overview each item says whether it has evidence; screenshots open full size and outputs expand. While a ticket has criteria and any of them lacks evidence, its PR is not ready: readiness gets one more failing condition, the card does not say it can be merged, the coordinator is not told to merge, and the session is told which items are missing. The merge rules themselves are unchanged. Tickets without criteria behave as before. Once all are proven, **Your turn** shows a **Ready for your sign-off** card with the table; click it to open the ticket's Overview. The daily brief reports such tickets as how many of their criteria have evidence.
 

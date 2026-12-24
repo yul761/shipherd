@@ -1039,7 +1039,7 @@ const ZH = {
     has: "有证据",
     none: "没证据",
     stale: "之前交过证据，但 PR 或这一条改过了，要重新交",
-    noPr: (repos: string) => `${repos} 还没有 PR`,
+    noPr: (repos: string) => `${repos}：这条证据还没有对应的 PR`,
     failed: "没通过",
     empty: "还没写验收条件",
     addHint: "一行一条",

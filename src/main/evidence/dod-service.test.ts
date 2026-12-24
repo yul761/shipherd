@@ -7,7 +7,7 @@ import { DodService } from "./dod-service";
 import { EvidenceRepo } from "./evidence-repo";
 
 describe("DodService", () => {
-  const pr = { slug: "o/a", headBranch: "b", headSha: "h2", state: "open" as const, readGoneAt: null };
+  const pr = { slug: "o/a", headBranch: "b", headSha: "h2", state: "open" as const, readGoneAt: null, readRetryAt: null };
   function setup() {
     const db = memDb();
     const dod = new DodRepo(db);
@@ -82,5 +82,25 @@ describe("DodService", () => {
     expect(t.met()).toBe(1);
     t.prs.update(api.id, { state: "closed" });
     expect(t.met()).toBe(0);
+  });
+  it("an open PR Shipherd gave up reading does not outrank a merged one, but alone it still decides (BTL-323)", () => {
+    for (const lost of [{ headSha: "h1", checkedAt: 5, readGoneAt: 9 }, { readRetryAt: 9 }]) {
+      const t = linked();
+      t.prove("o/a", "b2", "h2");
+      const old = t.link("o/a", 1, "b1");
+      t.prs.update(old.id, lost);
+      expect(t.met()).toBe(0);
+      t.prs.update(t.link("o/a", 2, "b2").id, { headSha: "h2", checkedAt: 5, state: "merged" });
+      expect(t.met()).toBe(1);
+    }
+  });
+  it("a draft Shipherd closed itself is not an abandoned PR (BTL-323)", () => {
+    const t = linked();
+    t.prove("o/a", "b", "h1");
+    const pr = t.link("o/a", 1, "b");
+    t.prs.update(pr.id, { headSha: "h1", checkedAt: 5, state: "closed" });
+    expect(t.met()).toBe(0);
+    t.prs.markShipherdClosed(pr.url, 6);
+    expect(t.met()).toBe(1);
   });
 });

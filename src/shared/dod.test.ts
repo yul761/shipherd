@@ -137,6 +137,11 @@ describe("computeDod with several PRs or repositories (BTL-323)", () => {
     // 从 fork 开的 PR：证据记的是 origin 的 slug。
     expect(first([check("me/app", "b1", "h1", "pass", 200)], [merged, pr("o/app", "b2", "h2")]).met).toBe(false);
   });
+  it("same-named repositories of different owners that each have a PR are not taken for forks", () => {
+    const evidence = [check("orga/web", "b", "h1", "pass", 200)];
+    expect(first(evidence, [pr("orga/web", "b", "h1", "merged"), pr("orgb/web", "b", "h2")]).met).toBe(true);
+    expect(first(evidence, [pr("orga/web", "b", "h1", "merged"), pr("orgb/web", "b", null)]).met).toBe(true);
+  });
   it("two open PRs in one repository each prove items at their own head", () => {
     const prs = [pr("o/app", "b1", "h1"), pr("o/app", "b2", "h2")];
     expect(met([check("o/app", "b1", "h1", "pass", 200, 1), check("o/app", "b2", "h2", "pass", 300, 2)], prs)).toEqual([true, true]);
@@ -155,11 +160,21 @@ describe("computeDod with several PRs or repositories (BTL-323)", () => {
 });
 
 describe("missingLines", () => {
-  it("shortens long items so the whole list stays small", () => {
-    const view = computeDod([{ id: 7, text: "x".repeat(2000), updatedAt: 1 }, { id: 8, text: "short", updatedAt: 1 }], [], []);
-    const [a, b] = missingLines(view).split("\n");
-    expect(a).toMatch(/^\[7\] x+…$/);
-    expect(a.length).toBeLessThan(130);
-    expect(b).toBe("[8] short");
+  const view = (...texts: string[]) => computeDod(texts.map((text, i) => ({ id: i + 1, text, updatedAt: 1 })), [], []);
+  it("gives the full text while the list is small, so an edit anywhere changes it", () => {
+    const long = "x".repeat(1500);
+    expect(missingLines(view(`${long}a`, "short"))).toBe(`[1] ${long}a\n[2] short`);
+    expect(missingLines(view(`${long}a`))).not.toBe(missingLines(view(`${long}b`)));
+  });
+  it("shortens only the long items when the list is too big, keeping every number", () => {
+    const text = missingLines(view(...Array.from({ length: 49 }, () => "😀".repeat(1000)), "short"));
+    expect(text.length).toBeLessThanOrEqual(7000);
+    const lines = text.split("\n");
+    expect(lines).toHaveLength(50);
+    expect(lines[0]).toMatch(/^\[1\] (?:😀)+…$/u);
+    expect(lines[49]).toBe("[50] short");
+  });
+  it("can give everything", () => {
+    expect(missingLines(view("x".repeat(9000)), Infinity)).toBe(`[1] ${"x".repeat(9000)}`);
   });
 });

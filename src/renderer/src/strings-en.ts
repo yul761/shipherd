@@ -1023,7 +1023,7 @@ export const EN: UiStrings = {
     has: "Evidence",
     none: "No evidence",
     stale: "Evidence was given, but the PR or this item changed since. It needs new evidence.",
-    noPr: (repos: string) => `${repos}: no pull request yet`,
+    noPr: (repos: string) => `${repos}: no pull request for this evidence yet`,
     failed: "Did not pass",
     empty: "No acceptance criteria yet",
     addHint: "One per line",
