@@ -11,7 +11,7 @@ test.describe("phone bridge", () => {
     const s = makeSandbox();
     const { page } = await launch(s);
     await completeWizard(page, s);
-    await openSettingsTab(page, "about");
+    await openSettingsTab(page, "basic");
     await expect(page.getByTestId("settings-tab-mobile")).toHaveCount(0);
     const r = await page.evaluate((channel) => (window as unknown as { shipherd: { invoke(c: string, on: boolean): Promise<unknown> } }).shipherd.invoke(channel, true), IPC.mobileSetEnabled);
     expect(r).toMatchObject({ ok: false });

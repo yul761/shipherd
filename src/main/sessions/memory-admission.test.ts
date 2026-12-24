@@ -182,13 +182,4 @@ describe("measured per-session memory from workstream M (appendix section 4)", (
     expect(await a.capacity()).toMatchObject({ sessionMb: 1024, estimate: "setting", canStart: 5 });
   });
 
-  it("a wake is not refused but counts as pending, so the next start_session sees it", async () => {
-    const s = setup({ availableMb: 4000 });
-    // 不叫醒时 4000 − 1024 ≥ 2048，放得下；叫醒一个以后 4000 − 1024 = 2976，再开一个就低于保留线。
-    s.a.note("wake s-9");
-    expect(await s.a.admit("T-1")).toMatchObject({ ok: false, reason: "memory", capacity: { pending: 1, availableMb: 4000 - 1024 } });
-    expect(s.d.log).toHaveBeenCalledWith(expect.stringContaining("wake s-9 opened without asking"));
-    s.tick(PENDING_MS);
-    expect((await s.a.admit("T-1")).ok).toBe(true);
-  });
 });

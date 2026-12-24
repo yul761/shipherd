@@ -52,29 +52,6 @@ describe("DeliveryGuard", () => {
     expect(t.check()).toEqual({ ok: false, block: "closed" });
   });
 
-  it("wakes a hibernated session and reports it as hibernated (WS-M B)", () => {
-    const t = setup();
-    t.state.term = null;
-    const woken: string[] = [];
-    const g = new DeliveryGuard({ ...t.deps(), wakeIfHibernated: (id) => (woken.push(id), true) });
-    expect(g.check("s-old")).toEqual({ ok: false, block: "hibernated" });
-    expect(woken).toEqual(["s-old"]);
-    t.state.term = "t-1";
-    expect(new DeliveryGuard({ ...t.deps(), wakeIfHibernated: (id) => (woken.push(id), true) }).check("s-old").ok).toBe(true);
-    expect(woken).toHaveLength(1);
-  });
-
-  it("passes how to wake it (the user's, urgent, ordinary) on to wakeIfHibernated (coordinator review 4)", () => {
-    const t = setup();
-    t.state.term = null;
-    const asks: unknown[] = [];
-    const g = new DeliveryGuard({ ...t.deps(), wakeIfHibernated: (_id, o) => (asks.push(o), true) });
-    g.check("s-old");
-    g.check("s-old", { wake: { urgent: true } });
-    g.check("s-old", { wake: { byUser: true } });
-    expect(asks).toEqual([{}, { urgent: true }, { byUser: true }]);
-  });
-
   it("blocks on a draft even after the quiet period", () => {
     const t = setup();
     t.state.typedAt = t.state.now - 10 * USER_TYPING_QUIET_MS;

@@ -7,7 +7,7 @@ import type { ProcInfo, ProcTable } from "./proc-table";
  *   不用打开进程，没权限的进程也有（Win32_Process 读的也是这份数据）；
  * - 命令行：OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION) + NtQueryInformationProcess(ProcessCommandLineInformation)，
  *   打不开的留空，和 Win32_Process 的 CommandLine 为空一样退回进程名。只读「用得到」的那些（BTL-293）：
- *   Shipherd 主进程的子孙，加上孤儿清理、休眠登记过的 pid 和它们的子孙；系统里别的 300–500 个进程只给进程名。
+ *   Shipherd 主进程的子孙，加上孤儿清理登记过的 pid 和它们的子孙；系统里别的 300–500 个进程只给进程名。
  *   要整张表的命令行（找旧版留下的进程）时传 full。
  * 只在 win32 上加载；加载不了或者调用出错时抛错，由调用方退回 PowerShell。
  */
@@ -155,16 +155,12 @@ export function winProcInfo(raw: RawWinProc, commandLine: string | null): ProcIn
 export interface WinNative {
   /** 整张进程表（命令行只读 o 说的那些，见 ProcReadOptions）。 */
   procTable(o?: ProcReadOptions): ProcTable;
-  /** 开 / 关 EcoQoS（ProcessPowerThrottling）。关的时候 ControlMask 也清掉，回到系统自己管。返回改成了没有（进程没了、没权限是 false）。 */
-  setEcoQos(pid: number, on: boolean): boolean;
 }
 
 const STATUS_INFO_LENGTH_MISMATCH = 0xc0000004;
 const SYSTEM_PROCESS_INFORMATION = 5;
 const PROCESS_COMMAND_LINE_INFORMATION = 60;
 const PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
-const PROCESS_SET_INFORMATION = 0x0200;
-const PROCESS_POWER_THROTTLING = 4;
 /** 命令行最长 32767 个 UTF-16 字符，加上 16 字节的 UNICODE_STRING 头。 */
 const CMDLINE_BUF = 16 + 32768 * 2;
 
@@ -182,7 +178,6 @@ function bind(koffi: Koffi): WinNative {
   const NtQueryInformationProcess = ntdll.func("__stdcall", "NtQueryInformationProcess", "int32", [HANDLE, "int32", "void *", "uint32", outU32]);
   const OpenProcess = kernel32.func("__stdcall", "OpenProcess", HANDLE, ["uint32", "int", "uint32"]);
   const CloseHandle = kernel32.func("__stdcall", "CloseHandle", "int", [HANDLE]);
-  const SetProcessInformation = kernel32.func("__stdcall", "SetProcessInformation", "int", [HANDLE, "int32", "void *", "uint32"]);
 
   // 上次够用的大小：进程数变化不大，一般一次就够；缓冲留着重用（每分钟读一次，不再每次新分配 512KB）。
   let spiSize = 512 * 1024;
@@ -223,20 +218,6 @@ function bind(koffi: Koffi): WinNative {
       const wanted = o.full ? null : cmdlineScope(raws, [process.pid, ...(scopeProvider?.() ?? []), ...(o.extraPids ?? [])]);
       return buildProcTable(raws, wanted, commandLine);
     },
-    setEcoQos(pid, on) {
-      const h = OpenProcess(PROCESS_SET_INFORMATION, 0, pid);
-      if (!h) return false;
-      try {
-        // PROCESS_POWER_THROTTLING_STATE { Version = 1, ControlMask, StateMask }，EXECUTION_SPEED = 1。
-        const s = Buffer.alloc(12);
-        s.writeUInt32LE(1, 0);
-        s.writeUInt32LE(on ? 1 : 0, 4);
-        s.writeUInt32LE(on ? 1 : 0, 8);
-        return SetProcessInformation(h, PROCESS_POWER_THROTTLING, s, 12) !== 0;
-      } finally {
-        CloseHandle(h);
-      }
-    },
   };
 }
 
@@ -274,7 +255,7 @@ export function winNativeReady(): boolean {
 }
 
 /**
- * 原生调用退回 PowerShell 的日志（BTL-284），读进程表和开关 EcoQoS 共用：同一个原因只记一次（每分钟都会调，坏着的话不刷屏），
+ * 原生调用退回 PowerShell 的日志（BTL-284），读进程表用：同一个原因只记一次（每分钟都会调，坏着的话不刷屏），
  * 坏过以后又好了记一条。subject 是「process table: the native reader」这样的主语。
  */
 export function fallbackLog(log: (msg: string) => void, subject: string): { failed(why: string): void; ok(): void } {

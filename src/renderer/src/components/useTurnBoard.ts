@@ -1,4 +1,4 @@
-// 首页、全部工作、侧栏共用的 turn:board（UI 重做第 2 层）：打开时取一次，之后每次 turn:changed 防抖重取。
+// 首页、侧栏共用的 turn:board（UI 重做第 2 层）：打开时取一次，之后每次 turn:changed 防抖重取。
 // 取数的规矩（防抖、序号、失败留旧数据、卸载退订）在 turn-board-loader.ts，那里有测试。
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { TurnBoard, TurnFilter } from "../../../shared/turn";

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
 import { basename, dirname, join, parse, resolve } from "node:path";
 import { S, type UiStrings } from "../src/renderer/src/strings";
-import type { AdvancedGroupId, SettingsTabId } from "../src/shared/settings-layout";
+import type { SettingsTabId } from "../src/shared/settings-layout";
 import { e2eExecutable } from "./desktop/electron-app";
 import { noteLaunched } from "./desktop/launched";
 
@@ -502,24 +502,33 @@ export async function openTab(page: Page, name: string): Promise<void> {
   await expect(tab).toHaveAttribute("aria-selected", "true");
 }
 
-/** ticket 页的页签（UI 重做第 3 层）：id 对应的中文名；ticket 页默认停在「概况」，终端只在「终端」页签里。 */
+/** ticket 页的页签：id 对应的中文名；ticket 页默认停在「概况」，终端只在「终端」页签里。 */
 const TICKET_TAB_LABEL = {
-  overview: S.lay.tabOverview, conversation: S.lay.tabConversation, terminal: S.lay.tabTerminal, pr: S.lay.tabPr, log: S.lay.tabLog,
+  overview: S.lay.tabOverview, conversation: S.lay.tabConversation, terminal: S.lay.tabTerminal,
 } as const;
 export async function openTicketTab(page: Page, tab: keyof typeof TICKET_TAB_LABEL): Promise<void> {
   await expect(page.locator(".ticket-page:not(.feature-page)")).toBeVisible();
   await openTab(page, TICKET_TAB_LABEL[tab]);
 }
 
-/** 打开 ticket 页的「PR 详情」并展开默认收起的「阶段」（BTL-244）。开合按 ticket 记着，已经展开就不动。 */
+/** 打开 ticket 概况页并展开 PR 一节里默认收起的「阶段」（BTL-244）。开合按 ticket 记着，已经展开就不动。 */
 export async function openPrStages(page: Page): Promise<void> {
-  await openTicketTab(page, "pr");
+  await openTicketTab(page, "overview");
   await expandPrStages(page);
 }
 
-/** 展开「PR 详情」里的「阶段」（已经展开就不动）。 */
+/** 展开 PR 一节里的「阶段」（已经展开就不动）。 */
 export async function expandPrStages(page: Page): Promise<void> {
-  const toggle = page.locator(".ticket-pr-stages .section-toggle");
+  await openFold(page.locator(".ticket-pr-stages .section-toggle"));
+}
+
+/** 打开 ticket 概况页最下面默认收起的「记录」（更早的状态、记忆）。 */
+export async function openRecords(page: Page): Promise<void> {
+  await openTicketTab(page, "overview");
+  await openFold(page.locator(".ticket-records > h3 .section-toggle"));
+}
+
+async function openFold(toggle: Locator): Promise<void> {
   if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
   await expect(toggle).toHaveAttribute("aria-expanded", "true");
 }
@@ -554,30 +563,31 @@ export async function terminalText(page: Page): Promise<string> {
   return page.locator(".terminal-wrap:visible .xterm-rows").innerText();
 }
 
-/** 点侧栏「全部工作」，等页面出来（UI 重做第 2 层：新建按钮、已归档、未认领 session 都在这一页上）。 */
-export async function openAllWork(page: Page, T: UiStrings = S): Promise<void> {
-  await page.locator(".sidebar").getByRole("button", { name: T.allWork, exact: true }).click();
-  await expect(page.locator(".all-work").getByRole("heading", { name: T.allWork, exact: true })).toBeVisible();
+/** 点侧栏「轮到你」，等首页出来（新建按钮、已归档、未认领 session、全部工作的表都在这一页上）。 */
+export async function openHome(page: Page, T: UiStrings = S): Promise<void> {
+  await page.locator(".sidebar").getByRole("button", { name: T.home, exact: true }).click();
+  await expect(page.locator(".home-page")).toBeVisible();
 }
 
-/** 先去全部工作页，再返回「+ 新建 ticket / feature」按钮（给 create() 用，或者直接 click）。 */
+/** 先去首页，再返回新建 ticket / feature 按钮（给 create() 用，或者直接 click）；一件工作都没有时是首次使用首页上的那个。 */
 export async function newButton(page: Page, which: "newTicket" | "newFeature", T: UiStrings = S): Promise<Locator> {
-  await openAllWork(page, T);
-  return page.locator(".all-work").getByRole("button", { name: `+ ${T[which]}`, exact: true });
+  await openHome(page, T);
+  return page.locator(".home-page").getByRole("button", { name: `+ ${T[which]}`, exact: true })
+    .or(page.getByTestId(`first-run-new-${which === "newTicket" ? "ticket" : "feature"}`));
 }
 
-/** 去全部工作页，展开下面的「栈和待 review」（原来在进度页上的托管栈和待 review）。 */
-export async function openAllWorkMore(page: Page, T: UiStrings = S): Promise<void> {
-  await openAllWork(page, T);
-  const fold = page.locator(".all-work-more").getByRole("button", { name: T.hm.all.moreHeading });
+/** 去首页，展开下面的「更多」（运行情况、托管栈和待 review）。 */
+export async function openHomeMore(page: Page, T: UiStrings = S): Promise<void> {
+  await openHome(page, T);
+  const fold = page.locator(".home-more-fold > h3 .section-toggle");
   if ((await fold.getAttribute("aria-expanded")) !== "true") await fold.click();
   await expect(fold).toHaveAttribute("aria-expanded", "true");
 }
 
-/** 去全部工作页点「已归档」。 */
+/** 去首页点「已归档」。 */
 export async function openArchived(page: Page, T: UiStrings = S): Promise<void> {
-  await openAllWork(page, T);
-  await page.locator(".all-work").getByRole("button", { name: T.archived, exact: true }).click();
+  await openHome(page, T);
+  await page.locator(".home-page").getByRole("button", { name: T.archived, exact: true }).click();
 }
 
 /** 点 open 打开新建 feature 的对话框，选上一层目录，下面的两个仓库都用。建好后停在新页面上。 */
@@ -602,15 +612,6 @@ export async function newTicket(page: Page, key: string, repo: string, other: st
   await expect(page.getByRole("heading", { name: key, exact: true })).toBeVisible();
 }
 
-/** 侧栏进设置 → 高级 → 展开分组 group（已展开就不点）。 */
-export async function openSettingsGroup(page: Page, group: AdvancedGroupId): Promise<void> {
-  await page.locator(".sidebar").getByRole("button", { name: S.settings, exact: true }).click();
-  await page.getByTestId("settings-tab-advanced").click();
-  const head = page.getByTestId(`adv-group-${group}`);
-  if ((await head.getAttribute("aria-expanded")) !== "true") await head.click();
-  await expect(page.getByTestId(`adv-body-${group}`)).toBeVisible();
-}
-
 /** 侧栏进设置 → 某个 tab。 */
 export async function openSettingsTab(page: Page, tab: SettingsTabId): Promise<void> {
   await page.locator(".sidebar").getByRole("button", { name: S.settings, exact: true }).click();
@@ -618,24 +619,12 @@ export async function openSettingsTab(page: Page, tab: SettingsTabId): Promise<v
   await expect(page.getByTestId(`settings-tab-${tab}`)).toHaveAttribute("aria-selected", "true");
 }
 
-/**
- * 设置 →「评论与 CI」（工作流 I）：在全局这一层把 values 里的键设上（布尔、枚举是下拉框，其余是输入框），保存；
- * external 里的对外动作开关一并打开。
- */
-export async function setLoopPolicy(page: Page, values: Record<string, string>, external: readonly string[] = []): Promise<void> {
-  await openSettingsGroup(page, "loop");
-  const editor = page.getByTestId("loop-policy-editor");
-  await expect(editor.getByTestId("loop-row-comments.reply")).toBeVisible();
-  for (const [key, v] of Object.entries(values)) {
-    const input = editor.getByTestId(`loop-input-${key}`);
-    if ((await input.evaluate((el) => el.tagName)) === "SELECT") await input.selectOption(v);
-    else await input.fill(v);
-  }
-  await editor.getByTestId("loop-save").click();
-  await expect(editor.getByTestId("loop-message")).toHaveText(S.lp.saved);
-  for (const kind of external) {
-    const box = page.getByTestId(`loop-external-${kind}`);
-    await box.check();
+/** 设置 →「工作流程」：打开几个开关（data-testid：external-<动作>、stack-autoRebase、stack-overview）。 */
+export async function turnOnSwitches(page: Page, ids: readonly string[]): Promise<void> {
+  await openSettingsTab(page, "workflow");
+  for (const id of ids) {
+    const box = page.getByTestId("action-switches").getByTestId(id);
+    await box.click();
     await expect(box).toBeChecked();
   }
 }

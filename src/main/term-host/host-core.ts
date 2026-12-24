@@ -26,8 +26,8 @@ import { perfTick } from "../diag/perf-stats";
 const FULL_RECOMPUTE_MS = 1000;
 
 export interface HostCoreDeps {
-  /** 起 pty 的工厂；bundledConpty 是这一次 open 带来的设置。 */
-  factory: (bundledConpty: boolean) => PtyFactory;
+  /** 起 pty 的工厂。 */
+  factory: PtyFactory;
   now?: () => number;
   log?: (msg: string, err?: unknown) => void;
   clock?: BatchClock;
@@ -77,7 +77,6 @@ export class TermHostCore {
   /** 正在暂停读的终端和开始暂停的时间。 */
   private readonly paused = new Map<string, number>();
   private lastFull = 0;
-  private bundledForOpen = false;
   private readonly now: () => number;
   private readonly log: (msg: string, err?: unknown) => void;
   private readonly stopTimer: (() => void) | null;
@@ -88,9 +87,8 @@ export class TermHostCore {
       d.log?.(msg, err);
       this.backend?.ep.emit("log", { msg, ...(err !== undefined && { err: errText(err) }) });
     };
-    const factory: PtyFactory = (file, args, opts) => d.factory(this.bundledForOpen)(file, args, opts);
     this.mgr = new PtyManager(
-      factory,
+      (file, args, opts) => d.factory(file, args, opts),
       {
         data: (id, data) => this.onData(id, data),
         exit: (id, code) => this.onExit(id, code),
@@ -214,14 +212,11 @@ export class TermHostCore {
   }
 
   private open(p: OpenParams): void {
-    this.bundledForOpen = p.bundledConpty === true;
     try {
       this.mgr.open(p.id, { file: p.file, args: p.args }, { cwd: p.cwd, env: p.env, cols: p.cols, rows: p.rows });
     } catch (e) {
       this.log(`term host: opening terminal ${p.id} failed`, e);
       this.backend?.ep.emit("openFailed", { id: p.id, message: e instanceof Error ? e.message : String(e) });
-    } finally {
-      this.bundledForOpen = false;
     }
   }
 
@@ -319,7 +314,7 @@ export class TermHostCore {
     }
   }
 
-  /** 用户在终端里按了键：后端要恢复这个终端的优先级。不是每个键都发。 */
+  /** 用户在终端里按了键：后端记下时间（投递前看用户是不是正在打字）。不是每个键都发。 */
   private notifyInput(id: string, data: string): void {
     if (!isUserInput(data)) return;
     const now = this.now();

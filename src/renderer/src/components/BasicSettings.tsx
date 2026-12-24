@@ -3,13 +3,15 @@ import type { AutostartState, HealthReport } from "../../../shared/types";
 import { api } from "../api";
 import { reportError } from "../errors";
 import { S } from "../strings";
+import { AboutSettings } from "./AboutSettings";
 import { LanguagePicker } from "./LanguagePicker";
+import { PermissionProfile } from "./PermissionProfile";
 import { useSettingsForm } from "./useSettingsForm";
 
 const TEXT_FIELDS = ["claudePath", "branchTemplate", "ticketPattern"] as const;
 
-/** 设置 › 基本：语言、claude 路径、分支和 ticket 号、检查更新、开机启动、显示 Shipherd 之外开的 session、记忆、换新阈值、重新运行向导。 */
-export function BasicSettings({ report, onHealth, onRerunWizard }: { report: HealthReport; onHealth: (r: HealthReport) => void; onRerunWizard: () => void }) {
+/** 设置 › 基本：语言、claude 路径、分支和 ticket 号、检查更新、开机启动、显示 Shipherd 之外开的 session、记忆、换新阈值、权限档案、重新运行向导，底下是版本和更新。 */
+export function BasicSettings({ report, onHealth, onRerunWizard, aboutKey }: { report: HealthReport; onHealth: (r: HealthReport) => void; onRerunWizard: () => void; aboutKey?: number }) {
   const [autostart, setAutostart] = useState<AutostartState | null>(null);
   const form = useSettingsForm((k) => {
     if (k === "claudePath" || k === "memoryEnabled") api.health().then(onHealth, reportError);
@@ -131,9 +133,11 @@ export function BasicSettings({ report, onHealth, onRerunWizard }: { report: Hea
         </div>
       </div>
       {m.statecorePlugin && <p className="error">{S.statecorePluginWarning}</p>}
+      <PermissionProfile />
       <div className="actions">
         <button onClick={() => api.setSetting("onboardingDone", "0").then(onRerunWizard, reportError)}>{S.rerunWizard}</button>
       </div>
+      <AboutSettings scrollKey={aboutKey} />
     </section>
   );
 }

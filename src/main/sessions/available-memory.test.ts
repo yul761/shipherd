@@ -1,3 +1,6 @@
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { tempDir } from "../test-utils";
 import { describe, expect, it, vi } from "vitest";
 import { defaultReadDeps, e2eFixedAvailableMb, memorySnapshotLine, parseFreePercentage, parsePressureLevel, parseVmStatAvailable, readAvailableMemory, readingLine, type ReadDeps } from "./available-memory";
 
@@ -90,6 +93,16 @@ describe("readAvailableMemory", () => {
 });
 
 describe("fixed reading for e2e (SHIPHERD_E2E_AVAILABLE_MB)", () => {
+  it("@file reads the file every time, so a test can lower the memory half way", async () => {
+    const file = join(tempDir(), "mb");
+    const d = deps({ platform: "linux", fixedAvailableMb: `@${file}` });
+    writeFileSync(file, "65536");
+    expect(await readAvailableMemory(d)).toMatchObject({ source: "fixed", availableKb: 65536 * 1024 });
+    writeFileSync(file, "1000\n");
+    expect(await readAvailableMemory(d)).toMatchObject({ source: "fixed", availableKb: 1000 * 1024 });
+    expect((await readAvailableMemory(deps({ platform: "linux", fixedAvailableMb: "@/nowhere/mb" }))).source).toBe("os");
+  });
+
   it("uses the fixed number on every platform and runs nothing; ignores a value that is not a whole number", async () => {
     for (const platform of ["darwin", "win32", "linux"] as const) {
       const d = deps({ platform, fixedAvailableMb: "1000" });

@@ -188,12 +188,6 @@ export interface Session {
   memKb?: number | null;
   /** 那次采样的时间。 */
   memAt?: number | null;
-  /** 休眠的时间（WS-M B）：进程被 Shipherd 结束了，等着 --resume；null 或缺省：没休眠。 */
-  hibernatedAt?: number | null;
-  /** 休眠时在等什么。 */
-  hibernateReason?: HibernateReason | null;
-  /** 用户钉住了：不休眠、不降优先级。 */
-  pinned?: boolean;
   /** 上一次自动唤醒失败的原因（下一次成功打开时清掉）。 */
   wakeError?: string | null;
   wakeErrorAt?: number | null;
@@ -201,22 +195,12 @@ export interface Session {
   userEndedAt?: number | null;
 }
 
-/** 休眠时 session 在等什么（WS-M B）：you 等你、ci 等 CI、review 等 review、idle 闲着；pressure 内存紧张，memory 内存过大重启。 */
-export type HibernateReason = "you" | "ci" | "review" | "idle" | "pressure" | "memory";
-/**
- * 休眠着、有消息在等却还没为它叫醒的原因（BTL-290）：queued 在排队（同时最多叫醒 2 个）；memory / max_running 内存不够、到了上限；
- * pressure 系统内存在压力线以下；pressure_recent 刚因为内存紧张休眠。
- * 这几种都只挡普通消息：用户的话、ask_user 的回答、它的总控直接的指示（急的）和用户点开照样叫醒（总控复核 1）。
- */
-export type WakeHold = "queued" | "memory" | "max_running" | "pressure" | "pressure_recent";
 
 /** termId 非空表示这个 session 当前有一个打开的终端（termId 是该终端启动时用的 session id）。 */
 export interface SessionView extends Session {
   termId: string | null;
   /** 实际在用的模型（开着的终端按 transcript 和启动参数，关着的按记下的）；不知道就不带（BTL-311）。 */
   runningModel?: string;
-  /** 休眠着、为什么还没为消息叫醒（BTL-290）；没有为 null 或不带。 */
-  wakeHold?: WakeHold | null;
   /** replaced_by 链的根 session id（第 4 层对话按它存）；换新、/clear 以后不变。没有更早的段时等于 id。 */
   rootId: string;
   /** 现任总控（BTL-313）：同一个 epic（或全局）开着两个以上总控时才标，只标那一个。 */
@@ -441,13 +425,6 @@ export type FeatureHandoffOutcome =
   | { featureId: number; status: "skipped"; reason: "rate_limited" | "nothing_to_summarize" }
   | { featureId: number; status: "failed"; reason: string; message: string };
 
-/** 探测到的 MCP server 和工具（设置页“检测”按钮）。suggested 是名字像查询的工具，默认勾选。 */
-export interface McpProbe {
-  servers: { name: string; status: string }[];
-  tools: string[];
-  suggested: string[];
-}
-
 /** 一个调度任务最近一次运行的结果（jobs 表）。手动运行的按钮用它显示结果。 */
 export interface JobStateView {
   lastRunAt: number | null;
@@ -581,10 +558,8 @@ export interface NowRow {
   /** 这个状态从什么时候开始（activity.startedAt，没有就用 session 的 lastActivityAt）。 */
   since: number | null;
   target: NowTarget;
-  /** 这个 session 整棵进程树最近一次的内存读数（WS-M A）；监控关着、没采到、只有 PR 的行为 null 或缺省。休眠着的为 null。 */
+  /** 这个 session 整棵进程树最近一次的内存读数（WS-M A）；监控关着、没采到、只有 PR 的行为 null 或缺省。 */
   mem?: SessionMemory | null;
-  /** 休眠着（WS-M B）：为什么休眠的；没休眠为 null 或缺省。 */
-  hibernated?: HibernateReason | null;
   /** 上次自动唤醒失败（WS-M B）：为什么失败的；没失败、或者已经打开了为 null 或缺省。 */
   wakeError?: string | null;
 }
@@ -666,8 +641,6 @@ export interface CiUndelivered {
 
 export type NowNotice =
   | { kind: "claude_limited"; hit: AvailabilityHit; retryAt: number | null }
-  /** 共享 MCP（WS-M H）开着但 hub 起不来：新开的 session 退回各自的 MCP 进程，Shipherd 按退避在重试。 */
-  | { kind: "shared_mcp_failed"; error: string }
   | { kind: "session_limited"; target: NowTarget; title: string | null; limit: LimitHit }
   /** 额度用完、换不了（BTL-312）：一次限额一张，列出模型、受影响的 session、恢复时间。 */
   | { kind: "limit_blocked"; models: string[]; titles: string[]; sessionIds: string[]; resetsAt: number | null; at: number; target: NowTarget }
@@ -711,7 +684,6 @@ export interface NowView {
   /** 内存卡片（WS-M A）：最近一次采样；监控关着或还没采到为 null 或缺省。 */
   mem?: MemorySnapshot | null;
   /** 共享 MCP（WS-M H）开着没有：关着时内存卡片提示开了大约能省多少。 */
-  sharedMcp?: boolean;
 }
 
 /** 信箱（BTL-245）：消息的种类。 */
@@ -760,20 +732,14 @@ export type MessageScope = { shipherd: true } | { featureId: number };
 /**
  * 排着的消息为什么还没送到（BTL-269）：turn 在干活；unsure 记录说在干活、屏幕看着停了，在确认；refreshing 在换新；
  * auto_input 别的自动输入正在往里送；screen 屏幕上有确认框；needs_you 在等用户回答；typing 用户刚打过字；draft 输入框里有没发出去的字；
- * closed / hibernated 终端关着、休眠着。
+ * closed 终端关着。
  */
 export type MailboxBlockReason =
-  | "turn" | "unsure" | "refreshing" | "auto_input" | "screen" | "needs_you" | "typing" | "draft" | "closed" | "hibernated"
+  | "turn" | "unsure" | "refreshing" | "auto_input" | "screen" | "needs_you" | "typing" | "draft" | "closed"
   /** 刚停下，「需要你」还没判断完（BTL-269 A1）：不知道它是不是在问用户，先不送，也不当作在等用户。 */
   | "judging"
   /** guard 放行了，往里贴的时候没成（等输入框超时）。 */
   | "deliver_failed";
-
-/**
- * 别的消息在这几个原因下会在下一次调用工具时（hook）读到；巡检不走 hook（BTL-279 第五轮），要等这一轮结束、停下来再直接输入，
- * 主进程给 send_message、list_sessions 的那句话和消息列表都换成巡检自己的一句（第六轮复核）。
- */
-export const PATROL_ETA_REASONS: ReadonlySet<MailboxBlockReason> = new Set<MailboxBlockReason>(["turn", "auto_input", "deliver_failed"]);
 
 /** messages:deliverNow 的结果（BTL-269）：送进去了；没送进去时的原因（delivering 正在送、gone 消息已经不在排队了）。 */
 export interface DeliverNowResult {

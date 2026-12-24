@@ -4,6 +4,7 @@ import type { FlowLeftovers } from "../../shared/infoflow";
 import { retryRequest } from "./close-ticket-outcome";
 import { stackNoticeText } from "./stack-view";
 import type { UiStrings } from "./strings";
+import { showPr } from "./pr-focus";
 import type { TicketTab } from "./ticket-tabs";
 
 const pad = (n: number): string => String(n).padStart(2, "0");
@@ -35,7 +36,6 @@ export function ciReasonText(reason: string, S: UiStrings): string {
 export function noticeText(n: NowNotice, S: UiStrings, now: number): { text: string; actions: NoticeAction[] } {
   switch (n.kind) {
     case "claude_limited": return { text: S.noticeLimited(limitLine(n.hit, S, now)), actions: ["health"] };
-    case "shared_mcp_failed": return { text: S.noticeSharedMcpFailed(n.error), actions: [] };
     case "session_limited": {
       const line = limitLine(n.limit, S, now);
       return { text: n.title === null ? line : S.noticeSessionLimited(n.title, line), actions: ["open"] };
@@ -101,10 +101,11 @@ export function availabilityRows(v: AvailabilityView, S: UiStrings, now: number)
 }
 
 /**
- * 「去处理评论」：评论在 ticket 页的「PR 详情」页签里。先把这个 ticket 页记着的页签设成它，再打开 ticket 页；
+ * 「去处理评论」：评论在 ticket 概况页的 PR 一节里。先把这个 ticket 页记着的页签设成概况、记下要滚到评论，再打开 ticket 页；
  * 不带 session 打开：带着 session 进 ticket 页是打开请求，会被拉到「终端」。
  */
 export function openCommentsNotice(n: Extract<NowNotice, { kind: "comments_waiting" }>, d: { saveTab: (page: string, tab: TicketTab) => void; onOpen: (t: NowTarget) => void }): void {
-  d.saveTab(`ticket:${n.waiting.ticketKey}`, "pr");
+  d.saveTab(`ticket:${n.waiting.ticketKey}`, "overview");
+  showPr(n.waiting.ticketKey, "comments");
   d.onOpen({ page: "ticket", key: n.waiting.ticketKey, sessionId: null });
 }

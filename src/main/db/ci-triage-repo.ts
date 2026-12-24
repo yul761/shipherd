@@ -1,5 +1,5 @@
 import type { Db } from "./database";
-import type { FlakyEntry, FlakyKind } from "../../shared/loop";
+import type { FlakyItem, FlakyKind } from "../../shared/loop";
 
 export type TriageState = "classifying" | "classified" | "rerunning" | "delivered" | "passed" | "abandoned";
 export type TriageCategory = "env" | "flaky" | "code";
@@ -145,23 +145,10 @@ export class CiTriageRepo {
     return { checks: rows.filter((r) => r.kind === "check").map((r) => r.name), tests: rows.filter((r) => r.kind === "test").map((r) => r.name) };
   }
 
-  /** 设置页：名单上的和窗口内 flaky 过的，按次数从多到少。 */
-  flakyEntries(since: number, limit = 200): FlakyEntry[] {
-    const rows = this.db
-      .prepare(
-        `SELECT k.repo_slug, k.kind, k.name,
-           (SELECT COUNT(*) FROM ci_flaky_events e WHERE e.repo_slug = k.repo_slug AND e.kind = k.kind AND e.name = k.name AND e.at >= ?) AS count,
-           (SELECT COALESCE(SUM(wasted_ms), 0) FROM ci_flaky_events e WHERE e.repo_slug = k.repo_slug AND e.kind = k.kind AND e.name = k.name AND e.at >= ?) AS wasted,
-           (SELECT MAX(at) FROM ci_flaky_events e WHERE e.repo_slug = k.repo_slug AND e.kind = k.kind AND e.name = k.name) AS last_at,
-           (SELECT source FROM ci_flaky_list l WHERE l.repo_slug = k.repo_slug AND l.kind = k.kind AND l.name = k.name) AS listed
-         FROM (SELECT repo_slug, kind, name FROM ci_flaky_events WHERE at >= ? UNION SELECT repo_slug, kind, name FROM ci_flaky_list) k
-         ORDER BY count DESC, wasted DESC, k.name LIMIT ?`,
-      )
-      .all(since, since, since, limit) as Row[];
-    return rows.map((r) => ({
-      repoSlug: String(r.repo_slug), kind: r.kind as FlakyKind, name: String(r.name), count: Number(r.count), wastedMs: Number(r.wasted), lastAt: n(r.last_at),
-      listed: (r.listed as "auto" | "manual" | null) ?? null,
-    }));
+  /** 设置页：所有仓库名单上的项。 */
+  allListed(): FlakyItem[] {
+    const rows = this.db.prepare(`SELECT repo_slug, kind, name FROM ci_flaky_list ORDER BY repo_slug, id`).all() as Row[];
+    return rows.map((r) => ({ repoSlug: String(r.repo_slug), kind: r.kind as FlakyKind, name: String(r.name) }));
   }
 
   /** 统计的 CI 部分。flaky 次数和浪费的时间只算检查（同一次 flaky 的测试名另记，不重复算）。 */

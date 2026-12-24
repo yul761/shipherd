@@ -7,10 +7,10 @@ import { timeText } from "../tone";
 import { S } from "../strings";
 
 /**
- * 权限档案的候选（ws-j 设计 2）：向导和设置页共用。还没扫过就先扫一次；勾上的确认，其余可以「不再提」。
+ * 权限档案的候选（ws-j 设计 2）。还没扫过就先扫一次；勾上的确认，其余可以「不再提」。
  * 候选都来自本机的 transcript，主进程已经用 isSafeRule 过滤过，确认时还会再查一次。
  */
-export function ProfileCandidates({ onDecided }: { onDecided?: () => void }) {
+export function ProfileCandidates() {
   const [scan, setScan] = useState<ProfileScan | null>(null);
   const [picks, setPicks] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState<"scan" | "explain" | "decide" | null>(null);
@@ -51,7 +51,6 @@ export function ProfileCandidates({ onDecided }: { onDecided?: () => void }) {
     try {
       await api.interruptsAct({ op: "profile_decide", slug, confirm, dismiss });
       take(await api.profilesGet());
-      onDecided?.();
     } catch (e) {
       if (e instanceof ShipherdError) setError(e.message);
       else reportError(e);

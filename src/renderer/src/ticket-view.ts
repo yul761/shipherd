@@ -7,7 +7,7 @@ import type { SessionView } from "../../shared/types";
 import { newestRow } from "./pr-stages-view";
 import { sessionLabel } from "./sessions";
 import type { UiStrings } from "./strings";
-import { landingTab, type TicketTab } from "./ticket-tabs";
+import { landingTab, landsOnPr, type TicketTab } from "./ticket-tabs";
 
 export interface MainAction {
   id: "open_pr" | "answer" | "look" | "fix" | "send" | "pr_details";
@@ -30,7 +30,7 @@ export function mainActions(turn: Turn, o: { hasPr: boolean; canFix: boolean }, 
       return out;
     }
     case "unattended": {
-      const details: MainAction = { id: "pr_details", label: S.lay.actPrDetails, primary: false, goTab: "pr" };
+      const details: MainAction = { id: "pr_details", label: S.lay.actPrDetails, primary: false };
       if (turn.canSend) return [{ id: "send", label: S.hm.act.send, primary: true }, details];
       if (turn.why === "agent_stopped") return [{ id: "look", label: S.hm.act.look, primary: true, goTab: "terminal" }];
       return [{ ...details, primary: true }];
@@ -111,11 +111,11 @@ export function terminalLanding(turn: Turn, sessions: Pick<SessionView, "id" | "
  */
 export function ticketLanding(
   turn: Turn, sessions: Pick<SessionView, "id" | "termId">[], panes: readonly string[],
-): { tab: TicketTab; terminal: { activate: string } | { open: string } | null; conversation: string | null } {
+): { tab: TicketTab; terminal: { activate: string } | { open: string } | null; conversation: string | null; pr: boolean } {
   const tab = landingTab(turn);
   // 落在对话：对话 tab 选中轮到你的那个 session（修复 session、子 session 也一样），不是 ticket 的主链。
   const conversation = tab === "conversation" && "sessionId" in turn ? turn.sessionId : null;
-  return { tab, terminal: tab === "terminal" ? terminalLanding(turn, sessions, panes) : null, conversation };
+  return { tab, terminal: tab === "terminal" ? terminalLanding(turn, sessions, panes) : null, conversation, pr: landsOnPr(turn) };
 }
 
 /** 落点给的 session（id、终端 id 或链根都行）→ 它的链根；没给或找不到时用 ticket 自己的链根。 */

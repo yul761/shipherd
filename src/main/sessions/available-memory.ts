@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import os from "node:os";
 
 /** 现在还能拿来开新 session 的内存（工作流 W：按内存决定能开几个 session）。 */
@@ -96,7 +97,9 @@ export interface ReadDeps {
  */
 export async function readAvailableMemory(d: ReadDeps): Promise<MemoryReading> {
   const totalKb = Math.round(d.totalmem() / 1024);
-  const fixed = d.fixedAvailableMb?.trim();
+  // @文件路径：每次读那个文件（e2e 跑到一半要把内存改小）。
+  const raw = d.fixedAvailableMb?.startsWith("@") ? await readFile(d.fixedAvailableMb.slice(1), "utf8").catch(() => "") : d.fixedAvailableMb;
+  const fixed = raw?.trim();
   if (fixed && /^\d{1,7}$/.test(fixed)) {
     const availableKb = Number(fixed) * 1024;
     return { totalKb: Math.max(totalKb, availableKb), availableKb, source: "fixed", pressure: null, detail: "SHIPHERD_E2E_AVAILABLE_MB" };

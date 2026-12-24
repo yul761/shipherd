@@ -70,7 +70,7 @@ export const REPORT_LIMIT = 4000;
  * 三种作用域的请求都带它们；普通 ticket session 的 shipherd-sessions 只有这两个工具（member 作用域）。
  */
 export type InboxControlOp =
-  | { op: "ask_user"; question: string; options?: string[]; context?: string; recommended?: number }
+  | { op: "ask_user"; question: string; options?: string[]; context?: string }
   | { op: "report"; text: string; kind: ReportKind };
 
 /**
@@ -244,13 +244,10 @@ function inboxOp<B extends object>(base: B, o: Record<string, unknown>): (B & In
     }
     const options = o.options as string[] | undefined;
     const context = typeof o.context === "string" && o.context.trim() ? o.context : undefined;
-    // recommended（ws-j）：推荐的是第几个选项（从 0 数）；没有选项或越界就不合规。
-    if (o.recommended !== undefined && (!Number.isInteger(o.recommended) || (o.recommended as number) < 0 || (o.recommended as number) >= (options?.length ?? 0))) return null;
     return {
       ...base, op: "ask_user", question: o.question,
       ...(options !== undefined && options.length > 0 && { options }),
       ...(context !== undefined && { context }),
-      ...(o.recommended !== undefined && { recommended: o.recommended as number }),
     };
   }
   if (o.op === "report") {

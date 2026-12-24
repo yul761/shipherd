@@ -28,14 +28,13 @@ export interface NowInput {
   sessionMemory?: (sessionId: string) => SessionMemory | null;
   memorySnapshot?: MemorySnapshot | null;
   /** 共享 MCP（WS-M H）开着没有。 */
-  sharedMcp?: boolean;
 }
 
 /**
- * 算进「现在」页的 session：Shipherd 开的、终端开着或者休眠着（WS-M B：休眠的照样在等东西）；
+ * 算进「现在」页的 session：Shipherd 开的、终端开着或者后台恢复失败；
  * 上次自动唤醒失败的也留着，直到用户点开或者隐藏它（等的东西不会再送进去了，要让用户看见）。
  */
-const live = (s: SessionView): boolean => (s.termId !== null || !!s.hibernatedAt || !!s.wakeError) && s.origin === "shipherd";
+const live = (s: SessionView): boolean => (s.termId !== null || !!s.wakeError) && s.origin === "shipherd";
 
 /** 停着：没有活动记录，或者回合结束在等下一条指令。 */
 const stopped = (a: SessionActivity | null): boolean => a === null || a.kind === "waiting" || a.kind === "idle";
@@ -89,9 +88,8 @@ function sessionRow(i: NowInput, s: SessionView, base: RowBase, scope: Scope = n
   return {
     ...base, sessionId: s.id, activity, working: isWorking(activity), recent: i.recent(s.id), mergeQueued, needsYou, refreshing, decisions, idle,
     since: activity?.startedAt ?? s.lastActivityAt,
-    mem: s.hibernatedAt ? null : (i.sessionMemory?.(s.id) ?? null),
-    hibernated: s.termId === null && s.hibernatedAt ? (s.hibernateReason ?? "idle") : null,
-    wakeError: s.termId === null && !s.hibernatedAt ? (s.wakeError ?? null) : null,
+    mem: i.sessionMemory?.(s.id) ?? null,
+    wakeError: s.termId === null ? (s.wakeError ?? null) : null,
   };
 }
 
@@ -172,5 +170,5 @@ export function buildNowView(i: NowInput): NowView {
     : null;
   const all = [...(shipherd ? [shipherd] : []), ...features.flatMap((f) => f.rows)];
   const limited: NowNotice[] = all.flatMap((r) => (r.activity?.limit ? [{ kind: "session_limited" as const, target: r.target, title: r.title, limit: r.activity.limit }] : []));
-  return { notices: [...i.notices, ...limited], features, shipherd, running: all.filter((r) => r.working).length, memory: i.memory, merges: i.merges, mem: i.memorySnapshot ?? null, ...(i.sharedMcp !== undefined && { sharedMcp: i.sharedMcp }) };
+  return { notices: [...i.notices, ...limited], features, shipherd, running: all.filter((r) => r.working).length, memory: i.memory, merges: i.merges, mem: i.memorySnapshot ?? null };
 }

@@ -1,10 +1,7 @@
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join, relative, sep } from "node:path";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { projectMcpConfigs } from "../claude/project-mcp";
-import { tempDir } from "../test-utils";
-import { memoryServers, TICKET_MCP_SUBDIR, writeTicketMcpConfig } from "./mcp-config";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const indexSource = readFileSync(join(root, "src", "main", "core", "bootstrap.ts"), "utf8");
@@ -41,20 +38,13 @@ describe("the ticket memory MCP only reaches interactive sessions (P4-R6)", () =
     expect(block("const sessionService = new SessionService({")).toContain("mcpConfig: memoryMcpConfig,");
   });
 
-  it("every MCP config builder goes through placeMcp, and headless runs only use projectMcp", () => {
-    for (const name of ["memoryMcpConfig", "featureMcpConfig", "shipherdMcpConfig"]) {
-      // 每个配置函数都经 placeMcp 决定写到哪。
-      expect(block(`const ${name} = (`, "\n  };"), name).toMatch(/return placeMcp\(termId, servers, /);
-    }
+  it("every MCP config builder writes its own file, and headless runs get none", () => {
     expect(indexSource.match(/\bwriteTicketMcpConfig\(/g)).toHaveLength(1);
     expect(block("const memoryMcpConfig =", "\n  };")).toContain("writeTicketMcpConfig(");
 
-    // headless 的两条路径只用 projectMcp（计划 3 的 project-* / local-* 文件）。
-    for (const start of ["const runner = new HandoffRunner({", "return probeMcpTools({"]) {
-      const b = block(start);
-      expect(b, start).not.toMatch(/memoryMcpConfig|mcpConfig:|writeTicketMcpConfig|TICKET_MCP_SUBDIR/);
-      expect(b, start).toMatch(/\bprojectMcp\b/);
-    }
+    // headless 的路径不带任何 MCP 配置。
+    const b = block("const runner = new HandoffRunner({");
+    expect(b).not.toMatch(/memoryMcpConfig|mcpConfig:|writeTicketMcpConfig|TICKET_MCP_SUBDIR/);
   });
 
   it("interactive sessions (ticket, feature, fix all go through mcpSettings) pre-allow ask_user and report (BTL-190 2+3)", () => {
@@ -63,33 +53,5 @@ describe("the ticket memory MCP only reaches interactive sessions (P4-R6)", () =
     const block = indexSource.slice(at, indexSource.indexOf("checksAbsence,", at));
     expect(block).toContain("projectMcpApprovalSettings(");
     expect(block).toContain("allowTools: SESSIONS_AUTO_ALLOW");
-  });
-
-  it("projectMcp never returns a file under mcp/tickets, even when ticket configs with look-alike keys sit next to it", () => {
-    const base = tempDir("shipherd-wiring-");
-    const repo = join(base, "repo");
-    const mcpDir = join(base, "mcp");
-    const claudeJson = join(base, ".claude.json");
-    mkdirSync(repo);
-    writeFileSync(join(repo, ".mcp.json"), JSON.stringify({ mcpServers: { jira: { command: "node", args: ["jira"] } } }));
-    writeFileSync(
-      claudeJson,
-      JSON.stringify({ projects: { [repo]: { enabledMcpjsonServers: ["jira"], mcpServers: { mine: { command: "node", args: ["mine"] } } } } }),
-    );
-    const launcher = { command: "/x/Shipherd", script: "/x/statecore-mcp.cjs" };
-    const ticketFiles = ["PROJ-1", "PROJECT-123456789012", "project-123456789012", "LOCAL-123456789012"].map((ticketKey) =>
-      writeTicketMcpConfig({ mcpDir, ticketKey, servers: memoryServers({ launcher, statecoreDir: "/sc", ticketKey }) }),
-    );
-
-    // HandoffRunner、MCP 探测和定时刷新的 --mcp-config 全部来自 projectMcpConfigs（index.ts 的 projectMcp）。
-    const files = projectMcpConfigs(repo, { claudeJson, claudeSettings: join(base, "settings.json"), mcpDir });
-    expect(files).toHaveLength(2);
-    for (const f of files) {
-      expect(dirname(f)).toBe(mcpDir);
-      expect(relative(mcpDir, f).split(sep)).not.toContain(TICKET_MCP_SUBDIR);
-      expect(readFileSync(f, "utf8")).not.toContain("shipherd-memory");
-    }
-    // 计划 3 的文件也没有覆盖 ticket 的配置。
-    for (const f of ticketFiles) expect(readFileSync(f, "utf8")).toContain("shipherd-memory");
   });
 });

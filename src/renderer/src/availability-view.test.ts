@@ -3,6 +3,7 @@ import type { NowNotice } from "../../shared/types";
 import { S, STRINGS } from "./strings";
 import { availabilityRows, ciReasonText, limitLine, noticeText, openCommentsNotice, resetClock } from "./availability-view";
 import { pickTab } from "./page-tabs";
+import { takePrFocus } from "./pr-focus";
 import { TICKET_TABS } from "./ticket-tabs";
 
 describe("availability view", () => {
@@ -28,7 +29,6 @@ describe("noticeText", () => {
   it("texts and actions for each kind", () => {
     expect(noticeText({ kind: "claude_limited", hit, retryAt: at }, S, now)).toEqual({ text: "Claude 用量已达上限，14:30 恢复", actions: ["health"] });
     expect(noticeText({ kind: "claude_limited", hit, retryAt: at }, S, now).text).toBe("Claude 用量已达上限，14:30 恢复");
-    expect(noticeText({ kind: "shared_mcp_failed", error: "exited (1)" }, S, now).text).toMatch(/共享 MCP 起不来（exited \(1\)）/);
     const target = { page: "ticket" as const, key: "A-1", sessionId: "s" };
     expect(noticeText({ kind: "session_limited", target, title: "通知中心", limit: hit }, S, now)).toEqual({ text: "通知中心：用量已达上限，14:30 恢复", actions: ["open"] });
     expect(noticeText({ kind: "session_limited", target, title: null, limit: hit }, S, now).text).toBe("用量已达上限，14:30 恢复");
@@ -93,7 +93,7 @@ describe("comments_waiting notice", () => {
     expect(noticeText({ kind: "comments_waiting", waiting: w, target, title: null }, S, 0)).toEqual({ text: S.lp.noticeReview(S.lp.noticePr("T-3", 12), 2), actions: ["comments"] });
     expect(noticeText({ kind: "comments_waiting", waiting: { ...w, reason: "undelivered" }, target, title: null }, S, 45 * 60_000).text).toBe(S.lp.noticeUndelivered(S.lp.noticePr("T-3", 12), 2, 45));
   });
-  it("opening it lands the ticket page on PR details (where the comments are now), not on the terminal", () => {
+  it("opening it lands the ticket page on the overview, scrolled to the comments, not on the terminal", () => {
     const w = { reason: "review" as const, ticketKey: "T-3", prId: 1, number: 12, count: 2, since: 0 };
     const saved = new Map<string, string>();
     const opened: unknown[] = [];
@@ -101,8 +101,9 @@ describe("comments_waiting notice", () => {
     openCommentsNotice({ kind: "comments_waiting", waiting: w, target: { ...target, sessionId: "s-1" }, title: null }, {
       saveTab: (page, tab) => saved.set(page, tab), onOpen: (t) => opened.push(t),
     });
-    expect(saved.get("ticket:T-3")).toBe("pr");
-    expect(pickTab(saved.get("ticket:T-3") ?? null, TICKET_TABS, "overview")).toBe("pr");
+    expect(takePrFocus("T-3")).toBe("comments");
+    expect(saved.get("ticket:T-3")).toBe("overview");
+    expect(pickTab(saved.get("ticket:T-3") ?? null, TICKET_TABS, "overview")).toBe("overview");
     expect(opened).toEqual([{ page: "ticket", key: "T-3", sessionId: null }]);
   });
 });

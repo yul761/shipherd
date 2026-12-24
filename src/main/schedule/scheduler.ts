@@ -49,7 +49,6 @@ export interface SchedulerDeps {
   now: () => number;
   userActive: () => boolean;
   nightly: () => Promise<"ok" | "partial">;
-  morning: () => Promise<void>;
   onChange?: () => void;
   log?: (msg: string, err?: unknown) => void;
 }
@@ -113,9 +112,10 @@ export class Scheduler {
     const now = this.d.now();
     if (this.d.jobs.get(JOB_NIGHTLY).lastRunAt === null) this.d.jobs.record(JOB_NIGHTLY, now, "seeded", null);
     const morningDue = isMorningDue(now, this.d.jobs.get(JOB_MORNING), trigger, this.d.userActive());
-    // 错过的晚间 handoff 先跑，早间的 tracker 刷新接着最新一份 handoff。
+    // 错过的晚间 handoff 先跑。
     if (isNightlyDue(now, this.d.config(), this.d.jobs.get(JOB_NIGHTLY), morningDue)) await this.runNightly();
-    if (morningDue) await this.runMorning();
+    // 记下今天的第一次唤醒：晚间批次的补跑按它判断。
+    if (morningDue) this.d.jobs.record(JOB_MORNING, this.d.now(), "ok", null);
   }
 
   private async runNightly(): Promise<void> {
@@ -124,18 +124,6 @@ export class Scheduler {
       JOB_NIGHTLY,
       async () => this.d.jobs.record(JOB_NIGHTLY, startedAt, await Promise.resolve().then(() => this.d.nightly()), null),
       (e) => this.d.jobs.record(JOB_NIGHTLY, startedAt, "failed", message(e)),
-    );
-  }
-
-  private async runMorning(): Promise<void> {
-    const startedAt = this.d.now();
-    await this.track(
-      JOB_MORNING,
-      async () => {
-        await Promise.resolve().then(() => this.d.morning());
-        this.d.jobs.record(JOB_MORNING, startedAt, "ok", null);
-      },
-      (e) => this.d.jobs.record(JOB_MORNING, startedAt, "failed", message(e)),
     );
   }
 

@@ -49,10 +49,6 @@ export const IPC = {
   sessionsCloseIdle: "sessions:closeIdle",
   /** 隐藏列表里的「全部删除」（BTL-190 第 8 点）：删掉这些隐藏的 session 行，返回删掉的个数。transcript 不动。 */
   sessionsDeleteHidden: "sessions:deleteHidden",
-  /** 「钉住」（WS-M B）：钉住的 session 不休眠、不降优先级。 */
-  sessionsPin: "sessions:pin",
-  /** 唤醒一个休眠的 session（--resume），等到它起来或者失败；返回 WakeResult。 */
-  sessionsWake: "sessions:wake",
   sessionOpenFix: "sessions:openFix",
   /** session 撞限后「换下一个模型继续」（BTL-312）：结束终端，用 --resume + --model 接着。 */
   sessionsSwitchModel: "sessions:switchModel",
@@ -63,7 +59,6 @@ export const IPC = {
   usageSummary: "usage:summary",
   ptyKill: "pty:kill",
   /** 终端出现在屏幕上 / 不在了（WS-M D、E）。 */
-  ptyVisible: "pty:visible",
   /** 渲染进程要一条直连终端宿主的 MessagePort（BTL-300）；主进程用 webContents.postMessage("term:port") 回。 */
   termPortRequest: "term:port-request",
   /** 性能诊断（BTL-242）：渲染进程每分钟报一次 long task；快照给 e2e 测量；导出写一份诊断文件。 */
@@ -106,9 +101,6 @@ export const IPC = {
   linkOpen: "link:open",
   /** Claude 可用状态（限流、模型不可用）。 */
   availabilityGet: "availability:get",
-  /** 后台调度的现状（空闲、时段、每种任务）；手动停 / 恢复一种任务。 */
-  backgroundStatus: "background:status",
-  backgroundAct: "background:act",
   /** 重发一条递不出去的 CI 结论（工作流 W）：马上再试一次，返回结果（sent 或没递的原因）。 */
   ciResend: "ci:resend",
   /** 「待你决定」和汇报（BTL-190 第 2+3 点）：一个 feature 或者全部的未决条目和最近的汇报。 */
@@ -119,32 +111,22 @@ export const IPC = {
   inboxBehalf: "inbox:behalf",
   handoffsList: "handoffs:list",
   handoffsRun: "handoffs:run",
-  jobsRunNightly: "jobs:runNightly",
   settingsGet: "settings:get",
   settingsSet: "settings:set",
   settingsReset: "settings:reset",
-  settingsDetectTrackerTools: "settings:detectTrackerTools",
-  settingsFeaturePolicy: "settings:featurePolicy",
-  settingsPolicyPatch: "settings:policyPatch",
   /** 评论闭环和 CI 分类（工作流 I）。 */
-  loopPolicyGet: "loop:policy:get",
-  loopPolicySet: "loop:policy:set",
   loopCommentsList: "loop:comments:list",
   loopCommentsAct: "loop:comments:act",
+  /** 设置 → 工作流程里的 flaky 名单（BTL-317）：只列出和移出。 */
   loopFlakyList: "loop:flaky:list",
-  loopFlakyAct: "loop:flaky:act",
-  loopEffect: "loop:effect",
-  /** 打断与通知（工作流 J）：权限档案、自动选择、默认答案、外部通知。 */
+  loopFlakyRemove: "loop:flaky:remove",
+  /** 权限档案和「替你做的选择」（工作流 J）。 */
   interruptsState: "interrupts:state",
   interruptsAct: "interrupts:act",
   profilesGet: "profiles:get",
   profilesScan: "profiles:scan",
   /** 就绪和风险（工作流 G）。 */
   prAssessment: "review:assessment",
-  prPolicyGet: "review:policy:get",
-  prPolicySet: "review:policy:set",
-  /** 设置页的仓库和产品两层能选哪些。 */
-  policyLayers: "policy:layers",
   reviewQueue: "review:queue",
   /** 栈式 PR（工作流 K）。 */
   stacksList: "stacks:list",
@@ -152,9 +134,10 @@ export const IPC = {
   stacksLayerMode: "stacks:layerMode",
   stacksRestore: "stacks:restore",
   stacksRemove: "stacks:remove",
-  stacksPolicyGet: "stacks:policyGet",
-  stacksPolicySet: "stacks:policySet",
-  stacksPolicyLayers: "stacks:policyLayers",
+  /** 设置 → 工作流程里栈的开关（BTL-317）。 */
+  stacksSwitchesGet: "stacks:switchesGet",
+  stacksSwitchesSet: "stacks:setSwitches",
+  stacksSwitchesFollow: "stacks:followSwitches",
   /** 信箱（BTL-245）：Shipherd 总控的或一个 feature 的消息（MessageScope），状态已排队 / 已送达 / 已回复。 */
   messagesList: "messages:list",
   memoryView: "memory:view",
@@ -169,9 +152,6 @@ export const IPC = {
   appAutostartGet: "app:autostartGet",
   appLanguage: "app:language",
   appAutostartSet: "app:autostartSet",
-  appKeepAwakeGet: "app:keepAwakeGet",
-  appKeepAwakeSet: "app:keepAwakeSet",
-  appKeepAwakeChanged: "app:keepAwakeChanged",
   clipboardRead: "clipboard:read",
   clipboardWrite: "clipboard:write",
   // 更新提示（BTL-253）：状态（读）、手动检查、跳过这个版本、关闭提示条、在浏览器里打开 release 页。
@@ -207,23 +187,24 @@ export const INVOKE_CHANNELS: readonly string[] = [
   IPC.featuresList, IPC.featuresCreate, IPC.featuresRename, IPC.featuresAddRepo, IPC.featuresRemoveRepo, IPC.featuresArchive,
   IPC.featuresSummaryRun, IPC.featuresArchived, IPC.featuresUnarchive, IPC.featuresOpenSession, IPC.reposScan, IPC.ticketsRecheckCleanup,
   IPC.shipherdView, IPC.dailyBrief, IPC.shipherdOpenSession, IPC.messagesList,
-  IPC.sessionsOpen, IPC.sessionsUnclaimed, IPC.sessionsUnclaimedCount, IPC.sessionsClaim, IPC.sessionsDismiss, IPC.sessionsHide, IPC.sessionsUnhide, IPC.sessionsRefresh, IPC.sessionsCloseIdle, IPC.sessionsDeleteHidden, IPC.sessionsPin, IPC.sessionsWake, IPC.sessionOpenFix, IPC.activityDismiss, IPC.usageSummary,
+  IPC.sessionsOpen, IPC.sessionsUnclaimed, IPC.sessionsUnclaimedCount, IPC.sessionsClaim, IPC.sessionsDismiss, IPC.sessionsHide, IPC.sessionsUnhide, IPC.sessionsRefresh, IPC.sessionsCloseIdle, IPC.sessionsDeleteHidden, IPC.sessionOpenFix, IPC.activityDismiss, IPC.usageSummary,
   IPC.ptyKill, IPC.healthGet, IPC.healthInstallHooks, IPC.healthUninstallHooks, IPC.dialogPickDir,
   IPC.mergeEvents, IPC.prWatchList, IPC.prStages, IPC.prOpen, IPC.linkOpen,
 
 
-  IPC.availabilityGet, IPC.ciResend, IPC.backgroundStatus, IPC.backgroundAct, IPC.sessionsSwitchModel, IPC.sessionsDismissLimit, IPC.sessionsLimits, IPC.nowView, IPC.turnBoard, IPC.turnSendToAgent, IPC.turnHomeOpened, IPC.viewsRefresh, IPC.inboxList, IPC.inboxAnswer, IPC.inboxBehalf,
-  IPC.handoffsList, IPC.handoffsRun, IPC.jobsRunNightly,
-  IPC.settingsGet, IPC.settingsSet, IPC.settingsReset, IPC.settingsDetectTrackerTools, IPC.settingsFeaturePolicy, IPC.settingsPolicyPatch,
-  IPC.loopPolicyGet, IPC.loopPolicySet, IPC.loopCommentsList, IPC.loopCommentsAct, IPC.loopFlakyList, IPC.loopFlakyAct, IPC.loopEffect,
+  IPC.availabilityGet, IPC.ciResend, IPC.sessionsSwitchModel, IPC.sessionsDismissLimit, IPC.sessionsLimits, IPC.nowView, IPC.turnBoard, IPC.turnSendToAgent, IPC.turnHomeOpened, IPC.viewsRefresh, IPC.inboxList, IPC.inboxAnswer, IPC.inboxBehalf,
+  IPC.handoffsList, IPC.handoffsRun,
+  IPC.settingsGet, IPC.settingsSet, IPC.settingsReset,
+  IPC.loopCommentsList, IPC.loopCommentsAct, IPC.loopFlakyList, IPC.loopFlakyRemove,
   IPC.interruptsState, IPC.interruptsAct, IPC.profilesGet, IPC.profilesScan,
-  IPC.stacksList, IPC.stacksRebase, IPC.stacksLayerMode, IPC.stacksRestore, IPC.stacksRemove, IPC.stacksPolicyGet, IPC.stacksPolicySet, IPC.stacksPolicyLayers,
-  IPC.prAssessment, IPC.prPolicyGet, IPC.prPolicySet, IPC.policyLayers, IPC.reviewQueue,
+  IPC.stacksList, IPC.stacksRebase, IPC.stacksLayerMode, IPC.stacksRestore, IPC.stacksRemove,
+  IPC.stacksSwitchesGet, IPC.stacksSwitchesSet, IPC.stacksSwitchesFollow,
+  IPC.prAssessment, IPC.reviewQueue,
 
   IPC.memoryView, IPC.memoryWhy, IPC.memUsageHistory, IPC.convList, IPC.convSearch,
   IPC.convSend, IPC.inboxReports,
-  IPC.appAutostartGet, IPC.appAutostartSet, IPC.appKeepAwakeGet, IPC.appKeepAwakeSet, IPC.appLanguage, IPC.clipboardRead, IPC.clipboardWrite,
- 
+  IPC.appAutostartGet, IPC.appAutostartSet, IPC.appLanguage, IPC.clipboardRead, IPC.clipboardWrite,
+
   IPC.updateState, IPC.updateCheck, IPC.updateSkip, IPC.updateDismiss, IPC.updateOpenRelease,
   IPC.diagSnapshot, IPC.diagExport,
   IPC.feedbackOpen, IPC.feedbackDiagPreview, IPC.feedbackDiagSave,
@@ -242,10 +223,10 @@ export const CORE_PORT_REQUEST = "core:port-request";
 export const CORE_PORT = "core:port";
 export const CORE_DOWN = "core:down";
 
-export const SEND_CHANNELS: readonly string[] = [IPC.ptyVisible, IPC.termPortRequest, IPC.diagRenderer];
+export const SEND_CHANNELS: readonly string[] = [IPC.termPortRequest, IPC.diagRenderer];
 /** 只有主进程收的 send（BTL-310）：终端宿主由主进程管，要宿主的 port 得问主进程，不能走核心的 port。 */
 export const MAIN_ONLY_SEND: readonly string[] = [IPC.termPortRequest];
 /** 主进程 → 渲染进程。 */
-export const EVENT_CHANNELS: readonly string[] = [IPC.ptyExit, IPC.stateChanged, IPC.activityEvent, IPC.memoryChanged, IPC.appKeepAwakeChanged, IPC.convAppended, IPC.turnChanged, IPC.appMenu];
+export const EVENT_CHANNELS: readonly string[] = [IPC.ptyExit, IPC.stateChanged, IPC.activityEvent, IPC.memoryChanged, IPC.convAppended, IPC.turnChanged, IPC.appMenu];
 
 export type IpcResult<T> = { ok: true; value: T } | { ok: false; code: string; message: string };

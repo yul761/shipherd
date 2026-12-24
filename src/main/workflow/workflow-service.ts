@@ -61,7 +61,7 @@ export interface WorkflowServiceDeps {
   stages: { forTicket(key: string): StageEvent[] };
   /** withdraw：撤回了一条还排着的为 true（已经送到了、本来就没有为 false）。 */
   mailbox: { send(i: { kind: "shipherd"; from: null; to: string; featureId: number | null; body: string; ref: string }): unknown; withdraw(ref: string): boolean };
-  /** 这个 ticket 的开发 session（开着、休眠着都行）；没有 null。 */
+  /** 这个 ticket 的开发 session（开着的）；没有 null。 */
   recipient(ticketKey: string): string | null;
   /** epic 的总控 session；没有 null。 */
   coordinator(featureId: number): string | null;

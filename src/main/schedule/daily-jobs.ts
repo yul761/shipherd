@@ -2,12 +2,9 @@ import type { FeatureSummaryRunner } from "../handoff/feature-runner";
 import type { HandoffRunner } from "../handoff/runner";
 
 export interface DailyJobDeps {
-  runner: Pick<HandoffRunner, "runNightly" | "refreshForBrief">;
+  runner: Pick<HandoffRunner, "runNightly">;
   /** feature 汇总（设计文档 2026-10-28）：ticket 批次跑完之后逐个跑 feature。没有时不跑。 */
   features?: Pick<FeatureSummaryRunner, "runNightly">;
-  isWorkingDay: () => boolean;
-  /** 配了 tracker 工具（和 HandoffRunner 的 allowedTools 用同一个 trackerTools）。PR 状态由 PrWatcher 跟着，早间刷新只为 tracker 而跑。 */
-  hasTrackerTools: () => boolean;
   /** 退出已开始：不再发起新工作。 */
   aborted?: () => boolean;
   /** 写日志（feature 批次出错时用）；没有时不记。 */
@@ -40,13 +37,4 @@ export async function nightlyJob(d: DailyJobDeps): Promise<"ok" | "partial"> {
     }
   }
   return status;
-}
-
-/**
- * 早间：工作日、配了 tracker 工具时刷新一次 tracker 状态（PR 状态 PrWatcher 一直跟着，没配 tracker 工具就不用再跑一次 claude）。
- * 刷新失败照常把错误交给调度器。
- */
-export async function morningJob(d: DailyJobDeps): Promise<void> {
-  if (!d.isWorkingDay() || !d.hasTrackerTools()) return;
-  await Promise.resolve().then(() => d.runner.refreshForBrief());
 }

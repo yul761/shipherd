@@ -6,7 +6,6 @@ describe("background task models", () => {
     expect(TASK_MODELS.needs_you).toBe("haiku");
     expect(TASK_MODELS.stuck_judge).toBe("haiku");
     expect(TASK_MODELS.conv_qa).toBe("haiku");
-    expect(TASK_MODELS.handoff_refresh).toBe("sonnet");
     expect(TASK_MODELS.comment_classify).toBeNull();
     expect(TASK_MODELS.handoff).toBe("session");
     expect(TASK_MODELS.feature_summary).toBe("session");

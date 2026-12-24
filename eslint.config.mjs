@@ -5,10 +5,10 @@ import { MAIN_THREAD_FILES, MAIN_THREAD_IGNORES, plugin as shipherdPlugin, readA
 /**
  * Shipherd 自己不往外发网络请求（BTL-243 拿掉了个人 LLM API 和 PrivacyGateway）。
  * 所有源码都不能用浏览器 / Node 的网络 API，也不能 import 网络模块、HTTP 客户端、LLM SDK 或 Electron 的 net。没有目录例外，
- * 只有四个文件各放开一小块（见 ALLOWANCES）。src/main/egress-lint.test.ts 用一段违规代码验证这些规则真的生效。
+ * 只有两个文件各放开一小块（见 ALLOWANCES）。src/main/egress-lint.test.ts 用一段违规代码验证这些规则真的生效。
  */
 const EGRESS_MESSAGE =
-  "Shipherd 不往外发网络请求（BTL-243）。出口只有两个：src/main/notify/webhook.ts（对外动作 push_notification）和 src/main/mobile/relay-link.ts（手机桥，BTL-302）。";
+  "Shipherd 不往外发网络请求（BTL-243）。出口只有一个：src/main/mobile/relay-link.ts（手机桥，BTL-302）。";
 const NETWORK_BUILTINS = ["http", "https", "http2", "net", "tls", "dgram", "dns"];
 /** 能绕过静态检查去拿到任意模块的入口，同样禁止。 */
 const LOADER_BUILTINS = ["module"];
@@ -36,10 +36,10 @@ const TEST_FILES = ["**/*.test.{ts,tsx,mts,cts,js,jsx,mjs,cjs}", "e2e/**/*.spec.
 /**
  * StateCore（statecore-mcp）自带联网的 http 后端，还会按环境变量（FEATURE_LLM / MODEL_*）直接调用模型。
  * 只有这几处能用它：主进程的适配层 src/main/memory/statecore.ts（环境变量由 statecoreEnv() 生成，从不给模型）、
- * 它所在目录的测试，以及给 claude 挂载的 MCP 入口 memory-mcp/entry.ts 和共享 MCP 的入口 memory-mcp/hub-entry.ts（都先清掉环境变量里的 key）。
- * 见计划 4 Ruling R1；hub 见 WS-M 设计 §8，它的契约测试要和真的 statecore-mcp 比。
+ * 它所在目录的测试，以及给 claude 挂载的 MCP 入口 memory-mcp/entry.ts （先清掉环境变量里的 key）。
+ * 见计划 4 Ruling R1；memory-tools 的契约测试要和真的 statecore-mcp 比。
  */
-const STATECORE_MESSAGE = "StateCore 只能经 src/main/memory/statecore.ts、memory-mcp/entry.ts 或 memory-mcp/hub-entry.ts 使用（计划 4 R1：StateCore 不能拿到模型 key，也不能自己联网）。";
+const STATECORE_MESSAGE = "StateCore 只能经 src/main/memory/statecore.ts、memory-mcp/entry.ts 使用（计划 4 R1：StateCore 不能拿到模型 key，也不能自己联网）。";
 const STATECORE_MODULE = "/^statecore-mcp(\\/.*)?$/";
 /** 动态 import / require / import = 的 statecore-mcp：报 StateCore 的提示，而不是出网的提示。 */
 const STATECORE_SYNTAX = [
@@ -50,14 +50,8 @@ const STATECORE_SYNTAX = [
   { selector: 'ImportExpression > TemplateLiteral.source[quasis.0.value.raw=/^statecore-mcp/]', message: STATECORE_MESSAGE },
   { selector: 'CallExpression[callee.name="require"] > TemplateLiteral.arguments[quasis.0.value.raw=/^statecore-mcp/]', message: STATECORE_MESSAGE },
 ];
-const STATECORE_ENTRY_FILES = ["src/main/memory/statecore.ts", "memory-mcp/entry.ts", "memory-mcp/hub-entry.ts"];
-const STATECORE_TEST_FILES = ["src/main/memory/**/*.test.ts", "memory-mcp/hub-contract.test.ts"];
-/**
- * 假 claude 像 Claude Code 一样经 HTTP 调共享 MCP（WS-M H）：只有它能用 node:http，而且只连 127.0.0.1 上的 hub。
- * 它只在 E2E 里跑，不进安装包。
- */
-const FAKE_CLAUDE_FILES = ["e2e/fake-claude/fake-claude.cjs"];
-
+const STATECORE_ENTRY_FILES = ["src/main/memory/statecore.ts", "memory-mcp/entry.ts"];
+const STATECORE_TEST_FILES = ["src/main/memory/**/*.test.ts", "memory-mcp/memory-contract.test.ts"];
 /**
  * 测试用的本机记录器（loopback-recorder）能开 HTTP 服务、发 HTTP 请求：只有测试文件能 import 它。
  * 非测试文件 import / re-export 任何 testing/ 下的东西都不行，任何路径写法的 loopback-recorder 也不行
@@ -165,14 +159,10 @@ function allowing(rules, { http = [], electron = [], globals = [] }) {
   };
 }
 
-/** 唯一的三处放行。每一处为什么需要见文件头的注释；改这里要同时改 egress-lint.test.ts。 */
+/** 唯一的几处放行。每一处为什么需要见文件头的注释；改这里要同时改 egress-lint.test.ts。 */
 const ALLOWANCES = [
-  // 对外动作 push_notification 的 webhook：Electron 的 net.fetch（单元测试里退回全局 fetch）。开关默认关，每次都记审计。
-  { files: ["src/main/notify/webhook.ts"], allow: { electron: ["net"], globals: ["fetch"] } },
   // 手机桥连中转（BTL-302）：全局 WebSocket 和 fetch。开关默认关；关着时这个文件不加载（只在手机桥的 worker 里跑），每次往外发都记审计。
   { files: ["src/main/mobile/relay-link.ts"], allow: { globals: ["WebSocket", "fetch"] } },
-  // 共享 MCP 在 127.0.0.1 上的监听：只收本机 claude 的请求，不往外发。
-  { files: ["memory-mcp/loopback-http.ts"], allow: { http: ["createServer", "IncomingMessage", "ServerResponse"] } },
   // 测试用的本机记录器：只在 127.0.0.1 上收发。只有测试能 import 它（productionRules）。
   { files: ["src/main/testing/loopback-recorder.ts"], allow: { http: ["createServer", "request", "IncomingHttpHeaders"] } },
 ];
@@ -189,20 +179,6 @@ function withoutStatecore(rules) {
         paths: options.paths.filter((p) => p.message !== STATECORE_MESSAGE),
         patterns: options.patterns.filter((p) => p.message !== STATECORE_MESSAGE),
       },
-    ],
-  };
-}
-
-/** 去掉 http / node:http 的 import 限制（只给 FAKE_CLAUDE_FILES 用）。其余网络模块、fetch 照旧被拦。 */
-function withoutHttp(rules) {
-  const [level, options] = rules["no-restricted-imports"];
-  return {
-    ...rules,
-    "no-restricted-imports": [level, { ...options, paths: options.paths.filter((p) => p.name !== "http" && p.name !== "node:http") }],
-    "no-restricted-syntax": [
-      ...rules["no-restricted-syntax"].slice(0, 1),
-      ...rules["no-restricted-syntax"].slice(1).filter((r) => !(typeof r === "object" && r.selector === `CallExpression[callee.name="require"][arguments.0.value=${DYNAMIC_MODULES}]`)),
-      { selector: `CallExpression[callee.name="require"][arguments.0.value=${DYNAMIC_MODULES}]:not([arguments.0.value=/^(node:)?http$/])`, message: EGRESS_MESSAGE },
     ],
   };
 }
@@ -238,7 +214,6 @@ export default tseslint.config(
   // StateCore 的入口和适配层的测试（计划 4 R1）。
   { files: STATECORE_ENTRY_FILES, rules: withoutStatecore(productionRules) },
   { files: STATECORE_TEST_FILES, rules: withoutStatecore(egressRules) },
-  { files: FAKE_CLAUDE_FILES, rules: withoutHttp(productionRules) },
   // BTL-309：主进程不新加同步 fs / 同步起子进程 / 没包 perfTick 的定时器。现有的在 lint/main-thread-allowlist.json，只能减。
   {
     files: MAIN_THREAD_FILES,

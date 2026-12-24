@@ -6,14 +6,13 @@ Shipherd has no config files. Everything is set on the **Settings** page and sto
 
 The UI comes in English and Chinese (see `language` below). This page quotes the labels of the English UI; the [Chinese version](configuration.zh-CN.md) quotes the Chinese ones. The names in `code` are the internal keys, which help when you read logs or the database.
 
-The Settings page has six tabs:
+The Settings page has three tabs:
 
-1. **Basics**: [General](#general) and [Memory (StateCore)](#memory-statecore), which includes the switches for picking decisions out of conversations.
-2. **Automation**: the on/off switches for optional features.
-3. **Workflow**: see [Workflow](#workflow).
-4. **Advanced**: nine groups, each collapsed until you open it: **Schedule & status**, **Sessions & memory**, **Background work**, **Comments & CI**, **Readiness & risk**, **Stacks**, **Interruptions & notifications** and **Outward actions**. The sections below describe their settings.
-5. **Health check**: see [Health check](#health-check); you also install or uninstall the hooks there.
-6. **About**: the version, the update check and sending feedback.
+1. **Basics**: [General](#general), [Memory (StateCore)](#memory-statecore) (which includes the switches for picking decisions out of conversations), the [permission profile](#permission-profile), the button that runs the first-run wizard again, and the version, update check and feedback.
+2. **Workflow**: the ticket [workflow](#workflow), and the switches for what Shipherd may do [on GitHub](#outward-actions) and to your [local branches](#stacks).
+3. **Health check**: see [Health check](#health-check); you also install or uninstall the hooks there.
+
+Everything else runs on a fixed default. Where this page describes such a behaviour, it says so; there is no setting for it, and a value an older version saved is ignored.
 
 The merge coordinator and the `end_session` tool for epic coordinators are described under [Merge coordinator](#merge-coordinator) and in [How Shipherd works](how-it-works.md#merge-coordinator); neither has a setting.
 
@@ -28,7 +27,7 @@ The **Workflow** tab sets the steps a ticket goes through; [How Shipherd works](
 - **Notes.** Each step can have **What this step needs** (up to 2,000 characters), and the workflow can have **Notes for the whole workflow** (up to 4,000). They are sent to the session as they are, so a workflow that is too long can't be saved.
 - **Set it up with Claude** opens the **Global control** with "Help me set up the ticket workflow: " already typed in; finish the sentence and it sets the workflow up with `set_workflow`.
 
-When a workflow reaches **Bot review** and **Ask a bot to review** (`externalPrReviewRequest`, off by default, under [Outward actions](#outward-actions)) is on, Shipherd asks the step's **Reviewer** itself: it requests a Copilot review or comments `@codex review` on the PR. Otherwise the session is told to ask. Review comments always go to the session; whether replies go to GitHub follows the **Reply to review comments** switch.
+When a workflow reaches **Bot review** and **Ask a bot to review** (`externalPrReviewRequest`, off by default, under **Settings → Workflow**, see [Outward actions](#outward-actions)) is on, Shipherd asks the step's **Reviewer** itself: it requests a Copilot review or comments `@codex review` on the PR. Otherwise the session is told to ask. Review comments always go to the session; whether replies go to GitHub follows the **Reply to review comments** switch.
 
 ## Health check
 
@@ -60,7 +59,7 @@ It never contains transcript content, prompts or memory. The counters are always
 
 ### Send feedback
 
-**Help → Send Feedback…** in the menu bar, and the same button under **Settings → About**, open a short form: what kind of feedback it is (bug, idea, or a problem during first-run setup), an optional title and a description. **Open on GitHub** opens a new issue on github.com/yul761/shipherd in your browser with the matching template, your text, and the Shipherd version, OS and version, architecture and Claude Code version filled in (`unknown` when Shipherd can't tell). Nothing is sent by Shipherd: you read the issue and click **Submit** yourself. When the text doesn't fit in a link, the description is cut and the full text is copied to your clipboard so you can paste it.
+**Help → Send Feedback…** in the menu bar, and the same button at the bottom of **Settings → Basics**, open a short form: what kind of feedback it is (bug, idea, or a problem during first-run setup), an optional title and a description. **Open on GitHub** opens a new issue on github.com/yul761/shipherd in your browser with the matching template, your text, and the Shipherd version, OS and version, architecture and Claude Code version filled in (`unknown` when Shipherd can't tell). Nothing is sent by Shipherd: you read the issue and click **Submit** yourself. When the text doesn't fit in a link, the description is cut and the full text is copied to your clipboard so you can paste it.
 
 In the first-run wizard, when a step can't get through (no working `claude`, the hooks won't install, or the check itself fails), a **Stuck? Tell us** link opens the same form with *first-run setup* chosen and the step filled in.
 
@@ -75,12 +74,13 @@ In the first-run wizard, when a step can't get through (no working `claude`, the
 | Branch template | `branchTemplate` | `feature/{key}` | Used when Shipherd creates a ticket's branch and you leave the branch name empty. `{key}` is replaced with the ticket id, `{key_lower}` with the ticket id in lower case, and `{title}` with the ticket's title turned into lower-case letters, digits and `-` (at most 50 characters). When the title has no such characters, `{title}` and the `-` or `/` next to it are left out. The template must contain `{key}` or `{key_lower}`, be at most 100 characters, and use only letters, digits and `. _ / -`. It can't start with `-` or `/`, can't contain `..`, `//` or `/.`, and can't end with `/`, `.` or `.lock`. Examples: `users/alice/{key}`, `{key}`, `{key_lower}-{title}` (gives `dms-1234-add-payment-api`). A new branch starts from the remote's default branch: Shipherd first fetches it from `origin` (the branch `origin/HEAD` points to, or else `main` / `master`) and branches off `origin/<default>`, whatever branch your own checkout is on; your checkout is not touched. If the fetch fails or you're offline, it uses the last fetched `origin/<default>` and says so in `main.log`. A repo without `origin` uses its local `main` (or `master`). The new branch has no upstream. A ticket made with `stack_on` starts from the ticket below it instead. |
 | Ticket id pattern | `ticketPattern` | `[A-Z][A-Z0-9]+-\d+` | A JavaScript regular expression for ticket ids. See [Ticket pattern](#ticket-pattern) below. |
 | 语言 / Language | `language` | `auto` | `auto`, `zh` or `en`. `auto` follows the system's preferred language: Chinese for any `zh` locale, English for everything else. The interface, Shipherd's messages and the default prompts sent to `claude` (handoffs, refreshes, memory notes) all switch; prompts you edited yourself are kept as they are. Content generated earlier is not translated. Installs upgraded from 1.2.0 or earlier start on `zh`. After a switch, **Health check** shows the `/handoff` command as needing an update; click **Install / repair** so `/handoff` in your sessions uses the new language too. The environment variable `SHIPHERD_LANG=zh` or `SHIPHERD_LANG=en` overrides the setting. |
-| Review requests / 请你 review | `reviewRequestScope` | `all` | Which pull requests asking for your review show up on the home page. `all`: every repository your `gh` account can see. `registered`: only repositories Shipherd knows (a ticket repository, or a repository that has a ticket PR). Shipherd runs one `gh search prs --review-requested=@me --state=open` every 5 minutes (every 15 minutes while the computer is idle or locked, and again when you bring the window forward or open the home page if the last query is over a minute old). The search only covers `gh`'s default host, so review requests on a GitHub Enterprise host are not found. |
 | Start Shipherd at login | — | off | Only available in an installed Shipherd, not in development mode. |
-| Check for updates | `updateCheckEnabled` | `1` (on) | `1` or `0`. Once a day, Shipherd uses your own `gh` to ask GitHub for Shipherd's latest release (the same as `gh api repos/<Shipherd's repo>/releases/latest`); Shipherd itself sends no HTTP requests. When a newer version is out, a bar at the top shows "X.Y.Z is available" with the release notes (collapsed), **Download** (opens the release page in your browser), **Skip this version** and a close button. Shipherd only tells you; it never downloads or installs anything. Drafts and pre-releases are never offered. The first check runs shortly after startup, then at most once every 24 hours, including after a failed check. Without `gh`, or when `gh` is not logged in, offline or rate-limited, Shipherd skips quietly; nothing pops up. Every check that ran is recorded in the local audit table as an update check. **Skip this version** hides that version until a newer one comes out; the close button hides it until Shipherd restarts. When off, Shipherd doesn't check on its own and hides the bar. **Help → Check for Updates…** in the menu bar and the button under **Settings → About** always check right away, whether this is on or off, and say what came out: up to date, a new version, or why the check didn't work. This is the one switch that is on by default: it only reads, and leaves nothing on GitHub. |
-| Show sessions started outside Shipherd | `showOutsideSessions` | `0` | `1` or `0`. When on, Shipherd looks through `~/.claude/projects` at startup and every 5 minutes, and lists the Claude Code sessions you started outside Shipherd in the last 7 days under **All work → Unclaimed sessions**, where you can claim one for a ticket. When off (the default), Shipherd doesn't scan `~/.claude/projects` to find them and the entry is hidden. Sessions Shipherd opens itself are not affected. Turning it on scans once right away. |
+| Check for updates | `updateCheckEnabled` | `1` (on) | `1` or `0`. Once a day, Shipherd uses your own `gh` to ask GitHub for Shipherd's latest release (the same as `gh api repos/<Shipherd's repo>/releases/latest`); Shipherd itself sends no HTTP requests. When a newer version is out, a bar at the top shows "X.Y.Z is available" with the release notes (collapsed), **Download** (opens the release page in your browser), **Skip this version** and a close button. Shipherd only tells you; it never downloads or installs anything. Drafts and pre-releases are never offered. The first check runs shortly after startup, then at most once every 24 hours, including after a failed check. Without `gh`, or when `gh` is not logged in, offline or rate-limited, Shipherd skips quietly; nothing pops up. Every check that ran is recorded in the local audit table as an update check. **Skip this version** hides that version until a newer one comes out; the close button hides it until Shipherd restarts. When off, Shipherd doesn't check on its own and hides the bar. **Help → Check for Updates…** in the menu bar and the button at the bottom of **Settings → Basics** always check right away, whether this is on or off, and say what came out: up to date, a new version, or why the check didn't work. This is the one switch that is on by default: it only reads, and leaves nothing on GitHub. |
+| Show sessions started outside Shipherd | `showOutsideSessions` | `0` | `1` or `0`. When on, Shipherd looks through `~/.claude/projects` at startup and every 5 minutes, and lists the Claude Code sessions you started outside Shipherd in the last 7 days under **Your turn → Unclaimed sessions**, where you can claim one for a ticket. When off (the default), Shipherd doesn't scan `~/.claude/projects` to find them and the entry is hidden. Sessions Shipherd opens itself are not affected. Turning it on scans once right away. |
 | Resume the sessions that were working after a restart | `autoResumeAfterRestart` | `0` | `1` or `0`. When on, Shipherd resumes, at startup, the coordinator-managed sessions whose terminals were still open when it last quit or crashed (working or waiting for a reply), each on its own conversation in the background: ones with unread mailbox messages first, then ones whose ticket has a PR waiting, then the most recently active. Each goes through the same memory check as `start_session`; at the first refusal Shipherd stops and leaves the rest closed. Sessions you ended with × are never resumed. Whatever this says, when a coordinator sends a message to a closed session it started, Shipherd resumes that session in the background (unless you ended it) and delivers the message; the coordinator is told whether it was resumed, is waiting for memory, or was ended by you. |
 | Run the first-run wizard again | `onboardingDone` | `0` for new installs | A button, not a field. The wizard sets this to `1` when you finish or skip it, and the button sets it back to `0`. Existing installs that already have tickets were migrated to `1`. |
+
+Pull requests asking for your review are listed from every repository your `gh` account can see. Shipherd runs one `gh search prs --review-requested=@me --state=open` every 5 minutes (every 15 minutes while the computer is idle or locked, and again when you bring the window forward or open **Your turn** if the last query is over a minute old). The search only covers `gh`'s default host, so review requests on a GitHub Enterprise host are not found.
 
 ### Ticket pattern
 
@@ -107,17 +107,13 @@ Shipherd also checks the pattern and the branch template together. Changing eith
 
 ## Parallel sessions
 
-How many sessions can run at once depends on this computer's memory, not on a fixed number. Before Shipherd opens a new terminal for `start_session` or for a message from the global control to a closed epic coordinator, it takes the memory available now, subtracts what a new session is expected to use, and opens it only if at least the reserve below is left. Sessions it opened in the last two minutes have not grown yet, so each of them is subtracted at the expected size too. While macOS reports memory pressure as critical, nothing new opens. When a session is refused, the coordinator is told how much is available, how much another one needs and how much stays free; the result of `start_session` and `list_sessions` adds a line saying how many more can start now. If memory cannot be read, Shipherd opens the session anyway (only the optional cap applies) and logs it.
+How many sessions can run at once depends on this computer's memory, not on a fixed number. Before Shipherd opens a new terminal for `start_session` or for a message from the global control to a closed epic coordinator, it takes the memory available now, subtracts what a new session is expected to use, and opens it only if at least the reserve is left. Sessions it opened in the last two minutes have not grown yet, so each of them is subtracted at the expected size too. While macOS reports memory pressure as critical, nothing new opens. When a session is refused, the coordinator is told how much is available, how much another one needs and how much stays free; the result of `start_session` and `list_sessions` adds a line saying how many more can start now. If memory cannot be read, Shipherd opens the session anyway and logs it.
+
+The numbers are fixed. A new session is expected to use 1024 MB (Claude plus its MCP servers and child processes). The reserve is 10% of physical memory, at least 512 MB and at most 2048 MB (819 MB on an 8 GB machine, 1638 MB on 16 GB, 2048 MB from 20 GB up). There is no cap on the number of terminals.
 
 Available memory on macOS is worked out from `vm_stat` the way Activity Monitor does: total minus wired, compressed and anonymous (minus purgeable) memory, so file cache counts as available. `os.freemem()` is not used there, because it counts only free pages and is often a few GB on a machine with tens of GB to spare. If `vm_stat` fails, Shipherd uses the free percentage from `memory_pressure -Q`, then `os.freemem()`. On Windows `os.freemem()` is the available physical memory (free plus standby), and on Linux it is `MemAvailable`, so it is used as is.
 
 The log (`logs/main.log` in Shipherd's data folder) records the reading at startup, next to macOS's own free percentage and `os.freemem()`, and records every decision with the numbers it used. If sessions are refused when the machine seems to have room, those lines show why.
-
-| Setting | Key | Default | Accepted values and notes |
-|---------|-----|---------|---------------------------|
-| Memory to keep free after opening a session (MB) | `sessionMemoryReserveMb` | empty (automatic) | Empty means automatic: 10% of physical memory, at least 512 MB and at most 2048 MB (819 MB on an 8 GB machine, 1638 MB on 16 GB, 2048 MB from 20 GB up). Or a whole number of MB from `0` to `1048576`. A session opens only if available memory minus the expected size of a new session is at least this much. |
-| Memory a new session is expected to use (MB) | `sessionMemoryEstimateMb` | `1024` | A whole number of MB from `64` to `1048576`: Claude plus its MCP servers and child processes. Shipherd uses this number for now; once per-session memory measurement is connected, the measured average of the open sessions will be used when there is one. |
-| Most terminals open at once (0 = no limit) | `sessionMaxRunning` | `0` (no limit) | A whole number from `0` to `999`. Off by default and only a safety net: when set, no new terminal opens while Shipherd already has this many open, however much memory is free. |
 
 ## Memory (StateCore)
 
@@ -128,113 +124,63 @@ The log (`logs/main.log` in Shipherd's data folder) records the reading at start
 | Sync state changes said in conversation | `flowAutoApply` | `1` (on) | `1` or `0`. When you clearly say in a conversation that a ticket is dropped, a ticket moves to another feature, or a feature goes first, and the model is confident, Shipherd makes that change and shows "Synced for you: …" with **Undo** under **Your turn**; the coordinators concerned see it in their digest. Closing PRs, anything an agent said and anything less certain waits for you to confirm instead. Nothing is redone if it is already that way. If the ticket closes but some PRs don't, it doesn't count as synced: **Your turn** lists each reason and offers to retry the rest, leave it or undo, and the point is only remembered once you decide. Off: every change waits for you. Needs `flowExtract`. |
 | Model asks per day, at most | `flowDailyAsks` | `300` | A whole number from 1 to 10000. Picking out points asks the model once per round. Once it has asked this many times in the last 24 hours it stops asking: **Your turn** says so and when it goes on (when enough of those asks are more than 24 hours old to get back under the limit). Rounds that come in meanwhile wait; ones that wait longer than 2 hours are dropped, and **Your turn** says how many. A timed-out or aborted ask counts too. Changing it takes effect right away. Needs `flowExtract`. |
 | Refresh automatically when the context passes this many tokens (0 = off) | `refreshThresholdTokens` | `150000` | `0` turns automatic refresh off, otherwise a whole number of tokens (at most 7 digits). When a Shipherd session has stopped, is not waiting on you and its last turn's context is at least this long, Shipherd types `/handoff`, waits until memory has stored the handoff, saves the last few turns of the conversation to `~/.shipherd/refresh/<session>.md` (no model is called), types `/clear`, then has the session recall the handoff, read that file and carry on with what it was doing (if it was waiting for you, CI or a child session, it says what for and keeps waiting). Needs memory on. The ↻ button next to a running session and a coordinator's `refresh_session` do the same on demand and do not depend on this setting. |
-| Close a session automatically after it has been idle this many minutes (0 = off) | `idleCloseMinutes` | `180` | `0` turns automatic closing off, otherwise a whole number of minutes from 10 up (at most 5 digits). When a Shipherd session's terminal is open but it has stopped for longer than this (time the computer was asleep doesn't count), with nothing waiting on you, no background task, no merge queue or CI run it is waiting on, not in the middle of a refresh and (for a coordinator) no child session at work, Shipherd has it write a handoff (`/handoff`), waits for memory to be written, then ends the terminal like `end_session`. You can resume it later. With memory off, ticket sessions and epic coordinators still write `/handoff` (Shipherd keeps it for the daily brief). Sessions you have hidden are deleted from Shipherd after 14 days; their transcripts stay on disk. **Clean up idle** in a session bar does the same at once for sessions there that have stopped for at least 5 minutes, whatever this setting is. |
+
+Idle sessions are closed automatically. When a Shipherd session's terminal is open but it has stopped for more than 180 minutes (time the computer was asleep doesn't count), with nothing waiting on you, no background task, no merge queue or CI run it is waiting on, not in the middle of a refresh and (for a coordinator) no child session at work, Shipherd has it write a handoff (`/handoff`), waits for memory to be written, then ends the terminal like `end_session`. You can resume it later. With memory off, ticket sessions and epic coordinators still write `/handoff` (Shipherd keeps it for the daily brief). Sessions you have hidden are deleted from Shipherd after 14 days; their transcripts stay on disk. **Clean up idle** in a session bar does the same at once for sessions there that have stopped for at least 5 minutes.
 
 This section also shows:
 
 - the StateCore data folder (`~/.shipherd/statecore`)
 - whether the memory MCP bundle was found
 - a warning if StateCore's own Claude Code capture plugin is installed. Don't run that plugin alongside Shipherd: memory would be recorded twice.
-- the **Run the first-run wizard again** button
 
 ### How memory works
 
 - **Scopes.** Each ticket has its own StateCore scope (`ticket:<KEY>`). Learnings shared across tickets go to a `workspace` scope.
 - **Mounting.** Each time you open a session for a ticket, Shipherd rewrites `~/.shipherd/mcp/tickets/<ticket>.json` and starts `claude` with `--mcp-config` pointing at it. The file mounts two servers: `shipherd-memory` (the ticket scope) and `shipherd-workspace`. Both run with Shipherd's own Electron in Node mode, with no model key in their environment. Nothing is registered in Claude Code's own MCP configuration.
-- **What Shipherd writes.** After every complete handoff (morning refreshes and incomplete handoffs don't count), Shipherd writes:
+- **What Shipherd writes.** After every complete handoff (incomplete handoffs don't count), Shipherd writes:
   - a new handoff version: status, what was done, next steps and open questions
   - the ticket's latest decisions, as notes. Shipherd keeps at most 24 of its own notes per ticket, which leaves room for Claude's own `remember` calls.
   - the handoff's learnings, to the `workspace` scope
 
   Shipherd also syncs a ticket at startup and when you open a session for it.
 - **The 30-note cap.** StateCore keeps at most 30 live notes per scope. Since statecore-mcp 1.1, a forgotten note (a replaced decision) frees its slot, and nothing else pushes out notes written by Shipherd or by Claude's `remember`. Before each write, Shipherd counts the free slots. If none is left, it skips the write rather than let StateCore evict the oldest entry, so Shipherd never evicts its own notes. Newer decisions go first. The skipped entries are still in Shipherd's own database, and are written as soon as a slot frees up. In the `workspace` scope, StateCore evicts the oldest learnings once it holds 30 notes.
-- **The Memory section** of a ticket page's **Log** tab shows the latest handoff, decisions and other notes. Click **History** on an entry to see its version chain. The section refreshes after each Shipherd sync. It does not update live while Claude writes to memory inside a session.
+- **Memory** under **Log** on a ticket's **Overview** tab shows the latest handoff, decisions and other notes. Click **History** on an entry to see its version chain. It refreshes after each Shipherd sync. It does not update live while Claude writes to memory inside a session.
 - **Long entries.** When Claude calls `remember` with `consolidate: true`, StateCore keeps the text (up to 2,000 characters) word for word as an event, not a note, so it doesn't count toward the 30 notes. Shipherd calls no model, so nothing distils events into notes: `recall` returns the most recent events (or, with a query, the most relevant ones) in full next to the notes, within its character budget. The memory tools' descriptions say so, and `remember` answers `{"ok": true, "mode": "event"}`. Events left waiting for distillation by an older version stay events and keep showing up in `recall`.
 
 ## Memory and performance
 
-These settings are in **Settings → Advanced → Sessions & memory**. None of them limits how many sessions run at once.
+Two things run on their own and have no setting:
 
-| Setting | Key | Default | Accepted values and notes |
-|---------|-----|---------|---------------------------|
-| Record how much memory each session uses | `memoryMonitor` | `1` (on) | `1` or `0`. Once a minute Shipherd reads the process table (`ps` on macOS; on Windows it reads the process list directly, and only if that fails falls back to PowerShell's `Get-CimInstance Win32_Process`, then every two minutes; no model is called). It adds up each open session's whole process tree (claude, its MCP servers, shells, watchers, dev servers) and Shipherd's own processes, and reads how much memory the system has free. The **Your turn** page shows a **Memory** card under **How it is running**: Shipherd, sessions, free memory, Shipherd's MCP servers, and a 24-hour curve when you open it. Every five minutes a point is stored in Shipherd's database. Points are kept for 14 days. Reading only; it never changes a process. |
-| Lower the priority of sessions you can't see that have stopped | `backgroundPriority` | `0` (off) | `1` or `0`. On macOS, the whole tree of a session that is not on screen and has stopped is put in the background (`taskpolicy -b`). On Windows, a session you can't see gets `BelowNormal`, and one that has also stopped gets EcoQoS too. Showing the terminal, typing into it, or the session starting to work again restores normal priority at once; quitting Shipherd restores everything. Sessions that are working are never lowered on macOS, because background priority makes builds and tests very slow. |
-| Clean up orphan processes a session leaves behind | `orphanCleanup` | `1` (on) | `1` or `0`. Shipherd remembers which processes it has seen under each session (`~/.shipherd/procs/owned.json`, with each one's start time and command line). Five seconds after a session's terminal ends, any of them still running, and no longer under a live session, is ended: first politely, then by force five seconds later (on Windows `taskkill`, then `taskkill /F`; each process is checked and ended on its own, never with `/T`). At startup it does the same for processes left over when Shipherd last quit unexpectedly. A process whose start time or command line no longer matches, such as a reused pid, is never touched. Every process ended is written to the log. |
-| Refresh a session whose claude process uses more than this many MB (0 = off) | `refreshMemoryMb` | `0` | Off by default, so a session is refreshed only by `refreshThresholdTokens`, as in 2.1.0; `2048` is a reasonable value to turn it on. `0` turns it off, otherwise a whole number of MB from 256 up (at most 6 digits). Only the claude process itself counts, not its MCP servers or other children. When it is over the limit, Shipherd refreshes the session at its next idle point, with the same checks and steps as `refreshThresholdTokens` (so memory must be on). If claude is still above 80% of the limit afterwards, Shipherd logs it; it tries again after six hours. |
-| Hibernate stopped sessions | `hibernateEnabled` | `0` (off) | `1` or `0`. Once a session Shipherd opened has been stopped for the minutes below, Shipherd ends its whole process tree (claude, MCP servers, shells, and watchers unless `hibernateEndWatchers` is off) and keeps only the transcript; the session shows **Hibernated**. It wakes up with `claude --resume`, with the whole conversation, when something has to reach it: a CI result, a merge notice, a report for a coordinator, or your answer to an `ask_user`. Opening it, or switching to its terminal, wakes it too. A session is never hibernated while it is working or has background commands, has a permission prompt or dialog on screen, has a draft in its input, was typed into in the last 30 seconds, is being refreshed or sent something, is the terminal you are looking at, is a coordinator whose child sessions are working, was opened in the last 2 minutes or woken in the last 10, has no transcript, or is pinned (📌 on its button). Fix sessions and lesson sessions are never hibernated. A hibernated session still shows on the **Your turn** page and still counts as waiting for you. If a wake fails, the session gets a **!** on its button (the reason is in its tooltip) and stays on the **Your turn** page until you open or hide it. A failure that can pass (the ticket is busy, claude can't be found, a repo is on another branch) keeps the session hibernated, and automatic wakes retry after 10 minutes. Any other failure (claude exits before it starts, or does not start within 60 seconds) turns it into an ordinary closed session. Opening it yourself always tries again. This never limits how many sessions run at once. |
-| Hibernate a session waiting for you after (minutes) | `hibernateYouMinutes` | `30` | `0` (never) or a whole number from `5` up (at most 5 digits). "Waiting for you" means the **Your turn** page says it needs you, or it has an unanswered `ask_user`. |
-| Hibernate a session waiting for CI after (minutes) | `hibernateCiMinutes` | `20` | Same values. Waiting for CI: its PR's (or branch's) CI is running, or it is queued in the merge gate. |
-| Hibernate a session waiting for review after (minutes) | `hibernateReviewMinutes` | `30` | Same values. Its PR is open, CI is done and the review is not approved yet. |
-| Hibernate an idle session after (minutes) | `hibernateIdleMinutes` | `60` | Same values. Anything else that has stopped. |
-| Also end watchers and dev servers when hibernating | `hibernateEndWatchers` | `1` (on) | `1` or `0`. When off, watchers (`tsc --watch`, `vite` and the like) and dev servers keep running while the session hibernates; they are ended when it wakes, is hidden or Shipherd restarts. |
-| Hibernate the longest-idle session when memory is low | `memoryPressureEnabled` | `0` (off) | `1` or `0`. While free system memory is below `memoryPressureFreePercent`, Shipherd hibernates one session per sample (once a minute): the one idle the longest, idle at least 5 minutes, that passes every rule above. It stops once free memory is back 5 points above the line. Works even with `hibernateEnabled` off. |
-| Free memory below this percentage counts as low | `memoryPressureFreePercent` | `10` | A whole number from `1` to `50`. |
-| Shared MCP | `sharedMcp` | `0` (off) | `1` or `0`. When on, one background process (the MCP hub) serves Shipherd's memory servers and `shipherd-sessions` to every session over local loopback HTTP (`127.0.0.1` only, a random token per session and server), instead of a set of processes per session. The more sessions are open, the more memory this saves; when it is off, the memory card under **How it is running** on the **Your turn** page estimates the saving. It affects sessions opened afterwards. While the hub is starting or cannot start, new sessions get their own processes as before, and **Other notes from Shipherd** (under **How it is running** on the **Your turn** page) shows a note if it keeps failing. After you turn it off, sessions already using the hub keep it until they exit. MCP servers from your own Claude config are not affected. |
-| Windows: use the bundled ConPTY | `winBundledConpty` | `0` (off) | `1` or `0`. Experimental, Windows only (no effect elsewhere). When on, terminals use the `conpty.dll` and `OpenConsole.exe` bundled with Shipherd (node-pty's `useConptyDll`) instead of the ConPTY that ships with Windows, which can be slow at drawing TUIs and make typing echo lag. If the bundled `conpty.dll` is missing or fails to load, Shipherd falls back to the system ConPTY and writes a log line. It affects terminals opened afterwards. |
+- **Memory per session.** Once a minute Shipherd reads the process table (`ps` on macOS; on Windows it reads the process list directly, and only if that fails falls back to PowerShell's `Get-CimInstance Win32_Process`, then every two minutes; no model is called). It adds up each open session's whole process tree (claude, its MCP servers, shells, watchers, dev servers) and Shipherd's own processes, and reads how much memory the system has free. The **Your turn** page shows a **Memory** card under **More**: Shipherd, sessions, free memory, Shipherd's MCP servers, and a 24-hour curve when you open it. Every five minutes a point is stored in Shipherd's database. Points are kept for 14 days. Reading only; it never changes a process.
+- **Orphan cleanup.** Shipherd remembers which processes it has seen under each session (`~/.shipherd/procs/owned.json`, with each one's start time and command line). Five seconds after a session's terminal ends, any of them still running, and no longer under a live session, is ended: first politely, then by force five seconds later (on Windows `taskkill`, then `taskkill /F`; each process is checked and ended on its own, never with `/T`). At startup it does the same for processes left over when Shipherd last quit unexpectedly. A process whose start time or command line no longer matches, such as a reused pid, is never touched. Every process ended is written to the log.
 
 ### Tips Shipherd can't apply for you
 
 - **Windows:** in Windows Security, add Defender exclusions for the folder that holds your worktrees, `node_modules`, `.git` and `%USERPROFILE%\.shipherd`. Real-time scanning costs a lot when many node and git processes run at once. Make sure the page file is large enough: leave it **System managed**, or at least 1.5 times your RAM.
 - **macOS:** add the folder that holds your worktrees to Spotlight's privacy list (System Settings → Siri & Spotlight → Spotlight Privacy) so every `pnpm install` isn't indexed again. If you run third-party antivirus, exclude the same folders. macOS manages swap itself: keep at least 15–20% of the disk free so it has room.
-- **Both:** every MCP server in your own Claude configuration starts once per session. The **Memory** card under **How it is running** on the **Your turn** page names the ones of yours that use the most. Remove the ones you rarely use from your Claude configuration; Shipherd never changes it for you.
+- **Both:** every MCP server in your own Claude configuration starts once per session. The **Memory** card under **More** on the **Your turn** page names the ones of yours that use the most. Remove the ones you rarely use from your Claude configuration; Shipherd never changes it for you.
 
 ## Schedule and status
 
-Shipherd calls the status it writes for a ticket a handoff internally; the `/handoff` command keeps that name.
+Shipherd calls the status it writes for a ticket a handoff internally; the `/handoff` command keeps that name. The schedule and the prompt are fixed:
 
-| Setting | Key | Default | Accepted values and notes |
-|---------|-----|---------|---------------------------|
-| Nightly status update time | `nightlyTime` | `16:00` | `HH:MM`, local time. If Shipherd was closed, asleep or locked at that time, the run catches up at the next launch, wake or unlock, before the morning refresh. |
-| Write the daily brief at | `dailyBriefTime` | `08:00` | `HH:MM`, local time; empty means no set time. The brief is built by code (it starts no claude and uses no quota) and shows at the top of the global control page: what needs you, what got done since the last brief, what is in progress and what nobody is looking after. It is also written the first time Shipherd runs each day, and the last 14 days are kept. |
-| Show a system notification when the brief has something for me | `dailyBriefNotify` | `0` (off) | `1` = at most one system notification a day when the brief has something that needs you. |
-| Daily global control (claude) patrol at | `shipherdPatrolTime` | empty (off) | `HH:MM`, local time; empty means off. At this time Shipherd opens (or reuses the latest) global control and has it go over PRs, CI and pending questions, nudging the epic coordinators that should follow up with `send_message` and listing what you need to do yourself with `ask_user`. If the global control is busy, the patrol goes into its mailbox and it reads it at its next tool call. If the computer was asleep or Shipherd was closed at that time, the patrol runs once at the next wake, unlock or launch on the same day; it is not made up after midnight. If you turn the setting on after that day's time has passed, the first patrol runs right away. A patrol opens a session at most once a day. While a question listed by the previous patrol is still pending, the next one waits for you to deal with it. The global control is not refreshed or closed for being idle automatically. |
-| Working days (the nightly status update runs only on these) | `workingDays` | `1,2,3,4,5` (Mon–Fri) | Checkboxes in the UI. The stored value is a comma-separated list of `0`–`6`, where `0` is Sunday. Nightly handoffs and morning refreshes run only on these days. |
-| Tracker MCP tools (status updates may call only these; one per line) | `trackerTools` | empty | One MCP tool name per line, in the form `mcp__<server>__<tool>`. `mcp__<server>` alone allows every tool of that server, so avoid it unless the server is read-only. Anything else, such as `Bash(...)` rules or flags, is rejected. Handoffs and refreshes may call these tools, plus `Read`, `Grep`, `Glob`, `gh pr view`, `gh pr checks`, `git log` and `git status`, plus anything your user-level or managed (policy) Claude Code settings allow (see below). |
-| Background status updates also load local-scope MCP servers… | `headlessProjectMcp` | `0` (off) | `1` or `0`. See [Plugging in your tracker](#plugging-in-your-tracker). |
-| Status update prompt template | `handoffPrompt` | built in | The instructions sent to `claude` for a handoff. It can't be empty and is limited to 20,000 characters. See [Adapting the prompts](#adapting-the-prompts). |
-| Morning refresh prompt template | `refreshPrompt` | built in | The quick morning check of PR and tracker status. It doesn't summarise the conversation. Same limits as above. |
+- **Nightly status update** at 16:00 local time, Monday to Friday. If Shipherd was closed, asleep or locked at that time, the run catches up at the next launch, wake or unlock.
+- **Daily brief** at 08:00, and also the first time Shipherd runs each day. It is built by code (it starts no claude and uses no quota) and shows at the top of the global control page: what needs you, what got done since the last brief, what is in progress and what nobody is looking after. The last 14 days are kept. It sends no system notification.
+- **The prompt** is the built-in handoff template in the current language.
 
-The section also has **Run the nightly status update now**.
+After the tickets, the nightly run also writes a summary for every epic whose coordinator session or tickets had new activity since its last summary. It forks the coordinator session when there is one and uses the same read-only flags as a handoff. If the ticket run was rate limited, no epic summaries are written that night and the catch-up does them. The **Status** section of an epic's **Overview** also has **Update now**, which first runs handoffs for the epic's tickets that had activity and then writes the summary. A change in a PR's state, CI, review or mergeability since the last summary also counts as new activity, so the summary is marked out of date even when nobody typed anything. Each summary shows "PR status as of" the time it read the PRs. `/handoff` in a coordinator writes the summary from the conversation itself.
 
-After the tickets, the nightly run also writes a summary for every epic whose coordinator session or tickets had new activity since its last summary. It forks the coordinator session when there is one and uses the same read-only flags as a handoff. If the ticket run was rate limited, no epic summaries are written that night and the morning catch-up does them. An epic's page also has **Update now**, which first runs handoffs for the epic's tickets that had activity and then writes the summary. A change in a PR's state, CI, review or mergeability since the last summary also counts as new activity, so the summary is marked out of date even when nobody typed anything. Each summary shows "PR status as of" the time it read the PRs. `/handoff` in a coordinator writes the summary from the conversation itself.
-
-Handoffs and refreshes start `claude` with these flags:
+Handoffs, epic summaries and the other background runs that read your code start `claude` with these flags:
 
 - `--permission-mode dontAsk`: any tool that is not allowed is refused, so there is never a prompt.
 - `--disallowedTools Edit Write NotebookEdit`: these are always denied.
 - `--setting-sources user`: your user-level Claude Code settings apply, and so do managed (policy) settings, which Claude Code always loads. Allow rules and hooks in the repository's own settings do not.
 - `--settings '{"disableAllHooks":true}'`: your user-level and plugin hooks don't run. Shipherd ignores what they report from these runs anyway, and on Windows each hook starts Git Bash. Managed (policy) hooks still run. This also means a user-level PreToolUse hook you use as a guard (say, one that blocks `npm publish`) does not protect these runs: only your allow rules and managed settings decide what they can do.
-- `--strict-mcp-config`, when the run has no tracker MCP tools: only the MCP servers Shipherd passes with `--mcp-config` start, not your user-level ones. With tracker tools set, handoffs, refreshes, epic summaries load your MCP servers as before. Every other background run (needs-you and stuck checks, interrupt sorting, and so on) always uses `--strict-mcp-config`.
+- `--strict-mcp-config`: only the MCP servers Shipherd passes with `--mcp-config` start, not the ones you configured. Background runs therefore can't read your tracker; `/handoff` typed in a session can, with whatever that session has.
 
-The allowed tools are the list above plus the allow rules in your user-level `settings.json` and in any managed settings. These runs are not strictly read-only. If those settings allow, say, `Bash(npm:*)`, or a write-capable MCP tool of a server the run loads, unattended runs can use it too. Only `Edit`, `Write` and `NotebookEdit` are always blocked.
+The allowed tools are `Read`, `Grep`, `Glob`, `gh pr view`, `gh pr checks`, `git log` and `git status`, plus the allow rules in your user-level `settings.json` and in any managed settings. These runs are not strictly read-only. If those settings allow, say, `Bash(npm:*)`, unattended runs can use it too. Only `Edit`, `Write` and `NotebookEdit` are always blocked.
 
-### Plugging in your tracker
-
-Shipherd never talks to your tracker itself. Handoffs read it through the MCP servers configured in your company's Claude Code. Pick **read-only** tools only:
-
-1. Configure the tracker's MCP server in Claude Code as you normally would. User scope is simplest.
-2. In Settings, click **Detect from Claude Code**. Shipherd lists every MCP tool your Claude Code exposes. Tools whose names look like reads (get, list, search, read, view, fetch, query, find, …) are pre-ticked. Untick anything that writes, then click **Add the ticked tools and save**.
-3. Tool names are `mcp__<server>__<tool>`, where `<server>` is the name you gave the server in Claude Code. For the Atlassian (Jira) server named `atlassian`, this could be `mcp__atlassian__getJiraIssue`. For other trackers (Linear, GitLab, …), use the names that the detection shows.
-4. If the tracker's MCP server is configured in local scope or in a repository's `.mcp.json`, turn on `headlessProjectMcp`. Unattended runs read only your user-level settings, so they don't see those servers by default. With the setting on, Shipherd reads the repository's `.mcp.json` and `.claude/settings.local.json`, plus your `~/.claude.json` and `settings.json`, to find the servers you approved. It then copies your local-scope servers into private files under `~/.shipherd/mcp/`, along with the repository servers you have already approved in Claude Code. Those files can contain tokens. Disabled or unapproved servers are never loaded.
-
-### Adapting the prompts
-
-The default prompts are written for Jira-like trackers and GitHub PRs (`gh pr view`, `gh pr checks`). If you use GitLab or another tracker, rewrite the instructions in `handoffPrompt` and `refreshPrompt`, keeping the read-only rules.
-
-Placeholders are written as `{{name}}`. Unknown placeholders are left as they are.
-
-| Placeholder | Replaced with |
-|-------------|---------------|
-| `{{ticket}}` | the ticket id |
-| `{{title}}` | the ticket title |
-| `{{branch}}` | the branch name |
-| `{{tracker_tools}}` | the tools from `trackerTools` |
-| `{{previous_handoff}}` | the previous handoff as JSON |
-| `{{current_status}}` | the current ticket status (useful in the refresh prompt) |
-| `{{schema}}` | the field description |
-| `{{example}}` | a worked example |
-
-Keep `{{schema}}` and the output instructions. Shipherd also passes the JSON schema to `claude --json-schema` and validates the result. If the output fails validation, Shipherd retries once with the errors, and if it still fails it stores an incomplete handoff, marked **Incomplete**. The tracker status field is called `jira` in the schema whatever tracker you use.
+If a handoff's output fails validation against its JSON schema, Shipherd retries once with the errors, and if it still fails it stores an incomplete handoff, marked **Incomplete**.
 
 ## Merge coordinator
 
@@ -275,62 +221,39 @@ Writing code, committing, testing and pushing your own branch never reach the co
 
 **At a limit.** When a session hits a limit on one model (Fable, Opus, Sonnet or Haiku named in the message, or a spend or credit limit), Shipherd ends the terminal, resumes the same conversation on the next model (fable → opus → sonnet → haiku) with `--resume` and `--model`, and tells it to carry on. The session keeps the new model when reopened. A limit that names no model steps down once. An account-wide limit (5-hour, weekly) is not switched: you get one system notification and one card on **Your turn**, and the epic coordinator gets a message about its ticket sessions. Which models are limited is kept in memory, so restarting Shipherd forgets it.
 
-| Setting | Key | Default | Accepted values and notes |
-|---------|-----|---------|---------------------------|
-| Switch models at a usage limit | `routingAutoSwitch` | `1` (on) | `1` or `0`, in **Advanced → Sessions & memory**. When off, the session row shows a **Continue on …** button instead. |
-
-## Background work
-
-**Settings → Advanced → Background work** says when background work may run. With nothing changed, it runs at any time.
-
-No feature queues background work at present. Background work comes after the sessions you are using. Each kind has a priority (`high`, `normal`, `low`) and may be limited to certain times. When it has to yield, nothing is lost: an interrupted item goes back to the queue and runs again later (kinds that save a checkpoint continue from it), also after a restart. Background work never wakes a hibernated session.
-
-| Setting | Key | Default | Accepted values and notes |
-|---------|-----|---------|---------------------------|
-| When to run | `bgWindow` | `anytime` | `anytime`, `idle` ("Only while I'm idle"), `hours` ("Only in these hours") or `idle_or_hours`. `high` priority kinds ignore this. |
-| These hours | `bgHours` | `22:00-07:00` | Comma-separated `HH:MM-HH:MM` ranges in local time; a range may cross midnight. |
-| Idle after (minutes) | `bgIdleMinutes` | `10` | 1 to 240. Minutes without keyboard or mouse input on macOS or Windows before you count as idle. A locked screen counts as idle at once. |
-| When it has to yield | `bgYield` | `finish` | `finish`: work already running finishes, nothing new starts. `interrupt`: work that can be stopped stops now and is requeued. |
-| Per-kind changes | `bgKinds` | empty | A JSON object from a kind to `{"priority": ..., "window": ..., "paused": true}`. The table on the page writes it for you. |
-
-The table on the page shows each kind, whether it may run now and why not (paused by you, yielding to you, outside the hours), and how many items are queued and running. A kind that opens a session also asks the memory admission check first and waits while it refuses. **Pause** stops one kind until you resume it.
+Switching is on; there is no setting to turn it off.
 
 ## Readiness and risk
 
-Each PR's readiness and risk show on the ticket page and on the epic pages. Dev sessions hand in completion evidence with `submit_evidence` (the checks they ran with commands and output, how each acceptance criterion is met, screenshots for UI changes, checks not run and why); it shows on the ticket page's **Review** tab.
+Each PR's readiness and risk show on the ticket page and on the epic pages. Dev sessions hand in completion evidence with `submit_evidence` (the checks they ran with commands and output, how each acceptance criterion is met, screenshots for UI changes, checks not run and why); it shows under **CI · review · risk · readiness** on the ticket's **Overview** tab.
 
 Each PR gets a **readiness** (four conditions: CI and blocking checks, no open review comments, mergeable, a description that says what, why and how it was verified) and a **risk level** (low, medium, high, with the reasons: migrations, auth, public API, config, CI config, large diffs, several repos, failing CI, ticket type). Both are computed without a model and never act on GitHub: they only explain and sort the "Needs review" list.
 
-Readiness conditions and risk rules are a policy with a global and a repository layer, edited under **Settings → Advanced → Readiness & risk**: `readiness.<condition>.enabled`, `readiness.descriptionMinChars` (80), `readiness.whatWords`, `readiness.whyWords` and `readiness.verifyWords` (extra words that count as saying what, why and how it was verified, added to the built-in ones), `risk.paths.<class>` (extra globs, added to the built-in list across layers; `risk.paths.<class>.builtin = false` drops the built-in list, except for migrations), `risk.size.*` and `risk.types.*` (`label=type`, `prefix=type`, `type=level`).
+The conditions and rules are built in and can't be edited.
 
 ## Outward actions
 
-Some features let Shipherd leave something outside your machine on your behalf, such as a reply under a PR comment. Today [Comments and CI](#comments-and-ci) uses **Reply to review comments**, **Resolve comments** and **Rerun CI**, and [Stacks](#stacks) use **Force push**, **Push branches**, **Open PRs**, **Edit PR titles**, **Edit PR descriptions**, **Add or remove PR labels** and **Post issues**; the other switches take effect as later features start using them. Each kind of action has its own switch under **Settings → Advanced → Outward actions**, and all of them are off by default. While a switch is off Shipherd doesn't take that action; it only records a skipped entry. Every action taken, failed or skipped is recorded in the local audit table (along with the read-only [update checks](#general)), with the repo, ticket, target and what was sent, and is kept as long as **Keep audit records (days)** (`auditRetentionDays`, below). **Push notifications** is used by [notifications](#notifications).
+Some features let Shipherd leave something outside your machine on your behalf, such as a reply under a PR comment. Each kind of action has its own switch under **Settings → Workflow → Act on GitHub**, and all of them are off by default. While a switch is off Shipherd doesn't take that action; it only records a skipped entry. Every action taken, failed or skipped is recorded in the local audit table (along with the read-only [update checks](#general)), with the repo, ticket, target and what was sent, and kept for 90 days.
 
 | Setting | Key | Default | What it allows |
 |---------|-----|---------|----------------|
 | Reply to review comments | `externalCommentReply` | `0` (off) | Replying under PR comments as you. |
 | Resolve comments | `externalCommentResolve` | `0` (off) | Marking review threads on a PR as resolved. |
+| Ask Copilot / Codex to review | `externalPrReviewRequest` | `0` (off) | When a workflow reaches bot review, Shipherd asks Copilot to review or comments `@codex review` on the PR. When off, the session is reminded to ask itself. |
+| Rerun failed CI | `externalCiRerun` | `0` (off) | Starting failed CI runs again. |
+| Push branches | `externalBranchPush` | `0` (off) | Pushing a branch Shipherd made, such as a stack layer, to the remote. |
+| Force push (rewrites remote branches) | `externalForcePush` | `0` (off) | Rewriting a remote branch's history. |
+| Open PRs | `externalPrOpen` | `0` (off) | Opening a new PR with `gh`. In a stack it also covers moving a PR's base to the trunk, marking a PR ready for review and closing a draft that goes back to a plain branch. |
+| Edit PR titles | `externalPrTitleEdit` | `0` (off) | Changing a PR's title. |
 | Edit PR descriptions | `externalPrDescriptionEdit` | `0` (off) | Rewriting a PR's body. |
 | Add or remove PR labels | `externalPrLabel` | `0` (off) | Adding labels to a PR or removing them. |
-| Open PRs | `externalPrOpen` | `0` (off) | Opening a new PR with `gh`. In a stack it also covers moving a PR's base to the trunk, marking a PR ready for review and closing a draft that goes back to a plain branch. |
-| Push branches | `externalBranchPush` | `0` (off) | Pushing a branch Shipherd made, such as a stack layer, to the remote. |
-| Edit PR titles | `externalPrTitleEdit` | `0` (off) | Changing a PR's title. |
-| Force push | `externalForcePush` | `0` (off) | Rewriting a remote branch's history. |
-| Rerun CI | `externalCiRerun` | `0` (off) | Starting failed CI runs again. |
-| Post issues | `externalIssuePost` | `0` (off) | Creating issues or comments in your tracker or on GitHub. |
-| Push notifications | `externalPushNotification` | `0` (off) | Sending notifications to an outside service, such as phone push or chat. |
-| Ask a bot to review | `externalPrReviewRequest` | `0` (off) | When a workflow reaches bot review, Shipherd asks Copilot to review or comments `@codex review` on the PR. When off, the session is reminded to ask itself. |
+| Post the stack overview as an issue | `externalIssuePost` | `0` (off) | Keeping an overview of an epic's [stacks](#stacks) in a GitHub issue. |
 
 Each switch is `1` or `0`.
 
-| Setting | Key | Default | Accepted values and notes |
-|---------|-----|---------|---------------------------|
-| Keep audit records (days) | `auditRetentionDays` | `90` | 1 to 3650. How long the outward-action records and the [notification log](#notifications) are kept. Older records are cleared at startup and as new records come in. |
-
 ## Comments and CI
 
-**Settings → Advanced → Comments & CI** controls two loops that keep a PR moving without you relaying messages. Both are always on; anything they do on GitHub still needs its switch under [Outward actions](#outward-actions). Each key can be set on the global and repository layers, merged key by key (a repository's own value, else global, else the default).
+Two loops keep a PR moving without you relaying messages. Both are always on and run on built-in rules; anything they do on GitHub still needs its switch under [Outward actions](#outward-actions).
 
 ### Comment loop
 
@@ -338,62 +261,36 @@ Each time the PR watcher reads an open PR, Shipherd reads its review threads, re
 
 - **fix**: a change is asked for;
 - **question**: the reviewer asks something;
-- **ignore**: thanks, agreement, an outdated position, a comment you already answered, Copilot's overview, or a match in `comments.ignorePatterns`;
+- **ignore**: thanks, agreement, an outdated position, a comment you already answered or Copilot's overview;
 - **human**: someone needs to judge it.
 
-Rules run first: resolved threads, your own comments and other bots are skipped, a ```` ```suggestion ```` block means fix, and the cases above mean ignore. Whatever the rules can't place goes to a model when `comments.useModel` is on; a comment the model can't place, or every unplaced comment when the model is off, is marked human.
+Rules run first: resolved threads, your own comments and other bots are skipped, a ```` ```suggestion ```` block means fix, and the cases above mean ignore. Whatever the rules can't place goes to a model; a comment the model can't place is marked human.
 
-Copilot and people have separate policies (`comments.copilot`, `comments.human`). With `auto`, fixes (and questions when `comments.questions` is `session`) are sent to the session that owns the PR's branch, the same session CI results go to. They go into that session's mailbox and never interrupt it: a working session reads them at its next tool call, a stopped one has them typed in. Each delivery carries at most `comments.maxPerDelivery` comments, with file, line and text. With `review` (the default for people) the comment waits for you on the ticket's **Comments** tab, and the **Your turn** page shows a card. A comment that should have been sent but has waited 30 minutes also shows a card. With `off` the comments are left alone.
+Copilot's fixes are sent to the session that owns the PR's branch, the same session CI results go to. They go into that session's mailbox and never interrupt it: a working session reads them at its next tool call, a stopped one has them typed in. Each delivery carries at most 10 comments, with file, line and text. Comments from people, and questions, wait for you under **Unresolved comments** on the ticket's **Overview** tab, and the **Your turn** page shows a card. A comment that should have been sent but has waited 30 minutes also shows a card.
 
-After a push Shipherd checks each sent comment at the new head: an inline comment counts as addressed when its thread was resolved elsewhere, its position is outdated or gone, or the pushed diff touches its lines (within three lines); a review body or PR comment counts as addressed after any new commit. A comment that is still unchanged after two pushes goes back to you. For an addressed comment, Shipherd replies "Addressed in <commit>." (marked as an automated reply from Shipherd) when `comments.reply` is on, and resolves the thread when `comments.resolve` is on. Each of these also needs its switch under [Outward actions](#outward-actions) (`externalCommentReply`, `externalCommentResolve`), and every attempt is recorded.
+After a push Shipherd checks each sent comment at the new head: an inline comment counts as addressed when its thread was resolved elsewhere, its position is outdated or gone, or the pushed diff touches its lines (within three lines); a review body or PR comment counts as addressed after any new commit. A comment that is still unchanged after two pushes goes back to you. For an addressed comment, Shipherd replies "Addressed in <commit>." in English (marked as an automated reply from Shipherd) and resolves the thread. Each of these needs its switch under [Outward actions](#outward-actions) (`externalCommentReply`, `externalCommentResolve`), and every attempt is recorded.
 
-On the ticket's **Comments** tab you can send a comment to the session, change its category, dismiss it, or reply again.
-
-| Key | Default | Values | What it does |
-|-----|---------|--------|--------------|
-| `comments.copilot` | `auto` | `auto` / `review` / `off` | What happens to Copilot's comments: send to the session, show you first, or leave alone |
-| `comments.human` | `review` | `auto` / `review` / `off` | The same for comments from people |
-| `comments.questions` | `user` | `user` / `session` | Whether questions wait for you or go to the session |
-| `comments.useModel` | `true` | `true` / `false` | Ask a model when the rules can't decide |
-| `comments.ignorePatterns` | none | list | Comments matching any of these are ignored |
-| `comments.maxPerDelivery` | `10` | whole number 1–50 | Most comments sent to the session at once |
-| `comments.reply` | `true` | `true` / `false` | Reply after a comment is addressed (also needs `externalCommentReply`) |
-| `comments.resolve` | `true` | `true` / `false` | Resolve the thread after it is addressed (also needs `externalCommentResolve`) |
-| `comments.replyLanguage` | `en` | `en` / `zh` | Language of the reply |
+Under **Unresolved comments** you can send a comment to the session, change its category, dismiss it, or reply again.
 
 ### CI triage
 
 Shipherd classifies a failed CI result before telling the session. Failed checks are grouped by workflow run; checks that don't come from a GitHub Actions run are delivered as before. Rules run first:
 
-- **env**: the run never got a runner or failed while setting up the job; the log matches a built-in environment keyword (network timeouts, DNS errors, registry or rate-limit errors, a runner shutdown, a full disk) or `ci.envPatterns`; or the failed step installs, checks out or downloads something and the log looks like a network problem;
-- **code**: the log matches a built-in code keyword (type errors, assertions, failed tests, lint or compile errors) or `ci.codePatterns`. Code keywords win over environment keywords;
-- **flaky**: a failed check or test is on the flaky list (`ci.flakyTests` plus the names Shipherd listed itself).
+- **env**: the run never got a runner or failed while setting up the job; the log matches a built-in environment keyword (network timeouts, DNS errors, registry or rate-limit errors, a runner shutdown, a full disk); or the failed step installs, checks out or downloads something and the log looks like a network problem;
+- **code**: the log matches a built-in code keyword (type errors, assertions, failed tests, lint or compile errors). Code keywords win over environment keywords;
+- **flaky**: a failed check or test is on the flaky list Shipherd keeps itself.
 
-A failure the rules can't place goes to a model when `ci.useModel` is on, otherwise it counts as code.
+A failure the rules can't place goes to a model.
 
-Code failures are delivered as before. Environment and flaky failures are rerun with `gh run rerun <run> --failed`, at most `ci.maxReruns` times, without telling the session; this needs the `externalCiRerun` switch under [Outward actions](#outward-actions), and while it is off the failure is delivered with a note saying so. If the rerun passes, the session gets the usual "CI passed" message. If it fails the same way again, it is delivered as a code failure; if it keeps failing past the limit, it is delivered marked "possibly flaky". A rerun with no result after six hours is delivered too.
+Code failures are delivered as before. Environment and flaky failures are rerun with `gh run rerun <run> --failed`, at most twice, without telling the session; this needs the `externalCiRerun` switch under [Outward actions](#outward-actions), and while it is off the failure is delivered with a note saying so. If the rerun passes, the session gets the usual "CI passed" message. If it fails the same way again, it is delivered as a code failure; if it keeps failing past the limit, it is delivered marked "possibly flaky". A rerun with no result after six hours is delivered too.
 
-Every pass after a rerun is recorded per check and test name, with the time it cost from the first failure. A name that passes after a rerun `ci.autoListThreshold` times within `ci.autoListDays` days is put on the flaky list automatically. The **Flaky list** on the same page shows the counts and wasted time, and lets you list or unlist a name by hand. Below it, a summary shows what both loops did in the last 30 days.
+A check or test name that passes after a rerun 3 times within 30 days is put on the flaky list automatically.
 
-Lists take one entry per line in the editor. An entry wrapped in `/…/` is a regular expression; anything else matches as a substring. Both ignore case.
-
-| Key | Default | Values | What it does |
-|-----|---------|--------|--------------|
-| `ci.maxReruns` | `2` | whole number 0–5 | Most automatic reruns of one failure |
-| `ci.useModel` | `true` | `true` / `false` | Ask a model when the rules can't decide |
-| `ci.envPatterns` | none | list | Extra log patterns that mean an environment problem |
-| `ci.codePatterns` | none | list | Extra log patterns that mean a code problem |
-| `ci.flakyTests` | none | list | Checks or tests known to be flaky |
-| `ci.autoListThreshold` | `3` | whole number 1–100 | Passes after a rerun before a name is listed as flaky |
-| `ci.autoListDays` | `30` | whole number 1–365 | Days counted for flaky stats and auto-listing |
-
-## Interruptions and notifications
-
-**Settings → Advanced → Interruptions & notifications** collects what lets sessions stop for you less often, and what tells you when one really needs you. Everything here is off, or has no effect, until you set it up.
+## Interruptions
 
 ### Permission profile
 
-Shipherd reads the Claude Code transcripts of the last 30 days on this machine (they never leave it). It counts, per repository, the commands and MCP tools that ran successfully, and offers those that ran at least 3 times in at least 2 sessions as candidates. A rule you confirm goes into the `--settings` file of every Shipherd session in that repository, next to Shipherd's own tools, so the session doesn't stop to ask. Your own Claude Code settings are not changed.
+The permission profile is under **Settings → Basics**. Shipherd reads the Claude Code transcripts of the last 30 days on this machine (they never leave it). It counts, per repository, the commands and MCP tools that ran successfully, and offers those that ran at least 3 times in at least 2 sessions as candidates. A rule you confirm goes into the `--settings` file of every Shipherd session in that repository, next to Shipherd's own tools, so the session doesn't stop to ask. Your own Claude Code settings are not changed.
 
 Only read-only commands qualify. The check is fixed and runs again before every session starts:
 
@@ -402,38 +299,11 @@ Only read-only commands qualify. The check is fixed and runs again before every 
 
 A command you rejected once in a repository is never offered there. **Explain** asks a model for a one-line note per candidate. It can't add rules; candidates it marks as risky start unticked, and so do MCP tools, since only their names can be checked. This lives only here: the first-run wizard no longer has a permission step. Rules can be removed at any time. Imported rules wait for you to confirm them.
 
-| Setting | Key | Default | What it does |
-|---------|-----|---------|--------------|
-| Use permission profiles | `permissionProfiles` | `1` (on) | Write confirmed rules into sessions. With no confirmed rule, nothing changes. |
+Confirmed rules are always written into sessions; with no confirmed rule, nothing changes.
 
-### Choices and missing information
+### Choices made for you
 
-| Setting | Key | Default | What it does |
-|---------|-----|---------|--------------|
-| Pick the recommended option | `interruptChoiceRule` | `0` (off) | Ticket sessions and coordinators are told: when one option is recommended and nothing special applies (irreversible or outward actions, cost, going beyond the ticket, a preference you stated), pick it, carry on, and record it with `report(kind: "choice")`. |
-| Default answers | `interruptChoiceDefaults` | `0` (off) | A question with options that contains one of your keywords is answered right away with your answer, or with the option the session recommended. The session is told the answer came from your default. |
-| Look before asking | `interruptSelfServe` | `0` (off) | Before asking you for a fact, sessions check the ticket through the tracker, the code and docs, memory, and (ticket sessions in an epic) the epic coordinator. |
-
-Every choice made this way is listed under **Choices made for you**, newest first, until you mark it as reviewed.
-
-### Notifications
-
-Shipherd can push to one HTTPS webhook when something needs you: `ntfy`-style topics or a chat tool's incoming webhook. The switch is **Push notifications** (`externalPushNotification`) under outward actions. While it is off, nothing is sent and the notification log stays empty.
-
-- **The address** is stored encrypted with the OS keychain (macOS Keychain / Windows DPAPI). Only its host is shown, and it is never exported. If OS encryption is unavailable, Shipherd refuses to save it.
-- **What is sent.** By default a message names only the kind of event and how many there were, for example "2 things need your decision". Events of the same kind within a minute are sent together. Question text, comment text, paths and repository names are never sent.
-- **Log.** Every message sent, failed, held back by quiet hours or left out is listed under **Notification log** and kept as long as `auditRetentionDays`.
-
-| Setting | Key | Default | What it does |
-|---------|-----|---------|--------------|
-| Format | `notifyFormat` | `json` | `json` posts `{"text", "content", "title", "event", "count"}`, which chat webhooks accept. `ntfy` posts plain text with a `Title` header. |
-| Events | `notifyEvents` | all four | Comma-separated: `decision_needed` (a session asked you something), `pr_high_risk` (a high-risk PR waits for your review), `pr_ready` (a PR is ready to submit), `review_comment` (a colleague commented on a PR). |
-| Include references | `notifyDetails` | `0` (off) | Add the ticket key and PR number to the message. |
-| Quiet hours | `notifyQuietHours` | empty | `HH:MM-HH:MM` in local time, may cross midnight, for example `22:00-08:00`. Events in this window are not pushed. |
-
-**Send a test** sends one message to the saved address. While the switch is off it sends nothing, says so, and the outward-action audit records it as skipped.
-
-Where the events come from: `decision_needed` is a new question that wasn't answered by a default; `pr_high_risk` and `pr_ready` come from the PR risk and stage checks; `review_comment` from the PR watcher seeing a new comment or review from someone other than the PR's author or a bot. Comments already on a PR when Shipherd first reads it are not pushed.
+When a session picks one of several options on its own and records it with `report(kind: "choice")`, the choice is listed under **Choices made for you** on the **Your turn** page, newest first, until you mark it as reviewed.
 
 ## Stacks
 
@@ -445,29 +315,12 @@ When the bottom PR merges, or trunk moves, Shipherd rebases the whole stack onto
 
 After the bottom merges, the next layer becomes the bottom: Shipherd retargets it to trunk and, when `autoOpenBottomPr` is on, opens it as a ready PR. Draft layers carry the `draftLabel` label and a title that says not to review them.
 
-The **Stacks and review queue** fold at the bottom of the **All work** page shows the managed stacks: every layer from top to bottom with its state, PR, commits behind trunk and whether it was rewritten but not pushed, plus the latest rebase and buttons to rebase now, restore, open or close drafts, and stop managing the stack (branches and PRs stay as they are, and automatic detection does not bring it back).
+**More** on the **Your turn** page shows the managed stacks: every layer from top to bottom with its state, PR, commits behind trunk and whether it was rewritten but not pushed, plus the latest rebase and buttons to rebase now, restore, open or close drafts, and stop managing the stack (branches and PRs stay as they are, and automatic detection does not bring it back).
 
-**Settings → Advanced → Stacks** holds the policy, on the same global and repository layers as [Comments and CI](#comments-and-ci). `autoRebase` is the master switch and is off by default; with it off Shipherd only watches. Pushing rebased branches (with `--force-with-lease`) needs `externalForcePush`, pushing a layer for the first time needs `externalBranchPush`, opening PRs and drafts needs `externalPrOpen`, writing the stack position into PR titles and the depends line into descriptions needs `externalPrTitleEdit` and `externalPrDescriptionEdit`, the draft label needs `externalPrLabel`, and the overview issue needs `externalIssuePost`, all under [Outward actions](#outward-actions). With those off Shipherd changes only the local branches and marks the layers it did not push.
+There are two switches. **Rebase stacks automatically** (`autoRebase`, under **Settings → Workflow → Change local branches**) is the master switch and is off by default; with it off Shipherd only watches. **Post the stack overview as an issue** (under **Act on GitHub**) keeps an overview of an epic's stacks in one GitHub issue. Pushing rebased branches (with `--force-with-lease`) needs `externalForcePush`, pushing a layer for the first time needs `externalBranchPush`, opening PRs and drafts needs `externalPrOpen`, writing the stack position into PR titles and the depends line into descriptions needs `externalPrTitleEdit` and `externalPrDescriptionEdit`, and the draft label needs `externalPrLabel`, all under [Outward actions](#outward-actions). With those off Shipherd changes only the local branches and marks the layers it did not push.
 
-| Key | Default | Values | What it does |
-|-----|---------|--------|--------------|
-| `autoRebase` | `false` | `true` / `false` | Let Shipherd rewrite the local branches of stacks in this repo |
-| `mergeMethod` | `auto` | `auto` / `squash` / `merge` | How the bottom PR is merged; `auto` detects it from the merge |
-| `rebaseOnMainUpdate` | `true` | `true` / `false` | Rebase when trunk moves |
-| `dailyRebase` | `true` | `true` / `false` | Rebase each stack once a day |
-| `autosquash` | `true` | `true` / `false` | Fold `fixup!` commits once a layer's review comments are handled |
-| `autoOpenBottomPr` | `true` | `true` / `false` | Open the new bottom as a ready PR after the old one merges |
-| `conflictToSession` | `true` | `true` / `false` | Send conflicts to the layer's session; off, they only show on the **Your turn** page |
-| `draftDemoteDays` | `14` | whole number 1–365 | Days a layer may stay a draft before **Other notes from Shipherd** suggests closing it |
-| `behindCommits` | `20` | whole number 1–10000 | Commits the bottom may fall behind trunk before a reminder |
-| `behindDays` | `3` | whole number 1–365 | Days the bottom may fall behind trunk before a reminder |
-| `overview` | `off` | `off` / `issue` | Keep an overview of an epic's stacks in one GitHub issue |
-| `draftLabel` | `stacked` | 1–50 characters, no commas | Label put on draft layers |
+The rest of the behaviour is fixed. Shipherd detects how the bottom PR was merged, rebases when trunk moves and once a day, folds `fixup!` commits once a layer's review comments are handled, opens the new bottom as a ready PR, and sends conflicts to the layer's session. Draft layers are labelled `stacked`; **Other notes from Shipherd** suggests closing a draft after 14 days, and reminds you when the bottom is 20 commits or 3 days behind trunk.
 
-Anyone who can write a ticket in the source can shape what an automatic session is asked to do. Shipherd hands the ticket text to the session fenced off as a description, not as instructions, but turn intake on only for sources whose authors you trust, and keep `maxRisk` low where that is not certain.
-- **Risk.** Paths mentioned in the ticket are matched against the repository's [risk paths](#readiness-and-risk); keywords such as migration, auth or payment and the ticket type floors raise it; docs and chore types, or paths that are all low-risk, lower it.
-A ticket that is complete and within the limits is queued as background work of kind `intake`. When it comes up, Shipherd checks in order: the cost breaker, the parallel limit (only tickets intake started and whose session is still open count; your own sessions never do), paths shared with work in progress in the same repository, and memory. When all pass it creates the ticket in a worktree, opens a session, and sends the task. When a session ends, waiting tickets are tried again at once. Held tickets are decided again when you change the policy, or the intake settings.
-The policy has global and repository layers, like the other policies.
 ## Several companies or profiles
 
 Start Shipherd with a different `SHIPHERD_HOME`. If each company has its own Claude Code login, also set a different `CLAUDE_CONFIG_DIR`. Each `SHIPHERD_HOME` is a separate Shipherd with its own database, memory, hook binary, logs and settings, and its own Electron profile (`$SHIPHERD_HOME/electron`). Shipherd passes both variables on to the `claude` sessions it starts, so their hooks report to the right inbox.

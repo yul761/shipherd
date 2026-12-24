@@ -10,7 +10,7 @@ import { sessionLabel, splitSessions } from "../sessions";
 import { S } from "../strings";
 import { RepoDialog } from "./RepoDialog";
 import { EndSessionButton } from "./EndSessionButton";
-import { HibernateBadges, hibernationOf, isHibernated, PinButton, sessionTitle } from "./HibernateParts";
+import { sessionTitle, WakeErrorBadge } from "./SessionParts";
 import { CloseIdleButton, DeleteHiddenButton } from "./SessionCleanupButtons";
 import { RefreshSessionButton } from "./RefreshSessionButton";
 import { SessionLimit } from "./SessionLimit";
@@ -196,7 +196,7 @@ export function TicketTerminalTab({ ticket, term }: { ticket: TicketView; term: 
         {(showAllSessions ? ticket.sessions : sessionSplit.shown).map((s) => (
           <span key={s.id} className="session-wrap">
             <button
-              className={s.termId && s.termId === active ? "session active" : isHibernated(s) ? "session hibernated" : "session"}
+              className={s.termId && s.termId === active ? "session active" : "session"}
               title={sessionTitle(s)}
               onClick={() => (s.termId ? setActive(s.termId) : void open({ ticketKey: ticket.key, sessionId: s.id }))}
             >
@@ -206,10 +206,9 @@ export function TicketTerminalTab({ ticket, term }: { ticket: TicketView; term: 
               <span className="label">{sessionLabel(s, S.untitledSession)}</span>
               <ModelTag model={s.runningModel} />
               <span className="muted">{s.lastActivityAt ? formatShort(s.lastActivityAt) : ""}</span>
-              <HibernateBadges s={s} />
-              <span className="action">{s.termId ? S.switchTo : isHibernated(s) ? S.hib.open : S.open}</span>
+              <WakeErrorBadge s={s} />
+              <span className="action">{s.termId ? S.switchTo : S.open}</span>
             </button>
-            <PinButton s={s} label={sessionLabel(s, S.untitledSession)} />
             {/* 正在运行的终端不能隐藏，只能结束（×点两次）；结束之后才能隐藏。 */}
             {s.termId ? (
               <>
@@ -285,7 +284,7 @@ export function TicketTerminalTab({ ticket, term }: { ticket: TicketView; term: 
       <div className="terminals">
         {panes.map((id) => (
           <TerminalPane
-            key={id} termId={id} visible={id === active} hibernated={hibernationOf(ticket.sessions, id)}
+            key={id} termId={id} visible={id === active}
             onClose={() => closePane(id)} onResume={() => void open({ ticketKey: ticket.key, sessionId: id })}
           />
         ))}

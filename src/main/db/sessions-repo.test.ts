@@ -47,18 +47,6 @@ describe("SessionsRepo lesson sessions (lessons visibility task 7)", () => {
 describe("SessionsRepo hibernation (WS-M B)", () => {
   const row = (repo: SessionsRepo, id: string, at = 1) => repo.insertIfAbsent({ id, ticketKey: null, cwd: "/w", origin: "shipherd", createdAt: at });
 
-  it("marks, lists and clears a hibernated head", () => {
-    const { repo } = setup();
-    row(repo, "a");
-    row(repo, "b");
-    repo.setHibernated("a", 100, "ci", 2048.4);
-    expect(repo.get("a")).toMatchObject({ hibernatedAt: 100, hibernateReason: "ci", memKb: 2048, memAt: 100 });
-    expect(repo.listHibernated().map((s) => s.id)).toEqual(["a"]);
-    repo.clearHibernated("a");
-    expect(repo.get("a")).toMatchObject({ hibernatedAt: null, hibernateReason: null, memKb: 2048 });
-    expect(repo.listHibernated()).toEqual([]);
-  });
-
   it("setMemoryMany writes every session's reading in one go (BTL-275)", () => {
     const { repo } = setup();
     row(repo, "a");
@@ -67,23 +55,6 @@ describe("SessionsRepo hibernation (WS-M B)", () => {
     expect(repo.get("a")).toMatchObject({ memKb: 100, memAt: 7 });
     expect(repo.get("b")).toMatchObject({ memKb: 200, memAt: 7 });
     repo.setMemoryMany([]);
-  });
-
-  it("keeps the last memory reading when hibernating without one", () => {
-    const { repo } = setup();
-    row(repo, "a");
-    repo.setMemory("a", 900, 50);
-    repo.setHibernated("a", 100, "idle", null);
-    expect(repo.get("a")).toMatchObject({ memKb: 900, memAt: 50, hibernatedAt: 100 });
-  });
-
-  it("does not list a replaced id as hibernated", () => {
-    const { repo } = setup();
-    row(repo, "a");
-    row(repo, "b", 2);
-    repo.setHibernated("a", 100, "idle", null);
-    repo.setReplacedBy("a", "b", "clear");
-    expect(repo.listHibernated()).toEqual([]);
   });
 
   it("records and clears a wake error", () => {
@@ -95,20 +66,6 @@ describe("SessionsRepo hibernation (WS-M B)", () => {
     expect(repo.get("a")).toMatchObject({ wakeError: null, wakeErrorAt: null });
   });
 
-  it("pinned follows /clear and /resume to the new head", () => {
-    const { repo } = setup();
-    row(repo, "a");
-    row(repo, "b", 2);
-    row(repo, "c", 3);
-    repo.setPinned("a", true);
-    expect(repo.get("a")?.pinned).toBe(true);
-    repo.setReplacedBy("a", "b", "clear");
-    expect(repo.get("b")?.pinned).toBe(true);
-    repo.setReplacedBy("b", "c", "resume");
-    expect(repo.get("c")?.pinned).toBe(true);
-    repo.setPinned("c", false);
-    expect(repo.get("c")?.pinned).toBe(false);
-  });
 });
 
 describe("SessionsRepo.rootsOf", () => {
@@ -219,15 +176,6 @@ function legacyEpicSession(db: ReturnType<typeof memDb>, repo: SessionsRepo, id:
 }
 
 describe("SessionsRepo keeps the old epic sessions out (BTL-246)", () => {
-  it("does not list them as unclaimed, as conversation targets or as hibernated", () => {
-    const { db, repo } = setup();
-    legacyEpicSession(db, repo, "epic");
-    repo.insertIfAbsent({ id: "loose", ticketKey: null, cwd: "/w", origin: "discovered", createdAt: 100, lastActivityAt: 100 });
-    repo.setHibernated("epic", 100, "idle", null);
-    expect(repo.listUnclaimed(0).map((s) => s.id)).toEqual(["loose"]);
-    expect(repo.listConvTargets(0).map((s) => s.id)).toEqual([]);
-    expect(repo.listHibernated()).toEqual([]);
-  });
 
   it("keeps a new segment after /clear out too, and never makes it a coordinator or a feature's session", () => {
     const { db, repo } = setup();
@@ -335,9 +283,6 @@ describe("refresh-path query plans (BTL-265)", () => {
     expect(plan(`SELECT * FROM sessions WHERE ticket_key IN (SELECT value FROM json_each(?)) AND replaced_by IS NULL`, '["A"]')).toContain("sessions_ticket");
   });
 
-  it("listHibernated uses sessions_hibernated", () => {
-    expect(plan(`SELECT * FROM sessions WHERE hibernated_at IS NOT NULL AND replaced_by IS NULL AND epic_id IS NULL ORDER BY hibernated_at, id`)).toContain("sessions_hibernated");
-  });
 });
 
 describe("SessionsRepo.head (BTL-298)", () => {

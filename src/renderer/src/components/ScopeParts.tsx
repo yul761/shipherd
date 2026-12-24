@@ -2,8 +2,8 @@
 import { Fragment, memo, useState, type ReactNode } from "react";
 import { isCollapsed, setCollapsed } from "../local-prefs";
 import type { ScopeTurnRow, Turn, TurnBoard, TurnItem } from "../../../shared/turn";
-import { barSegments, cardKey, type RunningRow } from "../home-view";
-import { progressLine, scopeRowLine, slowestLine, whoLabel, type BlockGroup, type TicketRow } from "../scope-view";
+import { cardKey, type RunningRow } from "../home-view";
+import { progressLine, slowestLine, whoLabel, type BlockGroup, type TicketRow } from "../scope-view";
 import { S } from "../strings";
 import { turnSentence } from "../turn-text";
 import { turnTone } from "../turn-tone";
@@ -12,12 +12,6 @@ import type { TurnBoardState } from "./useTurnBoard";
 
 export function WhoTag({ turn }: { turn: Turn }) {
   return <span className={`who turn-tag turn-${turnTone(turn)}`}>{whoLabel(turn, S)}</span>;
-}
-
-export function ScopeBar({ bar, total }: { bar: ScopeTurnRow["bar"]; total: number }) {
-  const segs = barSegments(bar, total);
-  if (segs.length === 0) return null;
-  return <div className="turn-bar">{segs.map((s) => <i key={s.tone} className={`turn-${s.tone}`} style={{ width: `${s.pct}%` }} />)}</div>;
 }
 
 /** 「进行中」的一行：首页和范围页共用。 */
@@ -34,11 +28,9 @@ export const RunRow = memo(function RunRow({ row, onOpenTicket }: { row: Running
 });
 
 export function ScopeOverview(p: {
-  rows: ScopeTurnRow[]; total: ScopeTurnRow | null; youItems: TurnItem[]; kind: "feature"; emptyText: string;
-  cards: Omit<TurnCardProps, "item">; onOpenRow?: (id: number | string) => void; onCreate?: () => void;
-  /** feature 页：有 PR 的 ticket（ticketsWithPr）。没有 PR 的 ticket 行写「还没开 PR」，不写「0/1 合了」。 */
-  ticketsWithPr?: ReadonlySet<string>;
-  /** epic 页：epic 里的 feature（blockGroups）。有 feature 时按 feature 一组一行，代替 ticket 行。 */
+  hasTickets: boolean; total: ScopeTurnRow | null; youItems: TurnItem[]; kind: "feature"; emptyText: string;
+  cards: Omit<TurnCardProps, "item">; onCreate?: () => void;
+  /** epic 页：epic 里的 feature（blockGroups）。有 feature 时按 feature 一组一行。 */
   blocks?: BlockGroup[];
   onOpenTicket?: (key: string) => void;
 }) {
@@ -48,9 +40,9 @@ export function ScopeOverview(p: {
       {p.youItems.length === 0 ? <p className="muted">{S.lay.noYouHere}</p> : p.youItems.map((item) => <TurnCard key={cardKey(item)} item={item} {...p.cards} />)}
     </section>
   );
-  // 下面的行还没有统计时 total 是 0，行仍要显示。
+  // 统计还没出来时 total 是 0，有 ticket 就不说「还没有」。
   // 还没有 ticket 也可能轮到你（总控问了一句）：页签标着要你看，卡片就得在这里。
-  if (p.total === null || (p.total.total === 0 && p.rows.length === 0)) {
+  if (p.total === null || (p.total.total === 0 && !p.hasTickets)) {
     return (
       <div className="scope-overview">
         <p className="muted">{p.emptyText}</p>
@@ -64,19 +56,7 @@ export function ScopeOverview(p: {
       <p className="scope-progress">{progressLine(p.total, S)}</p>
       <p className="muted">{slowestLine(p.total.slowest, S)}</p>
       {you}
-      {p.blocks && p.blocks.some((g) => g.id !== null) ? (
-        <ScopeBlocks groups={p.blocks} onOpenTicket={p.onOpenTicket ?? (() => {})} />
-      ) : p.rows.length > 0 && (
-        <section className="scope-rows">
-          {p.rows.map((r) => (
-            <div key={`${r.kind}:${r.id}`} className="scope-row">
-              <button className="name" title={r.name} onClick={() => p.onOpenRow?.(r.id)}>{r.name}</button>
-              <span className="line muted">{scopeRowLine(r, p.ticketsWithPr, S)}</span>
-              <ScopeBar bar={r.bar} total={r.total} />
-            </div>
-          ))}
-        </section>
-      )}
+      {p.blocks && p.blocks.some((g) => g.id !== null) && <ScopeBlocks groups={p.blocks} onOpenTicket={p.onOpenTicket ?? (() => {})} />}
     </div>
   );
 }

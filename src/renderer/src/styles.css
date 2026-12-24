@@ -73,8 +73,6 @@ input, select { background: var(--bg); border: 1px solid var(--border); border-r
 .sidebar .nav, .sidebar .ticket, .sidebar .new-ticket { text-align: left; border-color: transparent; background: transparent; }
 .sidebar .active { background: var(--bg); border-color: var(--border); }
 .sidebar .ticket-groups { flex: 1; overflow-y: auto; }
-.sidebar .keep-awake { display: flex; align-items: center; gap: 6px; padding: 6px 8px; margin-top: 4px; border-top: 1px solid var(--border); color: var(--muted); font-size: 12px; cursor: pointer; }
-.sidebar .keep-awake.active { color: var(--accent); background: transparent; border-color: var(--border); font-weight: 600; }
 .sidebar h3 { margin: 12px 4px 4px; font-size: 11px; font-weight: 600; color: var(--muted); }
 .sidebar .ticket { display: flex; width: 100%; gap: 6px; align-items: baseline; }
 .sidebar .ticket .title { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -105,6 +103,10 @@ input, select { background: var(--bg); border: 1px solid var(--border); border-r
 .page-tabs-panel { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 8px 16px 10px; }
 .page-tabs-panel h3 { display: flex; gap: 8px; align-items: baseline; margin: 6px 0 4px; font-size: 12px; color: var(--muted); }
 .page-tabs-panel h3 .section-toggle { flex-shrink: 0; }
+/* epic「概况」页签：一节一节往下排。 */
+.feature-overview section { margin-top: 14px; }
+.feature-overview h3 span { font-weight: normal; }
+.feature-overview h3 .blocker { color: var(--danger); }
 .control-split { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; min-height: 0; position: relative; }
 /* Shipherd 总控页：分栏是 .ticket-page 的直接子元素，要自己长高到窗口底。 */
 .shipherd-page .control-split { flex: 1 1 auto; }
@@ -139,6 +141,7 @@ input, select { background: var(--bg); border: 1px solid var(--border); border-r
 .feature-brief p { margin: 4px 0 0; color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
 .summary-meta { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 12px; }
 .ticket-table { width: 100%; border-collapse: collapse; margin: 2px 0 8px; }
+.ticket-table th { text-align: left; padding: 0 6px 4px; }
 .ticket-table tr { cursor: pointer; }
 .ticket-table tr:hover { background: var(--panel); }
 .ticket-table td { padding: 5px 6px; border-top: 1px solid var(--border); vertical-align: top; }
@@ -179,12 +182,7 @@ button.link { border: none; background: transparent; padding: 0; color: inherit;
 .session-hide { padding: 0 6px; color: var(--muted); border-left: none; border-top-left-radius: 0; border-bottom-left-radius: 0; }
 .session-hide:hover { color: var(--text); }
 .session-hide.armed { color: var(--danger); white-space: nowrap; }
-.session.hibernated .label { color: var(--muted); }
-.session .hib-badge { color: var(--muted); border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; }
 .session .wake-error { color: var(--danger); font-weight: 600; }
-.session-pin { padding: 0 6px; border-left: none; border-radius: 0; opacity: 0.35; filter: grayscale(1); }
-.session-pin:hover { opacity: 0.8; }
-.session-pin.on { opacity: 1; filter: none; }
 .hidden-sessions button.armed { color: var(--danger); }
 .hidden-sessions .row { display: flex; gap: 8px; align-items: center; padding: 2px 0; }
 .repos-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 6px 16px; border-bottom: 1px solid var(--border); }
@@ -198,8 +196,9 @@ button.link { border: none; background: transparent; padding: 0; color: inherit;
 /* ticket「终端」页签：仓库条、session 条贴边（自带边距和分隔线），下面终端占满；内容超出时整个页签滚动，各条不被压扁。 */
 .page-tabs-panel.tab-panel-terminal { display: flex; flex-direction: column; padding: 0; }
 .tab-panel-terminal > * { flex-shrink: 0; }
-/* ticket「PR 详情」页签：阶段、CI · review · 风险 · 就绪、未处理的评论上下排。 */
+/* ticket 概况页的 PR 一节：阶段、CI · review · 风险 · 就绪、未处理的评论上下排。 */
 .ticket-pr section + section { margin-top: 12px; }
+.ticket-pr-summary { font-weight: normal; }
 .terminal-wrap { flex: 1; min-width: 0; flex-direction: column; background: #000; overflow: clip; }
 /* Chromium 默认会把 ，。（ 等标点量窄，实际却占满一格，后面的字和拼音框就错位；space-all 让它们按整格量。 */
 .terminal { flex: 1; min-height: 0; padding: 4px; text-spacing-trim: space-all; }
@@ -333,9 +332,9 @@ button.link { border: none; background: transparent; padding: 0; color: inherit;
 .day-list { margin: 4px 0 10px; padding-left: 20px; }
 textarea { font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; width: 100%; resize: vertical; }
 .mono { font-family: Menlo, Consolas, "Cascadia Mono", monospace; font-size: 12px; }
-/* ticket「记录」页签：交接记录、记忆两个小节并排，窄了改成上下。 */
-.ticket-log { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
-@media (max-width: 900px) { .ticket-log { grid-template-columns: 1fr; } }
+/* ticket 概况页自上而下摆；最下面的「记录」里状态记录、记忆也上下排。 */
+.ticket-overview { display: flex; flex-direction: column; gap: 14px; }
+.ticket-log { display: flex; flex-direction: column; gap: 12px; }
 .handoff-entry { padding: 8px 0; border-top: 1px solid var(--border); }
 .raw { white-space: pre-wrap; font-size: 12px; background: var(--panel); padding: 8px; border-radius: 6px; }
 .settings-section { margin-top: 24px; display: flex; flex-direction: column; gap: 12px; max-width: 760px; }
@@ -346,7 +345,6 @@ textarea { font: inherit; color: inherit; background: var(--bg); border: 1px sol
 .field .row { flex-wrap: wrap; gap: 12px; }
 label.inline { display: inline-flex; gap: 6px; align-items: center; }
 .probe { display: flex; flex-direction: column; gap: 4px; }
-
 
 .memory-panel { display: flex; flex-direction: column; gap: 10px; }
 .memory-section { display: flex; flex-direction: column; gap: 4px; }
@@ -386,7 +384,7 @@ p.inbox-reports { margin: 2px 0; }
 .messages-box { margin-top: 12px; }
 .messages-box > summary { cursor: pointer; color: var(--muted); }
 
-/* PR 阶段（ticket 页「PR 详情」的「阶段」小节）：边框和底色用 --ok / --accent / --danger，字用 --stage-*（浅色更深，styles-contrast.test.ts 查对比度）。 */
+/* PR 阶段（ticket 概况页 PR 一节的「阶段」小节）：边框和底色用 --ok / --accent / --danger，字用 --stage-*（浅色更深，styles-contrast.test.ts 查对比度）。 */
 .pr-stages { display: flex; flex-direction: column; gap: 10px; }
 .pr-steps { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .pr-repo-name { font-weight: 600; margin-right: 4px; }
@@ -413,7 +411,6 @@ button.danger { border-color: var(--danger); color: var(--danger); }
 .policy-table { width: 100%; border-collapse: collapse; margin: 4px 0 10px; }
 .policy-table th, .policy-table td { text-align: left; padding: 3px 6px; border-bottom: 1px solid var(--border); vertical-align: top; }
 .policy-table th { font-size: 11px; color: var(--muted); font-weight: 600; }
-.policy-table td.policy-key code { font-size: 11px; }
 .policy-table input { width: 7em; }
 .policy-group { margin: 10px 0 2px; font-size: 12px; }
 
@@ -421,25 +418,8 @@ button.danger { border-color: var(--danger); color: var(--danger); }
 
 /* 设置页的 tab。 */
 .settings-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); margin-bottom: 12px; }
-/* 设置 › 高级：默认收起的分组。 */
-.adv-groups > .muted { margin-bottom: 8px; }
-.adv-group { border-bottom: 1px solid var(--border); }
-.adv-group-head { display: flex; gap: 8px; align-items: baseline; width: 100%; padding: 10px 4px; border: none; border-radius: 0; background: transparent; color: var(--text); font-size: 14px; font-weight: 600; text-align: left; }
-.adv-group-head:hover { background: var(--panel); }
-.adv-group-caret { color: var(--muted); width: 1em; }
-.adv-group-body { padding: 0 4px 16px 24px; }
-/* 设置 › 功能：每个 3.0 功能一行。 */
-.feature-list { display: flex; flex-direction: column; }
+/* 侧栏的 feature 行。 */
 .feature-row { padding: 10px 0; border-bottom: 1px solid var(--border); }
-.feature-row > p { margin: 4px 0 0 24px; }
-.feature-row > button.link { margin: 4px 0 0 24px; color: var(--accent); font-size: 12px; }
-.feature-head { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
-.feature-title { font-weight: 600; }
-.feature-head > span.feature-title { padding-left: 24px; }
-.feature-new { padding: 0 6px; border-radius: 8px; background: var(--panel); color: var(--muted); font-size: 11px; }
-.feature-partial { color: var(--muted); font-size: 12px; }
-.feature-actions { display: inline-flex; gap: 6px; margin-left: auto; }
-.feature-elsewhere { color: var(--danger); font-size: 12px; }
 /* 首页空状态（FirstRunHome）：三种开工方式和主流程。 */
 .first-run { max-width: 760px; }
 .first-run h1 { margin: 0 0 8px; font-size: 22px; }
@@ -458,12 +438,9 @@ button.danger { border-color: var(--danger); color: var(--danger); }
 .first-run-node.you .first-run-box { border-color: var(--accent); color: var(--accent); font-weight: 600; }
 .first-run-note { color: var(--muted); font-size: 11px; font-weight: normal; }
 .first-run-defaults { font-size: 13px; }
-.first-run-defaults button.link { color: var(--accent); }
 .wizard-stuck button.link { color: var(--accent); }
 .session-limit { display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .session-limit[data-testid="session-switched"] { flex-wrap: nowrap; white-space: nowrap; flex: none; font-size: 12px; }
-.perf-tips { margin: 4px 0 0; padding-left: 18px; color: var(--muted); font-size: 12.5px; }
-.perf-tips li { margin: 3px 0; }
 .segmented { display: inline-flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
 .segmented button { border: none; border-radius: 0; background: transparent; padding: 2px 10px; }
 .segmented button.active { background: var(--accent); color: var(--bg); }
@@ -485,17 +462,11 @@ button.danger { border-color: var(--danger); color: var(--danger); }
 .message.status-queued .badge { color: var(--muted); }
 .message.status-delivered .badge, .message.status-replied .badge { color: var(--ok); }
 
-/* 对外动作（契约 4.8，ws-b）。 */
-.external-action { margin: 4px 0; }
-
-/* 打断与通知（ws-j） */
+/* 权限档案、替你做的选择（ws-j） */
 ul.plain { list-style: none; padding-left: 0; margin: 4px 0; }
 ul.plain > li { margin: 6px 0; overflow-wrap: anywhere; }
 .profile-repo { margin: 8px 0 12px; }
-.interrupt-settings .field-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 4px 0; }
 .auto-choices .pre-wrap { white-space: pre-wrap; }
-.notify-log td { padding: 2px 8px 2px 0; vertical-align: top; overflow-wrap: anywhere; }
-.notify-log tr.notify-quiet, .notify-log tr.notify-filtered { color: var(--muted); }
 
 /* 谁该动的标签、圆点和进度条（UI 重做 §5.1）。 */
 .turn-tag { display: inline-block; font-size: 11px; padding: 1px 6px; border-radius: 4px; white-space: nowrap; }
@@ -540,11 +511,10 @@ ul.plain > li { margin: 6px 0; overflow-wrap: anywhere; }
 .sidebar .ticket.feature .key { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sidebar .ticket .turn-dot { margin-left: auto; align-self: center; }
 .sidebar .ticket .cnt { flex-shrink: 0; font-size: 11px; font-weight: 600; color: var(--turn-ask); }
-.sidebar h3.nav-group { margin: 10px 4px 2px; }
 
-/* 全部工作（UI 重做第 2 层）：名字单行省略，完整的在 title 里；进度条占满一格。 */
-.all-work-actions { margin: 8px 0 12px; }
-.all-work-actions .spacer { flex: 1; }
+/* 首页的入口和全部工作表：名字单行省略，完整的在 title 里；进度条占满一格。 */
+.home-actions { margin: 8px 0 12px; }
+.home-actions .spacer { flex: 1; }
 .all-work-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
 .all-work-table th { text-align: left; font-weight: 600; font-size: 12px; color: var(--muted); padding: 4px 8px; border-bottom: 1px solid var(--border); }
 .all-work-table td { padding: 6px 8px; border-bottom: 1px solid var(--border); vertical-align: middle; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -556,7 +526,6 @@ ul.plain > li { margin: 6px 0; overflow-wrap: anywhere; }
 .all-work-table .row-name .title { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .all-work-table .row-name { display: flex; gap: 0.4em; max-width: 100%; overflow: hidden; white-space: nowrap; border: none; background: transparent; padding: 0; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .all-work-table .row-name:hover { text-decoration: underline; }
-.all-work-more { margin-top: 20px; }
 
 /* 首页卡片（UI 重做第 2 层）：标签、一句话和位置、按钮一行排开；位置单行省略，窄窗口时按钮换到下一行。 */
 .turn-card { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 12px; min-width: 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); margin-bottom: 8px; }
@@ -576,13 +545,9 @@ ul.plain > li { margin: 6px 0; overflow-wrap: anywhere; }
 .home-top p { margin-top: 0; }
 .home-failed { padding: 12px; border: 1px solid var(--border); border-radius: 8px; }
 .home-cards { margin: 12px 0 20px; }
-.home-scopes, .home-running, .home-more-fold { margin-top: 16px; }
-.home-scope { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.6fr) minmax(80px, 1fr) auto; align-items: center; gap: 12px; padding: 6px 8px; border-bottom: 1px solid var(--border); }
-.home-scope > button.name { background: transparent; border: none; padding: 0; text-align: left; font-weight: 600; cursor: pointer; }
-.home-scope .name, .home-scope .line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.home-work, .home-running, .home-more-fold { margin-top: 16px; }
 .home-run { display: grid; grid-template-columns: 90px auto minmax(0, 1fr) auto; align-items: center; gap: 10px; width: 100%; text-align: left; padding: 4px 8px; background: transparent; border: none; border-radius: 0; }
 .home-run .sentence { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-@media (max-width: 640px) { .home-scope { grid-template-columns: minmax(0, 1fr) 80px; } .home-scope .line, .home-scope .who { display: none; } }
 .ticket-home { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .ticket-home-state { display: flex; align-items: baseline; gap: 8px; margin: 0; }
 .ticket-home h3 { margin: 0 0 4px; font-size: 12px; color: var(--muted); }
@@ -626,7 +591,6 @@ ul.plain > li { margin: 6px 0; overflow-wrap: anywhere; }
 /* 发送反馈（BTL-254） */
 .modal.feedback-dialog.wide { width: min(760px, calc(100vw - 48px)); }
 .feedback-preview { max-height: 50vh; overflow: auto; margin: 0; padding: 8px; font-size: 11px; white-space: pre-wrap; word-break: break-all; border: 1px solid var(--border); border-radius: 6px; user-select: text; }
-
 
 /* 工作流程（BTL-273） */
 .workflow-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 0; }

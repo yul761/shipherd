@@ -13,12 +13,6 @@ import { perfOp } from "../diag/perf-stats";
 /** feature 记忆的 remember 工具：约定广播（BTL-245）的来源。 */
 export const REMEMBER_TOOL = "mcp__shipherd-feature__remember";
 
-/**
- * 计划 3 任务 1 的实测（Ruling P3-R1）：--setting-sources user 下本地级（~/.claude.json 里按目录记录的）MCP 会不会丢。
- * 会丢时为 true：把它导出成 --mcp-config 文件挂回去。
- */
-export const INCLUDE_LOCAL_SCOPE = true;
-
 export interface ProjectMcpPaths {
   /** Claude Code 的全局配置，只读。 */
   claudeJson: string;
@@ -31,7 +25,6 @@ export interface ProjectMcpPaths {
 
 type Json = Record<string, unknown>;
 const isObject = (v: unknown): v is Json => !!v && typeof v === "object" && !Array.isArray(v);
-const isServerMap = (v: unknown): v is Json => isObject(v) && Object.keys(v).length > 0;
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
 
 /** 仓库里的文件（仓库的人能写）：不读符号链接、不读非普通文件，限制大小，免得被 /dev/zero 之类卡住主进程。 */
@@ -345,51 +338,8 @@ function writePrivate(file: string, content: Json): void {
   }
 }
 
-const fileKey = (cwd: string, kind: string): string => `${kind}-${createHash("sha1").update(cwd).digest("hex").slice(0, 12)}.json`;
-
 /**
- * 后台运行要额外挂上的 --mcp-config 文件，全部生成在 mcpDir 下（权限 0600，里面可能有 token）：
- * - 仓库 .mcp.json 里用户已在 Claude Code 里批准的 server（仓库内容由仓库的人控制，未批准、被禁用的不挂）；
- * - INCLUDE_LOCAL_SCOPE 时，~/.claude.json 里这个目录的本地级 MCP（用户自己写的）。
- * 任何一步失败都记日志并跳过那一项，不抛错。
- */
-export function projectMcpConfigs(cwd: string, p: ProjectMcpPaths): string[] {
-  const out: string[] = [];
-  sweepStaleTmp(p.mcpDir);
-  const claudeJson = readUserJson(p.claudeJson, p.log);
-  const localRaw = INCLUDE_LOCAL_SCOPE ? projectEntry(cwd, claudeJson)?.mcpServers : undefined;
-  const local = isServerMap(localRaw) ? localRaw : undefined;
-  try {
-    const declared = readJson(join(cwd, ".mcp.json"), p.log, { repo: true })?.mcpServers;
-    if (isServerMap(declared)) {
-      const a = approvals(cwd, claudeJson, p);
-      // 同名时本地级（用户自己写的）优先，丢掉仓库的那一项。
-      const allowed = Object.fromEntries(
-        Object.entries(declared).filter(([name]) => mcpjsonServerApproved(name, a) && !(local && name in local)),
-      );
-      if (isServerMap(allowed)) {
-        const file = join(p.mcpDir, fileKey(cwd, "project"));
-        writePrivate(file, { mcpServers: allowed });
-        out.push(file);
-      }
-    }
-  } catch (e) {
-    p.log?.(`project MCP: skipping project-scope servers (${errTag(e)})`);
-  }
-  if (local) {
-    try {
-      const file = join(p.mcpDir, fileKey(cwd, "local"));
-      writePrivate(file, { mcpServers: local });
-      out.push(file);
-    } catch (e) {
-      p.log?.(`project MCP: skipping local-scope servers (${errTag(e)})`);
-    }
-  }
-  return out;
-}
-
-/**
- * Shipherd 打开的交互 session 用的 --settings 文件。仓库 .mcp.json 的审批和后台运行（projectMcpConfigs）同一条规则（BTL-262）：
+ * Shipherd 打开的交互 session 用的 --settings 文件。仓库 .mcp.json 的审批（BTL-262）：
  * 用户在这些目录（session 的目录、仓库主目录）的可信来源里批准过的 server 写进 enabledMcpjsonServers，worktree 是新目录也不用再问；
  * 用户自己设了 enableAllProjectMcpServers 才写它；禁用过的写进 disabledMcpjsonServers（禁用优先）。
  * 谁都没批准过的不写，交给 Claude Code 自己逐个询问：clone 来的仓库过了文件夹信任，也不能不经用户同意就跑 .mcp.json 里的命令。

@@ -144,12 +144,12 @@ describe("execHeadlessJson models and cost", () => {
   it("each task uses its own model, and the usage row carries the task and this run's cost", async () => {
     const { d, argv, reports } = runner(() => ({ ok: true, result: result() }));
     await execHeadlessJson(d, { ...lo, task: "needs_you" });
-    await execHeadlessJson(d, { ...lo, task: "handoff_refresh" });
+    await execHeadlessJson(d, { ...lo, task: "conv_qa" });
     await execHeadlessJson(d, lo);
     await execHeadlessJson(d, { ...o, args: ["-p"], sessionModel: "opus" });
     expect(argv).toEqual([
       ["-p", "--model", "haiku", "--output-format", "json"],
-      ["-p", "--model", "sonnet", "--output-format", "json"],
+      ["-p", "--model", "haiku", "--output-format", "json"],
       ["-p", "--output-format", "json"],
       ["-p", "--model", "opus"],
     ]);

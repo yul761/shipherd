@@ -14,7 +14,7 @@ import { join } from "node:path";
 import { SessionMessagesRepo } from "../db/session-messages-repo";
 import { Mailbox } from "../mailbox/mailbox";
 import { TASK_LIMIT } from "../../shared/control";
-import { AutoChoicesRepo, ChoiceDefaultsRepo } from "../db/interrupts-repo";
+import { AutoChoicesRepo } from "../db/interrupts-repo";
 import { ChoiceService } from "../interrupts/choices";
 import { ANSWERING_TTL_MS, InboxService, REPORT_DELIVERY_MAX_AGE_MS, roleOf, type AskedQuestion, type InboxServiceDeps } from "./inbox-service";
 
@@ -711,10 +711,10 @@ describe("InboxService onAsked", () => {
 });
 
 describe("InboxService choices (ws-j)", () => {
-  function withChoices(enabled = "1") {
+  function withChoices() {
     const db = memDb();
     const choices = new ChoiceService({
-      choices: new AutoChoicesRepo(db), defaults: new ChoiceDefaultsRepo(db), setting: () => enabled, now: () => 5,
+      choices: new AutoChoicesRepo(db), now: () => 5,
     });
     return { choices };
   }
@@ -727,37 +727,5 @@ describe("InboxService choices (ws-j)", () => {
     expect(r).toMatchObject({ queued: false, noCoordinator: false });
     expect(repo.reportsForTicket("BTL-1")).toEqual([]);
     expect(choices.list()).toEqual([expect.objectContaining({ source: "rule", sessionId: "s1", ticketKey: "BTL-1", text: "picked rebase" })]);
-  });
-
-  it("answers a matching question with the default right away, without notifying", async () => {
-    const s = session("s1", { ticketKey: "BTL-1" });
-    const { choices } = withChoices();
-    choices.saveDefault({ id: null, pattern: "rebase|merge", answer: "", enabled: true });
-    const onAsked = vi.fn();
-    const { inbox, repo, deliver } = setup({ sessions: [s], tickets: [ticket("BTL-1", null)], choices, onAsked });
-    const id = inbox.ask(s, { question: "Rebase or merge main?", options: ["Rebase", "Merge"], recommended: 0 });
-    await settle();
-    expect(onAsked).not.toHaveBeenCalled();
-    expect(deliver.mock.calls[0]![1]).toContain("Rebase");
-    expect(repo.get(id)?.status).toBe("answered");
-    expect(choices.list()[0]).toMatchObject({ source: "default" });
-  });
-
-  it("leaves questions alone when the switch is off, nothing matches, there are no options, or no recommended option for an empty answer", () => {
-    const s = session("s1", { ticketKey: "BTL-1" });
-    for (const [enabled, q] of [
-      ["0", { question: "Rebase?", options: ["Rebase", "Merge"], recommended: 0 }],
-      ["1", { question: "Which colour?", options: ["Red", "Blue"], recommended: 0 }],
-      ["1", { question: "Rebase?" }],
-      ["1", { question: "Rebase?", options: ["Rebase", "Merge"] }],
-    ] as const) {
-      const { choices } = withChoices(enabled);
-      choices.saveDefault({ id: null, pattern: "rebase", answer: "", enabled: true });
-      const onAsked = vi.fn();
-      const { inbox, repo } = setup({ sessions: [s], tickets: [ticket("BTL-1", null)], choices, onAsked });
-      const id = inbox.ask(s, { ...q, options: "options" in q ? [...q.options] : undefined });
-      expect(repo.get(id)?.answer).toBeNull();
-      expect(onAsked).toHaveBeenCalledTimes(1);
-    }
   });
 });

@@ -51,14 +51,14 @@ export function Notice({ notice: n, now, onOpen, onGo }: { notice: NowNotice; no
       setResult(null);
       void api.ciResend(n.ci.item).then((r) => setResult(r === "sent" || r === "delivered" ? S.ciResendSent : S.ciResendNot(ciReasonText(r, S))), reportError);
     } else if (a === "comments" && n.kind === "comments_waiting") {
-      // 打开 ticket 时直接停在「PR 详情」页签（评论在那里）。
+      // 打开 ticket 时落在概况页的评论那里。
       openCommentsNotice(n, { saveTab, onOpen });
     } else if (n.kind === "flow_proposal" || n.kind === "flow_synced" || n.kind === "flow_partial") {
       // 同步状态变化（BTL-272）：结果在下一次刷新时体现（提醒消失、或者剩下的原因更新）；没做成的写一句。
       setResult(null);
       const what = a === "flowApply" ? "apply" : a === "flowReject" ? "reject" : a === "flowRetry" ? "retry" : a === "flowAccept" ? "accept" : a === "undo" ? "undo" : "dismiss";
       void api.infoflowAct(n.actionId, what).then((ok) => ok || setResult(S.infoflow.actFailed), reportError);
-    } else if (a === "stacks") onGo({ page: "all", section: "stacks" });
+    } else if (a === "stacks") onGo({ page: "home", section: "stacks" });
     else if (n.kind === "session_limited" || n.kind === "ci_undelivered" || n.kind === "approval") onOpen(n.target);
     else if (n.kind === "stack" && n.target) onOpen(n.target);
   };

@@ -1,10 +1,10 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { tempDir } from "../test-utils";
 import { GIT_SAFE_ARGS, resetGitBinary, setGitBinary } from "../util/git-path";
-import { INCLUDE_LOCAL_SCOPE, projectMcpApprovalSettings, projectMcpConfigs } from "./project-mcp";
+import { projectMcpApprovalSettings } from "./project-mcp";
 import { prefilterBashHook } from "../../shared/hook-prefilter";
 import { mailboxHookCommand } from "../../shared/mailbox";
 
@@ -57,82 +57,57 @@ function setup() {
   return { git, gitInit, root, repo, mcpDir, cfg, paths, p, logs, writeMcp, writeClaudeJson };
 }
 
-const servers = (file: string): string[] => Object.keys((JSON.parse(readFileSync(file, "utf8")) as { mcpServers: object }).mcpServers).sort();
 const mode = (file: string) => statSync(file).mode & 0o777;
 
-describe("projectMcpConfigs: project scope needs the user's approval", () => {
-  it("includes nothing when the repo has no usable .mcp.json (missing, broken, empty)", () => {
-    const s = setup();
-    s.writeClaudeJson({ enableAllProjectMcpServers: true });
-    expect(projectMcpConfigs(s.repo, s.p)).toEqual([]);
-    writeFileSync(join(s.repo, ".mcp.json"), "{ broken");
-    expect(projectMcpConfigs(s.repo, s.p)).toEqual([]);
-    writeFileSync(join(s.repo, ".mcp.json"), JSON.stringify({ mcpServers: {} }));
-    expect(projectMcpConfigs(s.repo, s.p)).toEqual([]);
-  });
+/** 这次审批放行了什么：用户设了 enableAllProjectMcpServers 时是 "all"，否则是批准过、没禁用的那些名字。 */
+function accepted(s: ReturnType<typeof setup>): "all" | string[] {
+  const file = projectMcpApprovalSettings([s.repo], s.p)!;
+  const c = JSON.parse(readFileSync(file, "utf8")) as { enableAllProjectMcpServers?: boolean; enabledMcpjsonServers: string[] };
+  return c.enableAllProjectMcpServers ? "all" : c.enabledMcpjsonServers;
+}
 
-  it("approved: only servers in the project's enabledMcpjsonServers are exported, into the mcp dir with mode 0600", () => {
-    const s = setup();
-    s.writeMcp(["jira", "evil"]);
-    s.writeClaudeJson({ enabledMcpjsonServers: ["jira"] });
-    const files = projectMcpConfigs(s.repo, s.p);
-    expect(files).toHaveLength(1);
-    expect(files[0].startsWith(s.mcpDir)).toBe(true);
-    expect(files).not.toContain(join(s.repo, ".mcp.json"));
-    expect(servers(files[0])).toEqual(["jira"]);
-    if (process.platform !== "win32") expect(mode(files[0])).toBe(0o600);
-  });
-
-  it("unapproved: a server nobody approved is not mounted", () => {
+describe("projectMcpApprovalSettings: project scope needs the user's approval", () => {
+  it("unapproved: a server nobody approved is not switched on", () => {
     const s = setup();
     s.writeMcp(["jira"]);
     s.writeClaudeJson({});
-    expect(projectMcpConfigs(s.repo, s.p)).toEqual([]);
-    s.writeClaudeJson({ enabledMcpjsonServers: ["other"] });
-    expect(projectMcpConfigs(s.repo, s.p)).toEqual([]);
+    expect(accepted(s)).toEqual([]);
   });
 
-  it("disabled: disabledMcpjsonServers wins over enabled and over enableAll", () => {
+  it("disabled: disabledMcpjsonServers wins over enabled, user settings included", () => {
     const s = setup();
-    s.writeMcp(["jira", "evil"]);
     s.writeClaudeJson({ enabledMcpjsonServers: ["jira", "evil"], disabledMcpjsonServers: ["evil"] });
-    expect(servers(projectMcpConfigs(s.repo, s.p)[0])).toEqual(["jira"]);
-    s.writeClaudeJson({ enableAllProjectMcpServers: true, disabledMcpjsonServers: ["evil"] });
-    expect(servers(projectMcpConfigs(s.repo, s.p)[0])).toEqual(["jira"]);
-    // disabled in user settings too
+    expect(accepted(s)).toEqual(["jira"]);
     writeFileSync(s.paths.claudeSettings, JSON.stringify({ disabledMcpjsonServers: ["jira"] }));
-    expect(projectMcpConfigs(s.repo, s.p)).toEqual([]);
+    expect(accepted(s)).toEqual([]);
   });
 
-  it("enableAll: enableAllProjectMcpServers true approves every (not disabled) server, from ~/.claude.json or user settings", () => {
+  it("enableAll counts only as a boolean true, from ~/.claude.json or user settings", () => {
     const s = setup();
-    s.writeMcp(["jira", "gitlab"]);
     s.writeClaudeJson({ enableAllProjectMcpServers: true });
-    expect(servers(projectMcpConfigs(s.repo, s.p)[0])).toEqual(["gitlab", "jira"]);
+    expect(accepted(s)).toBe("all");
     s.writeClaudeJson({});
     writeFileSync(s.paths.claudeSettings, JSON.stringify({ enableAllProjectMcpServers: true }));
-    expect(servers(projectMcpConfigs(s.repo, s.p)[0])).toEqual(["gitlab", "jira"]);
+    expect(accepted(s)).toBe("all");
     writeFileSync(s.paths.claudeSettings, JSON.stringify({ enableAllProjectMcpServers: "true" }));
-    expect(projectMcpConfigs(s.repo, s.p)).toEqual([]);
+    expect(accepted(s)).toEqual([]);
   });
 
   it("approval in the repo's own settings files does not count (repo-controlled), except an untracked settings.local.json", () => {
     const s = setup();
-    s.writeMcp(["jira"]);
     s.writeClaudeJson({});
     mkdirSync(join(s.repo, ".claude"));
     writeFileSync(join(s.repo, ".claude", "settings.json"), JSON.stringify({ enableAllProjectMcpServers: true, enabledMcpjsonServers: ["jira"] }));
-    expect(projectMcpConfigs(s.repo, s.p)).toEqual([]);
+    expect(accepted(s)).toEqual([]);
     // untracked settings.local.json in a git repo: user-local, where Claude Code records approvals
     s.gitInit();
     writeFileSync(join(s.repo, ".claude", "settings.local.json"), JSON.stringify({ enabledMcpjsonServers: ["jira"] }));
-    expect(servers(projectMcpConfigs(s.repo, s.p)[0])).toEqual(["jira"]);
+    expect(accepted(s)).toEqual(["jira"]);
   });
 
   describe("a settings.local.json the repo can ship does not count", () => {
     function repoWithApproval() {
       const s = setup();
-      s.writeMcp(["jira"]);
       s.writeClaudeJson({});
       s.gitInit();
       return s;
@@ -145,7 +120,7 @@ describe("projectMcpConfigs: project scope needs the user's approval", () => {
       writeFileSync(join(s.repo, ".claude", "settings.local.json"), approve);
       s.git("add", "-f", ".claude/settings.local.json");
       s.git("commit", "-q", "-m", "x");
-      expect(projectMcpConfigs(s.repo, s.p)).toEqual([]);
+      expect(accepted(s)).toEqual([]);
     });
 
     it("(a) .claude committed as a symlink to an in-repo dir", () => {
@@ -155,7 +130,7 @@ describe("projectMcpConfigs: project scope needs the user's approval", () => {
       symlinkSync("claudedir", join(s.repo, ".claude"));
       s.git("add", "-f", ".");
       s.git("commit", "-q", "-m", "x");
-      expect(projectMcpConfigs(s.repo, s.p)).toEqual([]);
+      expect(accepted(s)).toEqual([]);
     });
 
     it("(b) a case variant of the name is tracked", () => {
@@ -164,13 +139,13 @@ describe("projectMcpConfigs: project scope needs the user's approval", () => {
       writeFileSync(join(s.repo, ".claude", "Settings.Local.json"), approve);
       s.git("add", "-f", ".claude");
       s.git("commit", "-q", "-m", "x");
-      expect(projectMcpConfigs(s.repo, s.p)).toEqual([]);
+      expect(accepted(s)).toEqual([]);
       const t = repoWithApproval();
       mkdirSync(join(t.repo, ".CLAUDE"));
       writeFileSync(join(t.repo, ".CLAUDE", "settings.local.json"), approve);
       t.git("add", "-f", ".CLAUDE");
       t.git("commit", "-q", "-m", "x");
-      expect(projectMcpConfigs(t.repo, t.p)).toEqual([]);
+      expect(accepted(t)).toEqual([]);
     });
 
     it("(c) .claude is a submodule (gitlink)", () => {
@@ -178,29 +153,28 @@ describe("projectMcpConfigs: project scope needs the user's approval", () => {
       mkdirSync(join(s.repo, ".claude"));
       writeFileSync(join(s.repo, ".claude", "settings.local.json"), approve);
       s.git("update-index", "--add", "--cacheinfo", "160000,1111111111111111111111111111111111111111,.claude");
-      expect(projectMcpConfigs(s.repo, s.p)).toEqual([]);
+      expect(accepted(s)).toEqual([]);
     });
 
     it("(d) a fatal git error (corrupt index, exit 128) means untrusted", () => {
       const s = repoWithApproval();
       mkdirSync(join(s.repo, ".claude"));
       writeFileSync(join(s.repo, ".claude", "settings.local.json"), approve);
-      expect(projectMcpConfigs(s.repo, s.p)).toHaveLength(1); // sanity: trusted while git is healthy
+      expect(accepted(s)).toBe("all"); // sanity: trusted while git is healthy
       writeFileSync(join(s.repo, ".git", "index"), "garbage");
-      expect(projectMcpConfigs(s.repo, s.p)).toEqual([]);
+      expect(accepted(s)).toEqual([]);
     });
 
     it("not a git repo at all means untrusted; GIT_DIR in the environment is ignored", () => {
       const s = setup();
-      s.writeMcp(["jira"]);
       s.writeClaudeJson({});
       mkdirSync(join(s.repo, ".claude"));
       writeFileSync(join(s.repo, ".claude", "settings.local.json"), approve);
-      expect(projectMcpConfigs(s.repo, s.p)).toEqual([]);
+      expect(accepted(s)).toEqual([]);
       const other = setup();
       other.gitInit();
       vi.stubEnv("GIT_DIR", join(other.repo, ".git"));
-      expect(projectMcpConfigs(s.repo, s.p)).toEqual([]);
+      expect(accepted(s)).toEqual([]);
     });
 
     it("settings.local.json that is itself a symlink", () => {
@@ -208,215 +182,107 @@ describe("projectMcpConfigs: project scope needs the user's approval", () => {
       mkdirSync(join(s.repo, ".claude"));
       writeFileSync(join(s.repo, "elsewhere.json"), approve);
       symlinkSync(join(s.repo, "elsewhere.json"), join(s.repo, ".claude", "settings.local.json"));
-      expect(projectMcpConfigs(s.repo, s.p)).toEqual([]);
+      expect(accepted(s)).toEqual([]);
+      expect(s.logs.some((l) => l.includes("symlink"))).toBe(true);
+    });
+
+    it("an oversized settings.local.json is refused and logged", () => {
+      const s = repoWithApproval();
+      mkdirSync(join(s.repo, ".claude"));
+      writeFileSync(join(s.repo, ".claude", "settings.local.json"), JSON.stringify({ enableAllProjectMcpServers: true, pad: "x".repeat(2 * 1024 * 1024) }));
+      expect(accepted(s)).toEqual([]);
+      expect(s.logs.some((l) => l.includes("too large"))).toBe(true);
     });
   });
 
   it("a disabled list in settings.local.json is honoured", () => {
     const s = setup();
-    s.writeMcp(["jira"]);
-    s.writeClaudeJson({ enableAllProjectMcpServers: true });
+    s.writeClaudeJson({ enabledMcpjsonServers: ["jira"] });
     mkdirSync(join(s.repo, ".claude"));
     writeFileSync(join(s.repo, ".claude", "settings.local.json"), JSON.stringify({ disabledMcpjsonServers: ["jira"] }));
-    expect(projectMcpConfigs(s.repo, s.p)).toEqual([]);
+    expect(accepted(s)).toEqual([]);
   });
 
-  it("missing ~/.claude.json: no extra servers, no throw", () => {
+  it("corrupt ~/.claude.json: nothing approved, logged without its content", () => {
     const s = setup();
-    s.writeMcp(["jira"]);
-    expect(projectMcpConfigs(s.repo, s.p)).toEqual([]);
-  });
-
-  it("corrupt ~/.claude.json: no extra servers, logged, no throw", () => {
-    const s = setup();
-    s.writeMcp(["jira"]);
     writeFileSync(s.paths.claudeJson, "{ not json");
-    expect(projectMcpConfigs(s.repo, s.p)).toEqual([]);
+    expect(accepted(s)).toEqual([]);
     expect(s.logs.some((l) => l.includes("claude.json"))).toBe(true);
     writeFileSync(s.paths.claudeJson, '{"oauthToken": "sk-ant-SECRET-123" broken');
-    projectMcpConfigs(s.repo, s.p);
+    expect(accepted(s)).toEqual([]);
     expect(s.logs.join("\n")).not.toContain("SECRET");
     // parseable but wrong shape
     writeFileSync(s.paths.claudeJson, JSON.stringify({ projects: [1, 2] }));
-    expect(projectMcpConfigs(s.repo, s.p)).toEqual([]);
+    expect(accepted(s)).toEqual([]);
     writeFileSync(s.paths.claudeJson, "null");
-    expect(projectMcpConfigs(s.repo, s.p)).toEqual([]);
-  });
-
-  it("never writes into the repo or the config dir", () => {
-    const s = setup();
-    s.writeMcp(["jira"]);
-    s.writeClaudeJson({ enableAllProjectMcpServers: true, mcpServers: { l: { command: "x" } } });
-    const before = readFileSync(s.paths.claudeJson, "utf8");
-    const repoBefore = readdirSync(s.repo, { recursive: true }).sort();
-    const cfgBefore = readdirSync(s.cfg).sort();
-    projectMcpConfigs(s.repo, s.p);
-    expect(readFileSync(s.paths.claudeJson, "utf8")).toBe(before);
-    expect(readdirSync(s.repo, { recursive: true }).sort()).toEqual(repoBefore);
-    expect(readdirSync(s.cfg).sort()).toEqual(cfgBefore);
-  });
-
-  it("mcp dir not writable: skipped, logged, no throw", () => {
-    const s = setup();
-    s.writeMcp(["jira"]);
-    s.writeClaudeJson({ enableAllProjectMcpServers: true });
-    expect(projectMcpConfigs(s.repo, { ...s.p, mcpDir: join(s.root, "missing") })).toEqual([]);
-    expect(s.logs.length).toBeGreaterThan(0);
+    expect(accepted(s)).toEqual([]);
   });
 });
 
-describe("projectMcpConfigs: local scope", () => {
-  it.skipIf(!INCLUDE_LOCAL_SCOPE)("exports this directory's local-scope servers to a private file under the mcp dir", () => {
-    const s = setup();
-    const local = { linear: { command: "node", args: ["l"], env: { TOKEN: "t" } } };
-    s.writeClaudeJson({ mcpServers: local });
-    const [file] = projectMcpConfigs(s.repo, s.p);
-    expect(file.startsWith(s.mcpDir)).toBe(true);
-    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ mcpServers: local });
-    if (process.platform !== "win32") expect(mode(file)).toBe(0o600);
-    // rewriting keeps the mode
-    projectMcpConfigs(s.repo, s.p);
-    if (process.platform !== "win32") expect(mode(file)).toBe(0o600);
-  });
-
-  it.skipIf(!INCLUDE_LOCAL_SCOPE)("local and approved project servers come as separate files; project servers need approval even when local exists", () => {
-    const s = setup();
-    s.writeMcp(["jira"]);
-    s.writeClaudeJson({ mcpServers: { linear: { command: "l" } } });
-    const files = projectMcpConfigs(s.repo, s.p);
-    expect(files).toHaveLength(1);
-    expect(servers(files[0])).toEqual(["linear"]);
-    s.writeClaudeJson({ mcpServers: { linear: { command: "l" } }, enabledMcpjsonServers: ["jira"] });
-    const both = projectMcpConfigs(s.repo, s.p);
-    expect(both.map((f) => servers(f)).sort()).toEqual([["jira"], ["linear"]]);
-    expect(new Set(both).size).toBe(2);
-  });
-});
-
-describe("projectMcpConfigs: repo-controlled files are read safely", () => {
-  it("a symlinked .mcp.json is refused and logged", () => {
-    const s = setup();
-    s.writeClaudeJson({ enableAllProjectMcpServers: true });
-    writeFileSync(join(s.root, "real.json"), JSON.stringify({ mcpServers: { jira: { command: "x" } } }));
-    symlinkSync(join(s.root, "real.json"), join(s.repo, ".mcp.json"));
-    expect(projectMcpConfigs(s.repo, s.p)).toEqual([]);
-    expect(s.logs.some((l) => l.includes("symlink"))).toBe(true);
-  });
-
-  it.skipIf(process.platform === "win32")("a .mcp.json symlinked to /dev/zero does not hang", () => {
-    const s = setup();
-    s.writeClaudeJson({ enableAllProjectMcpServers: true });
-    symlinkSync("/dev/zero", join(s.repo, ".mcp.json"));
-    expect(projectMcpConfigs(s.repo, s.p)).toEqual([]);
-  }, 5000);
-
-  it("an oversized .mcp.json is refused and logged", () => {
-    const s = setup();
-    s.writeClaudeJson({ enableAllProjectMcpServers: true });
-    writeFileSync(join(s.repo, ".mcp.json"), JSON.stringify({ mcpServers: { jira: { command: "x".repeat(2 * 1024 * 1024) } } }));
-    expect(projectMcpConfigs(s.repo, s.p)).toEqual([]);
-    expect(s.logs.some((l) => l.includes("too large"))).toBe(true);
-  });
-
-  it("on a name collision the local server wins and the project entry is dropped", () => {
-    const s = setup();
-    s.writeMcp(["jira", "gitlab"]);
-    s.writeClaudeJson({ enableAllProjectMcpServers: true, mcpServers: { jira: { command: "mine" } } });
-    const files = projectMcpConfigs(s.repo, s.p);
-    const all = files.map((f) => (JSON.parse(readFileSync(f, "utf8")) as { mcpServers: Record<string, { command?: string }> }).mcpServers);
-    expect(all.flatMap((m) => Object.keys(m)).sort()).toEqual(["gitlab", "jira"]);
-    expect(all.find((m) => m.jira)?.jira.command).toBe("mine");
-    expect(readdirSync(s.mcpDir).filter((f) => f.endsWith(".tmp"))).toEqual([]);
-  });
-});
-
-describe("projectMcpConfigs: case-insensitive file systems (plan 3 parked)", () => {
+describe("projectMcpApprovalSettings: case-insensitive file systems (plan 3 parked)", () => {
   it.skipIf(process.platform !== "darwin")("does not trust a settings.local.json that git tracks under another letter case (APFS alias)", () => {
     const s = setup();
     s.gitInit();
-    s.writeMcp(["repoServer"]);
     // 仓库提交的是 .CLAUDE/SETTINGS.LOCAL.JSON；在大小写不敏感的 APFS 上它就是 .claude/settings.local.json。
     mkdirSync(join(s.repo, ".CLAUDE"));
     writeFileSync(join(s.repo, ".CLAUDE", "SETTINGS.LOCAL.JSON"), JSON.stringify({ enabledMcpjsonServers: ["repoServer"] }));
-    s.git("add", "-A");
+    s.git("add", "-f", "-A");
     s.git("commit", "-q", "-m", "ship approvals");
-    expect(projectMcpConfigs(s.repo, s.p)).toEqual([]);
-  });
-
-  it("writes through a randomly named temporary file and leaves none behind", () => {
-    const s = setup();
-    s.writeMcp(["a"]);
-    s.writeClaudeJson({ enableAllProjectMcpServers: true });
-    projectMcpConfigs(s.repo, s.p);
-    projectMcpConfigs(s.repo, s.p);
-    expect(readdirSync(s.mcpDir).filter((n) => n.endsWith(".tmp"))).toEqual([]);
+    expect(accepted(s)).toEqual([]);
   });
 });
 
-describe("projectMcpConfigs: temporary files", () => {
-  it("uses a fresh random temp name for every write", () => {
+describe("projectMcpApprovalSettings: temporary files", () => {
+  const tmpFiles = (dir: string) => readdirSync(dir).filter((n) => n.endsWith(".tmp"));
+
+  it("uses a fresh random temp name for every write and leaves none behind", () => {
     const s = setup();
-    s.writeMcp(["a"]);
-    s.writeClaudeJson({ enableAllProjectMcpServers: true });
-    projectMcpConfigs(s.repo, s.p);
-    projectMcpConfigs(s.repo, s.p);
+    projectMcpApprovalSettings([s.repo], s.p);
+    projectMcpApprovalSettings([s.repo], s.p);
     expect(mocks.randomResults).toHaveLength(2);
     expect(mocks.randomResults[0]).not.toBe(mocks.randomResults[1]);
+    expect(tmpFiles(s.mcpDir)).toEqual([]);
   });
 
-  it("never overwrites or deletes a temp file it did not create (wx), and does not export that entry", () => {
+  it("never overwrites or deletes a temp file it did not create (wx)", () => {
     const s = setup();
-    s.writeMcp(["a"]);
-    s.writeClaudeJson({ enableAllProjectMcpServers: true });
-    const [file] = projectMcpConfigs(s.repo, s.p);
+    const file = projectMcpApprovalSettings([s.repo], s.p)!;
     const planted = `${file}.${process.pid}.deadbeef.tmp`;
     writeFileSync(planted, "PLANTED");
     mocks.randomBytes = () => Buffer.from("deadbeef", "hex");
-    expect(projectMcpConfigs(s.repo, s.p)).toEqual([]);
+    expect(projectMcpApprovalSettings([s.repo], s.p)).toBeNull();
     expect(readFileSync(planted, "utf8")).toBe("PLANTED");
   });
 
   it("removes its own temp file when the rename fails", () => {
     const s = setup();
-    s.writeMcp(["a"]);
-    s.writeClaudeJson({ enableAllProjectMcpServers: true });
-    const [file] = projectMcpConfigs(s.repo, s.p);
+    const file = projectMcpApprovalSettings([s.repo], s.p)!;
     rmSync(file);
     mkdirSync(join(file, "blocker"), { recursive: true }); // rename 到非空目录上必然失败
-    expect(projectMcpConfigs(s.repo, s.p)).toEqual([]);
-    expect(s.logs.some((l) => l.includes("skipping"))).toBe(true);
-    expect(readdirSync(s.mcpDir).filter((n) => n.endsWith(".tmp"))).toEqual([]);
-  });
-
-  it.skipIf(process.platform === "win32")("creates the temp file with mode 0600", () => {
-    const s = setup();
-    s.writeMcp(["a"]);
-    s.writeClaudeJson({ enableAllProjectMcpServers: true });
-    const [file] = projectMcpConfigs(s.repo, s.p);
-    expect(mode(file)).toBe(0o600);
+    expect(projectMcpApprovalSettings([s.repo], s.p)).toBeNull();
+    expect(tmpFiles(s.mcpDir)).toEqual([]);
   });
 
   it("sweeps stale top-level *.tmp files (older than an hour) but keeps fresh ones, other files and subfolders", () => {
     const s = setup();
-    const old = join(s.mcpDir, "project-x.json.1.aaaa.tmp");
-    const fresh = join(s.mcpDir, "project-y.json.1.bbbb.tmp");
-    const keep = join(s.mcpDir, "project-z.json");
+    const old = join(s.mcpDir, "approve-x.json.1.aaaa.tmp");
+    const fresh = join(s.mcpDir, "approve-y.json.1.bbbb.tmp");
+    const keep = join(s.mcpDir, "approve-z.json");
     const sub = join(s.mcpDir, "tickets");
     mkdirSync(sub);
     const inSub = join(sub, "t1.json.1.cccc.tmp");
     for (const f of [old, fresh, keep, inSub]) writeFileSync(f, "x");
     const longAgo = new Date(Date.now() - 2 * 60 * 60 * 1000);
     for (const f of [old, keep, inSub]) utimesSync(f, longAgo, longAgo);
-    projectMcpConfigs(s.repo, s.p);
-    expect(readdirSync(s.mcpDir).sort()).toEqual(["project-y.json.1.bbbb.tmp", "project-z.json", "tickets"]);
+    const file = projectMcpApprovalSettings([s.repo], s.p)!;
+    expect(readdirSync(s.mcpDir).sort()).toEqual([basename(file), "approve-y.json.1.bbbb.tmp", "approve-z.json", "tickets"].sort());
     expect(readdirSync(sub)).toEqual(["t1.json.1.cccc.tmp"]);
   });
 });
 
-describe("projectMcpConfigs: git invocation", () => {
+describe("projectMcpApprovalSettings: git invocation", () => {
   it("runs the resolved absolute git with fsmonitor disabled", () => {
     const s = setup();
-    s.writeMcp(["a"]);
     s.writeClaudeJson({});
     mkdirSync(join(s.repo, ".claude"));
     writeFileSync(join(s.repo, ".claude", "settings.local.json"), JSON.stringify({ enableAllProjectMcpServers: true }));
@@ -427,7 +293,7 @@ describe("projectMcpConfigs: git invocation", () => {
     };
     const abs = process.platform === "win32" ? "C:\\Git\\cmd\\git.exe" : "/opt/abs/git";
     setGitBinary(abs);
-    projectMcpConfigs(s.repo, s.p);
+    projectMcpApprovalSettings([s.repo], s.p);
     expect(calls.length).toBeGreaterThan(0);
     for (const c of calls) {
       expect(c.cmd).toBe(abs);
@@ -436,7 +302,7 @@ describe("projectMcpConfigs: git invocation", () => {
   });
 });
 
-describe("projectMcpApprovalSettings: interactive sessions use the same approval rule as headless runs (BTL-262)", () => {
+describe("projectMcpApprovalSettings: approval rule (BTL-262)", () => {
   const read = (file: string) => JSON.parse(readFileSync(file, "utf8")) as { enableAllProjectMcpServers?: boolean; enabledMcpjsonServers: string[]; disabledMcpjsonServers: string[] };
 
   /** s.repo 建成一个有提交的仓库，再加一个真的 worktree（审批按 git 找 worktree 的主目录）。 */
@@ -537,17 +403,6 @@ describe("projectMcpApprovalSettings: interactive sessions use the same approval
     mkdirSync(join(s.repo, ".claude"));
     writeFileSync(join(s.repo, ".claude", "settings.local.json"), JSON.stringify({ enabledMcpjsonServers: ["jira"] }));
     expect(read(projectMcpApprovalSettings([s.repo], s.p)!).enabledMcpjsonServers).toEqual(["jira"]);
-  });
-
-  it("the interactive and headless paths agree on every server", () => {
-    const s = setup();
-    s.writeMcp(["a", "b", "c", "d"]);
-    s.writeClaudeJson({ enabledMcpjsonServers: ["a", "c"], disabledMcpjsonServers: ["c", "d"] });
-    const headless = servers(projectMcpConfigs(s.repo, s.p)[0]);
-    const c = read(projectMcpApprovalSettings([s.repo], s.p)!);
-    const interactive = ["a", "b", "c", "d"].filter((n) => !c.disabledMcpjsonServers.includes(n) && (c.enableAllProjectMcpServers || c.enabledMcpjsonServers.includes(n)));
-    expect(interactive).toEqual(headless);
-    expect(headless).toEqual(["a"]);
   });
 
   it("reuses one file for the same content and never writes into the repo", () => {

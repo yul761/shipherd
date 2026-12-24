@@ -40,7 +40,7 @@ export interface DigestRole {
   /** epic:<id> 或 shipherd。 */
   role: string;
   caller: BrainCaller;
-  /** 现在担着这个角色的总控（head）：和信息流给总控发要点同一个选法（开着或休眠的优先，都没有就是最近的那个）。 */
+  /** 现在担着这个角色的总控（head）：和信息流给总控发要点同一个选法（开着的优先，都没有就是最近的那个）。 */
   to: string;
   featureId: number | null;
   /** 这个角色第一个总控建起来的时间：还没有游标时从这一刻开始收。 */
@@ -117,7 +117,7 @@ export function roleOfSession(h: RoleSession | null): string | null {
 /**
  * 现在有哪些总控角色、各由谁担着：每个 epic、全局，选得出总控收件人的才算。
  * 收件人用 infoflowLookups 的 coordinators.coordinator / shipherd：沿替换链取 head、不要用户关掉（×）的，
- * 开着或休眠的优先，都没有就是最近的那个）。since 是这个角色最早的总控建起来的时间。
+ * 开着的优先，都没有就是最近的那个）。since 是这个角色最早的总控建起来的时间。
  */
 export function digestRoles(d: {
   features: readonly number[];

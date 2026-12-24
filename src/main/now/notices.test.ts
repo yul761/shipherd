@@ -18,10 +18,6 @@ describe("buildNotices", () => {
     expect(buildNotices({ availability: view({ state: "limited", current: h, retryAt: 5000 }) })).toEqual([{ kind: "claude_limited", hit: h, retryAt: 5000 }]);
   });
 
-  it("adds a notice while the shared MCP hub cannot start (WS-M H)", () => {
-    expect(buildNotices({ availability: view(), sharedMcpError: "exited (1)" })).toEqual([{ kind: "shared_mcp_failed", error: "exited (1)" }]);
-    expect(buildNotices({ availability: view(), sharedMcpError: null })).toEqual([]);
-  });
 });
 
 describe("ciNotices", () => {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ScopeTurnRow, Turn, TurnItem } from "../../shared/turn";
-import { blockGroups, flatGroup, prTag, progressLine, scopeBoardView, scopeRowLine, scopeTotal, slowestLine, ticketRows, ticketsWithPr, whoLabel } from "./scope-view";
+import { blockGroups, flatGroup, prTag, progressLine, scopeBoardView, scopeTotal, slowestLine, ticketRows, whoLabel } from "./scope-view";
 import { runningRows } from "./home-view";
 import { buildTurnBoard, type BoardInput, type BoardPr, type BoardTicket, type LooseItem } from "../../main/turn/turn-board";
 import { STRINGS } from "./strings";
@@ -178,22 +178,6 @@ describe("scopeBoardView (feature overview and running tab)", () => {
   });
 });
 
-describe("scopeRowLine / ticketsWithPr", () => {
-  it("a ticket with no PR says so; tickets with PRs and feature rows count merged", () => {
-    const withPr = ticketsWithPr([item("K-2", ext, { repo: "app", number: 1 }), item("K-3", agent, null), { ...item("K-4", ext, null), ticketKey: null }]);
-    expect([...withPr]).toEqual(["K-2"]);
-    expect(scopeRowLine({ kind: "ticket", id: "K-3", merged: 0, closed: 0, total: 1 }, withPr, S)).toBe("还没开 PR");
-    expect(scopeRowLine({ kind: "ticket", id: "K-2", merged: 0, closed: 0, total: 1 }, withPr, S)).toBe("0/1 合了");
-    expect(scopeRowLine({ kind: "feature", id: 3, merged: 1, closed: 0, total: 2 }, withPr, S)).toBe("1/2 合了");
-    expect(scopeRowLine({ kind: "ticket", id: "K-3", merged: 0, closed: 0, total: 1 }, withPr, SE)).toBe("No PR yet");
-  });
-  it("a ticket with no PR that is done (its bar is all green) says merged, not that it has no PR yet", () => {
-    expect(scopeRowLine({ kind: "ticket", id: "K-5", merged: 1, closed: 0, total: 1 }, new Set(), S)).toBe(S.turn.done);
-    expect(scopeRowLine({ kind: "ticket", id: "K-5", merged: 1, closed: 0, total: 1 }, new Set(), SE)).toBe(SE.turn.done);
-    expect(scopeRowLine({ kind: "ticket", id: "K-5", merged: 0, closed: 0, total: 1 }, new Set(), S)).toBe(S.lay.noPrYet);
-  });
-});
-
 describe("the renderer takes the ticket's turn from main (one state algorithm)", () => {
   // PR 在等 review、session 在干活、还有一条孤儿提问（head 已经不在 known 里，主进程放在 moreAsks）。
   const NOW = 1_000_000;
@@ -266,7 +250,6 @@ describe("closed tickets (BTL-270)", () => {
     expect(flatGroup(rows)).toEqual([expect.objectContaining({ merged: 1, closed: 1, total: 3 })]);
     expect(S.lay.featureCard(1, 3, 1)).toBe("1/3 合了 · 关了 1");
     expect(SE.lay.featureCard(1, 3, 1)).toBe("1/3 merged · 1 closed");
-    expect(scopeRowLine({ kind: "ticket", id: "C-1", merged: 0, closed: 1, total: 1 }, new Set(), S)).toBe(S.turn.closed);
     expect(progressLine({ total: 3, merged: 1, closed: 1, youCount: 0 }, S)).toBe("3 个里合了 1 个、关了 1 个 · 没有事轮到你");
   });
 });

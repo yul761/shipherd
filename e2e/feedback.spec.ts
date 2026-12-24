@@ -78,7 +78,7 @@ test("attached diagnostics are redacted, shown first, then saved to Downloads an
   await stubShell(app, downloads);
 
   // 设置 › 关于里的同一个按钮。
-  await openSettingsTab(page, "about");
+  await openSettingsTab(page, "basic");
   await page.getByTestId("feedback-open").click();
   await expect(page.getByTestId("feedback-kind-bug")).toBeChecked();
   await page.getByTestId("feedback-attach").check();

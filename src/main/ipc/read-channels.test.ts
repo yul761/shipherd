@@ -4,13 +4,13 @@ import { IPC } from "../../shared/ipc";
 
 describe("isReadChannel", () => {
   it("knows the refresh burst's channels are reads", () => {
-    for (const c of [IPC.ticketsList, IPC.featuresList, IPC.nowView, IPC.turnBoard, IPC.sessionsLimits, IPC.healthGet, IPC.loopPolicyGet, IPC.memUsageHistory, IPC.sessionsUnclaimed, IPC.sessionsUnclaimedCount]) {
+    for (const c of [IPC.ticketsList, IPC.featuresList, IPC.nowView, IPC.turnBoard, IPC.sessionsLimits, IPC.healthGet, IPC.interruptsState, IPC.memUsageHistory, IPC.sessionsUnclaimed, IPC.sessionsUnclaimedCount]) {
       expect(isReadChannel(c), c).toBe(true);
     }
   });
 
   it("treats writes as writes", () => {
-    for (const c of [IPC.ticketsCreate, IPC.ticketsArchive, IPC.ticketsSetStatus, IPC.settingsSet, IPC.loopPolicySet, IPC.turnSendToAgent, IPC.ptyKill, IPC.convSend]) {
+    for (const c of [IPC.ticketsCreate, IPC.ticketsArchive, IPC.ticketsSetStatus, IPC.settingsSet, IPC.interruptsAct, IPC.turnSendToAgent, IPC.ptyKill, IPC.convSend]) {
       expect(isReadChannel(c), c).toBe(false);
     }
   });
@@ -20,7 +20,7 @@ describe("isReadChannel", () => {
     expect(isReadChannel(IPC.sessionsRefresh)).toBe(false);
   });
 
-  it("the effect page and the other getters pages refetch are reads: pages refetch them on every data push (BTL-298 follow-up 7)", () => {
-    for (const c of [IPC.loopEffect, IPC.settingsFeaturePolicy, IPC.workflowTicket, IPC.workflowFeature]) expect(isReadChannel(c), c).toBe(true);
+  it("the getters pages refetch are reads: pages refetch them on every data push (BTL-298 follow-up 7)", () => {
+    for (const c of [IPC.workflowTicket, IPC.workflowFeature]) expect(isReadChannel(c), c).toBe(true);
   });
 });

@@ -63,6 +63,10 @@ describe("shipherd-sessions MCP server", () => {
     expect(existsSync(bad.requestsDir) ? readdirSync(bad.requestsDir).filter((n) => n.endsWith(".json")) : []).toHaveLength(0);
   });
 
+  it("tool descriptions no longer list the removed hibernated wake state (BTL-317)", () => {
+    for (const tools of [FEATURE_TOOLS, FEATURE_TOOLS_EN, SHIPHERD_TOOLS, SHIPHERD_TOOLS_EN]) expect(JSON.stringify(tools)).not.toMatch(/hibernat|休眠/);
+  });
+
   it("start_session descriptions tell the coordinator to put only the task in task, the rest in memory", () => {
     const zh = [FEATURE_TOOLS].map((t) => t.find((x) => x.name === "start_session")!.description);
     const en = [FEATURE_TOOLS_EN].map((t) => t.find((x) => x.name === "start_session")!.description);
@@ -497,14 +501,8 @@ describe("ask_user and report for every Shipherd session (BTL-190 2+3)", () => {
     }
   });
 
-  it("passes a valid recommended option and choice reports, and drops an out-of-range recommendation (ws-j)", async () => {
+  it("passes choice reports", async () => {
     const { server, answer } = setup(2000, { ticketKey: "P-1" });
-    const ask = callTool(server, "ask_user", { question: "Which?", options: ["A", "B"], recommended: 1 });
-    expect(await answer({ v: 1, ok: true, value: { id: 1 } })).toEqual({ v: 1, ticketKey: "P-1", from: "boss", op: "ask_user", question: "Which?", options: ["A", "B"], recommended: 1 });
-    await ask;
-    const bad = callTool(server, "ask_user", { question: "Which?", options: ["A", "B"], recommended: 2 });
-    expect(await answer({ v: 1, ok: true, value: { id: 2 } })).toEqual({ v: 1, ticketKey: "P-1", from: "boss", op: "ask_user", question: "Which?", options: ["A", "B"] });
-    await bad;
     const rep = callTool(server, "report", { text: "picked A", kind: "choice" });
     expect(await answer({ v: 1, ok: true, value: {} })).toEqual({ v: 1, ticketKey: "P-1", from: "boss", op: "report", text: "picked A", kind: "choice" });
     await rep;

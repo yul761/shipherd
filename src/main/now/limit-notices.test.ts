@@ -8,10 +8,10 @@ const claude = { kind: "claude_limited" as const, hit: {} as never, retryAt: nul
 
 describe("withLimitNotices", () => {
   it("one card for the incident, replacing the generic Claude-limited one", () => {
-    const out = withLimitNotices({ models: ["opus"], sessions: [s, boss], resetsAt: 9, at: 1 }, [], () => null, [claude, { kind: "shared_mcp_failed" } as never]);
+    const out = withLimitNotices({ models: ["opus"], sessions: [s, boss], resetsAt: 9, at: 1 }, [], () => null, [claude, { kind: "flow_capped" } as never]);
     expect(out).toEqual([
       { kind: "limit_blocked", models: ["opus"], titles: ["BTL-1", "Epic"], sessionIds: ["a", "b"], resetsAt: 9, at: 1, target: s.target },
-      { kind: "shared_mcp_failed" } as never,
+      { kind: "flow_capped" } as never,
     ]);
   });
 

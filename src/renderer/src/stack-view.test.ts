@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { StackLayerView, StackPolicyView, StackView } from "../../shared/stacks";
-import { layerActions, lastRunLines, parseStackInput, stackAutoRebaseNote, stackKeyKind, stackNoticeText, stackOverridesFromDraft, stackShown } from "./stack-view";
+import type { StackLayerView, StackView } from "../../shared/stacks";
+import { layerActions, lastRunLines, stackAutoRebaseNote, stackNoticeText } from "./stack-view";
 import { STRINGS } from "./strings";
 
 const layer = (id: number, state: StackLayerView["state"]): StackLayerView => ({
@@ -137,31 +137,5 @@ describe("stack view (workstream K)", () => {
       expect(stackAutoRebaseNote(s, S)).toBeNull();
       expect(stackAutoRebaseNote({ ...s, autoRebase: false }, S)).toBe(S.sk.autoRebaseOff);
     }
-  });
-
-  it("parses policy input by key kind", () => {
-    expect(stackKeyKind("autoRebase")).toEqual({ kind: "bool" });
-    expect(stackKeyKind("mergeMethod")).toMatchObject({ kind: "enum" });
-    expect(stackKeyKind("behindDays")).toEqual({ kind: "int", min: 1, max: 365 });
-    expect(stackKeyKind("draftLabel")).toEqual({ kind: "text" });
-    expect(parseStackInput("autoRebase", "true")).toEqual({ ok: true, value: true });
-    expect(parseStackInput("behindDays", " 7 ")).toEqual({ ok: true, value: 7 });
-    expect(parseStackInput("behindDays", "0")).toEqual({ ok: false, code: "bad_int" });
-    expect(parseStackInput("draftLabel", "a,b")).toEqual({ ok: false, code: "bad_label" });
-    expect(parseStackInput("overview", "")).toEqual({ ok: true, value: null });
-  });
-
-  it("builds the whole layer from overrides and the draft", () => {
-    const view: StackPolicyView = {
-      scope: { kind: "global" },
-      keys: [
-        { key: "autoRebase", effective: true, origin: { kind: "global" }, set: true, override: true },
-        { key: "behindDays", effective: 3, origin: { kind: "default" }, set: false, override: null },
-      ],
-    };
-    expect(stackOverridesFromDraft(view, {})).toEqual({ ok: true, overrides: { autoRebase: true }, changed: false });
-    expect(stackOverridesFromDraft(view, { autoRebase: "", behindDays: "5" })).toEqual({ ok: true, overrides: { behindDays: 5 }, changed: true });
-    expect(stackOverridesFromDraft(view, { behindDays: "x" })).toEqual({ ok: false, key: "behindDays", code: "bad_int" });
-    expect(stackShown({ key: "mergeMethod", effective: "auto" }, STRINGS.zh)).toBe(STRINGS.zh.sk.option.auto);
   });
 });

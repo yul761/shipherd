@@ -2,7 +2,7 @@ import type { Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { S } from "../src/renderer/src/strings";
-import { completeWizard, expect, type FakeGhFixture, ghCalls, ghReadPr, makeGitRepo, newButton, openAllWorkMore, openSettingsGroup, setGlobalFastWorkflow, type PrViewFixture, terminalText, test, unsupportedGhCalls, openTicketTab } from "./fixtures";
+import { completeWizard, expect, type FakeGhFixture, ghCalls, ghReadPr, makeGitRepo, newButton, openHomeMore, openSettingsTab, setGlobalFastWorkflow, type PrViewFixture, terminalText, test, unsupportedGhCalls, openTicketTab, turnOnSwitches } from "./fixtures";
 
 const git = (cwd: string, ...a: string[]): string =>
   execFileSync("git", ["-c", "user.name=e2e", "-c", "user.email=e2e@example.com", "-c", "commit.gpgsign=false", ...a], { cwd, encoding: "utf8" }).trim();
@@ -40,20 +40,6 @@ async function newTicket(page: Page, key: string, repo: string): Promise<void> {
   await page.getByRole("radio", { name: S.worktree, exact: true }).check();
   await page.getByRole("button", { name: S.create, exact: true }).click();
   await expect(page.getByRole("heading", { name: key, exact: true })).toBeVisible();
-}
-
-/** 设置 →「栈」：全局这一层打开 autoRebase，再打开栈要用的对外动作。 */
-async function enableStacks(page: Page, external: readonly string[]): Promise<void> {
-  await openSettingsGroup(page, "stacks");
-  const editor = page.getByTestId("stack-policy-editor");
-  await editor.getByTestId("stack-input-autoRebase").selectOption("true");
-  await editor.getByTestId("stack-save").click();
-  await expect(editor.getByTestId("stack-message")).toHaveText(S.lp.saved);
-  for (const kind of external) {
-    const box = page.getByTestId(`stack-external-${kind}`);
-    await box.check();
-    await expect(box).toBeChecked();
-  }
 }
 
 /**
@@ -95,9 +81,9 @@ test("when the bottom of a stack merges, the stack is rebased and the next layer
   await openTicketTab(page, "terminal");
   await page.getByRole("button", { name: `+ ${S.newSession}`, exact: true }).click();
   await expect.poll(() => terminalText(page)).toContain("fake claude ready");
-  await enableStacks(page, ["force_push", "pr_open"]);
+  await turnOnSwitches(page, ["external-force_push", "external-pr_open", "stack-autoRebase"]);
 
-  await openAllWorkMore(page);
+  await openHomeMore(page);
   const stacks = page.getByTestId("managed-stacks");
   await expect(stacks.getByTestId(`stack-layer-${B1}-state`)).toHaveText(S.sk.state.ready, { timeout: 60_000 });
   await expect(stacks.getByTestId(`stack-layer-${B2}-state`)).toHaveText(S.sk.state.draft);
@@ -117,7 +103,7 @@ test("when the bottom of a stack merges, the stack is rebased and the next layer
   await page.locator(".terminal-wrap:visible .xterm").click();
   await page.keyboard.type("merged?");
   await page.keyboard.press("Enter");
-  await openAllWorkMore(page);
+  await openHomeMore(page);
 
   // E2E-2 rebase 到新的 main 上（只剩自己的一个提交），推上去了。
   await expect.poll(() => git(bare, "rev-parse", `${B2}~1`), { timeout: 60_000 }).toBe(main);
@@ -131,4 +117,23 @@ test("when the bottom of a stack merges, the stack is rebased and the next layer
   await expect(stacks.getByTestId(`stack-layer-${B1}-state`)).toHaveText(S.sk.state.merged);
   await expect(stacks.getByTestId(`stack-layer-${B2}-state`)).toHaveText(S.sk.state.ready);
   expect(unsupportedGhCalls(s)).toEqual([]);
+});
+
+test("every outward-action and rebase switch under Workflow can be turned on and off, and stays", async ({ makeSandbox, launch }) => {
+  const s = makeSandbox();
+  const { page } = await launch(s);
+  await completeWizard(page, s);
+  const ids = [
+    "comment_reply", "comment_resolve", "pr_review_request", "ci_rerun", "branch_push", "force_push", "pr_open", "pr_title_edit", "pr_description_edit", "pr_label",
+  ].map((k) => `external-${k}`).concat("stack-overview", "stack-autoRebase");
+  await turnOnSwitches(page, ids);
+  const switches = page.getByTestId("action-switches");
+  // 换一页再回来：读的是存下来的值。
+  await openSettingsTab(page, "basic");
+  await openSettingsTab(page, "workflow");
+  for (const id of ids) await expect(switches.getByTestId(id)).toBeChecked();
+  for (const id of ids) {
+    await switches.getByTestId(id).click();
+    await expect(switches.getByTestId(id)).not.toBeChecked();
+  }
 });

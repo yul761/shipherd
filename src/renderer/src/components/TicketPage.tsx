@@ -7,14 +7,15 @@ import { reportError } from "../errors";
 import { repoWhere } from "../repos";
 import { ticketRows } from "../scope-view";
 import { S, STATUS_LABEL } from "../strings";
+import { showPr } from "../pr-focus";
 import type { TicketTab } from "../ticket-tabs";
 import { convFocusRoot, conversationSessions, ticketLanding } from "../ticket-view";
 import { ConversationTab } from "./ConversationTab";
-import { hibernationOf } from "./HibernateParts";
 import { PageTabs } from "./PageTabs";
 import { TicketHomeTab } from "./TicketHome";
-import { TicketLogTab } from "./TicketLogTab";
-import { TicketPrTab } from "./TicketPrTab";
+import { TicketDod } from "./TicketDod";
+import { TicketPr } from "./TicketPr";
+import { TicketRecords } from "./TicketRecords";
 import { TerminalPane } from "./TerminalPane";
 import { TicketTerminalTab, useTicketTerminals, type TicketTerminals } from "./TicketTerminalTab";
 import { TitleDialog } from "./TitleDialog";
@@ -39,7 +40,7 @@ interface Props {
   onOpenFeature?: (id: number) => void;
 }
 
-/** ticket 页（UI 重做第 3 层，spec §5.3）：标题栏下五个页签——概况、对话、终端、PR 详情、记录。 */
+/** ticket 页（UI 重做第 3 层，spec §5.3）：标题栏下三个页签——概况（含 PR 和记录）、终端、对话。 */
 export function TicketPage({ ticket, onArchived, initialOpen = null, onInitialOpenDone, landing, onFix, feature = null, onOpenFeature }: Props) {
   // 终端状态留在页面里：切到别的页签再回来，终端从快照重建，不丢。
   const term = useTicketTerminals(ticket);
@@ -73,9 +74,10 @@ export function TicketPage({ ticket, onArchived, initialOpen = null, onInitialOp
   useEffect(() => {
     if (!landing || landed.current) return;
     landed.current = true;
-    const { tab, terminal: to, conversation } = ticketLanding(landing, ticket.sessions, term.panesRef.current);
+    const { tab, terminal: to, conversation, pr } = ticketLanding(landing, ticket.sessions, term.panesRef.current);
     if (conversation !== null) setConvFocus((f) => ({ sessionId: conversation, n: (f?.n ?? 0) + 1 }));
     goTab(tab);
+    if (pr) showPr(ticket.key);
     // 落在终端：顺手切到（或恢复）轮到你的那个 session。
     if (to === null) return;
     if ("activate" in to) term.setActive(to.activate);
@@ -144,20 +146,25 @@ export function TicketPage({ ticket, onArchived, initialOpen = null, onInitialOp
         tabs={[
           {
             id: "overview", label: S.lay.tabOverview, className: row !== null && (row.turn.owner === "you" || row.asks.length > 0) ? "attention" : undefined,
-            content: <TicketHomeTab ticket={ticket} onGoTab={goTab} onFix={onFix} answered={answered} onAnswered={(id, text) => setAnswered((m) => ({ ...m, [id]: text }))} busy={askBusy} onBusy={setAskBusy}
-              onStartSession={() => {
-                // 开在第一个仓库里，切到终端页签（分支不对等提示也在那里）。
-                goTab("terminal");
-                if (ticket.repos[0]) void term.open({ ticketKey: ticket.key, repoId: ticket.repos[0].id });
-              }} />,
+            content: (
+              <div className="ticket-overview">
+                <TicketHomeTab ticket={ticket} onGoTab={goTab} onFix={onFix} answered={answered} onAnswered={(id, text) => setAnswered((m) => ({ ...m, [id]: text }))} busy={askBusy} onBusy={setAskBusy}
+                  onStartSession={() => {
+                    // 开在第一个仓库里，切到终端页签（分支不对等提示也在那里）。
+                    goTab("terminal");
+                    if (ticket.repos[0]) void term.open({ ticketKey: ticket.key, repoId: ticket.repos[0].id });
+                  }} />
+                <TicketDod ticketKey={ticket.key} />
+                <TicketPr key={ticket.key} ticketKey={ticket.key} />
+                <TicketRecords ticketKey={ticket.key} />
+              </div>
+            ),
           },
+          { id: "terminal", label: S.lay.tabTerminal, content: <TicketTerminalTab ticket={ticket} term={term} /> },
           {
             id: "conversation", label: S.lay.tabConversation,
             content: <ConversationSlot ticket={ticket} focus={convFocus} renderTerminal={(id) => <SideTerminal ticket={ticket} term={term} sessionId={id} onGoTab={goTab} />} />,
           },
-          { id: "terminal", label: S.lay.tabTerminal, content: <TicketTerminalTab ticket={ticket} term={term} /> },
-          { id: "pr", label: S.lay.tabPr, content: <TicketPrTab ticketKey={ticket.key} /> },
-          { id: "log", label: S.lay.tabLog, content: <TicketLogTab ticketKey={ticket.key} /> },
         ]}
       />
     </div>
@@ -182,7 +189,7 @@ function ConversationSlot({ ticket, focus, renderTerminal }: {
 }
 
 /**
- * 对话 tab「并排显示终端」的左边：同一个 TerminalPane（同终端 tab 一样的 termId、休眠、关闭和恢复），状态是 TicketPage 已有的那份。
+ * 对话 tab「并排显示终端」的左边：同一个 TerminalPane（同终端 tab 一样的 termId、关闭和恢复），状态是 TicketPage 已有的那份。
  * sessionId 是链上任意一段（对话 tab 用链根）；没开着就说一句，给个按钮去终端 tab 打开。
  */
 function SideTerminal({ ticket, term, sessionId, onGoTab }: { ticket: TicketView; term: TicketTerminals; sessionId: string; onGoTab: (tab: TicketTab) => void }) {
@@ -199,7 +206,7 @@ function SideTerminal({ ticket, term, sessionId, onGoTab }: { ticket: TicketView
   return (
     <div className="terminals">
       <TerminalPane
-        key={termId} termId={termId} visible hibernated={hibernationOf(ticket.sessions, termId)}
+        key={termId} termId={termId} visible
         onClose={() => term.closePane(termId)} onResume={() => void term.open({ ticketKey: ticket.key, sessionId: termId })}
       />
     </div>

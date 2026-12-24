@@ -8,7 +8,7 @@ export type { ProcReadOptions };
 export type { ProcClass, TopProc, TreeSummary };
 
 /**
- * 整张进程表（WS-M 设计 §1）：内存采样（A）、优先级（E）、孤儿清理（F）和 watcher 明细（I）共用。
+ * 整张进程表（WS-M 设计 §1）：内存采样（A）、孤儿清理（F）和 watcher 明细（I）共用。
  * macOS / Linux 用 ps；Windows 在 Shipherd 进程里直接调系统接口（win-native.ts，BTL-284），不行再起一次 PowerShell 读 Win32_Process。
  * start 只当作身份用（pid 会被复用），不解析成时间。
  */
@@ -226,7 +226,7 @@ export function timedProcTable(read: () => Promise<ProcTable | null>, now: () =>
  * 原来各起各的 ps。正在读的那次大家等同一个结果；读失败（null）不留，下一个读者重读。
  * fresh：要一张这一刻以后才开始读的表（开了、关了终端以后的补采：留着的表、正在读的那次都可能早于那个终端，BTL-285）。
  * 它读到的表照样留给后面的读者；比它早开始、晚读完的那次不会把它换掉。
- * 孤儿清理、休眠要杀进程，要现读的表，不用这个。
+ * 孤儿清理要杀进程，要现读的表，不用这个。
  */
 export function sharedProcTable(
   read: () => Promise<ProcTable | null>,

@@ -146,6 +146,7 @@ const SILENT_HEADS = [
   ...heads((s) => s.inboxReportsIntro, 16),
   ...heads((s) => s.shipherdMessagePrefix, Number.MAX_SAFE_INTEGER),
   ...LEGACY_SHIPHERD_MESSAGE_PREFIXES.flatMap(withLegacyName),
+  // 每日巡检已删（BTL-317），老对话记录里还有它的提示，照旧按这个开头认。
   ...heads((s) => s.shipherdPatrolMessage, 16),
 ];
 

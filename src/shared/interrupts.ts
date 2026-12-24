@@ -56,63 +56,19 @@ export interface AutoChoice {
   reviewedAt: number | null;
 }
 
-/** 默认答案：问题里出现 pattern 的某个关键词（| 分隔，不分大小写）就答 answer；answer 为空表示「选推荐项」。 */
-export interface ChoiceDefault {
-  id: number;
-  pattern: string;
-  answer: string;
-  enabled: boolean;
-  createdAt: number;
-}
-
-export const NOTIFY_EVENTS = ["decision_needed", "pr_high_risk", "pr_ready", "review_comment"] as const;
-export type NotifyEvent = (typeof NOTIFY_EVENTS)[number];
-export const NOTIFY_FORMATS = ["json", "ntfy"] as const;
-export type NotifyFormat = (typeof NOTIFY_FORMATS)[number];
-export const NOTIFY_STATUSES = ["sent", "failed", "quiet", "filtered"] as const;
-export type NotifyStatus = (typeof NOTIFY_STATUSES)[number];
-
-export interface NotificationLogEntry {
-  id: number;
-  ts: number;
-  event: NotifyEvent;
-  count: number;
-  status: NotifyStatus;
-  host: string | null;
-  payload: string | null;
-  error: string | null;
-}
-
-/** webhook 地址的状态：界面只看得到 host，完整地址保存后不回渲染进程。 */
-export interface WebhookState {
-  saved: boolean;
-  host: string | null;
-  unreadable: boolean;
-  encryptionAvailable: boolean;
-}
-
+/** 「权限档案」和「替你做的选择」两处界面要的数据。 */
 export interface InterruptsState {
   profiles: ProfileRule[];
   autoChoices: AutoChoice[];
   unreviewed: number;
-  defaults: ChoiceDefault[];
-  webhook: WebhookState;
-  log: NotificationLogEntry[];
 }
 
-/** 设置页「打断与通知」上的操作（IPC interrupts:act）。 */
+/** 这两处界面上的操作（IPC interrupts:act）。 */
 export type InterruptsAction =
   | { op: "profile_decide"; slug: string; confirm: string[]; dismiss: string[] }
   | { op: "profile_remove"; slug: string; rule: string }
-  | { op: "choices_review"; ids: number[] | null }
-  | { op: "default_save"; id: number | null; pattern: string; answer: string; enabled: boolean }
-  | { op: "default_delete"; id: number }
-  | { op: "webhook_save"; url: string }
-  | { op: "webhook_clear" }
-  | { op: "notify_test" };
+  | { op: "choices_review"; ids: number[] | null };
 
 export interface InterruptsActResult {
   state: InterruptsState;
-  /** notify_test 的结果。 */
-  test?: { ok: boolean; error: string | null };
 }

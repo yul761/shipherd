@@ -59,7 +59,6 @@ describe("buildMobileState", () => {
   });
 
   it("row statuses follow the documented order", () => {
-    expect(rowStatus(row({ hibernated: "memory" as NowRow["hibernated"], decisions: 1 }))).toBe("hibernated");
     expect(rowStatus(row({ needsYou: "approve?" }))).toBe("needs_you");
     expect(rowStatus(row({ activity: { stuck: false, limit: { kind: "usage" } } as unknown as NowRow["activity"] }))).toBe("limited");
     expect(rowStatus(row({ refreshing: "handoff" }))).toBe("waiting");

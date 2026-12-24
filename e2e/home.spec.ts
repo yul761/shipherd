@@ -2,7 +2,7 @@ import type { Locator, Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { S } from "../src/renderer/src/strings";
-import { completeWizard, expect, makeGitRepo, newButton, openAllWork, ROOT, terminalText, test, type Sandbox, openTicketTab, pageTab } from "./fixtures";
+import { completeWizard, expect, makeGitRepo, newButton, openHome, ROOT, terminalText, test, type Sandbox, openTicketTab, pageTab } from "./fixtures";
 
 /**
  * 首页「轮到你」和「全部工作」（UI 重做第 2 层）。状态来自第 1 层的 turn:board：
@@ -142,16 +142,15 @@ test("a question answered on the ticket page stays answered after switching tabs
   await expect(asks.getByRole("button", { name: "乙", exact: true })).toHaveCount(0);
 });
 
-test("with nothing for you the title says so and the scope table still lists the feature", async ({ makeSandbox, launch }) => {
+test("with nothing for you the title says so and the work table still lists the feature", async ({ makeSandbox, launch }) => {
   const s = makeSandbox();
   const { page } = await launch(s);
   await completeWizard(page, s);
-  // 空工作区：首页整页是首次使用首页（FirstRunHome）；「去 设置 › 功能」落在设置的「功能」tab。
+  // 空工作区：首页整页是首次使用首页（FirstRunHome）；默认不对外的那句话在上面。
   const firstRun = page.getByTestId("first-run-home");
   await expect(firstRun).toContainText(S.firstRun.title);
   await expect(firstRun.getByTestId("first-run-new-ticket")).toBeVisible();
-  await firstRun.getByTestId("first-run-settings-link").click();
-  await expect(page.getByTestId("settings-tab-features")).toHaveAttribute("aria-selected", "true");
+  await expect(firstRun).toContainText(S.firstRun.prDefaults);
 
   await checkoutFeature(page, s, ["HOME-2"]);
   await goHome(page);
@@ -160,30 +159,33 @@ test("with nothing for you the title says so and the scope table still lists the
   const home = page.locator(".sidebar .nav.home");
   await expect(home.locator(".needs-you-badge")).toHaveCount(0);
   await expect(home).not.toHaveAttribute("aria-describedby");
-  await expect(page.locator(".home-scopes")).toContainText(S.hm.scopesHeading);
-  await expect(page.locator(".home-scope .name")).toHaveText(["checkout"]);
-  await page.locator(".home-scope").getByRole("button", { name: "checkout", exact: true }).click();
+  await expect(page.locator(".home-work")).toContainText(S.allWork);
+  await expect(page.locator(".all-work-table .row-name")).toHaveText(["checkout"]);
+  await page.locator(".all-work-table").getByRole("button", { name: "checkout", exact: true }).click();
   await expect(page.getByRole("heading", { name: "checkout", exact: true })).toBeVisible();
 });
 
-test("the All work page has the create buttons, the entries and every piece of work", async ({ makeSandbox, launch }) => {
+test("the home page has the create buttons, the entries and every piece of work", async ({ makeSandbox, launch }) => {
   const s = makeSandbox();
   const { page } = await launch(s);
   await completeWizard(page, s);
-  await openAllWork(page);
-  const all = page.locator(".all-work");
-  for (const name of [`+ ${S.newTicket}`, `+ ${S.newFeature}`, S.archived]) {
-    await expect(all.getByRole("button", { name, exact: true })).toBeVisible();
-  }
-  // 「显示 Shipherd 之外开的 session」默认关：没有未认领入口（BTL-244）。
-  await expect(all.getByRole("button", { name: S.hm.all.unclaimedBtn(0), exact: true })).toHaveCount(0);
-  await expect(all).toContainText(S.hm.all.empty);
+  await openHome(page);
+  const home = page.locator(".home-page");
+  // 空工作区只有首次使用首页：没有归档过东西时没有「已归档」入口。
+  await expect(page.getByTestId("first-run-home")).toBeVisible();
+  await expect(home.getByRole("button", { name: S.archived, exact: true })).toHaveCount(0);
 
   await newTicket(page, s, "HOME-4");
-  await openAllWork(page);
+  await openHome(page);
+  for (const name of [`+ ${S.newTicket}`, `+ ${S.newFeature}`, S.archived]) {
+    await expect(home.getByRole("button", { name, exact: true })).toBeVisible();
+  }
+  // 「显示 Shipherd 之外开的 session」默认关：没有未认领入口（BTL-244）。
+  await expect(home.getByRole("button", { name: S.hm.all.unclaimedBtn(0), exact: true })).toHaveCount(0);
   await expect(page.getByTestId("all-work-row-ticket-HOME-4")).toBeVisible();
-  await all.getByRole("button", { name: S.archived, exact: true }).click();
+  await home.getByRole("button", { name: S.archived, exact: true }).click();
   await expect(page.getByRole("heading", { name: S.archived, exact: true })).toBeVisible();
+  await expect(page.locator(".sidebar .nav.home")).toHaveClass(/active/);
 });
 
 /** 一个元素的文字色和它实际的底色（往上找到不透明为止，半透明的叠起来），算对比度。在页面里用 canvas 换算任何 CSS 颜色。 */
@@ -270,10 +272,10 @@ test("the home page is readable in light and dark", async ({ makeSandbox, launch
     cardSentence: page.locator(".turn-card .sentence"),
     cardWhere: page.locator(".turn-card .where .path"),
     cardAge: page.locator(".turn-card .where .age"),
-    scopesHeading: page.locator(".home-scopes h3"),
-    scopeName: page.locator(".home-scope .name").first(),
-    scopeLine: page.locator(".home-scope .line").first(),
-    scopeWho: page.locator(".home-scope .turn-tag").first(),
+    workHeading: page.locator(".home-work h3"),
+    workName: page.locator(".all-work-table .row-name").first(),
+    workNow: page.locator(".all-work-table tbody td:nth-child(3)").first(),
+    workWho: page.locator(".all-work-table .turn-tag").first(),
     runningToggle: running,
     runKey: page.locator(".home-run .key"),
     runWho: page.locator(".home-run .turn-tag"),

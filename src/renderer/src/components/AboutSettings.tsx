@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { UpdateCheckResult } from "../../../shared/update";
 import { api } from "../api";
 import { reportError } from "../errors";
@@ -16,10 +16,15 @@ export function updateResultText(r: UpdateCheckResult): string {
   return S.update.resultFailed + S.update.reasons[r.reason];
 }
 
-/** 设置 › 关于（BTL-253）：当前版本、上次检查、手动检查更新和结果。以及「发送反馈」（BTL-254）。 */
-export function AboutSettings() {
+/** 设置 › 基本底部的版本和更新（BTL-253）。scrollKey：菜单「检查更新…」点过来时滚到这里（每点一次换一个值）：当前版本、上次检查、手动检查更新和结果。以及「发送反馈」（BTL-254）。 */
+export function AboutSettings({ scrollKey }: { scrollKey?: number }) {
   const view = useStateRefetch("update", api.updateState);
   const [busy, setBusy] = useState(false);
+  const ref = useRef<HTMLElement>(null);
+  const loaded = view !== null;
+  useEffect(() => {
+    if (scrollKey !== undefined) ref.current?.scrollIntoView?.({ block: "start" });
+  }, [scrollKey, loaded]);
   if (!view) return <p className="muted">{S.loading}</p>;
   const checking = busy || view.checking;
   const result = view.lastManual;
@@ -34,7 +39,7 @@ export function AboutSettings() {
     }
   }
   return (
-    <section className="settings-section" data-testid="settings-about">
+    <section ref={ref} data-testid="settings-about">
       <h2>{S.update.aboutHeading}</h2>
       <dl className="kv">
         <dt>{S.update.currentVersion}</dt>

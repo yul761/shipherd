@@ -5,7 +5,6 @@ export const JOB_NIGHTLY = "nightly_handoff";
 /** 早间任务（现在只刷新 tracker 状态）；名字是 jobs 表里已有的行，不改。 */
 export const JOB_MORNING = "morning_brief";
 /** Shipherd 总控的每日巡检（BTL-190 第 5 点）：lastRunAt 是巡检消息送到（或者放弃）的时刻。 */
-export const JOB_PATROL = "shipherd_patrol";
 /** 一次性：给所有 ticket（含归档）补链接 PR。记成 ok 之后不再跑。 */
 export const JOB_PR_BACKFILL = "pr_backfill";
 /** 栈（ws-k）：每天一次删 30 天前的备份引用、清残留的临时 worktree。 */
@@ -13,7 +12,7 @@ export const JOB_STACKS_DAILY = "stacks_daily";
 /** 每日简报（BTL-319）的系统通知：一天最多一条。 */
 export const JOB_BRIEF_NOTIFY = "daily_brief_notify";
 export type JobName =
-  | typeof JOB_NIGHTLY | typeof JOB_MORNING | typeof JOB_PATROL | typeof JOB_PR_BACKFILL
+  | typeof JOB_NIGHTLY | typeof JOB_MORNING | typeof JOB_PR_BACKFILL
   | typeof JOB_STACKS_DAILY | typeof JOB_BRIEF_NOTIFY;
 
 export type JobState = JobStateView;

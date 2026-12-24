@@ -50,7 +50,7 @@ export function mailboxHookCommand(hook: string, dir: string, platform: NodeJS.P
 }
 
 /**
- * 排着这条消息时要不要叫醒目标（休眠着的叫醒；总控开的、真关了的在后台恢复）。约定广播不叫；信息流转的要点（fact，BTL-272）
+ * 排着这条消息时要不要叫醒目标（总控开的、真关了的在后台恢复）。约定广播不叫；信息流转的要点（fact，BTL-272）
  * 和大脑的变化摘要（brain，BTL-280：有更正或重要的）只有 meta.wake 为 true 才叫，其余排着等下次打开。
  */
 export function wakesTarget(m: { kind: string; meta?: unknown }): boolean {

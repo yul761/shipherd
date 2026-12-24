@@ -1,7 +1,7 @@
 // Shipherd 给 claude 的记忆 server（共享 MCP 的 hub 和 stdio 两种挂法都用它，BTL-243）：照 statecore-mcp 1.1.0 的工具层复刻，
 // 再叠上 SHIPHERD_OVERRIDES 这几处改动（Shipherd 不蒸馏：consolidate 的长内容作为事件原样留着）。
-// hub-contract.test.ts 拿真的 statecore-mcp 比：上游原文一字不差，差别只有这份清单。
-// 后端（StateCore 的嵌入式后端，backgroundDigest: false）由 hub-entry.ts / entry.ts 建好传进来，这里不 import statecore-mcp。
+// memory-contract.test.ts 拿真的 statecore-mcp 比：上游原文一字不差，差别只有这份清单。
+// 后端（StateCore 的嵌入式后端，backgroundDigest: false）由 entry.ts 建好传进来，这里不 import statecore-mcp。
 
 /** statecore-mcp 的 MemoryBackend 里这里用到的部分。 */
 export interface MemoryBackendLike {

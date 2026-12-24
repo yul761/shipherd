@@ -155,7 +155,6 @@ export function noticeNeedsYou(n: NowNotice): boolean {
     case "flow_proposal":
     case "flow_partial":
       return true;
-    case "shared_mcp_failed":
     case "behalf_answered": // 总控已经替你答了（BTL-269 A2）：给你看一眼、可以改，不是非你不可。
     case "flow_synced":
     case "flow_capped":

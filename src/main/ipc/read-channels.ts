@@ -14,9 +14,7 @@ const READ_LAST = new Set([
  */
 const READ_CHANNELS = new Set([
   "views:refresh",
-  "loop:effect",
-  "workflow:ticket", "workflow:feature", "policy:layers",
-  "settings:featurePolicy",
+  "workflow:ticket", "workflow:feature",
 ]);
 
 export function isReadChannel(channel: string): boolean {

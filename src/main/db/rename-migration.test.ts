@@ -5,7 +5,6 @@ import { describe, expect, it } from "vitest";
 import { migrate } from "./database";
 import { MIGRATIONS } from "./migrations";
 import { LEGACY_ORIGIN, SessionsRepo } from "./sessions-repo";
-import { SettingsRepo } from "./settings-repo";
 
 /** 改名前最后一个已发布的迁移。 */
 const PRE = 56;
@@ -77,7 +76,7 @@ describe("rename migration (BTL-260)", () => {
     db.exec(`INSERT INTO settings (key, value) VALUES ('butlerPatrolTime', '"09:30"')`);
     db.exec(`INSERT INTO jobs (name, last_run_at) VALUES ('butler_patrol', 42)`);
     migrate(db);
-    expect(new SettingsRepo(db).get("shipherdPatrolTime")).toBe('"09:30"');
+    expect(db.prepare(`SELECT value FROM settings WHERE key = 'shipherdPatrolTime'`).get()).toEqual({ value: '"09:30"' });
     expect(db.prepare(`SELECT name, last_run_at FROM jobs`).all().map((r) => [r.name, Number(r.last_run_at)])).toEqual([["shipherd_patrol", 42]]);
 
     const both = preRename();

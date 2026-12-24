@@ -161,7 +161,7 @@ async function record(lang: DemoLang, app: ElectronApplication, page: Page, s: S
     for (const key of STARTED) {
       sessionOf[key] = (JSON.parse(await mcp.call("start_session", { ticket: key, task: d.tasks[key] })) as { sessionId: string }).sessionId;
     }
-    const row = (key: string) => page.locator(".feature-page .ticket-table tbody tr").filter({ hasText: key });
+    const row = (key: string) => page.locator(".feature-page .scope-blocks .ticket-table tbody tr").filter({ hasText: key });
     await expect(row(WORKING_TICKET).locator(".who")).toHaveText(T.hm.whoAgent, { timeout: 60_000 });
     await expect(page.getByTestId("turn-card").filter({ hasText: d.question })).toHaveCount(1, { timeout: 60_000 });
     rec.resume();

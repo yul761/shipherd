@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { S } from "../src/renderer/src/strings";
-import { completeWizard, expect, FAKE_GH_ORIGIN, ghCalls, makeGitRepo, setLoopPolicy, terminalText, test, unsupportedGhCalls, type FakeGhFixture, type PrViewFixture, newButton, openTicketTab } from "./fixtures";
+import { completeWizard, expect, FAKE_GH_ORIGIN, ghCalls, makeGitRepo, terminalText, test, unsupportedGhCalls, type FakeGhFixture, type PrViewFixture, newButton, openTicketTab, turnOnSwitches } from "./fixtures";
 
 const url = "https://github.com/acme/app/pull/41";
 const view = (sha: string): PrViewFixture => ({
@@ -25,7 +25,7 @@ const fixture = (sha: string, outdated: boolean): FakeGhFixture => ({
 
 /**
  * 工作流 I 验收：Copilot 的行内评论（带修改建议，规则判成「要改」）自动送进停着的 session；
- * push 之后评论位置过时了（GitHub 标 outdated），Shipherd 判定已处理，以 gh 回复并 resolve 这个 thread（两个对外动作开关都开着）。
+ * push 之后评论位置过时了（GitHub 标 outdated），Shipherd 判定已处理，以 gh 回复并 resolve 这个 thread（设置 → 工作流程里两个开关都开着）。
  * 走真实的路径：PrWatcher 读 PR → CommentLoop.observe → gh api graphql 拉 thread → 规则分类 → 信箱（Mailbox.send，停着的直接输入）。
  * Windows 上跳过：假 gh 是 sh 包装，resolveGh 只认 gh.exe。
  */
@@ -37,7 +37,7 @@ test("a Copilot comment reaches the session, and after the push it is replied to
 
   const { page } = await launch(s);
   await completeWizard(page, s);
-  await setLoopPolicy(page, { "comments.reply": "true" }, ["comment_reply", "comment_resolve"]);
+  await turnOnSwitches(page, ["external-comment_reply", "external-comment_resolve"]);
 
   await (await newButton(page, "newTicket")).click();
   await page.getByLabel(S.ticketKey, { exact: true }).fill("E2E-8");
@@ -53,7 +53,7 @@ test("a Copilot comment reaches the session, and after the push it is replied to
   // watcher 每 15 秒一轮：先从分支找到 PR，下一轮读它、拉评论、送进 session。
   await expect.poll(() => terminalText(page), { timeout: 90_000 }).toContain("Prefer a const here.");
   expect(await terminalText(page)).toContain("src/a.ts:3");
-  await openTicketTab(page, "pr");
+  await openTicketTab(page, "overview");
   await expect(page.getByTestId("comment-row").getByTestId("comment-state")).toContainText(S.lp.state.delivered);
 
   // session「push 了」：新的 head，评论位置过时。下一轮核对：已处理，回复并 resolve。

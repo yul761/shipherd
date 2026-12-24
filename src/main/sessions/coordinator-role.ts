@@ -10,30 +10,26 @@ export interface CoordinatorDeps {
   sessions: Pick<SessionsRepo, "get" | "rootOf" | "listFeatureCoordinators" | "listShipherd">;
   /** 这个 head 开着的终端 id；没有为 null。 */
   termOf(headId: string): string | null;
-  /** 休眠着（终端是 Shipherd 为了省内存关的）：照样算在用。 */
-  hibernated(headId: string): boolean;
   /** 用户上一次往这个终端里打字的时间；没打过是 0。 */
   lastUserInputAt(termId: string): number;
 }
 
 /**
- * 现任总控的 head；这个角色没有总控为 null。开着（或休眠着）的里面，用户最近打过字的、或者最近新开的那个。
+ * 现任总控的 head；这个角色没有总控为 null。开着的里面，用户最近打过字的、或者最近新开的那个。
  * 「新开」按整条链最早那段的时间算：换新（/clear）不让旧总控插到后开的前面。一个开着的都没有时，取最近在用的、
  * Shipherd 开的那个。
  */
 export function currentCoordinator(d: CoordinatorDeps, role: string): Session | null {
   const rows = role === "shipherd" ? d.sessions.listShipherd() : d.sessions.listFeatureCoordinators(Number(role.slice("epic:".length)));
   const all = rows.filter((s) => !s.replacedBy && !s.dismissed && roleOfSession(s) === role);
-  let best: { s: Session; score: number; open: boolean } | null = null;
+  let best: { s: Session; score: number } | null = null;
   for (const s of all) {
     const term = d.termOf(s.id);
-    if (term === null && !d.hibernated(s.id)) continue;
+    if (term === null) continue;
     const root = d.sessions.rootOf(s.id);
     const born = (root === null ? null : d.sessions.get(root)?.createdAt) ?? s.createdAt;
-    const open = term !== null;
-    const score = Math.max(term === null ? 0 : d.lastUserInputAt(term), born);
-    // 开着的一定排在休眠的前面。
-    if (best === null || (open === best.open ? score > best.score : open)) best = { s, score, open };
+    const score = Math.max(d.lastUserInputAt(term), born);
+    if (best === null || score > best.score) best = { s, score };
   }
   return best?.s ?? all.find((s) => s.origin === "shipherd") ?? all[0] ?? null;
 }

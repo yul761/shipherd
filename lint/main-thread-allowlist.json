@@ -1,5 +1,4 @@
 {
-  "src/main/background/scheduler.ts": {"interval":1},
   "src/main/brain/brain-db.ts": {"fsSync":1},
   "src/main/brain/brain-digest.ts": {"interval":1},
   "src/main/brain/brain-reader.ts": {"fsSync":1},
@@ -18,7 +17,7 @@
   "src/main/infoflow/infoflow-service.ts": {"interval":1},
   "src/main/logger.ts": {"fsSync":4},
   "src/main/mailbox/mailbox.ts": {"fsSync":8},
-  "src/main/memory/mcp-config.ts": {"fsSync":8},
+  "src/main/memory/mcp-config.ts": {"fsSync":5},
   "src/main/migrate/legacy-home.ts": {"fsSync":40},
   "src/main/procs/memory-monitor.ts": {"interval":1},
   "src/main/sessions/discovery.ts": {"fsSync":4},

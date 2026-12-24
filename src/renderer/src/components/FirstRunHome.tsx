@@ -1,16 +1,14 @@
 import type { ReactElement } from "react";
 import { S } from "../strings";
 
-/** 第 2 层（首页）渲染它、接三个回调；组件不判断有没有工作，不认识路由，也不自己开对话框。 */
+/** 第 2 层（首页）渲染它、接两个回调；组件不判断有没有工作，不认识路由，也不自己开对话框。 */
 export interface FirstRunHomeProps {
   onNewTicket(): void;
   onNewFeature(): void;
-  /** 接线方 setRoute({ page: "settings", section: "features" })。 */
-  onOpenSettings(): void;
 }
 
 /** 纯视图：没有 hook、没有请求（测试直接调用它取按钮的 onClick）。 */
-export function FirstRunHomeView({ onNewTicket, onNewFeature, onOpenSettings }: FirstRunHomeProps): ReactElement {
+export function FirstRunHomeView({ onNewTicket, onNewFeature }: FirstRunHomeProps): ReactElement {
   const t = S.firstRun;
   const steps = [
     { id: "ticket", step: t.stepTicket, label: S.newTicket, onClick: onNewTicket },
@@ -44,8 +42,7 @@ export function FirstRunHomeView({ onNewTicket, onNewFeature, onOpenSettings }: 
         ))}
       </ol>
       <p className="first-run-defaults">
-        {t.defaultsOff}{" "}
-        <button type="button" className="link" data-testid="first-run-settings-link" onClick={onOpenSettings}>{t.openFeatureSettings}</button>
+        {t.defaultsOff} {t.prDefaults}
       </p>
     </section>
   );

@@ -5,7 +5,7 @@ import { dotKey, youBadge, type Dot } from "../sidebar-view";
 import { useCollapsed } from "./useCollapsed";
 import { S } from "../strings";
 
-// 侧栏（UI 重做第 2 层，spec §5.3）：轮到你、全部工作的树、总控、「Shipherd 自己」一组、防休眠。
+// 侧栏：轮到你、工作树、全局总控、设置。
 // 树里每个节点的点只表示谁该动（第 1 层的 turn:board 算出来，App 传进 dots）。
 
 /** 侧栏只用到名字（BTL-277：App 传名字的投影，session 的活动变了侧栏不跟着重画）。 */
@@ -22,9 +22,6 @@ interface Props {
   dots: Map<string, Dot>;
   route: Route;
   onNavigate: (r: Route) => void;
-  /** 防休眠开关（托盘菜单里也有同一个）。 */
-  keepAwake: boolean;
-  onKeepAwake: (on: boolean) => void;
 }
 
 /** 侧栏「轮到你」按钮的描述（轮到你的个数）的元素 id。 */
@@ -44,16 +41,17 @@ function DotMark({ dot }: { dot: Dot | null }) {
 }
 
 /** 侧栏（BTL-242 起 memo）：App 每次刷新都重画，列表没变时这里不跟着画。 */
-export const Sidebar = memo(function Sidebar({ tickets, features, youCount, dots, route, onNavigate, keepAwake, onKeepAwake }: Props) {
+export const Sidebar = memo(function Sidebar({ tickets, features, youCount, dots, route, onNavigate }: Props) {
   const badge = youCount !== null && youCount > 0 ? youCount : 0;
   const activeKey = route.page === "ticket" ? route.key : null;
   const activeFeature = route.page === "feature" ? route.id : null;
-  const allActive = route.page === "all" || route.page === "unclaimed" || route.page === "archived";
+  // 「已归档」「未认领 session」的入口在首页上，停在这两页时也高亮「轮到你」。
+  const homeActive = route.page === "home" || route.page === "unclaimed" || route.page === "archived";
   return (
     <nav className="sidebar">
       {/* 可访问名固定是「轮到你」：徽标里的数字不算进名字，读屏从 aria-describedby 指向的隐藏文字读到个数。 */}
       <button
-        className={cls("nav home", route.page === "home")}
+        className={cls("nav home", homeActive)}
         aria-label={S.home}
         aria-describedby={badge > 0 ? NEEDS_YOU_DESC_ID : undefined}
         onClick={() => onNavigate({ page: "home" })}
@@ -66,7 +64,7 @@ export const Sidebar = memo(function Sidebar({ tickets, features, youCount, dots
           </>
         )}
       </button>
-      <button className={cls("nav all", allActive)} onClick={() => onNavigate({ page: "all" })}>{S.allWork}</button>
+      <h3>{S.workTree}</h3>
       <div className="ticket-groups">
         {features.map((f) => (
           <FeatureGroup key={f.id} feature={f} activeKey={activeKey} active={activeFeature === f.id} onNavigate={onNavigate} dots={dots} />
@@ -74,12 +72,7 @@ export const Sidebar = memo(function Sidebar({ tickets, features, youCount, dots
         {tickets.map((t) => <TicketButton key={t.key} ticket={t} active={activeKey === t.key} dot={dots.get(dotKey("ticket", t.key)) ?? null} onNavigate={onNavigate} />)}
       </div>
       <button className={cls("nav shipherd", route.page === "shipherd")} onClick={() => onNavigate({ page: "shipherd" })}>{S.shipherdNav}</button>
-      <h3 className="nav-group">{S.selfGroup}</h3>
       <button className={cls("nav", route.page === "settings")} onClick={() => onNavigate({ page: "settings" })}>{S.settings}</button>
-      <label className={cls("keep-awake", keepAwake)} title={S.keepAwakeHint}>
-        <input type="checkbox" checked={keepAwake} onChange={(e) => onKeepAwake(e.target.checked)} />
-        {keepAwake ? S.keepAwakeOn : S.keepAwake}
-      </label>
     </nav>
   );
 });

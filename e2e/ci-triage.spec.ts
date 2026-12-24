@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { M } from "../src/main/strings";
 import { S } from "../src/renderer/src/strings";
-import { completeWizard, expect, FAKE_GH_ORIGIN, ghCalls, makeGitRepo, setLoopPolicy, terminalText, test, unsupportedGhCalls, type FakeGhFixture, newButton, openTicketTab } from "./fixtures";
+import { completeWizard, expect, FAKE_GH_ORIGIN, ghCalls, makeGitRepo, terminalText, test, unsupportedGhCalls, type FakeGhFixture, newButton, openTicketTab, turnOnSwitches } from "./fixtures";
 
 const url = "https://github.com/acme/app/pull/42";
 const SHA = "cccc3333cccc";
@@ -24,7 +24,7 @@ const fixture = (passed: boolean): FakeGhFixture => ({
 });
 
 /**
- * 工作流 I 验收：CI 失败在装依赖那一步、日志是网络超时 → 规则判成环境问题，以 gh run rerun --failed 重跑（开关开着），
+ * 工作流 I 验收：CI 失败在装依赖那一步、日志是网络超时 → 规则判成环境问题，以 gh run rerun --failed 重跑（设置 → 工作流程里的开关开着），
  * 不打扰 session；重跑通过后只送「CI 通过」。走真实的路径：PrWatcher → CiDelivery → CiTriage → 假 gh。
  * Windows 上跳过：假 gh 是 sh 包装，resolveGh 只认 gh.exe。
  */
@@ -36,7 +36,7 @@ test("a network timeout in CI is rerun and passes without the failure reaching t
 
   const { page } = await launch(s);
   await completeWizard(page, s);
-  await setLoopPolicy(page, { "ci.maxReruns": "2" }, ["ci_rerun"]);
+  await turnOnSwitches(page, ["external-ci_rerun"]);
 
   await (await newButton(page, "newTicket")).click();
   await page.getByLabel(S.ticketKey, { exact: true }).fill("E2E-9");

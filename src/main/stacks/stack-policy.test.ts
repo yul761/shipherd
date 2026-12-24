@@ -8,7 +8,7 @@ function setup() {
   const products: Record<string, { id: number; name: string }[]> = { "acme/web": [{ id: 1, name: "Shop" }] };
   const onChange = vi.fn();
   const s = new StackPolicyService({ db, productsOf: (slug) => products[slug] ?? [], productName: (id) => (id === 1 ? "Shop" : null), now: () => 5, onChange });
-  return { s, onChange };
+  return { db, s, onChange };
 }
 
 describe("StackPolicyService", () => {
@@ -28,9 +28,15 @@ describe("StackPolicyService", () => {
     expect(s.forSlug("acme/web")).toMatchObject({ autoRebase: true, mergeMethod: "squash", behindCommits: 50 });
     expect(s.forSlug("acme/api")).toMatchObject({ autoRebase: false, mergeMethod: "auto" });
     expect(s.anyAutoRebase()).toBe(true);
-    const v = s.view({ kind: "repo", slug: "acme/web" });
-    expect(v.keys.find((k) => k.key === "mergeMethod")).toMatchObject({ effective: "squash", origin: { kind: "product", name: "Shop" }, set: false });
     expect(s.layers().map((l) => l.label).sort()).toEqual(["Shop", "acme/api", "global"]);
+  });
+
+  it("with userKeys reads only those keys from the layers and leaves the rows alone", () => {
+    const { db } = setup();
+    const s = new StackPolicyService({ db, productsOf: () => [], productName: () => null, now: () => 5, userKeys: ["autoRebase", "overview"] });
+    s.setLayer({ kind: "global" }, { autoRebase: true, overview: "issue", behindCommits: 50, autoOpenBottomPr: false });
+    expect(s.forSlug("acme/web")).toMatchObject({ autoRebase: true, overview: "issue", behindCommits: 20, autoOpenBottomPr: true });
+    expect(s.overrides({ kind: "global" })).toMatchObject({ behindCommits: 50, autoOpenBottomPr: false });
   });
 
   it("rejects bad values and deletes an emptied layer", () => {

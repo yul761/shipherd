@@ -24,7 +24,7 @@ export type { TurnSendReason } from "../../shared/turn";
 export interface TurnServiceDeps {
   /** 看板输入的缓存（BTL-242，index.ts 的 ViewCache）：一次刷新里几次 board() 共用一份输入。不给就每次重新拼。 */
   cache?: <T>(key: string, build: () => T) => T;
-  /** 拼 turn 输入时套在外面（BTL-265）：期间 head、休眠的 head 这些读各只读一次（index 的 ReadScope）。没给就直接拼。 */
+  /** 拼 turn 输入时套在外面（BTL-265）：期间 head 这些读各只读一次（index 的 ReadScope）。没给就直接拼。 */
   readScope?: <T>(build: () => T) => T;
   /** sessionService.ticketViews()：单独的 ticket。feature 下的从 features() 里取。 */
   tickets(): TicketView[];
@@ -34,8 +34,6 @@ export interface TurnServiceDeps {
    * 不给就用 tickets() 加 features() 里的。
    */
   ticketsAll?(): TicketView[];
-  /** 休眠着的 head（ticket 的 session 列表里可能没有）。 */
-  hibernatedHeads(): Session[];
   /** feature 总控和 Shipherd 总控的 head，各带页面 target。 */
   coordinators(): { session: Session; featureId: number | null; target: NowTarget; title: string | null }[];
   head(id: string): Session | null;
@@ -89,9 +87,9 @@ export function localDayStart(now: number): number {
   return d.getTime();
 }
 
-/** 和「现在」页一样：开着终端、休眠着或唤醒失败的 Shipherd session 才算（彻底关掉的不算有人在推进，也不算要你接着说）。 */
+/** 和「现在」页一样：开着终端或恢复失败的 Shipherd session 才算（彻底关掉的不算有人在推进，也不算要你接着说）。 */
 const live = (s: Session & { termId?: string | null }): boolean =>
-  (!!s.termId || !!s.hibernatedAt || !!s.wakeError) && s.origin === "shipherd" && s.replacedBy === null;
+  (!!s.termId || !!s.wakeError) && s.origin === "shipherd" && s.replacedBy === null;
 
 
 /** 一次 board / sendToAgent 里取齐的快照：needsYou、decisions、notices、ciUndelivered 只调一次接口。 */
@@ -106,7 +104,7 @@ interface Snap {
 interface PrGather {
   w: WatchedPr;
   row: TicketPr;
-  /** frozen：休眠了或唤醒失败，不在干任何事；休眠后最后一次回话的记录被删了，停下的时间算现在。 */
+  /** frozen：恢复失败，不在干任何事。 */
   pusher: { sessionId: string; frozen: boolean } | null;
   input: Omit<PrTurnInput, "pusher" | "ciUndelivered">;
 }
@@ -117,16 +115,9 @@ interface TicketPrs {
   prs: PrGather[];
 }
 
-/** 一个 ticket 的 head session：t.sessions 里活着的，加上休眠着、列表里没有的。 */
-function ticketHeads(t: TicketView, hibernated: Session[]): (Session | SessionView)[] {
-  const out: (Session | SessionView)[] = t.sessions.filter(live);
-  const seen = new Set(out.map((s) => s.id));
-  for (const h of hibernated) {
-    if (h.ticketKey !== t.key || seen.has(h.id) || !live(h)) continue;
-    out.push(h);
-    seen.add(h.id);
-  }
-  return out;
+/** 一个 ticket 的 head session：t.sessions 里活着的。 */
+function ticketHeads(t: TicketView): SessionView[] {
+  return t.sessions.filter(live);
 }
 
 export class TurnService {
@@ -193,9 +184,8 @@ export class TurnService {
       const p = perfParts("turn.prs");
       try {
         const run = () => {
-          const hibernated = this.d.hibernatedHeads();
           const out = new Map<string, TicketPrs>();
-          for (const t of this.prTickets()) if (t.effectiveStatus !== "closed") out.set(t.key, this.ticketPrs(t, hibernated, p));
+          for (const t of this.prTickets()) if (t.effectiveStatus !== "closed") out.set(t.key, this.ticketPrs(t, p));
           return out;
         };
         return this.d.readScope ? this.d.readScope(run) : run();
@@ -211,8 +201,8 @@ export class TurnService {
     return this.d.ticketsAll ? this.d.ticketsAll().filter((t) => t.archivedAt === null) : this.allTickets();
   }
 
-  private ticketPrs(t: TicketView, hibernated: Session[], p: PerfParts): TicketPrs {
-    const heads = ticketHeads(t, hibernated).map((s) => s.id);
+  private ticketPrs(t: TicketView, p: PerfParts): TicketPrs {
+    const heads = ticketHeads(t).map((s) => s.id);
     // 开着的 PR（读过的、没放弃的，和 linkedOpen 一样算）：有的话不说「要你决定」，和进度页一致（awaitsDecision）。
     let openPrs = 0;
     const prs: PrGather[] = [];
@@ -235,7 +225,7 @@ export class TurnService {
     const t = this.allTickets().find((x) => x.key === item.ticketKey);
     if (!t) return { ok: false, reason: "not_found" };
     const snap = this.snap();
-    const heads = ticketHeads(t, this.d.hibernatedHeads()).map((s) => s.id);
+    const heads = ticketHeads(t).map((s) => s.id);
     const repo = item.pr.repo.toLowerCase();
     let found: { prId: number; turn: Turn } | null = null;
     for (const w of this.d.prs(t.key)) {
@@ -320,7 +310,7 @@ export class TurnService {
       if (rec.ok) {
         const id = part("head", () => this.headId(rec.sessionId));
         const head = part("head", () => this.d.head(id));
-        pusher = { sessionId: id, frozen: !!(head?.hibernatedAt || head?.wakeError) };
+        pusher = { sessionId: id, frozen: !!head?.wakeError };
       }
     }
     // R2：当前 head 的 CI 结论递给了 pusher（旧行 delivered_to 为 null 时不比）
@@ -389,7 +379,6 @@ export class TurnService {
   private input(p: PerfParts): BoardInput {
     const snap = p.run("snap", () => this.snap());
     const now = snap.now;
-    const hibernated = p.run("hibernated", () => this.d.hibernatedHeads());
     const features = p.run("views", () => this.d.features()).filter((f) => f.archivedAt === null);
     const featureIds = new Set(features.map((f) => f.id));
     const tickets = p.run("views", () => this.allTickets());
@@ -407,7 +396,7 @@ export class TurnService {
     });
 
     // 各 ticket 的 head；认得的 head 才把第一条 ask 当 sessionTurn 的输入
-    const headsOf = new Map(tickets.map((t) => [t.key, ticketHeads(t, hibernated)]));
+    const headsOf = new Map(tickets.map((t) => [t.key, ticketHeads(t)]));
     const coords = p.run("coords", () => this.d.coordinators());
     const known = new Set<string>([...[...headsOf.values()].flat().map((s) => s.id), ...coords.map((c) => c.session.id)]);
     const board = new Map<string, BoardTicket>();
@@ -461,7 +450,7 @@ export class TurnService {
         continue;
       }
       // PR 部分从 turn.prs 取（BTL-298）；同一批 ticket 拼的，取不到（不该有）就当场拼。
-      const part = prParts.get(t.key) ?? this.ticketPrs(t, hibernated, p);
+      const part = prParts.get(t.key) ?? this.ticketPrs(t, p);
       const openPrs = part.openPrs;
       for (const g of part.prs) {
         const pr = p.run("prs.finish", () => this.finishPr(g, snap));

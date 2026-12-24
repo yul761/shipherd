@@ -10,7 +10,6 @@ const FILL = {
     noRepos: "（还没有关联仓库）",
     manyRepos: (list: string) => `${list}（多个仓库：每个仓库的 PR 都放进 prs）`,
     untitled: "无标题",
-    noTracker: "（没有配置 tracker MCP 工具：jira 填 null）",
     firstHandoff: "（这是第一次 handoff）",
     retry: (errors: string) => `上一次的输出没有通过校验，错误如下：\n${errors}\n请修正这些问题，按 schema 重新输出完整的 JSON。`,
   },
@@ -18,7 +17,6 @@ const FILL = {
     noRepos: "(no repos linked yet)",
     manyRepos: (list: string) => `${list} (several repos: put every repo's PR into prs)`,
     untitled: "untitled",
-    noTracker: "(no tracker MCP tools configured: set jira to null)",
     firstHandoff: "(this is the first handoff)",
     retry: (errors: string) => `The previous output did not pass validation. Errors:\n${errors}\nFix them and output the complete JSON again, following the schema.`,
   },
@@ -29,7 +27,6 @@ export interface PromptContext {
   ticket: Ticket;
   status: TicketStatus;
   previous: Handoff | null;
-  trackerTools: string[];
 }
 
 /** 替换 {{name}}。只扫描模板本身，插入的值不会被再次展开；不认识的占位符原样保留。 */
@@ -53,7 +50,6 @@ function vars(c: PromptContext): Record<string, string> {
     title: c.ticket.title ?? fill().untitled,
     branch: repoBranches(c.ticket),
     current_status: c.status,
-    tracker_tools: c.trackerTools.length > 0 ? c.trackerTools.join(", ") : fill().noTracker,
     previous_handoff: c.previous ? JSON.stringify(c.previous, null, 2) : fill().firstHandoff,
     schema: handoffSchemaDoc(currentLang()),
     example: handoffExample(currentLang()),

@@ -408,7 +408,7 @@ describe("CI workflows (design 1.3, 11)", () => {
     for (const [name, min] of [["hono", "4.13.16"], ["@hono/node-server", "2.1.6"], ["body-parser", "2.4.0"], ["zod", "4.6.6"]] as const) {
       expect(atLeast(o[name], min), `${name} ${o[name]}`).toBe(true);
     }
-    // One zod for Shipherd and for statecore-mcp / the MCP SDK (memory-mcp/hub-contract.test.ts checks the tools still match).
+    // One zod for Shipherd and for statecore-mcp / the MCP SDK (memory-mcp/memory-contract.test.ts checks the tools still match).
     expect(pkg.dependencies.zod).toBe(o.zod);
   });
 

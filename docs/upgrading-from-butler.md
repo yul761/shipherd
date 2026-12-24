@@ -9,7 +9,7 @@ Shipherd used to be called Butler. Quit Butler, install Shipherd, and before you
 - Butler's hooks in `~/.claude/settings.json` are replaced by Shipherd's (your own hooks are kept), and the `/handoff` command is updated. Sessions that were running during the upgrade keep reporting.
 - Files exported from Butler (configuration, backups) import as they are.
 - If Butler is still running, Shipherd says so and quits: the two can't run at the same time.
-- **macOS:** drag Butler out of Applications. macOS treats Shipherd as a new app, so grant it again any permission you gave Butler (notifications and the like). A saved notification webhook address can't be read under the new name; Settings asks you to enter it again.
+- **macOS:** drag Butler out of Applications. macOS treats Shipherd as a new app, so grant it again any permission you gave Butler (notifications and the like).
 - **Windows:** Shipherd installs next to Butler, not over it. The installer detects Butler and offers to uninstall it; if you skip that, uninstall it later in Settings → Apps → Butler → Uninstall. Uninstalling Butler keeps your data.
 
 Back to the [README](../README.md).

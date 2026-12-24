@@ -76,8 +76,8 @@ export interface PrWatcherDeps {
   /** 在哪个目录跑 gh（worktree 或仓库本身）。 */
   ghWorkDir(r: TicketRepo): string;
   /**
-   * 此刻开着（休眠的也算）的 session 的快照，拿去问「这个 ticket 的终端开着吗」（repoId 为 null：这个 ticket 任何一个终端；
-   * 总控算所有仓库）。一轮里每列一批（分支、PR）取一次（BTL-299：以前每问一次都重读一遍开着和休眠的 session）。
+   * 此刻开着的 session 的快照，拿去问「这个 ticket 的终端开着吗」（repoId 为 null：这个 ticket 任何一个终端；
+   * 总控算所有仓库）。一轮里每列一批（分支、PR）取一次（BTL-299：以前每问一次都重读一遍开着的 session）。
    */
   openSessions(): (ticketKey: string, repoId: number | null) => boolean;
   /** 不是 ticket 仓库的 PR 在这里跑 gh（gh pr view <url> 不需要在仓库里）。 */

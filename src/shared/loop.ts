@@ -70,20 +70,12 @@ export interface CommentsWaiting {
 
 export type FlakyKind = "check" | "test";
 
-export interface FlakyEntry {
+/** flaky 名单上的一项（设置 → 工作流程里列出、移出，BTL-317）。 */
+export interface FlakyItem {
   repoSlug: string;
   kind: FlakyKind;
   name: string;
-  /** 窗口内 flaky 的次数和浪费的时间。 */
-  count: number;
-  wastedMs: number;
-  lastAt: number | null;
-  listed: "auto" | "manual" | null;
 }
-
-export type FlakyAction =
-  | { op: "add"; repoSlug: string; kind: FlakyKind; name: string }
-  | { op: "remove"; repoSlug: string; kind: FlakyKind; name: string };
 
 /** 「评论与 CI」设置页的统计（设计补充第 5 节）。 */
 export interface LoopEffect {

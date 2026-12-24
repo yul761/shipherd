@@ -1,7 +1,7 @@
 import type { PolicyScope } from "../../shared/policy-scope";
 import {
-  STACK_POLICY_DEFAULTS, STACK_POLICY_KEYS, parseStackOverrides, sanitizeStackOverrides,
-  type StackPolicy, type StackPolicyKeyView, type StackPolicyLayer, type StackPolicyOverrides, type StackPolicyView,
+  STACK_POLICY_DEFAULTS, parseStackOverrides, sanitizeStackOverrides,
+  type StackPolicy, type StackPolicyKey, type StackPolicyLayer, type StackPolicyOverrides,
 } from "../../shared/stacks";
 import type { Db } from "../db/database";
 import { LayeredResolver, type ScopeRef } from "../scope/layered";
@@ -12,6 +12,8 @@ export interface StackPolicyDeps {
   productName: (id: number) => string | null;
   now: () => number;
   onChange?: () => void;
+  /** 各层里只读这几项，其余按默认值（BTL-317）；测试不传，全读。 */
+  userKeys?: readonly StackPolicyKey[];
 }
 
 const where = (ref: ScopeRef): [string, (string | number)[]] =>
@@ -38,7 +40,10 @@ export class StackPolicyService {
       defaults: STACK_POLICY_DEFAULTS,
       read: (ref) => {
         const r = this.row(ref);
-        return r ? sanitizeStackOverrides(parse(r.overrides)) : null;
+        if (!r) return null;
+        const o = sanitizeStackOverrides(parse(r.overrides));
+        const keys = d.userKeys;
+        return keys ? (Object.fromEntries(Object.entries(o).filter(([k]) => keys.includes(k as StackPolicyKey))) as StackPolicyOverrides) : o;
       },
       productsOf: d.productsOf,
       productName: d.productName,
@@ -87,23 +92,6 @@ export class StackPolicyService {
         .run(ref.kind, ref.kind === "product" ? ref.productId : null, ref.kind === "repo" ? ref.slug : null, json, now);
     }
     this.d.onChange?.();
-  }
-
-  view(scope: PolicyScope): StackPolicyView {
-    const r = this.resolver.resolve(scope);
-    const own = this.overrides(scope);
-    const keys: StackPolicyKeyView[] = STACK_POLICY_KEYS.map((key) => {
-      const o = r.origin[key];
-      const origin: StackPolicyKeyView["origin"] =
-        !o || o === "default"
-          ? { kind: "default" }
-          : o.kind === "product"
-            ? { kind: "product", productId: o.productId, name: this.d.productName(o.productId) ?? `#${o.productId}` }
-            : o;
-      const set = Object.prototype.hasOwnProperty.call(own, key);
-      return { key, effective: r.value[key], origin, set, override: set ? (own[key] ?? null) : null };
-    });
-    return { scope, keys };
   }
 
   layers(): StackPolicyLayer[] {

@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { S } from "../src/renderer/src/strings";
-import { completeWizard, expect, FAKE_GH_ORIGIN, newButton, openSettingsGroup, type Sandbox, terminalText, test, openTicketTab } from "./fixtures";
+import { completeWizard, expect, FAKE_GH_ORIGIN, newButton, openSettingsTab, type Sandbox, terminalText, test, openTicketTab } from "./fixtures";
 
 /** 沙盒的 Claude Code 记录里放几次在这个仓库里跑过的命令：只读的跑够次数，写的也跑了（不能成为候选）。 */
 function seedHistory(s: Sandbox): void {
@@ -27,7 +27,7 @@ function seedHistory(s: Sandbox): void {
 }
 
 /**
- * ws-j 权限档案：候选来自本机的历史，在设置 →「打断与通知」里确认一次（BTL-249 起不在第一次的向导里），
+ * ws-j 权限档案：候选来自本机的历史，在设置 → 基本 → 权限档案里确认一次（BTL-249 起不在第一次的向导里），
  * 之后这个仓库的 Shipherd session 的 --settings 里就放行它；写操作（push、rm）跑得再多也不会出现，更不会进 --settings。
  */
 test("the permission profile offers read-only commands from history and confirmed ones reach the session's --settings", async ({ makeSandbox, launch }) => {
@@ -38,9 +38,10 @@ test("the permission profile offers read-only commands from history and confirme
   const { page } = await launch(s);
   const fakeLog = () => (existsSync(s.fakeLog) ? readFileSync(s.fakeLog, "utf8") : "");
 
-  // 1. 走完向导，到设置 →「打断与通知」看权限档案的候选。
+  // 1. 走完向导，到设置 → 基本，展开权限档案看候选。
   await completeWizard(page, s);
-  await openSettingsGroup(page, "interrupts");
+  await openSettingsTab(page, "basic");
+  await page.getByTestId("permission-profile").getByRole("button", { name: S.ij.profileHeading }).click();
   const step = page.getByTestId("profile-candidates");
 
   // 2. 候选：只有只读的 gh pr view；push 和 rm 不在里面。默认勾上了。
@@ -52,13 +53,10 @@ test("the permission profile offers read-only commands from history and confirme
   await step.getByTestId("profile-confirm-acme/app").click();
   await expect(page.getByText(S.ij.noCandidates, { exact: true })).toBeVisible();
 
-  // 3. 同一页上能看到这条确认过的规则；webhook 默认没设置，推送开关关着。
+  // 3. 同一页上能看到这条确认过的规则。
   const rule = page.getByTestId("profile-rule-Bash(gh pr view:*)");
   await expect(rule).toContainText("acme/app");
   await expect(rule).toContainText(S.ij.statusLabel.confirmed);
-  await expect(page.getByTestId("notify-switch")).toHaveText(S.ij.notifySwitchOff);
-  await expect(page.getByTestId("webhook-saved")).toHaveCount(0);
-  await expect(page.getByTestId("notify-test")).toBeDisabled();
 
   // 4. 在这个仓库开 session：--settings 里放行了 gh pr view，没有任何写操作。
   await (await newButton(page, "newTicket")).click();

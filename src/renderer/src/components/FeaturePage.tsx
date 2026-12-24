@@ -4,7 +4,7 @@ import type { Route } from "../App";
 import { api, ShipherdError } from "../api";
 import { summaryOutcomeIsError, summaryOutcomeMessage } from "../feature-summary-view";
 import type { NameCtx } from "../home-view";
-import { blockGroups, scopeBoardView, scopeTotal, ticketRows, ticketsWithPr } from "../scope-view";
+import { blockGroups, scopeBoardView, scopeTotal, ticketRows } from "../scope-view";
 import { S } from "../strings";
 import { conversationSessions, defaultConvRoot } from "../ticket-view";
 import { ControlConversation } from "./ControlConversation";
@@ -40,8 +40,8 @@ interface Props {
 const errorText = (e: unknown) => (e instanceof ShipherdError ? (S.createErrors[e.code] ?? e.message) : (e as Error).message);
 
 /**
- * feature 页（UI 重做第 3 层，spec §5.2）：标题栏下五个页签——概况、进行中、全部 ticket、总控（终端和对话）、AI 总结。
- * 前三个共用一份 turn:board（只按这个 feature 取）。
+ * feature 页（UI 重做第 3 层 + BTL-317）：标题栏下两个页签——概况、总控（终端和对话）。
+ * 概况从上到下：要你处理的和 feature、流程条、运行中、全部 ticket、状态汇总；看板用一份 turn:board（只按这个 feature 取）。
  */
 export function FeaturePage({ feature, onOpenTicket, onTicketCreated, focusSession, landing, focusTerm, landingSeq, onOpenTarget, ctx, onFix, onGo }: Props) {
   const [error, setError] = useState<string | null>(null);
@@ -104,7 +104,6 @@ export function FeaturePage({ feature, onOpenTicket, onTicketCreated, focusSessi
       </WorkspaceHeader>
       {/* 页面的错误（改名、归档、打开 session）放在页签外面：停在哪个页签都看得到。 */}
       {error && <p className="error">{error}</p>}
-      <FeatureWorkflow featureId={feature.id} />
 
       <PageTabs
         page={`feature:${feature.id}`}
@@ -115,34 +114,47 @@ export function FeaturePage({ feature, onOpenTicket, onTicketCreated, focusSessi
         tabs={[
           {
             id: "overview", label: S.lay.tabOverview, className: view?.attention ? "attention" : undefined,
-            content: <ScopeBoard turn={turn}>{(b) => (
-              <ScopeOverview
-                rows={b.scopes.filter((r) => r.kind === "ticket")}
-                total={scopeTotal(b.scopes, "feature", feature.id)}
-                youItems={youItems}
-                ticketsWithPr={ticketsWithPr(b.items)}
-                kind="feature"
-                emptyText={S.noFeatureTickets}
-                cards={{ ctx, now, onFix, onOpen: openTarget, onGo, onChanged: turn.reload }}
-                onOpenRow={(id) => onOpenTicket(String(id))}
-                blocks={blockGroups(feature.blocks, feature.tickets, ticketRows(feature.tickets, b.items), S)}
-                onOpenTicket={onOpenTicket}
-                onCreate={() => setNewTicket(true)}
-              />
-            )}</ScopeBoard>,
-          },
-          {
-            id: "running",
-            label: <>{S.lay.tabRunning}{running && <span className="muted">{running.length}</span>}</>,
-            content: <ScopeBoard turn={turn}>{() => <ScopeRunning rows={running ?? []} onOpenTicket={onOpenTicket} />}</ScopeBoard>,
-          },
-          {
-            id: "tickets",
-            label: <>{S.lay.tabTickets}<span className="muted">{feature.tickets.length}</span></>,
             content: (
-              <ScopeBoard turn={turn}>
-                {(b) => <ScopeTicketTable groups={blockGroups(feature.blocks, feature.tickets, ticketRows(feature.tickets, b.items), S)} onOpenTicket={onOpenTicket} emptyText={S.noFeatureTickets} />}
-              </ScopeBoard>
+              <div className="feature-overview">
+                <ScopeBoard turn={turn}>{(b) => {
+                  const groups = blockGroups(feature.blocks, feature.tickets, ticketRows(feature.tickets, b.items), S);
+                  return (
+                    <>
+                      <ScopeOverview
+                        hasTickets={feature.tickets.length > 0}
+                        total={scopeTotal(b.scopes, "feature", feature.id)}
+                        youItems={youItems}
+                        kind="feature"
+                        emptyText={S.noFeatureTickets}
+                        cards={{ ctx, now, onFix, onOpen: openTarget, onGo, onChanged: turn.reload }}
+                        blocks={groups}
+                        onOpenTicket={onOpenTicket}
+                        onCreate={() => setNewTicket(true)}
+                      />
+                      {/* 流程条放在概况里，不放在页签上面：放上面会把「总控」里的终端顶出窗口（BTL-317）。 */}
+                      <FeatureWorkflow featureId={feature.id} />
+                      {/* 还没有 ticket 时上面已经说了，不再列两个空的小节。 */}
+                      {(feature.tickets.length > 0 || (running?.length ?? 0) > 0) && (
+                        <section className="scope-running">
+                          <h3>{S.lay.runningHeading}<span>{running?.length ?? 0}</span></h3>
+                          <ScopeRunning rows={running ?? []} onOpenTicket={onOpenTicket} />
+                        </section>
+                      )}
+                      {/* 分了 feature 时上面按 feature 列过一遍了。 */}
+                      {feature.tickets.length > 0 && !groups.some((g) => g.id !== null) && (
+                        <section className="scope-all">
+                          <h3>{S.lay.ticketsHeading}<span>{feature.tickets.length}</span></h3>
+                          <ScopeTicketTable groups={groups} onOpenTicket={onOpenTicket} emptyText={S.noFeatureTickets} />
+                        </section>
+                      )}
+                    </>
+                  );
+                }}</ScopeBoard>
+                <section className="scope-summary">
+                  <h3>{S.lay.summaryHeading}{blockers > 0 && <span className="blocker">{S.featureBlockedCount(blockers)}</span>}</h3>
+                  <FeatureSummaryTab feature={feature} onOpenTicket={onOpenTicket} onRun={runSummary} />
+                </section>
+              </div>
             ),
           },
           {
@@ -171,11 +183,6 @@ export function FeaturePage({ feature, onOpenTicket, onTicketCreated, focusSessi
                 right={<ControlConversation scope={{ featureId: feature.id }} rootSessionId={defaultConvRoot(feature.sessions)} sessions={conversationSessions(feature.sessions, S)} footer={<Messages scope={{ featureId: feature.id }} />} />}
               />
             ),
-          },
-          {
-            id: "summary",
-            label: <>{S.lay.tabSummary}{blockers > 0 && <span className="blocker">{S.featureBlockedCount(blockers)}</span>}</>,
-            content: <FeatureSummaryTab feature={feature} onOpenTicket={onOpenTicket} onRun={runSummary} />,
           },
         ]}
       />

@@ -12,7 +12,6 @@ export const EXTERNAL_ACTIONS = [
   "force_push",
   "ci_rerun",
   "issue_post",
-  "push_notification",
   // BTL-273：工作流程里 Shipherd 替 session 请 Copilot / Codex review（Codex 是在 PR 上评论 @codex review）。
   "pr_review_request",
 ] as const;
@@ -30,7 +29,6 @@ export const EXTERNAL_ACTION_SETTINGS = {
   force_push: "externalForcePush",
   ci_rerun: "externalCiRerun",
   issue_post: "externalIssuePost",
-  push_notification: "externalPushNotification",
   pr_review_request: "externalPrReviewRequest",
 } as const satisfies Record<ExternalActionKind, string>;
 export type ExternalActionSetting = (typeof EXTERNAL_ACTION_SETTINGS)[ExternalActionKind];
@@ -38,9 +36,10 @@ export type ExternalActionSetting = (typeof EXTERNAL_ACTION_SETTINGS)[ExternalAc
 /**
  * 审计表里的种类：对外动作，再加只读的更新检查（BTL-253，经你的 gh 查 GitHub 上的最新 release），
  * 和手机桥往中转发的每一次（BTL-302：建房间、连接、发出的每一帧、推送、删房间）。
- * 这两种都不是对外动作：没有 external* 开关（手机桥有自己的开关），不经过 ExternalActions.attempt，只记一笔。
+ * push_notification 是删掉了的 webhook 通知（BTL-317），只为读老记录留着。
+ * 这几种都不是对外动作：没有 external* 开关（手机桥有自己的开关），不经过 ExternalActions.attempt，只记一笔。
  */
-export const AUDIT_KINDS = [...EXTERNAL_ACTIONS, "update_check", "mobile_bridge"] as const;
+export const AUDIT_KINDS = [...EXTERNAL_ACTIONS, "update_check", "mobile_bridge", "push_notification"] as const;
 export type AuditKind = (typeof AUDIT_KINDS)[number];
 export const EXTERNAL_OUTCOMES = ["done", "failed", "skipped"] as const;
 export type ExternalOutcome = (typeof EXTERNAL_OUTCOMES)[number];

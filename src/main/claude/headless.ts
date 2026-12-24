@@ -34,16 +34,8 @@ export const SETTING_SOURCES_ARGS = ["--setting-sources", "user"];
  */
 export const HOOKS_OFF_ARGS = ["--settings", JSON.stringify({ disableAllHooks: true })];
 
-/** 只加载 --mcp-config 传进去的 MCP server（BTL-291）。 */
+/** 不加载任何用户级 MCP server（BTL-291）。 */
 export const STRICT_MCP_ARG = "--strict-mcp-config";
-
-/**
- * 这次后台运行要不要用户级 MCP：白名单里有 mcp__ 工具（设置里的 tracker 工具）才要。
- * 后台任务只能通过白名单拿到 MCP 工具，白名单里没有就用不上，没必要把用户的 stdio MCP 全部起一遍。
- */
-export function needsUserMcp(allowedTools: readonly string[]): boolean {
-  return allowedTools.some((t) => t.startsWith("mcp__"));
-}
 
 export interface HeadlessRequest {
   claudePath: string;
@@ -103,19 +95,15 @@ export type HeadlessRun = (req: HeadlessRequest) => Promise<HeadlessOutcome>;
  * `--permission-mode dontAsk`：白名单以外的工具一律拒绝，不受用户默认权限模式影响。
  * `--setting-sources user`：不继承仓库里的 allow 规则。
  * `--settings {"disableAllHooks":true}`：不跑用户级和插件 hook（HOOKS_OFF_ARGS）。
- * `--strict-mcp-config`：白名单里没有 MCP 工具时只加载 --mcp-config 的 server（needsUserMcp）。
+ * `--strict-mcp-config`：后台任务用不到 MCP，不把用户的 MCP server 起一遍（BTL-291）。
  * `--allowedTools` 放最后：它是可变参数，会吃掉后面的所有值。
  * `--model`：不传就用用户的默认模型；小判断传 haiku。
  */
-export function headlessArgs(o: { schema: string; resumeSessionId?: string; allowedTools: string[]; mcpConfigs?: string[]; addDirs?: string[]; model?: string }): string[] {
-  const args = ["-p", ...(o.model ? ["--model", o.model] : []), "--output-format", "json", "--json-schema", o.schema, "--no-session-persistence", "--permission-mode", "dontAsk", ...SETTING_SOURCES_ARGS, ...HOOKS_OFF_ARGS];
-  // 布尔参数：放在可变参数 --mcp-config 之前，不会被当成配置文件。
-  if (!needsUserMcp(o.allowedTools)) args.push(STRICT_MCP_ARG);
+export function headlessArgs(o: { schema: string; resumeSessionId?: string; allowedTools: string[]; addDirs?: string[]; model?: string }): string[] {
+  const args = ["-p", ...(o.model ? ["--model", o.model] : []), "--output-format", "json", "--json-schema", o.schema, "--no-session-persistence", "--permission-mode", "dontAsk", ...SETTING_SOURCES_ARGS, ...HOOKS_OFF_ARGS, STRICT_MCP_ARG];
   if (o.resumeSessionId) args.push("--resume", o.resumeSessionId, "--fork-session");
   // 多仓库 ticket：每个仓库一个 --add-dir（只读工具也要能看到它们）。
   for (const dir of o.addDirs ?? []) args.push("--add-dir", dir);
-  // --mcp-config 也是可变参数：放在 --disallowedTools 之前，由下一个 flag 截断。
-  if (o.mcpConfigs?.length) args.push("--mcp-config", ...o.mcpConfigs);
   args.push("--disallowedTools", ...DENIED_TOOLS);
   // 可变参数后面没有值会让 CLI 报错：空列表就不传，dontAsk 本来就拒绝白名单以外的一切。
   if (o.allowedTools.length) args.push("--allowedTools", ...o.allowedTools);

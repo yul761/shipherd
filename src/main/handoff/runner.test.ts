@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { TicketPrsRepo } from "../db/ticket-prs-repo";
 import type { Handoff } from "../../shared/handoff";
 import { headlessArgs, READ_ONLY_TOOLS, runHeadless, unsafeCmdArg, type HeadlessOutcome, type HeadlessRequest, type HeadlessRun } from "../claude/headless";
 import { HandoffsRepo } from "../db/handoffs-repo";
@@ -9,7 +8,7 @@ import { TicketsRepo } from "../db/tickets-repo";
 import { insertTicket, type LegacyTicket, memDb, tempDir, writeFakeClaude } from "../test-utils";
 import { ingestHandoff, type IngestInput } from "./ingest";
 import { HandoffRunner } from "./runner";
-import { emptyHandoff, HANDOFF_JSON_SCHEMA, REFRESH_JSON_SCHEMA } from "./schema";
+import { emptyHandoff, HANDOFF_JSON_SCHEMA } from "./schema";
 
 const NOW = 50_000;
 
@@ -25,7 +24,7 @@ const ok = (structured: unknown, sessionId = "fork-1"): HeadlessOutcome => ({
   result: { sessionId, isError: false, subtype: "success", resultText: JSON.stringify(structured), structured, permissionDenials: [], apiErrorStatus: null, costUsd: 0, usage: null, model: null, durationMs: null },
 });
 
-function setup(opts: { run?: HeadlessRun; signal?: AbortSignal; projectMcp?: (cwd: string) => string[]; addDirs?: string[] } = {}) {
+function setup(opts: { run?: HeadlessRun; signal?: AbortSignal; addDirs?: string[] } = {}) {
   const db = memDb();
   const tickets = new TicketsRepo(db);
   const sessions = new SessionsRepo(db);
@@ -41,9 +40,8 @@ function setup(opts: { run?: HeadlessRun; signal?: AbortSignal; projectMcp?: (cw
       return respond(req, calls.length);
     });
   const ingest = (input: IngestInput) => ingestHandoff({ db, tickets, handoffs, now: () => NOW }, input);
-  const ticketPrs = new TicketPrsRepo(db);
   const runner = new HandoffRunner({
-    tickets, sessions, handoffs, settings, ingest, ticketPrs,
+    tickets, sessions, handoffs, settings, ingest,
     dirs: (t) => {
       const first = t.repos[0]?.worktreePath ?? t.repos[0]?.repoPath ?? "/ws";
       return { cwd: first, addDirs: opts.addDirs ?? [], repoDirs: [first, ...(opts.addDirs ?? [])] };
@@ -56,7 +54,6 @@ function setup(opts: { run?: HeadlessRun; signal?: AbortSignal; projectMcp?: (cw
     now: () => NOW,
     newRunId: () => "run-1",
     signal: opts.signal,
-    projectMcp: opts.projectMcp,
   });
   /** 一个有对话记录的 ticket：session 是 s-<key>，transcript 在 mtime 时刻修改过（null 表示没有 transcript）。 */
   const addTicket = (key: string, mtime: number | null = NOW - 10) => {
@@ -67,41 +64,10 @@ function setup(opts: { run?: HeadlessRun; signal?: AbortSignal; projectMcp?: (cw
   const setRespond = (fn: typeof respond) => {
     respond = fn;
   };
-  return { runner, tickets, ticketPrs, sessions, handoffs, settings, calls, mtimes, addTicket, ingest, setRespond };
+  return { runner, tickets, sessions, handoffs, settings, calls, mtimes, addTicket, ingest, setRespond };
 }
 
 describe("HandoffRunner", () => {
-  it("attaches project MCP configs only when the setting is on", async () => {
-    const seen: string[] = [];
-    const { runner, addTicket, calls, settings } = setup({
-      projectMcp: (cwd) => {
-        seen.push(cwd);
-        return [`${cwd}/.mcp.json`];
-      },
-    });
-    addTicket("A-1");
-    await runner.runManual("A-1");
-    expect(calls[0].args).not.toContain("--mcp-config");
-    expect(seen).toEqual([]);
-    settings.set("headlessProjectMcp", "1");
-    await runner.runManual("A-1");
-    expect(seen).toEqual(["/w/A-1"]);
-    const args = calls[1].args;
-    expect(args.slice(args.indexOf("--mcp-config"), args.indexOf("--mcp-config") + 2)).toEqual(["--mcp-config", "/w/A-1/.mcp.json"]);
-  });
-
-  it("keeps running without project MCP when building the configs throws", async () => {
-    const { runner, addTicket, calls, settings } = setup({
-      projectMcp: () => {
-        throw new Error("EACCES");
-      },
-    });
-    settings.set("headlessProjectMcp", "1");
-    addTicket("A-1");
-    expect(await runner.runManual("A-1")).toMatchObject({ status: "stored" });
-    expect(calls[0].args).not.toContain("--mcp-config");
-  });
-
   it("picks tickets whose transcript changed after the last captured handoff", () => {
     const { runner, addTicket, ingest } = setup();
     addTicket("A-1", NOW - 10);
@@ -112,9 +78,8 @@ describe("HandoffRunner", () => {
   });
 
   it("runs a read-only, non-persistent fork with the prompt on stdin and stores the handoff", async () => {
-    const { runner, addTicket, calls, sessions, handoffs, ingest, settings } = setup();
+    const { runner, addTicket, calls, sessions, handoffs, ingest } = setup();
     addTicket("A-1", NOW + 10);
-    settings.set("trackerTools", "mcp__jira__get_issue");
     ingest({
       ticketKey: "A-1", sessionId: "s-A-1", trigger: "command", rawText: null,
       payload: valid({ next_steps: ["上一次的下一步"] }),
@@ -124,13 +89,12 @@ describe("HandoffRunner", () => {
     const [req] = calls;
     expect(req.claudePath).toBe("/bin/claude");
     expect(req.cwd).toBe("/w/A-1");
-    // 配了 tracker 工具：hook 照样关掉，用户级 MCP 留着（tracker 工具在那里，BTL-291）。
-    expect(req.args.slice(0, 15)).toEqual([
+    // hook 关掉，用户级 MCP 不加载（BTL-291）。
+    expect(req.args.slice(0, 16)).toEqual([
       "-p", "--output-format", "json", "--json-schema", HANDOFF_JSON_SCHEMA, "--no-session-persistence", "--permission-mode", "dontAsk", "--setting-sources", "user",
-      "--settings", '{"disableAllHooks":true}',
+      "--settings", '{"disableAllHooks":true}', "--strict-mcp-config",
       "--resume", "s-A-1", "--fork-session",
     ]);
-    expect(req.args.slice(req.args.indexOf("--allowedTools") + 1)).toContain("mcp__jira__get_issue");
     expect(req.args.join(" ")).not.toContain("上一次的下一步");
     expect(req.prompt).toContain("A-1");
     expect(req.prompt).toContain("上一次的下一步");
@@ -230,16 +194,6 @@ describe("HandoffRunner", () => {
     expect(calls[1].args).not.toContain("--model");
   });
 
-  it("runs the tracker refresh on sonnet", async () => {
-    const { runner, addTicket, calls, setRespond, ingest } = setup();
-    addTicket("A-1");
-    ingest({ ticketKey: "A-1", sessionId: "s-A-1", trigger: "nightly", rawText: null, payload: valid({ prs: [{ number: 9, url: "u", state: "open", review: "pending" }] }) });
-    setRespond(async () => ok({ status: "done", pr: { number: 9, url: "u", state: "merged", review: "approved" }, jira: null }));
-    await runner.refreshForBrief();
-    const args = calls[0].args;
-    expect(args.slice(args.indexOf("--model"), args.indexOf("--model") + 2)).toEqual(["--model", "sonnet"]);
-  });
-
   it("leaves the resumed session undismissed when claude reports the resumed id", async () => {
     const { runner, addTicket, sessions, setRespond } = setup();
     addTicket("A-1", NOW + 10);
@@ -249,54 +203,7 @@ describe("HandoffRunner", () => {
     expect(sessions.listByTicket("A-1").find((s) => !s.dismissed)?.id).toBe("s-A-1");
   });
 
-  it("the morning refresh also covers tickets in needs_decision with a PR on their main branch, not active or closed ones (BTL-270 review)", async () => {
-    const { runner, addTicket, tickets, ticketPrs, setRespond } = setup();
-    for (const k of ["A-1", "B-2", "C-3", "D-4", "E-5"]) addTicket(k);
-    const pr = (key: string, n: number, headBranch: string) =>
-      ticketPrs.link({ ticketKey: key, url: `https://github.com/o/r/pull/${n}`, slug: "o/r", repoId: tickets.listRepos(key)[0].id, number: n, headBranch, state: "closed", source: "branch", linkedAt: 1 });
-    pr("A-1", 1, "feature/A-1");
-    pr("C-3", 3, "feature/C-3");
-    // D-4 的 PR 不在主分支上（session 推过的别的分支）：PR 轮询半小时读一次，早间不再花一次模型调用；E-5 一个 PR 都没有。
-    pr("D-4", 4, "wt/child");
-    tickets.setStatus("A-1", "needs_decision", NOW);
-    tickets.setStatus("B-2", "active", NOW);
-    tickets.setStatus("C-3", "needs_decision", NOW);
-    tickets.setStatusManual("C-3", "closed", NOW);
-    tickets.setStatus("D-4", "needs_decision", NOW);
-    tickets.setStatus("E-5", "needs_decision", NOW);
-    setRespond(async () => ok({ status: "in_review", pr: { number: 9, url: "u", state: "open", review: "pending" }, jira: null }));
-    const batch = await runner.refreshForBrief();
-    expect(batch.outcomes.map((o) => o.ticketKey)).toEqual(["A-1"]);
-  });
-
-  it("refreshes in_review and merged tickets without resuming and keeps the rest of the last handoff", async () => {
-    const { runner, addTicket, tickets, calls, handoffs, ingest, setRespond } = setup();
-    addTicket("A-1");
-    addTicket("B-2");
-    ingest({
-      ticketKey: "A-1", sessionId: "s-A-1", trigger: "nightly", rawText: null,
-      payload: valid({
-        prs: [{ number: 9, url: "u", state: "open", review: "pending" }],
-        done_today: ["做了 X"],
-        next_steps: ["合并后改配置"],
-      }),
-    });
-    expect(tickets.get("A-1")?.status).toBe("in_review");
-    setRespond(async () => ok({ status: "merged_pending_followup", pr: { number: 9, url: "u", state: "merged", review: "approved" }, jira: null }));
-    const batch = await runner.refreshForBrief();
-    expect(batch.outcomes.map((o) => o.ticketKey)).toEqual(["A-1"]);
-    expect(calls[0].args).not.toContain("--resume");
-    expect(calls[0].args[calls[0].args.indexOf("--json-schema") + 1]).toBe(REFRESH_JSON_SCHEMA);
-    expect(calls[0].cwd).toBe("/w/A-1");
-    const latest = handoffs.latest("A-1")!;
-    expect(latest).toMatchObject({ trigger: "refresh", sessionId: null });
-    // 回复用的是旧的单个 pr 和旧状态 merged_pending_followup：入库前换成 prs 和 done。
-    expect(latest.payload).toMatchObject({ done_today: [], next_steps: ["合并后改配置"], prs: [{ state: "merged" }] });
-    expect(latest.payload?.status).toBe("done");
-    expect(tickets.get("A-1")?.status).toBe("done");
-  });
-
-  it("lets the refresh and the handoff see every repo of a multi-repo ticket (--add-dir), but not the session's own directory twice", async () => {
+  it("lets the handoff see every repo of a multi-repo ticket (--add-dir), but not the session's own directory twice", async () => {
     const { runner, addTicket, calls, setRespond } = setup({ addDirs: ["/w/api"] });
     addTicket("A-1");
     setRespond(async () => ok(valid()));
@@ -330,7 +237,7 @@ describe("HandoffRunner", () => {
 
   it("passes the real schema and tool args through the win32 .cmd safety check", () => {
     const cmd = "C:\\npm\\claude.cmd";
-    for (const schema of [HANDOFF_JSON_SCHEMA, REFRESH_JSON_SCHEMA]) {
+    for (const schema of [HANDOFF_JSON_SCHEMA]) {
       expect(unsafeCmdArg(headlessArgs({ schema, resumeSessionId: "s-1", allowedTools: [...READ_ONLY_TOOLS] }), cmd, "win32")).toBeNull();
     }
   });

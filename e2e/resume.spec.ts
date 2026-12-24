@@ -1,9 +1,8 @@
 import type { Page } from "@playwright/test";
 import { spawn } from "node:child_process";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import { DatabaseSync } from "node:sqlite";
 import { S } from "../src/renderer/src/strings";
 import { completeWizard, expect, makeGitRepo, newButton, openSettingsTab, openTab, openTicketTab, terminalText, test, type Sandbox } from "./fixtures";
 
@@ -108,6 +107,10 @@ test("a coordinator's message resumes a closed session in the background once, a
   test.setTimeout(240_000);
   const s = makeSandbox();
   s.env = { SHIPHERD_ACTIVITY_TICK_MS: "200", SHIPHERD_GATE_TYPING_QUIET_MS: "1000" };
+  // 可用内存从文件读：后面要中途改小。
+  const availableMb = join(s.dir, "available-mb");
+  writeFileSync(availableMb, "65536");
+  s.env.SHIPHERD_E2E_AVAILABLE_MB = `@${availableMb}`;
   const { page } = await launch(s);
   await completeWizard(page, s);
   const { boss, coordinator, workspace, worktree } = await epicWithCoordinator(page, s);
@@ -134,9 +137,7 @@ test("a coordinator's message resumes a closed session in the background once, a
     await expect.poll(async () => (json<{ id: string; waitingForInput: boolean }[]>(await boss.call("list_sessions")).find((r) => r.id === child)?.waitingForInput), { timeout: 30_000 }).toBe(true);
     expect(json(await boss.call("end_session", { session: child, reason: "again" }))).toEqual({ ended: true });
     await expect.poll(() => wakeOf(boss, child)).toBe("resumes");
-    const db = new DatabaseSync(join(s.shipherdHome, "app.db"));
-    db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('sessionMemoryReserveMb', '1048576')").run();
-    db.close();
+    writeFileSync(availableMb, "1000");
     const short = json<{ wake: string; wakeError: string }>(await boss.call("send_message", { session: child, text: "等内存" }));
     expect(short.wake).toBe("waiting_memory");
     expect(short.wakeError).toBeTruthy();

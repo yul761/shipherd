@@ -36,7 +36,6 @@ const ZH = {
     badYield: "让路方式只能是 finish 或 interrupt",
     badHours: "时段要写成 22:00-07:00，可以用逗号分开写几段",
     badIdleMinutes: (max: number) => `空闲分钟数要是 1 到 ${max} 的整数`,
-    badKinds: "每种后台任务的设置不对：种类、优先级（high / normal / low）或时段认不出",
   },
   routing: {
     sessionBadModel: (name: string) => `模型参数不对：${name}。传 opus / sonnet / haiku / fable，或完整模型名；不传用默认模型`,
@@ -103,17 +102,12 @@ const ZH = {
   termHostLater: "稍后",
   legacyButlerRunning: { title: "旧版 Butler 还开着", detail: "Shipherd 是 Butler 改名后的新版本，两个不能同时运行。请先退出 Butler（托盘或菜单栏图标 → 退出），再打开 Shipherd。" },
   lockHeldUnknown: { title: "Shipherd 已经在运行", detail: "如果开着的是旧版 Butler（Shipherd 改名前的名字），请先退出它，再打开 Shipherd。" },
-  claudeMissingCheck: "找不到 claude 命令，请先到 设置 → 健康检查 里确认 claude 路径",
   claudeMissing: "找不到 claude 命令",
   autostartUnsupported: "只有安装好的 Shipherd 才能设置开机自启",
   duration: (ms: number) => formatDuration(ms),
   cancelled: "已取消",
   timedOutAfter: (d: string) => `超过 ${d} 没有完成`,
   cmdUnsafe: "参数含引号和 cmd 元字符，在 Windows 的 .cmd 下无法安全传递",
-  cmdUnsafeShort: "参数在 Windows 的 .cmd 下无法安全传递",
-  probeTimeout: "等待 claude 启动超时，没有收到 init 消息",
-  probeTooLarge: "claude 的输出过大且没有 init 消息",
-  probeNoInit: "claude 没有输出 init 消息就退出了",
   // ticket / feature / 仓库
   gitFailed: (why: string) => `git 操作失败：${why}`,
   ticketBusy: "这个 ticket 正在修改，稍等一下",
@@ -166,29 +160,12 @@ const ZH = {
   patternBackref: "ticket 号正则不能用反向引用",
   patternEmpty: "ticket 号正则不能匹配空字符串",
   patternSlow: "ticket 号正则太慢（长文本上回溯可能卡死），请简化，例如去掉连续或嵌套的 + / *",
-  timeFormat: "时间格式应为 HH:MM，例如 16:00",
-  workingDays: "工作日只能是 0–6（0 是周日）",
-  trackerTool: (bad: string) => `tracker 工具只能是 MCP 工具名（mcp__server__tool），不接受：${bad}`,
-  promptEmpty: "prompt 模板不能为空",
-  promptTooLong: "prompt 模板太长（上限 20000 字）",
-  retention: "保留天数是 1–3650 的整数",
   refreshThreshold: "换新阈值是 0（关）或者一个整数 token 数，最多 7 位",
   badDefaultModel: "默认模型填 opus、sonnet、haiku、fable 或一个完整的模型名；留空跟 Claude Code 的默认",
-  idleCloseMinutes: "闲置关闭的时间是 0（关）或者一个不小于 10 的整数分钟数，最多 5 位",
-  sessionMemoryReserveMb: "保留的内存留空（自动）或者是 0 到 1048576 之间的整数 MB",
-  sessionMemoryEstimateMb: "每个 session 的预估占用是 64 到 1048576 之间的整数 MB",
-  sessionMaxRunning: "同时开着的终端上限是 0（不限）到 999 之间的整数",
-  refreshMemoryMb: "按内存换新的阈值是 0（关）或者一个不小于 256 的整数 MB，最多 6 位",
-  hibernateMinutes: "休眠的等待时间是 0（这种不休眠）或者一个不小于 5 的整数分钟数，最多 5 位",
-  memoryPressureFreePercent: "内存紧张的线是 1 到 50 之间的整数（可用内存的百分比）",
   flowDailyAsks: "抽要点每天问模型的上限是 1 到 10000 之间的整数",
   claudePathAbsolute: "claude 路径必须是绝对路径，例如 /usr/local/bin/claude；留空则自动查找",
   language: "语言只能是 auto、zh 或 en",
-  reviewRequestScope: "请你 review 的范围只能是 all 或 registered",
   settingNotEditable: (key: string) => `这个设置不能在这里修改：${key}`,
-  // 系统加密存储（webhook 地址）
-  noEncryption: "系统的加密存储不可用，Shipherd 不会以明文保存 webhook 地址",
-  encryptionFailed: "系统的加密存储出错，webhook 地址没有保存",
   // 其他
   hooksNotObject: "settings.json 的 hooks 不是对象，Shipherd 不会修改它",
   hooksEventNotArray: (event: string) => `settings.json 的 hooks.${event} 不是数组，Shipherd 不会修改它`,
@@ -224,18 +201,9 @@ const ZH = {
   ctlNoMemory: (availableGb: string, needGb: string, reserveGb: string, measured: boolean, pending: number) =>
     `内存不够再开一个 session：现在可用 ${availableGb}${pending > 0 ? `（已经扣掉刚开、还在启动的 ${pending} 个）` : ""}，` +
     `再开一个预计要 ${needGb}${measured ? "（按开着的 session 实测的平均）" : ""}，开完还要留 ${reserveGb} 给系统。` +
-    "先等一些 session 做完，或者用 end_session 关掉已经做完的；也可以请用户关掉别的程序，或者在设置里调低保留的内存。",
+    "先等一些 session 做完，或者用 end_session 关掉已经做完的；也可以请用户关掉别的程序。",
   ctlMemoryPressure: "系统的内存压力已经是「严重」，现在不再开新 session。先等一些 session 做完，或者用 end_session 关掉已经做完的；也可以请用户关掉别的程序。",
-  /** send_message 说休眠的为什么这次没叫醒（总控复核 3）。 */
-  wakeHoldReason: {
-    memory: "内存不够再开一个 session",
-    max_running: "开着的 session 到了上限",
-    pressure: "系统可用内存低于休眠的压力线",
-    pressure_recent: "它刚因为内存紧张休眠，普通消息先不叫醒它",
-  } as Record<"memory" | "max_running" | "pressure" | "pressure_recent", string>,
-  wakeHoldOther: "Shipherd 在退出，或者用户正在打开它",
-  wakeHeldPressure: "系统可用内存低于休眠的压力线，现在不为普通消息唤醒或恢复 session（用户的话、ask_user 的回答、总控直接的指示照样叫醒）；消息留在信箱里，内存缓过来或者用户点开时再送。",
-  ctlMaxRunning: (n: number) => `Shipherd 已经开着 ${n} 个终端，到了设置里同时开着的上限。先等其中一些结束，或者请用户在设置里调高或关掉这个上限。`,
+  ctlMaxRunning: (n: number) => `Shipherd 已经开着 ${n} 个终端，到了同时开着的上限。先等其中一些结束，或者用 end_session 关掉已经做完的。`,
   ctlTaskNote: "任务会在新 session 的输入框就绪后提交；如果它先弹出信任文件夹之类的确认，要等用户在 Shipherd 里处理。",
   ctlCoordinator: "总控",
   ctlFeatureGone: "找不到这个 epic（可能已经归档）",
@@ -299,13 +267,13 @@ const ZH = {
   commentWhoCopilot: "Copilot",
   commentWhoHuman: "人",
   commentWholePr: "整个 PR",
-  ciTriageRerunOff: (reason: string) => `Shipherd 看着像环境问题（${reason}），但自动重跑没开（设置 → 高级 → 对外动作 → 重跑 CI），所以照常交给你。确认是环境问题的话也可以自己重跑。`,
+  ciTriageRerunOff: (reason: string) => `Shipherd 看着像环境问题（${reason}），但自动重跑没开，所以照常交给你。确认是环境问题的话也可以自己重跑。`,
   ciTriageRerunFailed: (reason: string) => `Shipherd 看着像环境问题（${reason}），但触发重跑失败了，所以照常交给你。`,
   ciTriageRerunLost: (reruns: number) => `Shipherd 重跑了 ${reruns} 次，一直没等到结果，所以照常交给你。`,
   ciTriageSameTwice: (reason: string, flaky: boolean) => `Shipherd 先当成${flaky ? " flaky" : "环境问题"}（${reason}）重跑过，但又是同样的失败，所以按代码问题交给你。`,
   ciTriageSameAsBefore: (reason: string, flaky: boolean) => `Shipherd 看着像${flaky ? " flaky" : "环境问题"}（${reason}），但上一次 CI 就是同样的失败，所以按代码问题交给你。`,
-  ciTriageNoRerun: (reason: string, flaky: boolean) => `Shipherd 看着像${flaky ? " flaky" : "环境问题"}（${reason}），但自动重跑次数设成了 0（设置 → 高级 → 评论与 CI），所以照常交给你。`,
-  ciTriagePossiblyFlaky: (reason: string, reruns: number) => `可能是 flaky：Shipherd 已经重跑了 ${reruns} 次（${reason}），还是失败。请看看是不是代码的问题；确实是 flaky 的话可以在 设置 → 高级 → 评论与 CI 里列入 flaky 名单。`,
+  ciTriageNoRerun: (reason: string, flaky: boolean) => `Shipherd 看着像${flaky ? " flaky" : "环境问题"}（${reason}），但自动重跑次数是 0，所以照常交给你。`,
+  ciTriagePossiblyFlaky: (reason: string, reruns: number) => `可能是 flaky：Shipherd 已经重跑了 ${reruns} 次（${reason}），还是失败。请看看是不是代码的问题。`,
   ciPassedNotice: (where: string, sha7: string) => `Shipherd：${where} 的 CI 全部通过（${sha7}）。可以继续下一步。`,
   ciFailedNotice: (where: string, sha7: string, failed: Array<{ name: string; log?: string }>) =>
     `Shipherd：${where} 的 CI 失败（${sha7}）。失败的检查：${failed.map((f) => f.name).join("、")}。\n\n${ciLogBlocks(failed)}\n\n请修复后再 push。push 以后结束这一轮，Shipherd 会再告诉你结果。`,
@@ -376,7 +344,7 @@ const ZH = {
       : `它在等用户回答：${reason ?? ""}。要替用户回答就在 send_message 里带 answers: true；不带的不算回答。`,
   ctlNotPendingAsk: (id: number) => `${id} 不是它现在还没答的提问（看 list_sessions 的 waiting_on_user；用户可能已经答了）。没发出去。`,
   // BTL-256：给关着的 session 发消息时在后台恢复它。
-  mailboxWakeNote: (wake: "resuming" | "waiting_memory" | "ended_by_user" | "resume_failed" | "not_managed" | "hibernated" | "wake_queued" | "wake_held", error?: string): string =>
+  mailboxWakeNote: (wake: "resuming" | "waiting_memory" | "ended_by_user" | "resume_failed" | "not_managed", error?: string): string =>
     wake === "resuming"
       ? "它的终端关着：Shipherd 正在后台恢复它（接着原来的对话），起来以后马上把消息送进去，送到时你会收到一条【回执】。"
       : wake === "waiting_memory"
@@ -385,13 +353,7 @@ const ZH = {
           ? "用户自己结束了这个 session，Shipherd 不自动恢复它。消息排着，用户打开它时会送到；真要它接着做，用 ask_user 问用户。"
           : wake === "resume_failed"
             ? `Shipherd 之前没能恢复它（${error ?? ""}），暂时不再自动试。消息排着，用户打开它时会送到。`
-            : wake === "hibernated"
-              ? "它在休眠，Shipherd 正在叫醒它，醒来就送。"
-              : wake === "wake_queued"
-                ? "它在休眠，正在排队叫醒（同时最多叫醒 2 个）；轮到就叫醒，醒来就送。"
-                : wake === "wake_held"
-                  ? `它在休眠，这次没叫醒（${error ?? ""}）。消息排着，内存缓过来、或者用户点开它时会送到。`
-                  : "它已经隐藏或归档了，或者不是 Shipherd 管的 session，Shipherd 不自动恢复它。消息排着，下次打开时送到。",
+            : "它已经隐藏或归档了，或者不是 Shipherd 管的 session，Shipherd 不自动恢复它。消息排着，下次打开时送到。",
   resumeReceiptDelivered: (name: string, ids: string[]) => `【回执】${name} 的终端原来关着，Shipherd 已在后台恢复它（接着原来的对话），你的消息 ${ids.join("、")} 已经送到。它的回复会以【回复】另外送来。`,
   resumeReceiptFailed: (name: string, ids: string[], why: string, retry: boolean) =>
     `【回执】Shipherd 没能在后台恢复 ${name}：${why}。你的消息 ${ids.join("、")} 还排在它的信箱里，用户打开它时会送到。${retry ? "过 10 分钟 Shipherd 会再试一次。" : "Shipherd 不再自动试；要它接着做，用 ask_user 告诉用户。"}`,
@@ -417,7 +379,7 @@ const ZH = {
     return [
       `有 ${errs.length} 个 PR 没关掉，逐个原因见 prErrors。`,
       n("failed") > 0 && `${n("failed")} 个是 gh 关失败了：看 error，问题解决了可以自己 gh pr close 再关。`,
-      n("skipped") > 0 && `${n("skipped")} 个没关是因为对外动作开关关着：要关就请用户打开开关，或者请用户自己关。`,
+      n("skipped") > 0 && `${n("skipped")} 个没关是因为对外动作开关关着（设置 → 工作流程）：要关就请用户自己关。`,
       n("unverified") > 0 && `${n("unverified")} 个关之前核对 PR 失败了（gh 出错、超时或版本太老），还不知道是不是这个 ticket 自己的：不要自己 gh pr close。` +
         "看 error 解决了以后，再调一次 close_ticket（close_prs，pr_urls 点名它们）会重新核对再关；也可以请用户在 ticket 页点「关掉剩下的 PR」。",
       n("shared") > 0 && `${n("shared")} 个也挂在别的 ticket（${shared.join("、")}）上（那个 ticket 关了也算，它重新打开时还要用这个 PR）：不要替它们关，问那个 ticket 的 session 或用户。`,
@@ -437,7 +399,7 @@ const ZH = {
       shared: `也挂在 ${ticket ?? "别的 ticket"} 上（${ticket ?? "那个 ticket"} 重新打开时还要用这个 PR）`,
       shared_branch: `${ticket ?? "别的 ticket"} 也用过这个分支名，不知道 PR 是谁的`,
     })[kind],
-  ticketClosePrSkipped: "对外动作的开关关着，没去关",
+  ticketClosePrSkipped: "对外动作的开关关着（设置 → 工作流程），没去关",
   ticketCloseVerifyFailed: (err: string) => `关之前核对 PR 失败（${err}），这次没关；重试时会再核对`,
   ticketCloseGhTooOld: (err: string) => `gh 版本太老，读不到 PR 的 head 在哪（${err}），这次没关：升级 gh（brew upgrade gh 或到 cli.github.com 下载）以后重试`,
   ctlTicketAlreadyClosed: (key: string) =>
@@ -510,32 +472,8 @@ const ZH = {
       `Shipherd 存下的这条对话里最近 ${turns} 段问答（用户提问、Claude 回答，不含布置任务和改代码的轮），最早的在前。以 handoff 和仓库里的实际情况为准。`,
   },
   interrupts: {
-    notifyFormat: "通知格式只能是 json 或 ntfy",
-    notifyEvents: "通知事件只能从 decision_needed、pr_high_risk、pr_ready、review_comment 里选，用逗号分隔",
-    quietHours: "安静时段的格式是 HH:MM-HH:MM，例如 22:00-08:00；留空表示没有",
     unsafeRule: (rule: string) => `这条规则不是只读的，不能放进权限档案：${rule}`,
     badSlug: "仓库要写成 owner/name",
-    webhookUrl: "webhook 地址要是 https:// 开头的完整地址（本机测试可以用 http://127.0.0.1）",
-    webhookNotSaved: "还没有保存 webhook 地址",
-    webhookUnreadable: "保存的 webhook 地址解不开了，请重新保存",
-    webhookHttp: (status: number) => `webhook 返回 HTTP ${status}`,
-    webhookTimeout: "webhook 10 秒内没有回应",
-    webhookNetwork: "连不上 webhook",
-    badPattern: "关键词要 1 到 200 个字符",
-    badAnswer: "默认答案最多 500 个字符",
-    autoAnswered: (answer: string) => `（这是用户设的默认答案，Shipherd 自动替用户答的；如果不合适，照常继续并在汇报里说明。）\n${answer}`,
-    autoChoiceDefault: (question: string, answer: string) => `问题：${question}\n默认答案：${answer}`,
-    notifyTitle: "Shipherd",
-    notifyBody: {
-      decision_needed: (n: number) => `${n} 件事等你决定`,
-      pr_high_risk: (n: number) => `${n} 个高风险 PR 等你 review`,
-      pr_ready: (n: number) => `${n} 个 PR 可以提交了`,
-      review_comment: (n: number) => `同事给你留了 ${n} 条评论`,
-    },
-    notifyDetails: (refs: string) => `（${refs}）`,
-    notifyTest: "Shipherd 测试通知",
-    notifyOff: "推送通知的开关关着（设置 → 高级 → 对外动作）",
-    notifySummary: (event: string, n: number) => `推送通知：${event} × ${n}`,
   },
   // BTL-269：信箱里的消息为什么还没送到、什么时候能送到。
   mailboxAnswersQuestion: (question: string) => `（你在等用户回答『${question}』。下面这条是你的总控替用户答的，当作那个问题的回答。用户要是另有想法，会再告诉你。）`,
@@ -554,7 +492,6 @@ const ZH = {
     typing: "用户刚在它的终端里打过字",
     draft: "它的输入框里有用户没发出去的字",
     closed: "它的终端关着",
-    hibernated: "它在休眠",
     deliver_failed: "Shipherd 往里输入时没等到它的输入框就绪",
   } as Record<MailboxBlockReason, string>,
   mailboxEta: {
@@ -568,11 +505,8 @@ const ZH = {
     typing: "用户停手 30 秒以后送到",
     draft: "用户发出或者清空输入框以后送到",
     closed: "它下次打开时送到",
-    hibernated: "叫醒以后送到",
     deliver_failed: "Shipherd 每 10 秒会再试，它下一次调用工具时也会读到",
   } as Record<MailboxBlockReason, string>,
-  /** 巡检的 ETA（BTL-279 第六轮）：巡检不走 hook，在忙时不会在下一次调用工具时读到。 */
-  mailboxEtaPatrol: "巡检不在一轮中间送：等它这一轮结束、停下来以后直接输入进去，自成一轮",
   mailboxDelivered: "消息已经送进去了。",
   mailboxDelivering: "Shipherd 正在把消息输入进去（在等它的输入框就绪），一般几秒钟。",
   mailboxQueuedUnknown: "消息排进了它的信箱，还没送到。Shipherd 每 10 秒会再试。",
@@ -634,7 +568,6 @@ const EN: MainStrings = {
     badYield: "Yielding must be finish or interrupt",
     badHours: "Write hours like 22:00-07:00; separate several ranges with commas",
     badIdleMinutes: (max: number) => `Idle minutes must be a whole number from 1 to ${max}`,
-    badKinds: "The per-task background settings are invalid: unknown task, priority (high / normal / low) or window",
   },
   routing: {
     sessionBadModel: (name: string) => `Bad model value: ${name}. Pass opus, sonnet, haiku, fable or a full model name; omit it to use the default`,
@@ -693,17 +626,12 @@ const EN: MainStrings = {
   termHostLater: "Later",
   legacyButlerRunning: { title: "The old Butler is still running", detail: "Shipherd is the renamed Butler, and the two cannot run at the same time. Quit Butler (its tray or menu bar icon → Quit), then open Shipherd again." },
   lockHeldUnknown: { title: "Shipherd is already running", detail: "If what is running is the old Butler (Shipherd's former name), quit it first, then open Shipherd again." },
-  claudeMissingCheck: "The claude command was not found. Check the claude path under Settings → Health check first",
   claudeMissing: "The claude command was not found",
   autostartUnsupported: "Only an installed Shipherd can start at login",
   duration: (ms: number) => enDuration(ms),
   cancelled: "Cancelled",
   timedOutAfter: (d: string) => `Did not finish within ${d}`,
   cmdUnsafe: "The arguments contain quotes and cmd metacharacters, which can't be passed safely through a Windows .cmd",
-  cmdUnsafeShort: "The arguments can't be passed safely through a Windows .cmd",
-  probeTimeout: "Timed out waiting for claude to start (no init message)",
-  probeTooLarge: "claude printed too much output without an init message",
-  probeNoInit: "claude exited without printing an init message",
   gitFailed: (why: string) => `git failed: ${why}`,
   ticketBusy: "This ticket is being changed. Wait a moment",
   repoGitBusy: (repo: string, holder: string | null) =>
@@ -753,28 +681,12 @@ const EN: MainStrings = {
   patternBackref: "The ticket id pattern can't use back-references",
   patternEmpty: "The ticket id pattern can't match the empty string",
   patternSlow: "The ticket id pattern is too slow (it can hang on long text). Simplify it, for example by removing repeated or nested + / *",
-  timeFormat: "The time must be HH:MM, for example 16:00",
-  workingDays: "Working days can only be 0–6 (0 is Sunday)",
-  trackerTool: (bad: string) => `A tracker tool must be an MCP tool name (mcp__server__tool); not accepted: ${bad}`,
-  promptEmpty: "The prompt template can't be empty",
-  promptTooLong: "The prompt template is too long (at most 20000 characters)",
-  retention: "Days to keep must be a whole number from 1 to 3650",
   refreshThreshold: "The refresh threshold must be 0 (off) or a whole number of tokens, at most 7 digits",
   badDefaultModel: "The default model is opus, sonnet, haiku, fable or a full model name; leave it empty to follow Claude Code's default",
-  idleCloseMinutes: "The idle close time must be 0 (off) or a whole number of minutes from 10 up, at most 5 digits",
-  sessionMemoryReserveMb: "The memory to keep free must be empty (automatic) or a whole number of MB from 0 to 1048576",
-  sessionMemoryEstimateMb: "The estimate per session must be a whole number of MB from 64 to 1048576",
-  sessionMaxRunning: "The cap on open terminals must be a whole number from 0 (no cap) to 999",
-  refreshMemoryMb: "The memory refresh threshold must be 0 (off) or a whole number of MB from 256 up, at most 6 digits",
-  hibernateMinutes: "The hibernation wait must be 0 (never for this kind) or a whole number of minutes from 5 up, at most 5 digits",
-  memoryPressureFreePercent: "The memory pressure line must be a whole number from 1 to 50 (percent of memory free)",
   flowDailyAsks: "The daily limit on model asks for key points must be a whole number from 1 to 10000",
   claudePathAbsolute: "The claude path must be absolute, for example /usr/local/bin/claude; leave it empty to find it automatically",
   language: "The language can only be auto, zh or en",
-  reviewRequestScope: "The review request scope can only be all or registered",
   settingNotEditable: (key: string) => `This setting can't be changed here: ${key}`,
-  noEncryption: "The system's encrypted storage is unavailable; Shipherd won't store the webhook address in plain text",
-  encryptionFailed: "The system's encrypted storage failed; the webhook address was not saved",
   hooksNotObject: "hooks in settings.json is not an object; Shipherd won't change it",
   hooksEventNotArray: (event: string) => `hooks.${event} in settings.json is not an array; Shipherd won't change it`,
   notJsonObject: (file: string) => `${file} is not a valid JSON object; Shipherd won't change it`,
@@ -806,17 +718,9 @@ const EN: MainStrings = {
   ctlNoMemory: (availableGb: string, needGb: string, reserveGb: string, measured: boolean, pending: number) =>
     `Not enough memory for another session: ${availableGb} is available now${pending > 0 ? ` (after the ${pending} just opened and still starting)` : ""}, ` +
     `another one needs about ${needGb}${measured ? " (the measured average of the open sessions)" : ""}, and ${reserveGb} must stay free for the system. ` +
-    "Wait for some sessions to finish, or close finished ones with end_session; you can also ask the user to quit other apps or lower the memory to keep free in Settings.",
+    "Wait for some sessions to finish, or close finished ones with end_session; you can also ask the user to quit other apps.",
   ctlMemoryPressure: "The system's memory pressure is critical, so no new session is opened now. Wait for some sessions to finish, or close finished ones with end_session; you can also ask the user to quit other apps.",
-  wakeHoldReason: {
-    memory: "not enough memory to open another session",
-    max_running: "the limit on running sessions is reached",
-    pressure: "free system memory is below the hibernation pressure line",
-    pressure_recent: "it was just hibernated for memory pressure, so ordinary mail does not wake it yet",
-  } as Record<"memory" | "max_running" | "pressure" | "pressure_recent", string>,
-  wakeHoldOther: "Shipherd is quitting or the user is opening it",
-  wakeHeldPressure: "Free system memory is below the hibernation pressure line, so no session is woken or resumed for ordinary messages now (user messages, ask_user answers and direct coordinator instructions still wake it); the messages stay in the mailbox until memory recovers or the user opens the session.",
-  ctlMaxRunning: (n: number) => `Shipherd already has ${n} terminals open, the cap set in Settings. Wait for some of them to end, or ask the user to raise or turn off the cap in Settings.`,
+  ctlMaxRunning: (n: number) => `Shipherd already has ${n} terminals open, the cap on terminals open at once. Wait for some of them to end, or close finished ones with end_session.`,
   ctlTaskNote: "The task is submitted once the new session's prompt is ready. If it first shows a confirmation such as trusting the folder, the user has to answer it in Shipherd.",
   ctlCoordinator: "coordinator",
   ctlFeatureGone: "That epic was not found (it may be archived)",
@@ -876,13 +780,13 @@ const EN: MainStrings = {
   commentWhoCopilot: "Copilot",
   commentWhoHuman: "person",
   commentWholePr: "whole PR",
-  ciTriageRerunOff: (reason: string) => `Shipherd thinks this is an environment problem (${reason}), but automatic reruns are off (Settings → Advanced → Outward actions → Rerun CI), so it is passed on as usual. If it really is the environment you can rerun it yourself.`,
+  ciTriageRerunOff: (reason: string) => `Shipherd thinks this is an environment problem (${reason}), but automatic reruns are off, so it is passed on as usual. If it really is the environment you can rerun it yourself.`,
   ciTriageRerunFailed: (reason: string) => `Shipherd thinks this is an environment problem (${reason}), but triggering the rerun failed, so it is passed on as usual.`,
   ciTriageRerunLost: (reruns: number) => `Shipherd reran this ${reruns} time(s) but never saw a result, so it is passed on as usual.`,
   ciTriageSameTwice: (reason: string, flaky: boolean) => `Shipherd first treated this as ${flaky ? "flaky" : "an environment problem"} (${reason}) and reran it, but it failed the same way again, so it is passed on as a code problem.`,
   ciTriageSameAsBefore: (reason: string, flaky: boolean) => `Shipherd took this for ${flaky ? "a flaky failure" : "an environment problem"} (${reason}), but the previous CI run failed the same way, so it is passed on as a code problem.`,
-  ciTriageNoRerun: (reason: string, flaky: boolean) => `Shipherd took this for ${flaky ? "a flaky failure" : "an environment problem"} (${reason}), but automatic reruns are set to 0 (Settings → Advanced → Comments & CI), so it is passed on as usual.`,
-  ciTriagePossiblyFlaky: (reason: string, reruns: number) => `Possibly flaky: Shipherd has rerun this ${reruns} time(s) (${reason}) and it still fails. Check whether it is a code problem; if it really is flaky you can add it to the flaky list in Settings → Advanced → Comments & CI.`,
+  ciTriageNoRerun: (reason: string, flaky: boolean) => `Shipherd took this for ${flaky ? "a flaky failure" : "an environment problem"} (${reason}), but automatic reruns are set to 0, so it is passed on as usual.`,
+  ciTriagePossiblyFlaky: (reason: string, reruns: number) => `Possibly flaky: Shipherd has rerun this ${reruns} time(s) (${reason}) and it still fails. Check whether it is a code problem.`,
   ciPassedNotice: (where: string, sha7: string) => `Shipherd: CI passed on ${where} (${sha7}). You can move on to the next step.`,
   ciFailedNotice: (where: string, sha7: string, failed: Array<{ name: string; log?: string }>) =>
     `Shipherd: CI failed on ${where} (${sha7}). Failed checks: ${failed.map((f) => f.name).join(", ")}.\n\n${ciLogBlocks(failed)}\n\nFix it, then push. End this turn after pushing and Shipherd will tell you the result.`,
@@ -935,7 +839,7 @@ const EN: MainStrings = {
       ? `It is waiting for the user to answer: ${asks.map((a) => `"${a.question}" (id ${a.id})`).join(", ")}. To answer for the user, pass answers (that id) to send_message; without it the message is not an answer and the question stays with the user. `
       : `It is waiting for the user to answer: ${reason ?? ""}. To answer for the user, pass answers: true to send_message; without it the message is not an answer. `,
   ctlNotPendingAsk: (id: number) => `${id} is not a question it is still waiting on (see waiting_on_user in list_sessions; the user may have answered it). Nothing was sent.`,
-  mailboxWakeNote: (wake: "resuming" | "waiting_memory" | "ended_by_user" | "resume_failed" | "not_managed" | "hibernated" | "wake_queued" | "wake_held", error?: string): string =>
+  mailboxWakeNote: (wake: "resuming" | "waiting_memory" | "ended_by_user" | "resume_failed" | "not_managed", error?: string): string =>
     wake === "resuming"
       ? "Its terminal is closed. Shipherd is resuming it in the background (continuing its conversation) and types the message in as soon as it is up; you get a [Receipt] when it is delivered."
       : wake === "waiting_memory"
@@ -944,13 +848,7 @@ const EN: MainStrings = {
           ? "The user ended this session, so Shipherd does not resume it on its own. The message stays queued and is delivered when the user opens it; if it really should continue, ask the user with ask_user."
           : wake === "resume_failed"
             ? `Shipherd could not resume it earlier (${error ?? ""}) and is not retrying for now. The message stays queued and is delivered when the user opens it.`
-            : wake === "hibernated"
-              ? "It is hibernating; Shipherd is waking it and delivers the message when it is up."
-              : wake === "wake_queued"
-                ? "It is hibernating and waits in line to be woken (at most 2 wake at once); it is woken when its turn comes and gets the message once it is up."
-                : wake === "wake_held"
-                  ? `It is hibernating and was not woken this time (${error ?? ""}). The message stays queued and is delivered when memory recovers or the user opens it.`
-                  : "It is hidden or archived, or not a session Shipherd manages, so Shipherd does not resume it on its own. The message stays queued and is delivered the next time it opens.",
+            : "It is hidden or archived, or not a session Shipherd manages, so Shipherd does not resume it on its own. The message stays queued and is delivered the next time it opens.",
   resumeReceiptDelivered: (name: string, ids: string[]) => `[Receipt] ${name}'s terminal was closed. Shipherd resumed it in the background (continuing its conversation) and delivered your message ${ids.join(", ")}. Its reply comes separately as [Reply].`,
   resumeReceiptFailed: (name: string, ids: string[], why: string, retry: boolean) =>
     `[Receipt] Shipherd could not resume ${name} in the background: ${why}. Your message ${ids.join(", ")} is still queued in its mailbox and is delivered when the user opens it. ${retry ? "Shipherd tries once more in 10 minutes." : "Shipherd will not retry on its own; if it should continue, tell the user with ask_user."}`,
@@ -975,7 +873,7 @@ const EN: MainStrings = {
     return [
       `${errs.length} PR(s) were not closed; see prErrors for each reason.`,
       n("failed") > 0 && ` ${n("failed")}: gh failed to close it; read the error, and once it is fixed you can run gh pr close yourself.`,
-      n("skipped") > 0 && ` ${n("skipped")}: the outward action switch is off; ask the user to turn it on, or to close it themselves.`,
+      n("skipped") > 0 && ` ${n("skipped")}: the outward action switch is off (Settings → Workflow); ask the user to close it themselves.`,
       n("unverified") > 0 && ` ${n("unverified")}: checking the PR before closing it failed (gh error, timeout or a gh that is too old), so it is not known to be this ticket's own; don't run gh pr close yourself.` +
         " Once the error is fixed, call close_ticket again with close_prs and these in pr_urls; it checks them again before closing. Or ask the user to click \"Close remaining PRs\" on the ticket page.",
       n("shared") > 0 && ` ${n("shared")}: also linked to another ticket (${shared.join(", ")}), even a closed one, which needs the PR if it is reopened; don't close it for them, ask that ticket's session or the user.`,
@@ -994,7 +892,7 @@ const EN: MainStrings = {
       shared: `Also linked to ${ticket ?? "another ticket"} (${ticket ?? "that ticket"} still needs this PR if it is reopened)`,
       shared_branch: `${ticket ?? "Another ticket"} has used this branch name too, so it is unclear whose PR this is`,
     })[kind],
-  ticketClosePrSkipped: "The outward action switch is off, so it was not closed",
+  ticketClosePrSkipped: "The outward action switch is off (Settings → Workflow), so it was not closed",
   ticketCloseVerifyFailed: (err: string) => `Checking the PR before closing it failed (${err}), so it was not closed; a retry checks it again`,
   ticketCloseGhTooOld: (err: string) => `gh is too old to tell where the PR's head is (${err}), so it was not closed: upgrade gh (brew upgrade gh, or download it from cli.github.com) and retry`,
   ctlTicketAlreadyClosed: (key: string) =>
@@ -1065,32 +963,8 @@ const EN: MainStrings = {
       `The last ${turns} question-and-answer exchange(s) Shipherd saved from this conversation (the user asking, Claude answering; rounds that gave tasks or changed code are left out), oldest first. The handoff and the actual state of the repository take precedence.`,
   },
   interrupts: {
-    notifyFormat: "The notification format must be json or ntfy",
-    notifyEvents: "Notification events must be chosen from decision_needed, pr_high_risk, pr_ready and review_comment, separated by commas",
-    quietHours: "Quiet hours must look like HH:MM-HH:MM, for example 22:00-08:00; leave empty for none",
     unsafeRule: (rule: string) => `This rule is not read-only and cannot go into a permission profile: ${rule}`,
     badSlug: "The repository must be written as owner/name",
-    webhookUrl: "The webhook must be a full https:// address (http://127.0.0.1 is allowed for local testing)",
-    webhookNotSaved: "No webhook address is saved yet",
-    webhookUnreadable: "The saved webhook address can no longer be decrypted; save it again",
-    webhookHttp: (status: number) => `The webhook answered HTTP ${status}`,
-    webhookTimeout: "The webhook did not answer within 10 seconds",
-    webhookNetwork: "Could not reach the webhook",
-    badPattern: "Keywords must be 1 to 200 characters",
-    badAnswer: "A default answer can be at most 500 characters",
-    autoAnswered: (answer: string) => `(This is the user's default answer; Shipherd answered for the user. If it does not fit, carry on and say so in your report.)\n${answer}`,
-    autoChoiceDefault: (question: string, answer: string) => `Question: ${question}\nDefault answer: ${answer}`,
-    notifyTitle: "Shipherd",
-    notifyBody: {
-      decision_needed: (n: number) => (n === 1 ? "1 thing needs your decision" : `${n} things need your decision`),
-      pr_high_risk: (n: number) => (n === 1 ? "1 high-risk PR is waiting for your review" : `${n} high-risk PRs are waiting for your review`),
-      pr_ready: (n: number) => (n === 1 ? "1 PR is ready to submit" : `${n} PRs are ready to submit`),
-      review_comment: (n: number) => (n === 1 ? "A colleague left you a comment" : `Colleagues left you ${n} comments`),
-    },
-    notifyDetails: (refs: string) => ` (${refs})`,
-    notifyTest: "Shipherd test notification",
-    notifyOff: "Push notifications are off (Settings → Advanced → Outward actions)",
-    notifySummary: (event: string, n: number) => `Push notification: ${event} × ${n}`,
   },
   // BTL-269: why a queued message has not gone in yet, and when it will.
   mailboxAnswersQuestion: (question: string) => `(You are waiting for the user to answer "${question}". The next message is your coordinator answering for the user; take it as the answer. If the user thinks otherwise they will tell you.)`,
@@ -1109,7 +983,6 @@ const EN: MainStrings = {
     typing: "the user just typed in its terminal",
     draft: "its input box has text the user has not sent",
     closed: "its terminal is closed",
-    hibernated: "it is hibernating",
     deliver_failed: "Shipherd tried to type it in but its input box never became ready",
   } as Record<MailboxBlockReason, string>,
   mailboxEta: {
@@ -1123,10 +996,8 @@ const EN: MainStrings = {
     typing: "It goes in 30 seconds after the user stops typing",
     draft: "It goes in once the user sends or clears the input box",
     closed: "It goes in the next time it opens",
-    hibernated: "It goes in once it is awake",
     deliver_failed: "Shipherd retries every 10 seconds; it also reads it at its next tool call",
   } as Record<MailboxBlockReason, string>,
-  mailboxEtaPatrol: "A patrol never goes in mid-turn: it is typed in once this turn ends and the session stops, as a turn of its own",
   mailboxDelivered: "The message has gone in.",
   mailboxDelivering: "Shipherd is typing the message in (waiting for its input box), usually a few seconds.",
   mailboxQueuedUnknown: "The message is in its mailbox and has not gone in yet. Shipherd retries every 10 seconds.",

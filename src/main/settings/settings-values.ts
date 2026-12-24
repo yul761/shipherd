@@ -6,8 +6,6 @@ import vm from "node:vm";
 import type { EditableSettingKey } from "../../shared/settings";
 import { SETTING_DEFAULTS, type SettingsRepo } from "../db/settings-repo";
 import { M } from "../strings";
-import { NOTIFY_EVENTS, NOTIFY_FORMATS } from "../../shared/interrupts";
-import { BgSettingError, normalizeBgSetting } from "../background/bg-settings";
 
 export class SettingError extends Error {
   readonly code = "invalid_setting";
@@ -31,63 +29,11 @@ export function parseWorkingDays(v: string): Set<number> {
   return new Set(v.split(/[\s,]+/).filter((t) => /^[0-6]$/.test(t)).map(Number));
 }
 
-/** 逗号、换行或括号外的空白分隔；`Bash(git status)` 括号里的空格保留。去重，保持顺序。 */
-export function parseToolList(v: string): string[] {
-  const out: string[] = [];
-  let cur = "";
-  let depth = 0;
-  const flush = () => {
-    const t = cur.trim();
-    if (t && !out.includes(t)) out.push(t);
-    cur = "";
-  };
-  for (const ch of v) {
-    if (ch === "(") depth++;
-    if (ch === ")") depth = Math.max(0, depth - 1);
-    if (depth === 0 && (ch === "," || /\s/.test(ch))) flush();
-    else cur += ch;
-  }
-  flush();
-  return out;
-}
-
-/** tracker 工具只能是 MCP 工具名（mcp__server 或 mcp__server__tool）：Bash、带参数的规则、以 - 开头的 flag 一律不是。 */
-export const TRACKER_TOOL_RE = /^mcp__[A-Za-z0-9_-]+(__[A-Za-z0-9_-]+)?$/;
-
-/** 删掉了的事件（BTL-315 的 intake_decision、cost_breaker）：老设置、导出的配置里还有，忽略。 */
-const RETIRED_NOTIFY_EVENTS: readonly string[] = ["intake_decision", "cost_breaker"];
-
-/** 外部通知的事件（ws-j）：逗号分隔，去重，按固定顺序；空 = 一个都不推。 */
-export function normalizeNotifyEvents(value: string): string {
-  const parts = value.split(",").map((p) => p.trim()).filter((p) => p && !RETIRED_NOTIFY_EVENTS.includes(p));
-  if (parts.some((p) => !(NOTIFY_EVENTS as readonly string[]).includes(p))) throw new SettingError(M().interrupts.notifyEvents);
-  return NOTIFY_EVENTS.filter((e) => parts.includes(e)).join(",");
-}
-
-/** 安静时段（ws-j）：HH:MM-HH:MM，可以跨午夜；空 = 没有。开始和结束一样也不算（不会全天安静）。 */
-export function normalizeQuietHours(value: string): string {
-  const t = value.trim();
-  if (!t) return "";
-  const m = /^(\S+)\s*-\s*(\S+)$/.exec(t);
-  const a = m ? parseTime(m[1]!) : null;
-  const b = m ? parseTime(m[2]!) : null;
-  if (!a || !b || (a.h === b.h && a.m === b.m)) throw new SettingError(M().interrupts.quietHours);
-  const f = (x: { h: number; m: number }) => `${String(x.h).padStart(2, "0")}:${String(x.m).padStart(2, "0")}`;
-  return `${f(a)}-${f(b)}`;
-}
-
 /** 开关类设置：只接受 0 / 1。 */
 export function normalizeFlag(value: string): string {
   const t = value.trim();
   if (t !== "0" && t !== "1") throw new SettingError(M().flagValue);
   return t;
-}
-
-const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
-
-/** URL.hostname 是不是本机（webhook 只有发往本机时可以用 http）。 */
-export function isLoopbackHost(hostname: string): boolean {
-  return LOOPBACK_HOSTS.has(hostname.toLowerCase());
 }
 
 function branchNameBad(name: string): boolean {
@@ -204,34 +150,6 @@ export function normalizeTicketPattern(value: string): string {
 /** 渲染进程提交的设置值：规范化后返回，不合法时抛 SettingError（界面显示 message）。 */
 export function normalizeSetting(key: EditableSettingKey, value: string): string {
   switch (key) {
-    case "nightlyTime": {
-      const t = parseTime(value);
-      if (!t) throw new SettingError(M().timeFormat);
-      return `${String(t.h).padStart(2, "0")}:${String(t.m).padStart(2, "0")}`;
-    }
-    case "workingDays": {
-      const tokens = value.split(/[\s,]+/).filter(Boolean);
-      if (tokens.some((t) => !/^[0-6]$/.test(t))) throw new SettingError(M().workingDays);
-      return [...new Set(tokens.map(Number))].sort((a, b) => a - b).join(",");
-    }
-    case "trackerTools": {
-      const tools = parseToolList(value);
-      const bad = tools.find((t) => !TRACKER_TOOL_RE.test(t));
-      if (bad !== undefined) throw new SettingError(M().trackerTool(bad.slice(0, 60)));
-      return tools.join("\n");
-    }
-    case "headlessProjectMcp":
-      return normalizeFlag(value);
-    case "handoffPrompt":
-    case "refreshPrompt":
-      if (!value.trim()) throw new SettingError(M().promptEmpty);
-      if (value.length > 20_000) throw new SettingError(M().promptTooLong);
-      return value;
-    case "auditRetentionDays": {
-      const t = value.trim();
-      if (!/^\d{1,4}$/.test(t) || Number(t) < 1 || Number(t) > 3650) throw new SettingError(M().retention);
-      return String(Number(t));
-    }
     case "claudePath": {
       const t = value.trim();
       if (!t) return "";
@@ -252,14 +170,6 @@ export function normalizeSetting(key: EditableSettingKey, value: string): string
     case "autoResumeAfterRestart":
     case "flowExtract":
     case "flowAutoApply":
-    case "memoryMonitor":
-    case "backgroundPriority":
-    case "orphanCleanup":
-    case "hibernateEnabled":
-    case "hibernateEndWatchers":
-    case "memoryPressureEnabled":
-    case "sharedMcp":
-    case "winBundledConpty":
     case "externalCommentReply":
     case "externalCommentResolve":
     case "externalPrDescriptionEdit":
@@ -270,36 +180,8 @@ export function normalizeSetting(key: EditableSettingKey, value: string): string
     case "externalForcePush":
     case "externalCiRerun":
     case "externalIssuePost":
-    case "externalPushNotification":
     case "externalPrReviewRequest":
-    case "permissionProfiles":
-    case "interruptChoiceRule":
-    case "interruptChoiceDefaults":
-    case "interruptSelfServe":
-    case "notifyDetails":
       return normalizeFlag(value);
-    case "notifyFormat": {
-      const t = value.trim();
-      if (!(NOTIFY_FORMATS as readonly string[]).includes(t)) throw new SettingError(M().interrupts.notifyFormat);
-      return t;
-    }
-    case "notifyEvents":
-      return normalizeNotifyEvents(value);
-    case "notifyQuietHours":
-      return normalizeQuietHours(value);
-    case "hibernateYouMinutes":
-    case "hibernateCiMinutes":
-    case "hibernateReviewMinutes":
-    case "hibernateIdleMinutes": {
-      const t = value.trim();
-      if (!HIBERNATE_MINUTES_RE.test(t) || (Number(t) !== 0 && Number(t) < MIN_HIBERNATE_MINUTES)) throw new SettingError(M().hibernateMinutes);
-      return String(Number(t));
-    }
-    case "memoryPressureFreePercent": {
-      const t = value.trim();
-      if (!/^\d{1,2}$/.test(t) || Number(t) < 1 || Number(t) > MAX_PRESSURE_PERCENT) throw new SettingError(M().memoryPressureFreePercent);
-      return String(Number(t));
-    }
     case "flowDailyAsks": {
       const t = value.trim();
       if (!FLOW_DAILY_ASKS_RE.test(t) || Number(t) < 1 || Number(t) > MAX_FLOW_DAILY_ASKS) throw new SettingError(M().flowDailyAsks);
@@ -319,58 +201,11 @@ export function normalizeSetting(key: EditableSettingKey, value: string): string
       if (!REFRESH_THRESHOLD_RE.test(t)) throw new SettingError(M().refreshThreshold);
       return String(Number(t));
     }
-    case "dailyBriefNotify":
-      return value.trim() === "1" ? "1" : "0";
-    case "dailyBriefTime":
-    case "shipherdPatrolTime": {
-      if (!value.trim()) return "";
-      const t = parseTime(value);
-      if (!t) throw new SettingError(M().timeFormat);
-      return `${String(t.h).padStart(2, "0")}:${String(t.m).padStart(2, "0")}`;
-    }
-    case "idleCloseMinutes": {
-      const t = value.trim();
-      if (!IDLE_CLOSE_RE.test(t) || (Number(t) !== 0 && Number(t) < MIN_IDLE_CLOSE_MINUTES)) throw new SettingError(M().idleCloseMinutes);
-      return String(Number(t));
-    }
-    case "sessionMemoryReserveMb":
-    case "sessionMemoryEstimateMb":
-    case "sessionMaxRunning": {
-      const t = value.trim();
-      // 保留线留空 = 自动（物理内存的 10%，限在 512–2048 MB，见 autoReserveMb）。
-      if (key === "sessionMemoryReserveMb" && t === "") return "";
-      const [min, max] = SESSION_LIMITS[key];
-      if (!/^\d{1,7}$/.test(t) || Number(t) < min || Number(t) > max) throw new SettingError(M()[key]);
-      return String(Number(t));
-    }
-    case "refreshMemoryMb": {
-      const t = value.trim();
-      if (!MEMORY_MB_RE.test(t) || (Number(t) !== 0 && Number(t) < MIN_REFRESH_MEMORY_MB)) throw new SettingError(M().refreshMemoryMb);
-      return String(Number(t));
-    }
-    case "reviewRequestScope": {
-      const t = value.trim();
-      if (t !== "all" && t !== "registered") throw new SettingError(M().reviewRequestScope);
-      return t;
-    }
     case "language": {
       const t = value.trim();
       if (!(LANG_SETTINGS as readonly string[]).includes(t)) throw new SettingError(M().language);
       return t;
     }
-    case "routingAutoSwitch":
-      return value.trim() === "1" ? "1" : "0";
-    case "bgWindow":
-    case "bgHours":
-    case "bgIdleMinutes":
-    case "bgYield":
-    case "bgKinds":
-      try {
-        return normalizeBgSetting(key, value);
-      } catch (e) {
-        if (e instanceof BgSettingError) throw new SettingError(e.message);
-        throw e;
-      }
     default: {
       // IPC 层已经用 isEditableSetting 拦过；这里再兜一次，免得以后新增的调用方绕过。
       const unknown: never = key;
@@ -450,7 +285,7 @@ export function sessionAdmission(s: Pick<SettingsRepo, "get">): { reserveMb: num
 /** 开关读法：存成 "1" 才算开，其余（包括损坏的值）都按默认值。 */
 function flagOn(
   s: Pick<SettingsRepo, "get">,
-  key: "memoryMonitor" | "backgroundPriority" | "orphanCleanup" | "hibernateEnabled" | "hibernateEndWatchers" | "memoryPressureEnabled" | "sharedMcp" | "winBundledConpty",
+  key: "memoryMonitor" | "orphanCleanup",
 ): boolean {
   const v = s.get(key).trim();
   return v === "0" || v === "1" ? v === "1" : SETTING_DEFAULTS[key] === "1";
@@ -458,73 +293,11 @@ function flagOn(
 
 /** 内存采样（WS-M A）开着没有。 */
 export const memoryMonitorOn = (s: Pick<SettingsRepo, "get">): boolean => flagOn(s, "memoryMonitor");
-/** 后台优先级（WS-M E）开着没有。 */
-export const backgroundPriorityOn = (s: Pick<SettingsRepo, "get">): boolean => flagOn(s, "backgroundPriority");
 /** 孤儿进程清理（WS-M F）开着没有。 */
 export const orphanCleanupOn = (s: Pick<SettingsRepo, "get">): boolean => flagOn(s, "orphanCleanup");
 
-/** 休眠（WS-M B）开着没有。 */
-export const hibernateOn = (s: Pick<SettingsRepo, "get">): boolean => flagOn(s, "hibernateEnabled");
-/** 休眠时结束 watcher 和 dev server（WS-M I）。 */
-export const hibernateEndWatchersOn = (s: Pick<SettingsRepo, "get">): boolean => flagOn(s, "hibernateEndWatchers");
-/** 内存紧张时休眠（WS-M C）开着没有。 */
-export const memoryPressureOn = (s: Pick<SettingsRepo, "get">): boolean => flagOn(s, "memoryPressureEnabled");
-/** 共享 MCP（WS-M H）开着没有。 */
-export const sharedMcpOn = (s: Pick<SettingsRepo, "get">): boolean => flagOn(s, "sharedMcp");
-/** Windows 终端用 node-pty 自带的 ConPTY（BTL-294）开着没有。只在 win32 上生效。 */
-export const winBundledConptyOn = (s: Pick<SettingsRepo, "get">): boolean => flagOn(s, "winBundledConpty");
 
-/** 休眠的分钟数：0 或者最多 5 位的整数。 */
-const HIBERNATE_MINUTES_RE = /^\d{1,5}$/;
-/** 休眠最短的等待：再短的话刚停下就被结束了。 */
-const MIN_HIBERNATE_MINUTES = 5;
-const MAX_PRESSURE_PERCENT = 50;
-
-const HIBERNATE_MINUTE_KEYS = {
-  you: "hibernateYouMinutes",
-  ci: "hibernateCiMinutes",
-  review: "hibernateReviewMinutes",
-  idle: "hibernateIdleMinutes",
-} as const;
-
-/** 在 state 这种等待里停多少分钟后休眠（WS-M B）：0 = 不休眠；存的值不合法时用默认值。 */
-export function hibernateMinutes(s: Pick<SettingsRepo, "get">, state: keyof typeof HIBERNATE_MINUTE_KEYS): number {
-  const key = HIBERNATE_MINUTE_KEYS[state];
-  const t = s.get(key).trim();
-  const n = Number(t);
-  return HIBERNATE_MINUTES_RE.test(t) && (n === 0 || n >= MIN_HIBERNATE_MINUTES) ? n : Number(SETTING_DEFAULTS[key]);
-}
-
-/** 内存紧张的线（memoryPressureFreePercent，WS-M C）：可用内存低于百分之几；不合法时用默认的 10。 */
-export function memoryPressureFreePercent(s: Pick<SettingsRepo, "get">): number {
-  const t = s.get("memoryPressureFreePercent").trim();
-  const n = Number(t);
-  return /^\d{1,2}$/.test(t) && n >= 1 && n <= MAX_PRESSURE_PERCENT ? n : Number(SETTING_DEFAULTS.memoryPressureFreePercent);
-}
-
-/** 内存阈值的 MB 数：0 或者最多 6 位的整数。 */
-const MEMORY_MB_RE = /^\d{1,6}$/;
-/** 按内存换新的最低阈值：再低的话刚开的 claude 就超了。 */
-const MIN_REFRESH_MEMORY_MB = 256;
-
-/** 按内存换新的阈值（refreshMemoryMb，WS-M G）：0 = 关（默认，工作流 R：什么都不配置时和 2.1.0 一样）；存的值不合法时用默认值。 */
-export function refreshMemoryMb(s: Pick<SettingsRepo, "get">): number {
-  const t = s.get("refreshMemoryMb").trim();
-  const n = Number(t);
-  return MEMORY_MB_RE.test(t) && (n === 0 || n >= MIN_REFRESH_MEMORY_MB) ? n : Number(SETTING_DEFAULTS.refreshMemoryMb);
-}
-
-/** Shipherd 总控每天巡检的时刻（shipherdPatrolTime，BTL-190 第 5 点）：关着或者存的值不合法时为 null（不猜一个时间）。 */
-export function shipherdPatrolTime(s: Pick<SettingsRepo, "get">): { h: number; m: number } | null {
-  return parseTime(s.get("shipherdPatrolTime"));
-}
-
-export function trackerTools(s: SettingsRepo): string[] {
-  // 读取时再过滤一次：存储的值损坏或被改过，也不会把任意 flag / 工具带进 --allowedTools。
-  return parseToolList(s.get("trackerTools")).filter((t) => TRACKER_TOOL_RE.test(t));
-}
-
-/** 审计的保留天数（auditRetentionDays，对外动作的审计用）：与 normalizeSetting 同一个范围，1–3650 的整数，否则回退 90。 */
+/** 审计的保留天数（auditRetentionDays，对外动作的审计用）：范围 1–3650 的整数，否则回退 90。 */
 export function auditRetentionDays(s: Pick<SettingsRepo, "get">): number {
   const t = s.get("auditRetentionDays").trim();
   const n = Number(t);

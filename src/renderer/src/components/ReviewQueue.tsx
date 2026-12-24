@@ -1,4 +1,4 @@
-// 待 review（工作流 G，设计 §10）：原来在进度页上，UI 重做第 3 层放进全部工作页的「更多」，挨着栈。
+// 待 review（工作流 G，设计 §10）：原来在进度页上，现在在首页的「更多」，挨着栈。
 import type { ReviewQueueItem } from "../../../shared/assess";
 import { api } from "../api";
 import { reportError } from "../errors";
@@ -50,7 +50,7 @@ export function ReviewQueueList({ items, onOpenTicket }: { items: ReviewQueueIte
   );
 }
 
-/** 自己取数据（stateChanged 时重取）的那一份，全部工作页用。 */
+/** 自己取数据（stateChanged 时重取）的那一份，首页「更多」里用。 */
 export function ReviewQueue({ onOpenTicket }: { onOpenTicket: (key: string) => void }) {
   const items = useStateRefetch("review-queue", api.reviewQueue);
   return <ReviewQueueList items={items} onOpenTicket={onOpenTicket} />;

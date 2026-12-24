@@ -1,6 +1,4 @@
 import { capModel, nextUnderDefault } from "../../shared/default-model";
-import type { PolicyScope } from "../../shared/policy-scope";
-import { execFile } from "node:child_process";
 import type { CoreHost } from "./host";
 import type { RendererHub } from "./renderer-hub";
 import { KeyedSecretBox } from "./keyed-secret-box";
@@ -43,21 +41,14 @@ import { IPC } from "../../shared/ipc";
 import type { LimitHit } from "../../shared/availability";
 import { ClaudeAvailability } from "../claude/availability";
 import { buildNotices, ciNotices, collectNotices, commentNotices, stackNotices } from "../now/notices";
-import { BackgroundRepo } from "../db/background-repo";
-import { readBgSettings } from "../background/bg-settings";
 import { electronIdleSignal } from "../background/idle";
-import { BackgroundQueue } from "../background/queue";
-import { BackgroundScheduler } from "../background/scheduler";
 import type { AutostartState, MergeEvent, NowNotice, NowTarget, NowView } from "../../shared/types";
 import { AvailabilityRepo } from "../db/availability-repo";
 import type { Session, TicketCloseSource, TicketRepo, WatchedPr } from "../../shared/types";
 import { effectiveStatus, ticketFinished } from "../../shared/types";
-import { StackPolicyError } from "../../shared/stacks";
 import { runHeadless } from "../claude/headless";
-import { probeMcpTools } from "../claude/mcp-probe";
-import { projectMcpApprovalSettings, projectMcpConfigs } from "../claude/project-mcp";
+import { projectMcpApprovalSettings } from "../claude/project-mcp";
 import { MAILBOX_EVENT, mailboxHookCommand } from "../../shared/mailbox";
-import { headlessEnv } from "../claude/spawn";
 import { openDatabase, peekSetting, schemaVersion } from "../db/database";
 import { HandoffsRepo } from "../db/handoffs-repo";
 import { JobsRepo } from "../db/jobs-repo";
@@ -70,6 +61,7 @@ import { linkedOpen as anyLinkedOpen, prGivenUp, TicketPrsRepo } from "../db/tic
 import { SecretsRepo } from "../db/secrets-repo";
 import { SessionsRepo } from "../db/sessions-repo";
 import { SettingsRepo } from "../db/settings-repo";
+import { PINNED_SETTINGS } from "../settings/pinned";
 import { TicketsRepo } from "../db/tickets-repo";
 import { UsageRepo } from "../db/usage-repo";
 import { headlessUsageRow } from "../usage/headless-usage";
@@ -91,7 +83,6 @@ import { MobileHost } from "../mobile/mobile-host";
 import { spawnMobileWorker } from "../mobile/mobile-worker-host";
 import { mobileUiEnabled } from "../../shared/mobile-flag";
 import { buildMobileState, openQuestions } from "../mobile/mobile-state";
-import { sendWebhook } from "../notify/webhook";
 import { auditCutoff } from "../external/retention";
 import { captureCommandHandoff, stopFromEnvelope } from "../handoff/capture";
 import { handoffCommandPath, handoffCommandUsable } from "../handoff/command";
@@ -108,7 +99,7 @@ import { BrainStore } from "../brain/brain-store";
 import { BRAIN_DIGEST_PREFIX, BrainDigest, digestRoles, roleOfSession } from "../brain/brain-digest";
 import { memoryWriteFromEnvelope } from "../../shared/memory-write";
 import { sessionName } from "../mailbox/names";
-import { hasSessionMail as sessionMailWakes, headsWithWakingMail, wakesUrgently } from "../mailbox/wake";
+import { hasSessionMail as sessionMailWakes, headsWithWakingMail } from "../mailbox/wake";
 import { ExternalAuditRepo } from "../db/external-audit-repo";
 import { ExternalActions } from "../external/actions";
 import { buildProgress } from "../progress/progress-view";
@@ -133,8 +124,7 @@ import type { HookEnvelope } from "../../shared/hook-envelope";
 import { roleSuccessor } from "../sessions/coordinator-role";
 import { derivedFrom, findCleared } from "./transcript-origin";
 import { createFileLogger, type Logger } from "../logger";
-import { hubRoutes, memoryServers, pruneTerminalMcpConfigs, removeFeatureMcpConfig, removeTerminalMcpConfig, removeTicketMcpConfigs, SESSIONS_AUTO_ALLOW, sessionsServer, type StdioServerSpec, writeShipherdMcpConfig, writeFeatureMcpConfig, writeTerminalMcpConfig, writeTicketMcpConfig } from "../memory/mcp-config";
-import { McpHub, spawnHub } from "../memory/mcp-hub";
+import { memoryServers, removeFeatureMcpConfig, removeTicketMcpConfigs, SESSIONS_AUTO_ALLOW, sessionsServer, type StdioServerSpec, writeShipherdMcpConfig, writeFeatureMcpConfig, writeTicketMcpConfig } from "../memory/mcp-config";
 import { MemoryService } from "../memory/memory-service";
 import { withScope } from "../memory/statecore";
 import { admissionError } from "../control/admission";
@@ -145,28 +135,20 @@ import { stageEventFromHook } from "../hooks/stage-hook";
 import { InboxRepo } from "../db/inbox-repo";
 import { PrStagesService } from "../prwatch/pr-stages-service";
 import { InboxService } from "../inbox/inbox-service";
-import { AutoChoicesRepo, ChoiceDefaultsRepo, NotificationLogRepo, PermissionProfileRepo } from "../db/interrupts-repo";
+import { AutoChoicesRepo, PermissionProfileRepo } from "../db/interrupts-repo";
 import { ChoiceService } from "../interrupts/choices";
 import { InterruptsFacade } from "../interrupts/facade";
-import { interruptGuideLines } from "../interrupts/guide";
 import { prSignal } from "../notify/claims";
-import { Notifier } from "../notify/notifier";
-import { WebhookStore } from "../notify/webhook-store";
 import { PermissionProfileService } from "../permissions/profile-service";
 import { registerIpc } from "../ipc/register";
 import { prWatchListHandler } from "../ipc/prwatch-handlers";
-import { readFeaturePolicy } from "../settings/feature-policy";
 import type { EditableSettingKey } from "../../shared/settings";
-import type { LoopPolicyOverrides, LoopScope } from "../../shared/loop-policy";
-import type { StackPolicySetResult } from "../../shared/stacks";
 import { ensureDirs, refreshTailPath, resolvePaths } from "../paths";
 import { finishLegacyHome } from "../migrate/legacy-finish";
 import { migrateLegacyHome } from "../migrate/legacy-home";
 import { envValue } from "../../shared/legacy-env";
-import { isWorkingDay, localDate } from "../schedule/calendar";
-import { morningJob, nightlyJob, type DailyJobDeps } from "../schedule/daily-jobs";
-import { PatrolTurns } from "../schedule/patrol-turns";
-import { ShipherdPatrol } from "../schedule/shipherd-patrol";
+import { localDate } from "../schedule/calendar";
+import { nightlyJob, type DailyJobDeps } from "../schedule/daily-jobs";
 import { Scheduler, TICK_MS, type ScheduleTrigger } from "../schedule/scheduler";
 import { ActivityMonitor, activityIntervals } from "../sessions/activity-monitor";
 import { sessionRegistryName } from "../sessions/activity-sources";
@@ -184,10 +166,8 @@ import { DevSender } from "../conversation/dev-send";
 import { transcriptCostBase } from "../handoff/cost-base";
 import { autoRefreshNeedsYou, refreshKindOf, SessionRefresher, startRefresh } from "../sessions/session-refresher";
 import { SessionCleanup, working } from "../sessions/session-cleanup";
-import { Hibernator } from "../sessions/hibernator";
 import { WakeQueue } from "../sessions/wake-queue";
-import { Resumer, controllerMailSince, crashResumable, restartOrder, resumable, resumeStartOfWake, wakeStateFor } from "../sessions/resumer";
-import { childrenWorking } from "../sessions/managed-by";
+import { Resumer, controllerMailSince, crashResumable, restartOrder, resumable, wakeStateFor } from "../sessions/resumer";
 import { needsDiscovery, scanClaudeProjects, syncDiscovered, TranscriptLocator, UNCLAIMED_WINDOW_MS, type HeadCache } from "../sessions/discovery";
 import { fillBranchFromCwd, outsideSessionsOn } from "../sessions/outside-sessions";
 import { defaultReadDeps, memorySnapshotLine, readAvailableMemory } from "../sessions/available-memory";
@@ -210,11 +190,11 @@ import { turnCoordinators as turnCoordinatorsOf } from "../turn/coordinators";
 import { ReviewRequestsRepo } from "../db/review-requests-repo";
 import { REVIEW_AWAY_IDLE_SECONDS, ReviewRequestPoller, bindFocusCatchUp } from "../prwatch/review-requests";
 import {
-  hibernateEndWatchersOn, hibernateMinutes, hibernateOn, idleCloseMinutes, sharedMcpOn, winBundledConptyOn, auditRetentionDays, memoryOn,
-  flowDailyAsks, memoryPressureFreePercent, memoryPressureOn, refreshThreshold, scheduleConfig, sessionAdmission, SettingError, trackerTools,
+  idleCloseMinutes, auditRetentionDays, memoryOn,
+  flowDailyAsks, refreshThreshold, scheduleConfig, sessionAdmission, SettingError,
 } from "../settings/settings-values";
 import { AssessRepo } from "../db/assess-repo";
-import { PrPolicies } from "../assess/policies";
+import { defaultPrPolicy } from "../../shared/pr-policy";
 import { AssessmentService } from "../assess/assessment-service";
 import { filesFromCompare, localChangedFiles } from "../assess/diff";
 import { EvidenceRepo } from "../evidence/evidence-repo";
@@ -223,7 +203,6 @@ import type { DiffFile } from "../../shared/assess";
 import type { TicketPr } from "../db/ticket-prs-repo";
 import { watcherGuideLines } from "../procs/watcher-policy";
 import { createProcServices, type ProcServices } from "../procs/proc-services";
-import { platformKill } from "../procs/orphans";
 import { procTableReader, timedProcTable, useProcTableWorker } from "../procs/proc-table";
 import { procTreeFrom } from "../sessions/proc-tree";
 import { BACKSTOP_REFRESH_MS, minuteRefresh } from "../diag/change-watch";
@@ -246,6 +225,7 @@ import { CiTriage } from "../loop/ci-triage";
 import { CommentLoop } from "../loop/comment-loop";
 import { StacksRepo } from "../db/stacks-repo";
 import { StackPolicyService } from "../stacks/stack-policy";
+import { STACK_USER_KEYS, stackSwitches } from "../stacks/stack-switches";
 import { StackService, stackMailRepoIdOf, stackMailRef, stackTicketLive, type OwnedBranch, type StackMailTo } from "../stacks/stack-service";
 import { StackControl } from "../control/stack-control";
 import { prStateFromEnvelope, ticketsForPrCommands, type PrCommandDeps } from "../prwatch/pr-command";
@@ -254,8 +234,7 @@ import { closeWiring } from "../tickets/ticket-close-wiring";
 import { closePreview, closeTicket, prRefreshOptions, reopenTicket, retryClose, setTicketStatus, type TicketCloseDeps } from "../tickets/ticket-close";
 import { prClose } from "../stacks/gh-stack";
 import { classifyCommentsByModel } from "../loop/comment-model";
-import { LoopPolicies } from "../loop/policies";
-import { effectDays, LoopStats } from "../loop/stats";
+import { LOOP_POLICY_DEFAULTS, type LoopPolicy } from "../../shared/loop-policy";
 import { CiTriageRepo } from "../db/ci-triage-repo";
 import { CommentItemsRepo } from "../db/comment-items-repo";
 import { commentOnPr, replyToReviewComment, rerunFailed, resolveReviewThread, reviewThreads, runInfo } from "../tickets/gh-loop";
@@ -285,8 +264,6 @@ const DISCOVERY_INTERVAL_MS = 5 * 60 * 1000;
 const HOOK_DISCOVERY_DEBOUNCE_MS = 3000;
 /** 系统空闲超过这么多秒就不算“正在用电脑”（用于 tick 触发早间任务）。 */
 const ACTIVE_IDLE_SECONDS = 120;
-/** 结束了的后台任务留多久（工作流 L）。启动时清一次。 */
-const BG_FINISHED_RETENTION_MS = 30 * 24 * 3600_000;
 
 /** 主进程（host-api.ts）：核心进程拿不到的 Electron 能力都经它代办。bootstrapCore 一开始就填上。 */
 let H!: CoreHost;
@@ -298,8 +275,6 @@ let shell!: CoreHost["shell"];
 let clipboard!: CoreHost["clipboard"];
 let powerMonitor!: CoreHost["powerMonitor"];
 let powerSaveBlocker!: CoreHost["powerSaveBlocker"];
-/** 窗口 show / restore 时调（bootstrap 里接到 WS-M 的优先级上）。 */
-let windowShownHook: () => void = () => undefined;
 /** 窗口又看得见了（show / restore / focus）：补发藏着时攒下的 state:changed（BTL-275，bootstrap 里接到 invalidator.resume）。 */
 let windowBackHook: () => void = () => undefined;
 /**
@@ -312,9 +287,7 @@ const applyLangSetting = (setting: string | null | undefined): void => {
 };
 /** 窗口现在看得见：建好了、没藏到托盘、没最小化（主进程推过来的镜像）。 */
 const windowVisible = (): boolean => H.windowVisible();
-/** e2e 设 SHIPHERD_BACKGROUND_WINDOWS=1：窗口不激活、macOS 上不进 Dock，测试跑起来不把焦点从别的程序抢过来。 */
-const BACKGROUND_WINDOWS = process.env.SHIPHERD_BACKGROUND_WINDOWS === "1";
-/** 防休眠开关（托盘菜单和侧边栏都能开关）；bootstrap 里建好。 */
+/** 防休眠开关（托盘菜单里开关）；bootstrap 里建好。 */
 let keepAwake: KeepAwake | null = null;
 /** 退出开始了（主进程推 quit.begin）：不再发起新任务、终端关掉不算用户关的。 */
 const quitState = { quitting: false };
@@ -381,11 +354,6 @@ function bundledHookPath(): string {
 /** 打包好的 StateCore MCP（任务 7）：开发时在 build/ 下（pnpm dev / build 会先生成），安装包里在 resources 下。 */
 function bundledMemoryMcpPath(): string {
   return app.isPackaged ? join(resourcesDir(), "memory-mcp", "statecore-mcp.cjs") : join(devBuildDir(), "memory-mcp", "statecore-mcp.cjs");
-}
-
-/** 共享 MCP 的 hub（WS-M H，和记忆 MCP 一起打包）。 */
-function bundledHubPath(): string {
-  return app.isPackaged ? join(resourcesDir(), "memory-mcp", "mcp-hub.cjs") : join(devBuildDir(), "memory-mcp", "mcp-hub.cjs");
 }
 
 /** 总控 session 的 shipherd-sessions MCP（和记忆 MCP 一起打包，放在同一个目录）。 */
@@ -527,7 +495,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
   const features = new FeaturesRepo(db);
   const blocks = new BlocksRepo(db);
   const featureForCwd = (cwd: string): number | null => features.byWorkspace(cwd)?.id ?? null;
-  const settings = new SettingsRepo(db);
+  const settings = new SettingsRepo(db, PINNED_SETTINGS);
   const applyLanguage = () => applyLangSetting(settings.get("language"));
   applyLanguage();
   const handoffs = new HandoffsRepo(db);
@@ -679,13 +647,11 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     },
   );
   const usageRepo = new UsageRepo(db);
-  // 外部通知（ws-j 设计 7）和手机桥（BTL-302）：后面建好；之前为 null，手机开关关着时它不起线程，notify / changed 什么都不做。
-  let notifier: Notifier | null = null;
+  // 手机桥（BTL-302）：后面建好；之前为 null，手机开关关着时它不起线程，notify / changed 什么都不做。
   let mobileHost: MobileHost | null = null;
-  // 高风险 / 就绪的 PR（G）：按 head 去重后推。
+  // 就绪的 PR（G）：按 head 去重后推给手机。
   const signal = prSignal({
     db, now: Date.now, log: logger,
-    emit: (event, ref) => notifier?.emit(event, ref),
     mergeable: () => mobileHost?.notify("mergeable"),
   });
   /** 某个 session（取 head）最近一轮的上下文大小：计划 16 的自动换新看它。 */
@@ -708,31 +674,20 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
   });
   /** will-quit 关数据库之前置位：之后才到的终端退出事件（killAll 是异步的）不再碰数据库。没处理的空 session 下次启动时清掉。 */
   let closing = false;
-  // 内存、优先级、孤儿（WS-M）：要等 refresher 建好才装，终端退出事件在那之前到就跳过。
+  // 内存、孤儿（WS-M）：要等 refresher 建好才装，终端退出事件在那之前到就跳过。
   let procs: ProcServices | null = null;
-  // 休眠（WS-M B、C）：要等 procs 和下面的一堆服务建好才装，在那之前没有休眠这回事。
-  let hibernator: Hibernator | null = null;
-  // 后台恢复关着的 session（BTL-256）：和休眠一样，等下面的服务都建好才装。
+  // 后台恢复关着的 session（BTL-256）：等下面的服务都建好才装。
   let resumer: Resumer | null = null;
   let wakeQueue: WakeQueue | null = null;
-  /** 休眠着的 head（Shipherd 结束了它的终端，等事情来了再 --resume）。 */
-  const hibernatedHeads = (): Session[] => sessions.listHibernated();
-  /** 这条链休眠着（正在休眠、正在唤醒的也算）。 */
-  const isHibernated = (id: string): boolean => hibernator?.isHibernated(id) ?? false;
-  /** 用户在终端里按了键（宿主节流过的通知）：恢复优先级、记对话框按键。下面的服务建好才接上。 */
-  let onTermInput: ((termId: string) => void) | null = null;
   /** 终端宿主崩了以后要 --resume 回来的终端（BTL-300，设计 §8.3）：库里的「终端开着」标记留到真的交出去恢复时才清。 */
   const lostToHostCrash = new LostTerminals(sessions);
   const pty = new PtyHostClient({
-    // 每次起终端时读（BTL-294），宿主照这个决定用不用自带的 conpty.dll。
-    bundledConpty: () => winBundledConptyOn(settings),
     // 宿主没在跑时开终端：请主进程起（BTL-310：宿主只能由主进程 fork）。主进程那边从没起来过就起；崩太多次放弃了的不越过保护，
     // 再问一次用户。起来以后 port 异步交过来，所以这一次开终端仍然失败（「终端宿主没在跑」），下一次就好了。
     revive: () => void H.call("termHost.revive", null).catch((e: unknown) => logger("asking main to start the terminal host failed", e)),
     now: Date.now,
     log: (m, e) => logger(m, e),
     events: {
-    input: (id) => onTermInput?.(id),
     opened: (id) => {
       procs?.terminalOpened(id);
       // 重启后自动恢复（BTL-256）：记下终端开着；Shipherd 运行时退出才清，退出 Shipherd 时留着，下次启动看得到。
@@ -744,14 +699,9 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
       if (closing) return;
       lostToHostCrash.exited(id, code, { quitting: quitState.quitting });
       procs?.terminalExited(id);
-      // 共享 MCP（WS-M H）：撤掉这个终端的路由，删掉它的配置文件。
-      mcpHub.removeTerminal(id);
-      removeTerminalMcpConfig(paths.mcp, id);
       // 信箱（BTL-245）：hook 已经写出去的记成送达，排着的留在库里，等下次打开再送；投影删掉。
       mailbox.termExited(id);
       idleEvidence.forget(id);
-      // 巡检那一轮跟着进程走（BTL-279 第四轮复核）：终端退出就不再算，停下的记录也不留着。
-      patrolTurns.forget(sessions.head(id)?.id ?? id);
       // 合并后因为这个终端还在跑而没清理的 worktree：终端一退出就再试（设计文档 2026-10-26）。
       const exitedHead = sessions.head(id);
       const exitedTicket = exitedHead?.ticketKey ?? null;
@@ -775,13 +725,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     pty.connect(port);
     if (restarted) resumeAfterHostCrash?.(lostToHostCrash.take());
   });
-  // 共享 MCP（WS-M H）：上次留下的终端配置都失效了（token 是上一个 hub 的）。
-  try {
-    pruneTerminalMcpConfigs(paths.mcp);
-  } catch (e) {
-    logger("could not clear old shared MCP configs", e);
-  }
-  const mcpHub = new McpHub({ spawn: spawnHub(bundledHubPath(), (l) => logger(l)), dataDir: paths.statecore, log: logger, changed: () => notify() });
   const memoryMcpScript = bundledMemoryMcpPath();
   let memoryMcpMissingLogged = false;
   let sessionsMcpMissingLogged = false;
@@ -812,49 +755,23 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     }
     return servers as Record<string, StdioServerSpec>;
   };
-  /**
-   * 共享 MCP 开着、hub 在跑：这个终端的 server 换成 hub 上的路由，写进 mcp/terms/<终端>.json；否则 null，调用方写今天的 stdio 配置。
-   * hub 还在启动、挂了、bundle 不在的时候都是 stdio，session 照样有 Shipherd 的 MCP。
-   */
-  let hubMissingLogged = false;
-  const sharedMcpConfig = (termId: string, servers: Record<string, StdioServerSpec>): string | null => {
-    if (!sharedMcpOn(settings)) return null;
-    if (!existsSync(bundledHubPath())) {
-      if (!hubMissingLogged) logger(`shared MCP hub bundle missing at ${bundledHubPath()}; sessions use their own MCP processes (run pnpm build:memory-mcp)`);
-      hubMissingLogged = true;
-      return null;
-    }
-    const routes = hubRoutes(servers, termId);
-    const urls = routes && mcpHub.route(termId, routes);
-    if (!urls) return null;
-    try {
-      return writeTerminalMcpConfig({ mcpDir: paths.mcp, termId, servers: Object.fromEntries(Object.entries(urls).map(([name, url]) => [name, { type: "http" as const, url }])) });
-    } catch (e) {
-      // 写不了这个终端的配置：撤掉刚登记的路由，这个 session 用 stdio。
-      logger("could not write the shared MCP config; this session uses its own MCP processes", e);
-      mcpHub.removeTerminal(termId);
-      return null;
-    }
-  };
-  /** 这组 server 的 --mcp-config 写到哪：共享 MCP 开着走 hub，否则写 stdio 文件（stdio()）。 */
-  const placeMcp = (termId: string, servers: Record<string, StdioServerSpec>, stdio: () => string): string => sharedMcpConfig(termId, servers) ?? stdio();
   /** 每次打开 session 时重写这个 ticket 的 --mcp-config 文件（设计文档 4.2、8.4）。什么都不挂时返回 null。 */
-  const memoryMcpConfig = (ticketKey: string, opts: { featureId: number | null }, termId: string): string | null => {
+  const memoryMcpConfig = (ticketKey: string, opts: { featureId: number | null }): string | null => {
     const servers = mcpServers({ ticketKey, featureId: opts.featureId }, { ticketKey });
     if (Object.keys(servers).length === 0) return null;
-    return placeMcp(termId, servers, () => writeTicketMcpConfig({ mcpDir: paths.mcp, ticketKey, servers }));
+    return writeTicketMcpConfig({ mcpDir: paths.mcp, ticketKey, servers });
   };
   /** feature 总控：feature 记忆、全局记忆和 feature 模式的 shipherd-sessions。 */
-  const featureMcpConfig = (featureId: number, termId: string): string | null => {
+  const featureMcpConfig = (featureId: number): string | null => {
     const servers = mcpServers({ featureId }, { featureId });
     if (Object.keys(servers).length === 0) return null;
-    return placeMcp(termId, servers, () => writeFeatureMcpConfig({ mcpDir: paths.mcp, featureId, servers }));
+    return writeFeatureMcpConfig({ mcpDir: paths.mcp, featureId, servers });
   };
   /** Shipherd 总控（BTL-190 第 5 点）：只有全局记忆（shipherd-workspace）和 Shipherd 模式的 shipherd-sessions。 */
-  const shipherdMcpConfig = (termId: string): string | null => {
+  const shipherdMcpConfig = (): string | null => {
     const servers = mcpServers({}, { shipherd: true });
     if (Object.keys(servers).length === 0) return null;
-    return placeMcp(termId, servers, () => writeShipherdMcpConfig({ mcpDir: paths.mcp, servers }));
+    return writeShipherdMcpConfig({ mcpDir: paths.mcp, servers });
   };
   const availability = new ClaudeAvailability({ repo: new AvailabilityRepo(db, logger), now: Date.now, onChange: notify, log: logger });
   /** headless 运行报告限流 / 成功给可用状态。 */
@@ -872,28 +789,8 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     run: runHeadless, ready: () => healthReady, claude: () => health.claude(), baseEnv: process.env, sessions, now: Date.now, newRunId: randomUUID,
     signal: headlessAbort.signal, onUsage: recordHeadlessUsage, ...availabilityHooks, modelFlag, capModel: capToDefault, log: logger,
   };
-  // 后台调度（工作流 L，设计 addendum 第 3 节）：交互 session 优先；后台任务按优先级、时段（空闲 / 这些小时）跑。
+  // 用户在不在（review 通知用）：只看键鼠和锁屏。
   const idleSignal = electronIdleSignal(powerMonitor, process.platform);
-  const bgScheduler = new BackgroundScheduler({
-    settings: () => readBgSettings(settings),
-    setSetting: (key, value) => settings.set(key, value),
-    idle: idleSignal,
-    now: Date.now,
-    onEvent: (kind, r) => logger(`background: ${kind} ${r.kind}${r.reason ? ` (${r.reason})` : ""}`),
-    log: logger,
-  });
-  bgScheduler.subscribe(() => notify());
-  // 通用后台队列：D、F、G 的任务在这里登记处理函数。
-  const bgRepo = new BackgroundRepo(db);
-  try {
-    const n = bgRepo.pruneFinished(Date.now() - BG_FINISHED_RETENTION_MS);
-    if (n > 0) logger(`background: pruned ${n} finished job(s)`);
-  } catch (e) {
-    logger("background: pruning finished jobs failed", e);
-  }
-  const bgQueue = new BackgroundQueue({
-    repo: bgRepo, scheduler: bgScheduler, now: Date.now, isHibernated, onChange: () => notify(), log: logger,
-  });
   const productsRepo = new ProductsRepo(db);
   const registerRepos = () => registerKnownRepos({ db, products: productsRepo, identity: repoIdentity, now: Date.now });
   // 对外动作（契约 4.8，ws-b）：开关和审计的框架；接入的 workstream 用 externalActions.attempt（现在是导出成 lint 的推送分支和开 PR）。
@@ -933,8 +830,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
   const repoIdentity = new RepoIdentity();
   // 带 hash 的 session 说明文件内容一变就多一份，启动时清掉 30 天没用过的。
   pruneSessionGuides(paths.mcp, Date.now());
-  /** 休眠前最后一次看到的样子：休眠的 session 照样留在「需要你」里（活动监视只看开着的终端）。 */
-  const needsYouFrozen = new Map<string, NeedsYouHead>();
   /** 开着终端的 Shipherd session 的 head（同一个 head 只算一次），带上活动和最后一条回复。activityMonitor 在下面才建好：调用时才用到。 */
   /** 靠屏幕证据校正成停着的（BTL-269 B）：「需要你」照样判断它最后那条回复。 */
   const healedTurns = new HealedTurns();
@@ -945,13 +840,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
       // 复盘分析 session 只是用户来问问题的，不判断需要你。
       if (!h || h.origin !== "shipherd" || h.lessonRunId !== null || heads.has(h.id)) continue;
       heads.set(h.id, { id: h.id, cwd: h.cwd, waiting: h.waitingForInput, kind: healedTurns.kindFor(h.id, h.waitingForInput, activityMonitor.get(h.id)?.kind ?? null), reply: activityMonitor.lastReplyOf(h.id) });
-    }
-    const hibernated = new Set(hibernatedHeads().map((h) => h.id));
-    for (const id of [...needsYouFrozen.keys()]) if (!hibernated.has(id) || heads.has(id)) needsYouFrozen.delete(id);
-    for (const [id, h] of heads) if (h.kind !== null) needsYouFrozen.set(id, h);
-    for (const id of hibernated) {
-      const frozen = needsYouFrozen.get(id);
-      if (frozen && !heads.has(id)) heads.set(id, frozen);
     }
     return [...heads.values()];
   };
@@ -964,7 +852,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     notify,
     log: logger,
   });
-  // 要现读进程表的（活动探测、休眠）共用一个带日志的读者：Windows 上原生读法退回 PowerShell 时记一条（BTL-284）。
+  // 要现读进程表的（活动探测）共用一个带日志的读者：Windows 上原生读法退回 PowerShell 时记一条（BTL-284）。
   const readFreshProcTable = procTableReader(process.platform, (m) => logger(m));
   const activityMonitor = new ActivityMonitor({
     sessions, tickets, features, pty, hub: transcriptHub,
@@ -1043,7 +931,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     actualModel: (id) => activityMonitor.get(id)?.model ?? null,
     tickets, sessions, settings, ticketService, pty, blocks,
     activity: (id) => activityMonitor.get(id),
-    wakeHold: (id) => hibernator?.holdOf(id) ?? null,
     sessionName: (id) => sessionRegistryName(paths.claudeSessions, id),
     submit: submitTask,
     // mergeGate 也在后面才建好。
@@ -1073,7 +960,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
         defaultModel: settings.get("defaultModel"),
         extra: [
           ...(kind === "ticket" ? watcherGuideLines(currentLang(), repoPaths) : []),
-          ...interruptGuideLines(currentLang(), kind, { choiceRule: settings.get("interruptChoiceRule") === "1", selfServe: settings.get("interruptSelfServe") === "1" }),
           // 工作流程（BTL-273）：这个 ticket 的步骤和现在走到哪一步。
           ...(kind === "ticket" && ticketKey ? (workflowHooks.service?.guideLines(ticketKey) ?? []) : []),
         ],
@@ -1085,7 +971,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     // 打开 session 时补同步这个 ticket（最终审查 6）：上次同步失败、或记忆刚打开过，claude 不会读到旧的记忆。走同步队列，失败只写日志。
     syncMemory: (key) => void memory.syncTicket(key),
     opened: (termId) => {
-      hibernator?.opened(termId);
       // 又打开了（用户点开、总控、后台恢复）：不再算用户结束，恢复失败的记录也清掉（BTL-256）。
       const h = sessions.head(termId);
       if (h?.userEndedAt != null) sessions.setUserEnded(h.id, null);
@@ -1096,11 +981,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
       else if (h && h.ticketKey === null && h.featureId !== null && h.fixesSession === null && workflowHooks.service) {
         for (const t of tickets.list()) if (t.featureId === h.featureId && !ticketFinished(t)) void workflowHooks.service.evaluate(t.key);
       }
-    },
-    hidden: (id) => {
-      hibernator?.forget(id);
-      // 移走的 session 不再留巡检的记录（BTL-279 第四轮复核）。
-      patrolTurns.forget(sessions.head(id)?.id ?? id);
     },
     log: logger,
   });
@@ -1208,14 +1088,10 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
   void healthReady.then(() => {
     for (const t of tickets.list({ includeArchived: true })) cleanupMerged(t.key);
   });
-  const projectMcp = (cwd: string): string[] =>
-    projectMcpConfigs(cwd, { claudeJson: paths.claudeJson, claudeSettings: paths.claudeSettings, mcpDir: paths.mcp, log: logger });
   /** 一个 session 存下的累计花费（BTL-239）：handoff、feature 汇总都是从开发 session 分出来的，记 T1 − 它。 */
   const costBase = (id: string) => transcriptCostBase(paths.claudeProjects, id);
   const runner = new HandoffRunner({
     tickets, sessions, handoffs, settings, ingest,
-    // ticketPrs 在后面才建；早间刷新时早就有了。
-    ticketPrs: { byTicket: (key) => ticketPrs.byTicket(key) },
     dirs: (t) => ticketService.headlessDirs(t),
     run: runHeadless,
     ready: () => healthReady,
@@ -1224,7 +1100,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     transcriptMtime,
     now: Date.now,
     newRunId: randomUUID,
-    projectMcp,
     signal: headlessAbort.signal,
     onUsage: recordHeadlessUsage,
     ...availabilityHooks,
@@ -1255,7 +1130,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     prTurns: (): ((url: string, ticketKey?: string) => Turn | null) => turnService.prTurns(),
     now: Date.now,
     newRunId: randomUUID,
-    projectMcp,
     signal: headlessAbort.signal,
     onUsage: recordHeadlessUsage,
     ...availabilityHooks,
@@ -1277,38 +1151,26 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     }
     featureFollowup(featureId, handoffId, sessionId);
   };
-  // 外部通知（ws-j 设计 7）：开关是对外动作 push_notification，默认关；地址加密存，只有 notify/webhook.ts 发。
   // 加密存储（BTL-310）：主进程给的数据密钥；旧版 safeStorage 写的密文先请主进程一次解开放进内存。
   const secretBox = new KeyedSecretBox(H.init.secretKeyB64);
   await secretBox
     .warm(new SecretsRepo(db).values(), async (cipherB64) => H.call("secrets.decryptLegacy", { cipherB64 }))
     .catch((e: unknown) => logger("secrets: decrypting the older safeStorage values failed", e));
-  const webhookStore = new WebhookStore({ secrets: new SecretsRepo(db), box: secretBox, now: Date.now, log: logger });
-  const notificationLog = new NotificationLogRepo(db);
-  // 两张审计表的启动收尾：按保留期各清理一次（之后有新记录写入时也会清理）。
+  // 对外动作审计的启动收尾：按保留期清理一次（之后有新记录写入时也会清理）。
   try {
-    const cutoff = auditCutoff(Date.now(), auditRetentionDays(settings));
-    externalAudit.prune(cutoff);
-    notificationLog.prune(cutoff);
+    externalAudit.prune(auditCutoff(Date.now(), auditRetentionDays(settings)));
   } catch (e) {
     logger("audit housekeeping at startup failed", e);
   }
-  notifier = new Notifier({
-    actions: externalActions, log: notificationLog, webhook: webhookStore, post: (r) => sendWebhook(r),
-    setting: (k) => settings.get(k), now: Date.now, cutoff: (now) => auditCutoff(now, auditRetentionDays(settings)),
-    changed: notify, logError: logger,
-  });
-  // 选择（ws-j 设计 3）：session 按规则自己做的选择、按默认答案替你答的，都存着等你事后看。
+  // 选择（ws-j 设计 3）：session 自己做的选择存着等你事后看。
   const choices = new ChoiceService({
-    choices: new AutoChoicesRepo(db), defaults: new ChoiceDefaultsRepo(db), setting: (k) => settings.get(k), now: Date.now,
+    choices: new AutoChoicesRepo(db), now: Date.now,
     notify,
   });
-  const interruptsFacade = new InterruptsFacade({ profiles, choices, webhook: webhookStore, notifier, log: notificationLog });
+  const interruptsFacade = new InterruptsFacade({ profiles, choices });
   const dailyDeps: DailyJobDeps = {
     runner,
     features: featureRunner,
-    isWorkingDay: () => isWorkingDay(localDate(Date.now()), scheduleConfig(settings).workingDays),
-    hasTrackerTools: () => trackerTools(settings).length > 0,
     aborted: () => headlessAbort.signal.aborted,
     log: logger,
   };
@@ -1318,20 +1180,15 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     now: Date.now,
     userActive: () => powerMonitor.getSystemIdleTime() < ACTIVE_IDLE_SECONDS,
     nightly: () => nightlyJob(dailyDeps),
-    morning: () => morningJob(dailyDeps),
     onChange: notify,
     log: logger,
   });
-  /**
-   * 退出开始后不再发起新的调度任务。Shipherd 总控的每日巡检（BTL-190 第 5 点）用同样的触发时机，但不排进 Scheduler 的链：
-   * 它可能要等 session 停下来，不能挡住晚间 handoff。shipherdPatrol 在下面才建好：调用时才用到。
-   */
+  /** 退出开始后不再发起新的调度任务。 */
   /** 每日简报（BTL-319）：要等看板建好，在下面赋值。 */
   // eslint-disable-next-line prefer-const -- 下面的定时检查先用到它，构造要等 turn board 建好。
   let dailyBriefs: DailyBriefService | undefined;
   const checkSchedule = (trigger: ScheduleTrigger) => {
     if (headlessAbort.signal.aborted) return Promise.resolve();
-    void shipherdPatrol.check();
     try {
       dailyBriefs?.tick();
     } catch (e) {
@@ -1341,22 +1198,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     void stackService.tick().catch((e: unknown) => logger("stacks: tick failed", e));
     void stackService.dailyJob().catch((e: unknown) => logger("stacks: daily job failed", e));
     return scheduler.check(trigger);
-  };
-
-  const detectTrackerTools = async () => {
-    await healthReady;
-    const { path, pathValue } = health.claude();
-    if (!path) throw new Error(M().claudeMissingCheck);
-    // MCP 可以按项目配置：有 ticket 时在第一个 ticket 的目录里探测。
-    const first = tickets.list().find((t) => t.repos.length > 0)?.repos[0];
-    const cwd = first ? ticketService.workDir(first) : homedir();
-    return probeMcpTools({
-      claudePath: path,
-      cwd,
-      env: headlessEnv(process.env, { pathValue, runId: randomUUID() }),
-      signal: headlessAbort.signal,
-      mcpConfigs: settings.get("headlessProjectMcp") === "1" ? projectMcp(cwd) : [],
-    });
   };
 
   /** 已经读齐的 transcript 开头（见 scanClaudeProjects）。 */
@@ -1454,12 +1295,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     pty,
     // SHIPHERD_GATE_TYPING_QUIET_MS 只给 e2e 用（它刚在终端里打过字，不想多等 30 秒）。
     typingQuietMs: Number(process.env.SHIPHERD_GATE_TYPING_QUIET_MS) || undefined,
-    // 休眠着的：叫它醒，醒来以后 sessionStopped 再递（WS-M B）。用户点的按用户点开叫，急的（总控的 refresh_session）按急的叫（总控复核 4）。
-    wakeIfHibernated: (id, o) => {
-      if (!hibernator || !isHibernated(id)) return false;
-      void hibernator.wake(id, o.byUser ? "user" : "delivery", { urgent: o.urgent === true });
-      return true;
-    },
     idle: (headId, termId) => idleEvidence.check(headId, termId),
     // 凭证据放行：记成在等输入（和没有 Stop 的轮次结束一样），通知界面；停下的后续（sessionStopped）放到这次检查之后，
     // 免得在 guard 里面又开始往同一个终端送别的。
@@ -1506,12 +1341,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
       const h = sessions.head(termId);
       if (h && h.origin === "shipherd") heads.set(h.id, h);
     }
-    return [...heads.values()];
-  };
-  /** 开着终端的加上休眠着的 Shipherd session 的 head：汇报找总控时休眠的总控也算（送的时候叫它醒）。 */
-  const liveShipherdHeads = (): Session[] => {
-    const heads = new Map(openShipherdHeads().map((h) => [h.id, h]));
-    for (const h of hibernatedHeads()) if (h.origin === "shipherd" && !heads.has(h.id)) heads.set(h.id, h);
     return [...heads.values()];
   };
   // 对话另存（UI 重做第 4 层）：只存双方说的话，按 replaced_by 链根存；问答规则判不了的交给低档模型（conv_qa）。
@@ -1624,15 +1453,8 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
   const mailboxFromController = (m: SessionMessage, headId: string): boolean => mailboxControls(m.fromSession, headId);
   /** 这个 head 有别的 session 发来、还排着的消息（约定广播不算）。 */
   const headOf = (id: string): string => sessions.head(id)?.id ?? id;
-  /** 排着等这个 head 的里有急的（wakesUrgently，和信箱叫醒时同一个判断，同一个总控判断）。 */
-  const urgentMailFor = (id: string): boolean => {
-    const head = headOf(id);
-    return queuedForHead(messagesRepo, headOf, head).some((m) => wakesUrgently(m, (x) => mailboxFromController(x, head)));
-  };
   // 只读这个 head 的（BTL-305）：叫醒判断在每个 tick 给每个关着的 head 跑一次。
   const hasSessionMail = (headId: string): boolean => sessionMailWakes(queuedForHead(messagesRepo, headOf, headId), headOf, headId);
-  /** 全局总控在做巡检那一轮（BTL-279 复核建议 3）：这一轮 send_message 发的不把用户点 × 关掉的 epic 总控拉起来。 */
-  const patrolTurns = new PatrolTurns(Date.now);
   const mailbox = new Mailbox({
     repo: messagesRepo,
     root: paths.mailbox,
@@ -1644,7 +1466,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     fromController: (m, headId) => mailboxFromController(m, headId),
     // 同一个判断反过来（BTL-279）：发件人是收件人管的 session（汇报）。
     fromSubordinate: (m, headId) => m.fromSession !== null && mailboxControls(headId, m.fromSession),
-    hibernated: (id) => isHibernated(id),
     deliver: (termId, text, recheck) => pty.deliver(termId, text, { singleLine: process.platform === "win32", timeoutMs: 60_000, recheck }),
     // 叫停：在忙、屏幕上没有要用户回答的、用户 30 秒内没打字、没有草稿、没在换新、没有别的自动输入正在进去。
     canInterrupt: (termId) => {
@@ -1671,21 +1492,14 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     typing: (h, phase) => inboxService.shipherdTyping(h, phase),
     coordinatorAnswered: (h, o) => inboxService.coordinatorAnswered(h, o),
     awaitingUser: (h) => awaitingUserOf(h),
-    // 休眠着的（WS-M B）叫它醒，醒来停下时 sessionStopped 再送；真关了的、总控管的在后台恢复（BTL-256）。
-    // 真关了的只为别的 session 发来的消息恢复（总控的指示、汇报……）：CI、合并这类 Shipherd 自己的通知排着等下次打开，
-    // 免得总控刚 end_session 的 session 被下一条通知又拉起来。
-    // 叫醒走排队和内存准入（BTL-290）：同时最多 2 个，内存不够、刚因内存紧张休眠的先不叫，消息留在信箱里；
-    // 急的（用户的话、答案、它自己的总控直接的指示）照样排队，但不因为内存不叫。用户点「现在送」按用户点开叫（总控复核 2）：
-    // 不排队、不看 hold，打不开记在 wakeError（界面上显示）。关着（不是休眠）的照旧：deliverNow 回 closed，提示用户打开它。
-    wake: (id, o) => {
-      if (quitState.quitting) return;
-      if (hibernator && isHibernated(id)) void hibernator.wake(id, o.byUser ? "user" : "delivery", { urgent: o.urgent });
-      else if (resumer && hasSessionMail(id)) void resumer.request(id, "mail");
+    // 终端关着、总控管的在后台恢复（BTL-256），只为别的 session 发来的消息（总控的指示、汇报……）：CI、合并这类 Shipherd 自己的通知
+    // 排着等下次打开，免得总控刚 end_session 的 session 被下一条通知又拉起来。
+    wake: (id) => {
+      if (!quitState.quitting && resumer && hasSessionMail(id)) void resumer.request(id, "mail");
     },
     // 寄给总控的东西按角色找现任（BTL-279、BTL-313）：新开的全局总控、同一个 epic 新开的总控。原来写给谁只决定是哪个角色。
     successor: (to) => roleSuccessor(sessions, (role) => sessionService.currentCoordinator(role), to),
     delivered: (m) => {
-      patrolTurns.messageDelivered(sessions.head(m.toSession)?.id ?? m.toSession, m);
       resumer?.delivered(m);
     },
     notify,
@@ -1699,7 +1513,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
   // 关 ticket 用 BTL-270 的 closeTicket（来源记 routing），重新打开用 reopenTicket；ticketClose 在后面定义，执行时才用到。
   const flowLookups = infoflowLookups({
     tickets, features, blocks, sessions,
-    live: (id) => pty.isOpen(id) || isHibernated(id),
+    live: (id) => pty.isOpen(id),
     closed: (t) => effectiveStatus(t) === "closed",
   });
   const infoflow = new InfoflowService({
@@ -1740,7 +1554,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     head: (id) => sessions.head(id),
     ticket: (key) => tickets.get(key),
     termOf: gateTerm,
-    openHeads: liveShipherdHeads,
+    openHeads: openShipherdHeads,
     mailbox,
     latestCoordinator: (where) => {
       for (const x of sessions.listFeatureCoordinators(where.feature)) {
@@ -1752,8 +1566,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     // 换新输入的 /handoff 和接着做的话也会触发 UserPromptSubmit：那不是用户在终端里回答。
     refreshing: (id) => refresher.isRefreshing(id),
     choices,
-    onAsked: (q) => {
-      notifier?.emit("decision_needed", { ticketKey: q.ticketKey });
+    onAsked: () => {
       mobileHost?.notify("ask");
     },
     notify,
@@ -1764,7 +1577,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
   const brainDigest = new BrainDigest({
     store: brainStore,
     roles: () =>
-      // 收件人：沿替换链取 head、开着或休眠的优先（infoflowLookups 的 coordinators）。
+      // 收件人：沿替换链取 head、开着的优先（infoflowLookups 的 coordinators）。
       digestRoles({
         features: features.list().map((f) => f.id),
         coordinator: (id) => flowLookups.coordinators.coordinator(id),
@@ -1785,21 +1598,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
   if (brainStore) brainStore.onChange = () => brainDigest.soon();
   // 对话 tab 的输入框和手机发给开发 session 的话。BTL-248 起排进信箱（kind user），停着的原样直接输入。
   const devSender = new DevSender({ sessions, mailbox, sanitize: sanitizeTask, now: Date.now, log: logger });
-  // Shipherd 总控的每日巡检（BTL-190 第 5 点）：到点打开（或接着用）Shipherd 总控，发巡检消息。BTL-248 起排进它的信箱。
-  const shipherdPatrol = new ShipherdPatrol({
-    time: () => settings.get("shipherdPatrolTime"),
-    jobs,
-    now: Date.now,
-    running: () => sessionService.runningShipherd(),
-    latest: () => sessionService.latestShipherd(),
-    open: (req) => sessionService.openShipherd(req),
-    mailbox,
-    headOf: (termId) => sessions.head(termId)?.id ?? termId,
-    opened: (id, termId) => mailbox.opened(id, termId, submitTask),
-    message: () => M().shipherdPatrolMessage,
-    onChange: notify,
-    log: logger,
-  });
   // 清理 session（BTL-190 第 8 点）：闲置自动关闭、隐藏 14 天后删除、「清理闲置」和「全部删除」。
   const sessionCleanup = new SessionCleanup({
     idleMinutes: () => idleCloseMinutes(settings),
@@ -1870,7 +1668,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     canonical: (slug) => repoRenames.canonical(slug), settled: (slug) => repoRenames.settled(slug),
     onSlugMoved: (from, to) => repoRenames.suggest(from, to), log: logger, now: Date.now,
   });
-  // 合并通知排进等待者的信箱（BTL-248）：在忙的下一次调用工具读到，关着的下次打开时读到，休眠的信箱叫它醒。
+  // 合并通知排进等待者的信箱（BTL-248）：在忙的下一次调用工具读到，关着的下次打开时读到。
   const holdWatcher = new HoldWatcher({
     repo: gateRepo, prInfo, git,
     mailbox: { send: (x) => mailbox.send({ ...x, body: sanitizeTask(x.body) }) },
@@ -1880,25 +1678,22 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
   });
   // 分支是谁的（工作流 W）：hook 看到的 git push / gh pr create 记下来，CI 的结论按它递。
   const branchOwners = new BranchOwnersRepo(db);
-  /** CI 结论和评论递给谁（pickRecipient + 休眠的，WS-M B）：CiDelivery 和评论闭环共用。ctx 给了就用它读开着的、休眠的 head（首页一次拼输入里共用）。 */
+  /** CI 结论和评论递给谁（pickRecipient）：CiDelivery 和评论闭环共用。ctx 给了就用它读开着的 head（首页一次拼输入里共用）。 */
   const loopRecipient = (key: string, repoId: number, branch: string, ctx?: RecipientCtx) => {
     const o = branchOwners.get(key, repoId, branch);
     return ciRecipient({
       ticketKey: key, repoId, branch,
       openHeads: ctx ? ctx.openHeads() : pty.openIds().flatMap((t) => sessions.head(t) ?? []),
-      hibernatedHeads: ctx ? ctx.hibernatedHeads() : hibernatedHeads(),
       ownerSessionId: o?.sessionId ?? null,
       headOf: ctx ? ctx.head : (id) => sessions.head(id),
       ownerTermOpen: o !== null && gateTerm(o.sessionId) !== null,
       ticketBranch: tickets.getRepo(repoId)?.branch ?? null,
     });
   };
-  // 评论闭环和 CI 分类（工作流 I）：三层策略（契约 4.2），模型经路由（comment_classify / ci_classify），对外动作过 4.8 的开关。
-  const loopPolicies = new LoopPolicies({ db, products: { productsOf: (slug) => productsRepo.productsOf(slug), product: (id) => productsRepo.product(id) }, now: Date.now });
-  const loopPolicyFor = (slug: string | null) => loopPolicies.forSlug(slug);
+  // 评论闭环和 CI 分类（工作流 I）：策略定死成默认值（BTL-317），模型经路由（comment_classify / ci_classify），对外动作过 4.8 的开关。
+  const loopPolicyFor = (): LoopPolicy => LOOP_POLICY_DEFAULTS;
   const ciTriageRepo = new CiTriageRepo(db);
   const commentItems = new CommentItemsRepo(db);
-  const loopStats = new LoopStats({ comments: commentItems, triage: ciTriageRepo });
   const prGhDir = (pr: { repoId: number | null }): string => {
     const r = pr.repoId === null ? null : tickets.getRepo(pr.repoId);
     return r ? ticketService.ghWorkDir(r) : homedir();
@@ -1945,8 +1740,8 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     now: Date.now,
     log: logger,
   });
-  // CI 的结论排进 PR 所属的 session 的信箱（pickRecipient：推这个分支的、启动时就在这个分支上的、ticket 分支上的第一个；
-  // 休眠着的也算，信箱叫它醒）。BTL-248 起不再自己等它停下。
+  // CI 的结论排进 PR 所属的 session 的信箱（pickRecipient：推这个分支的、启动时就在这个分支上的、ticket 分支上的第一个）。
+  // BTL-248 起不再自己等它停下。
   const ciDelivery = new CiDelivery({
     prs: ticketPrs,
     branches: branchWatch,
@@ -1971,9 +1766,9 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
   // 评论闭环排着队的评论跟在 CI 后面递（同一个时机；CI 递出去了 session 就忙了，评论等它下次停下来）。
   const flushCi = (): Promise<void> => ciDelivery.flush().then(ciStuckChanged).catch((e: unknown) => logger("ci delivery: flush failed", e))
     .then(() => commentLoop.flush()).catch((e: unknown) => logger("comment loop: flush failed", e));
-  // 栈式 PR（工作流 K）：三层策略（契约 4.2），对外动作只经 4.8 的开关（branch_push、pr_open、issue_post）。
+  // 栈式 PR（工作流 K）：分层策略里只读用户还能改的两项（autoRebase、overview），其余定死成默认值（BTL-317），对外动作只经 4.8 的开关（branch_push、pr_open、issue_post）。
   const stackPolicy = new StackPolicyService({
-    db, productsOf: (slug) => productsRepo.productsOf(slug), productName: (id) => productsRepo.product(id)?.name ?? null, now: Date.now, onChange: () => notify(),
+    db, productsOf: (slug) => productsRepo.productsOf(slug), productName: (id) => productsRepo.product(id)?.name ?? null, now: Date.now, onChange: () => notify(), userKeys: STACK_USER_KEYS,
   });
   /** 这个仓库里的这个分支是哪个 ticket 的：ticket 仓库的分支优先，其次是 hook 记下的推送（branch_owners）。 */
   const stackOwned = (repoPath: string, branch: string): OwnedBranch | null => {
@@ -2034,10 +1829,9 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     repos: () => [...new Set(tickets.list().filter((t) => t.archivedAt === null).flatMap((t) => t.repos.map((r) => r.repoPath)))],
   });
   // 证据、就绪、风险（工作流 G）。
-  const prPolicies = new PrPolicies({ db, products: { productsOf: (slug) => productsRepo.productsOf(slug), product: (id) => productsRepo.product(id) }, now: Date.now });
   const assessRepo = new AssessRepo(db);
   const evidenceRepo = new EvidenceRepo(db);
-  const prPolicyFor = (slug: string) => prPolicies.forSlug(slug);
+  const prPolicyFor = () => defaultPrPolicy();
   /** PR 的改动：本地仓库里算（有这个提交时），不行就走 GitHub compare。 */
   const prFilesOf = async (pr: TicketPr): Promise<DiffFile[] | null> => {
     if (!pr.headSha || !pr.baseBranch) return null;
@@ -2086,7 +1880,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
   });
   const openPrIds = (): number[] => ticketPrs.all().filter((p) => p.state === "open").map((p) => p.id);
   const reassessAll = (): void => void assessment.assessAll(openPrIds()).catch((e: unknown) => logger("assess: reassessing open PRs failed", e));
-  prPolicies.onChange(reassessAll);
   // 就绪条件换过版本的：启动时按现在的条件把开着的 PR 重算一遍。
   reassessAll();
   // 工作流程（BTL-273）：分层的步骤、每一步的进度、提醒下一步、请 bot review、开 PR 和合并的顺序。
@@ -2101,7 +1894,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     prs: ticketPrs,
     stages: prStages,
     mailbox: { send: (x) => mailbox.send({ ...x, body: sanitizeTask(x.body) }), withdraw: (ref) => mailbox.withdraw(ref) },
-    // 和 CI 结论、评论同一个收件人判断（分支的主人、ticket 分支上的 session、休眠的）：ticket 的每个仓库依次看。
+    // 和 CI 结论、评论同一个收件人判断（分支的主人、ticket 分支上的 session）：ticket 的每个仓库依次看。
     recipient: (key) => {
       for (const r of tickets.get(key)?.repos ?? []) {
         if (!r.branch) continue;
@@ -2157,7 +1950,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     tickets: () => tickets.list(),
     repoOf: (repoId) => tickets.getRepo(repoId),
     ghWorkDir: (r) => ticketService.ghWorkDir(r),
-    // 休眠着的也算：它在等 CI，CI 有结论就要叫醒它。
     openSessions: () => {
       const live = sessionService.liveSessionCheck();
       return (key, repoId) => live(key, repoId ?? undefined);
@@ -2204,9 +1996,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
       void assessment.observe(rows, pr).catch((e: unknown) => logger("assess: observing a PR failed", e));
       for (const key of new Set(rows.map((r) => r.ticketKey))) workflowSoon(key);
       return commentLoop.observe(rows, pr, where);
-    },
-    onHumanComment: (ticketKey, prNumber, count) => {
-      for (let i = 0; i < count; i++) notifier?.emit("review_comment", { ticketKey, prNumber });
     },
     notify,
     // 每轮之后再递一遍：session 停着但当时用户在打字、有草稿的，安静下来之后在这里递出去。
@@ -2265,7 +2054,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
    */
   const sessionStopped = (stopped: string): void => {
     holdWatcher.sessionIdle(stopped);
-    patrolTurns.stopped(sessions.head(stopped)?.id ?? stopped);
     // 活动没变时 activityMonitor 不会 notify：停下来以后的「需要你」判断在这里补一次。
     void refreshActivityOf(stopped)
       .catch((e: unknown) => logger(`ci delivery: re-reading the activity of ${stopped} failed`, e))
@@ -2275,8 +2063,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
         void inboxService.flush();
         // 信箱（BTL-245）：它收过等回复的消息就把这一轮的最后一条回复送回去，再把排着的消息直接输入（永不 reject）。
         void mailbox.stopped(stopped);
-        // 在等 Shipherd 总控停下来的巡检也趁现在送（BTL-190 第 5 点，永不 reject）。
-        if (!headlessAbort.signal.aborted) void shipherdPatrol.check();
         return flushCi();
       });
     // 这个 ticket 的 PR 都马上查一次；feature 总控查它所有 ticket 的；别的按仓库。
@@ -2384,7 +2170,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
       // 同一个时机：用户在终端里回答了，这个 session 卡片上还没答的「待你决定」都算答过（换新、Shipherd 刚递回答时不算，BTL-190 第 2+3 点）。
       if (effect.kind === "waiting" && !effect.waiting) {
         pty.markSubmitted(env.shipherdSession ?? effect.sessionId);
-        procs?.terminalActive(env.shipherdSession ?? effect.sessionId);
         inboxService.promptSubmitted(env.shipherdSession ?? effect.sessionId);
         // 马上重读活动：实况窗口里它立刻算在干活（BTL-190 第 7 点）。
         void activityMonitor.promptSubmitted(env.shipherdSession ?? effect.sessionId).catch((e: unknown) => logger("re-reading the activity on prompt submit failed", e));
@@ -2416,36 +2201,14 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
   // before-quit 里先停换新再关终端：终端关掉时正在等的换新不再输入、不再读库（will-quit 里数据库就关了），也不当作失败。
   procs = createProcServices({
     settings, sessions, samples: new MemorySamplesRepo(db), pty,
-    activity: (id) => activityMonitor.get(id),
-    refresher,
     appMetrics: () => app.getAppMetrics().map((m) => ({ pid: m.pid, type: m.type, kb: m.memory.workingSetSize })),
-    windowShown: windowVisible,
     ownedFile: paths.procsOwned,
-    pinned: (head) => sessions.head(head)?.pinned === true,
-    restart: (head) => hibernator?.restart(head) ?? Promise.resolve(),
-    onSample: (s) => hibernator?.onSample(s),
-    sampleNeeded: () => memoryPressureOn(settings),
     log: logger,
     changed: () => notify("procs"),
   });
   const procServices = procs;
-  // 终端里的按键（宿主节流过的通知，BTL-300）：原来 pty:write 经主进程时在这里做的事。
-  onTermInput = (id) => procServices.terminalActive(id);
-  // e2e（后台窗口模式下才算数）：SHIPHERD_HIBERNATE_AFTER_MS 把四种等待的分钟数都换成这么多毫秒，安静期也一起缩短。
-  const hibernateAfterMs = BACKGROUND_WINDOWS ? Number(process.env.SHIPHERD_HIBERNATE_AFTER_MS) || 0 : 0;
-  const shipherdTerminals = () =>
-    pty.openIds().flatMap((termId) => {
-      const head = sessions.head(termId);
-      return head && head.origin === "shipherd" ? [{ termId, head }] : [];
-    });
-  const scope = { ticketsOfFeature: (id: number) => tickets.listByFeature(id).map((t) => t.key) };
-  const prPending = (key: string | null, ci: "pending" | "review"): boolean =>
-    key != null &&
-    prWatcher.statusOf(key).some((p) =>
-      ci === "pending" ? (p.state === "open" || p.state === null) && p.ci === "pending" : p.state === "open" && p.ci !== "pending" && p.review !== "approved",
-    );
   // 开新 session 前按内存放行（工作流 W）：取代以前每 ticket、每 feature 写死的上限。
-  // 只数开着终端的：休眠的 session 进程已经结束，不占内存，也不在 pty.openIds() 里。
+  // 只数开着终端的。
   // 每个 session 的预估：有工作流 M 的实测就用开着的 session 的实测平均，没有就用设置里的值。
   // SHIPHERD_E2E_AVAILABLE_MB 只在没打包时生效（e2e 用）。
   const memoryReadDeps = defaultReadDeps((file, args) => execText(file, args, { timeoutMs: 2_000 }), app.isPackaged);
@@ -2476,65 +2239,13 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     now: () => Date.now(),
     log: logger,
   });
-  // 为送消息开 session 的排队（BTL-290）：休眠唤醒（delivery）和后台恢复共用，同时最多 2 个在起来，轮到时问内存；
-  // 系统内存在休眠的压力线以下时都不开。用户点开不经过这里。
+  // 后台恢复开 session 的排队（BTL-290）：同时最多 2 个在起来，轮到时问内存。用户点开不经过这里。
   const theWakeQueue = wakeQueue = new WakeQueue({
     admit: (what) => admission.admit(what),
     describe: admissionError,
     now: Date.now,
     log: logger,
     notify,
-    pressured: () => (hibernator?.underPressure() ? M().wakeHeldPressure : null),
-  });
-  hibernator = new Hibernator({
-    enabled: () => hibernateOn(settings),
-    minutes: (state) => (hibernateAfterMs > 0 ? hibernateAfterMs / 60_000 : hibernateMinutes(settings, state)),
-    endWatchers: () => hibernateEndWatchersOn(settings),
-    pressureOn: () => memoryPressureOn(settings),
-    pressureLine: () => memoryPressureFreePercent(settings),
-    terminals: shipherdTerminals,
-    candidate: (t) => {
-      const a = activityMonitor.get(t.head.id);
-      const typed = pty.lastUserInputAt(t.termId);
-      const terms = shipherdTerminals();
-      return {
-        head: t.head, termId: t.termId, pinned: t.head.pinned === true,
-        transcript: transcriptLocator.state(t.head.id),
-        activity: a && { working: working(a), background: a.background },
-        screenNeedsUser: pty.screenNeedsUser(t.termId),
-        draft: pty.hasDraft(t.termId),
-        typing: typed > 0 && Date.now() - typed < (guardDeps.typingQuietMs ?? USER_TYPING_QUIET_MS),
-        autoInput: pty.autoInputInFlight(t.termId),
-        refreshing: refresher.isRefreshing(t.head.id),
-        visible: procServices.isVisible(t.termId),
-        childrenWorking: childrenWorking(t.head, terms.map((x) => x.head), (id) => working(activityMonitor.get(id)), scope),
-        openedAt: pty.openedAt(t.termId),
-        idleSince: Math.max(t.head.lastActivityAt ?? 0, a?.lastOutputAt ?? 0, typed, pty.openedAt(t.termId)),
-      };
-    },
-    waitInput: (h) => ({
-      needsYou: needsYou.reasonOf(h.id) !== null || inboxService.hasPendingDecision(h.id),
-      ciPending: [...gateRepo.waitingSessionIds()].some((id) => (sessions.head(id)?.id ?? id) === h.id) || prPending(h.ticketKey, "pending"),
-      reviewPending: prPending(h.ticketKey, "review"),
-    }),
-    sessions,
-    readTable: readFreshProcTable,
-    pid: (termId) => pty.pid(termId),
-    isOpen: (termId) => pty.isOpen(termId),
-    started: (termId) => pty.started(termId),
-    reserve: (termId) => pty.reserve(termId),
-    endTerminal: (termId) => pty.kill(termId),
-    kill: platformKill(process.platform, (cmd, args) => void execFile(cmd, args, { windowsHide: true }, () => undefined)),
-    spare: (owner, list) => procServices.orphans.spare(owner, list),
-    release: (owner) => void procServices.orphans.release(owner).catch((e: unknown) => logger("hibernate: releasing kept watchers failed", e)),
-    open: (head, o) => openHibernated(head, o),
-    queue: theWakeQueue,
-    mayDeliver: () => !quitState.quitting,
-    notify,
-    now: Date.now,
-    sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
-    log: logger,
-    ...(hibernateAfterMs > 0 && { quiet: { openMs: hibernateAfterMs, wakeMs: hibernateAfterMs } }),
   });
   /** 按种类 --resume 一个 head（不 force：分支对不上就算打不开，交给用户）。 */
   const openByKind = async (head: Session): Promise<{ ok: true; termId: string; alreadyOpen: boolean } | { ok: false; reason: string }> => {
@@ -2543,14 +2254,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
       : head.featureId !== null ? await sessionService.openFeature({ featureId: head.featureId, sessionId: head.id })
       : ({ ok: false, reason: "kind" } as const);
     return r.ok ? { ok: true, termId: r.termId, alreadyOpen: r.alreadyOpen } : { ok: false, reason: r.reason };
-  };
-  /** 唤醒一个休眠的 head。 */
-  const openHibernated = async (head: Session, o: { admitted: boolean }): Promise<{ ok: true; termId: string; alreadyOpen: boolean } | { ok: false; reason: string }> => {
-    const r = await openByKind(head);
-    // 为消息叫醒的已经在排队那里问过内存、记下了（admitted）；用户点开、restart 不问内存，但记成刚开的，
-    // 紧接着的 start_session 照样扣掉它（工作流 W）。
-    if (r.ok && !r.alreadyOpen && !o.admitted) admission.note(`wake ${head.id}`);
-    return r;
   };
   // 后台恢复关着的 session（BTL-256）：和 start_session 一样先问内存，按种类 --resume，等 SessionStart；起来以后信箱照常送。
   const resumableCtx = {
@@ -2573,10 +2276,10 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     // 「关了的就打开」（BTL-279）：它自己的总控（全局总控 → epic 总控，epic 总控 → 它的 ticket / 修复 session）发来的指示。
     controllerMailSince: (headId) => controllerMailSince(queuedForHead(messagesRepo, headOf, headId), headId, headOf, mailboxControls),
     transcript: (id) => transcriptLocator.state(id),
-    // 和休眠唤醒同一个排队（BTL-290）：名额一直占到它起来，内存和 start_session 同一个判断。
+    // 排队（BTL-290）：名额一直占到它起来，内存和 start_session 同一个判断。
     admit: async (what, headId) => {
       const t = await theWakeQueue.acquire(headId, what);
-      return t.ok ? { ok: true, release: t.release, done: t.done } : { ok: false, error: t.error, reason: t.reason };
+      return t.ok ? { ok: true, release: t.release, done: t.done } : { ok: false, error: t.error };
     },
     open: openByKind,
     started: (termId) => pty.started(termId),
@@ -2600,7 +2303,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
         const h = sessions.head(id);
         if (!h || seen.has(h.id)) return [];
         seen.add(h.id);
-        return !h.hibernatedAt && h.userEndedAt == null && resumable(h, resumableCtx) ? [h] : [];
+        return h.userEndedAt == null && resumable(h, resumableCtx) ? [h] : [];
       });
       const mail = headsWithWakingMail(messagesRepo.queued(), (id) => sessions.head(id)?.id ?? id);
       const order = restartOrder(heads, (id) => mail.has(id), (h) => h.ticketKey !== null && prWatcher.statusOf(h.ticketKey).some((p) => p.state === "open" || p.state === null));
@@ -2615,7 +2318,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
       const h = sessions.head(id);
       if (!h || seen.has(h.id)) return [];
       seen.add(h.id);
-      return !h.hibernatedAt && h.userEndedAt == null && crashResumable(h) ? [h] : [];
+      return h.userEndedAt == null && crashResumable(h) ? [h] : [];
     });
     if (heads.length === 0) return;
     const mail = headsWithWakingMail(messagesRepo.queued(), (id) => sessions.head(id)?.id ?? id);
@@ -2628,9 +2331,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
       (e: unknown) => logger("resuming after the terminal host restarted failed", e),
     );
   };
-  windowShownHook = () => procServices.windowShown();
   shutdownSessions = () => {
-    hibernator?.stop();
     resumer?.stop();
     wakeQueue?.stop();
     void procServices.stop();
@@ -2660,13 +2361,10 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
       inboxService.dismissScope({ ticketKey: key });
     },
   });
-  // 防休眠：只在内存里，启动时是关的。状态一变，托盘菜单、提示文字和界面都跟着更新。
+  // 防休眠：只在内存里，启动时是关的。状态一变，托盘菜单和提示文字跟着更新。
   keepAwake = new KeepAwake({
     blocker: powerSaveBlocker,
-    onChange: (on) => {
-      pushTray();
-      safeSend(IPC.appKeepAwakeChanged, on);
-    },
+    onChange: () => pushTray(),
     log: logger,
   });
   /** 「现在」页和「谁该动」看板共用的一份 Shipherd 提醒。 */
@@ -2674,7 +2372,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     withLimitNotices(limits.card(), switcher.switches(), (id) => limits.session(id), collectNotices({
       built: buildNotices({
         availability: availability.view(),
-        sharedMcpError: sharedMcpOn(settings) && mcpHub.status().state === "failed" ? mcpHub.status().error : null,
       }),
       ci: ciNotices(ciDelivery.undelivered(), (key) => tickets.get(key)?.title ?? null),
       comments: commentNotices(commentLoop.waiting(), (key) => tickets.get(key)?.title ?? null),
@@ -2704,17 +2401,15 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     tickets: viewCache.wrap(VIEW_KEYS.tickets, () => perfOp("views.tickets", () => sessionService.ticketViews(allTicketViews()))),
     features: viewCache.wrap(VIEW_KEYS.features, () => perfOp("views.features", () => sessionService.featureViews(allTicketViews()))),
   };
-  /** 总控 session（feature 总控和 Shipherd 总控）的 head：开着终端或休眠着的。 */
+  /** 总控 session（feature 总控和 Shipherd 总控）的 head：开着终端的。 */
   const turnCoordinators = () =>
     turnCoordinatorsOf({
       featureViews: views.features,
       runningShipherd: () => sessionService.runningShipherd(),
-      hibernatedHeads,
     });
   const turnTask = {
     head: (id: string): Session | null => turnHead(id),
     openHeads: turnScope.memo((): Session[] => pty.openIds().flatMap((t) => turnHead(t) ?? [])),
-    hibernatedHeads: turnScope.memo(hibernatedHeads),
     mergeWaiting: turnScope.memo((): Set<string> => new Set([...gateRepo.waitingSessionIds()].map((w) => turnHead(w)?.id ?? w))),
   };
   const turnRecipientCtx: RecipientCtx = turnTask;
@@ -2724,7 +2419,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     tickets: views.tickets,
     features: views.features,
     ticketsAll: allTicketViews,
-    hibernatedHeads: turnTask.hibernatedHeads,
     coordinators: turnCoordinators,
     head: turnTask.head,
     prs: (key) => prWatcher.statusOf(key),
@@ -2773,7 +2467,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     ...briefSources({
       tickets: () => tickets.list({ includeArchived: true }),
       features: () => features.list(),
-      liveHeads: () => liveShipherdHeads(),
+      liveHeads: () => openShipherdHeads(),
       sessionsByTicket: (keys) => sessions.listByTickets(keys),
       decisions: () => inboxRepo.pendingDecisions(),
       headId: (id) => sessions.head(id)?.id ?? id,
@@ -2784,8 +2478,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
   });
   // 设置变了以后该跑的：设置页保存走这里。
   const onSettingChanged = (key: EditableSettingKey): void => {
-    // 后台调度的设置（工作流 L）：马上按新的时段、空闲、额度重算，该让路的让路。
-    if (key.startsWith("bg")) bgScheduler.tick();
     // 打开「显示 Shipherd 之外开的 session」：马上扫一次，不等 5 分钟的定时（BTL-244）。
     if (key === "showOutsideSessions") void runDiscovery();
     // 关掉「自动抽要点」：马上跑一遍，把还在排队的要点撤回（BTL-272）。
@@ -2795,23 +2487,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
       infoflow.poke();
       notify();
     }
-  };
-  // 两族策略的读写入口：设置 › 自动化的开关、register 的 loop / stacks 用同一份。
-  const loopPolicyIo = {
-    policyView: (scope: LoopScope) => loopPolicies.view(scope),
-    policySet: (scope: LoopScope, overrides: LoopPolicyOverrides) => loopPolicies.setLayer(scope, overrides),
-  };
-  const stackPolicyIo = {
-    policyView: (scope: PolicyScope) => stackPolicy.view(scope),
-    policySet: (scope: PolicyScope, overrides: Record<string, unknown>): StackPolicySetResult => {
-      try {
-        stackPolicy.setLayer(scope, overrides);
-        return { ok: true };
-      } catch (e) {
-        if (e instanceof StackPolicyError) return { ok: false, key: e.key, message: e.code };
-        throw e;
-      }
-    },
   };
   const keepAwakeSwitch = keepAwake;
   // 「发送反馈」（BTL-254）：链接只开 github.com/yul761/shipherd；诊断脱敏后先给用户看，确认了再存进下载目录。
@@ -2865,11 +2540,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
         screenNeedsUser: (termId) => pty.screenNeedsUser(termId),
         setUserEnded: (id, at) => sessions.setUserEnded(id, at),
         kill: (termId) => pty.kill(termId),
-        forgetHibernated: (id) => {
-          hibernator?.forget(id, "ended by ticket close");
-          const h = sessions.get(id);
-          if (h?.waitingForInput) sessions.setWaiting(id, false, h.lastActivityAt ?? 0);
-        },
       },
       now: Date.now,
       log: logger,
@@ -2877,8 +2547,8 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     liveSessions: (key) =>
       sessions.listByTicket(key)
         .filter((s) => sessions.head(s.id)?.id === s.id)
-        .map((s) => ({ id: s.id, termId: sessionService.termIdOf(s.id), hibernated: isHibernated(s.id) }))
-        .filter((s) => s.termId !== null || s.hibernated),
+        .map((s) => ({ id: s.id, termId: sessionService.termIdOf(s.id) }))
+        .filter((s) => s.termId !== null),
     rederive: (key) => {
       rederiveTicketStatus({ tickets, handoffs, now: Date.now, linkedOpen, givenUpPrs, shipherdClosedPrs, foreignPr }, key);
       void memory.syncTicket(key);
@@ -2916,9 +2586,8 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
       const view = p.run("build", () => buildNowView({
         tickets,
         features,
-        // 休眠着的 Shipherd 总控照样算（WS-M B）。
-        shipherd: ((b) => (b ? { ...b, termId: sessionService.termIdOf(b.id), rootId: sessions.rootOf(b.id) ?? b.id, wakeHold: hibernator?.holdOf(b.id) ?? null } : null))(
-          sessionService.runningShipherd() ?? hibernatedHeads().find((h) => h.shipherd && h.ticketKey === null) ?? null,
+        shipherd: ((b) => (b ? { ...b, termId: sessionService.termIdOf(b.id), rootId: sessions.rootOf(b.id) ?? b.id } : null))(
+          sessionService.runningShipherd(),
         ),
         activity: (id) => activityMonitor.get(id),
         needsYouReason: (id) => reasons.get(id) ?? null,
@@ -2933,7 +2602,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
         notices,
         sessionMemory: (id) => procServices.monitor.memoryOf(id),
         memorySnapshot: procServices.monitor.snapshot(),
-        sharedMcp: sharedMcpOn(settings),
       }));
       return view;
     } finally {
@@ -2993,7 +2661,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     views,
     conv,
     devSend: devSender,
-    keepAwake: keepAwakeSwitch,
     mobile: mobileHost,
     update: {
       view: () => updateChecker.view(),
@@ -3008,12 +2675,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     },
     languageChanged: applyLanguage,
     settingChanged: onSettingChanged,
-    // 共享 MCP（WS-M H）：打开就启动 hub（之后开的 session 用它）；关掉时接着它的 session 退完了再停。
-    sharedMcpChanged: () => {
-      if (sharedMcpOn(settings)) {
-        if (existsSync(bundledHubPath())) mcpHub.start();
-      } else mcpHub.stopWhenIdle();
-    },
     onFeatureArchived: (id) => {
       removeFeatureMcpConfig(paths.mcp, id);
       inboxService.dismissScope({ featureId: id });
@@ -3031,50 +2692,29 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     },
     closeIdleSessions: (ids) => sessionCleanup.closeIdleNow(ids),
     deleteHiddenSessions: (ids) => sessionCleanup.deleteHidden(ids),
-    pinSession: (id, on) => {
-      const head = sessions.head(id);
-      if (head) sessions.setPinned(head.id, on);
-    },
-    wakeSession: async (id) => (hibernator ? hibernator.wake(id, "user") : "not_hibernated"),
     inbox: inboxService,
     interrupts: interruptsFacade,
     loop: {
-      ...loopPolicyIo,
       comments: (key) => commentLoop.list(key),
       act: (a) => commentLoop.act(a),
-      flaky: () => ciTriageRepo.flakyEntries(Date.now() - loopPolicies.forSlug(null)["ci.autoListDays"] * 86_400_000),
-      flakyAct: (a) => (a.op === "add" ? ciTriageRepo.list(a.repoSlug, a.kind, a.name, "manual", Date.now()) : ciTriageRepo.unlist(a.repoSlug, a.kind, a.name)),
-      effect: (days) => {
-        const until = Date.now();
-        return loopStats.summary({ since: until - effectDays(days) * 86_400_000, until });
-      },
+      flaky: () => ciTriageRepo.allListed(),
+      removeFlaky: (i) => ciTriageRepo.unlist(i.repoSlug, i.kind, i.name),
     },
+    stackSwitches: stackSwitches({ policy: stackPolicy, settings }),
     stacks: {
       view: (filter) => stackService.view(filter),
       rebaseNow: (id) => stackService.rebaseNow(id),
       setLayerMode: (id, mode) => stackService.setLayerMode(id, mode),
       restore: (id) => stackService.restore(id),
       remove: (id) => stackService.remove(id),
-      ...stackPolicyIo,
-      policyLayers: () => stackPolicy.layers(),
     },
     review: {
       ticket: (key) => assessment.ticketView(key),
-      policyView: (scope) => prPolicies.view(scope),
-      policySet: (scope, overrides) => prPolicies.setLayer(scope, overrides),
       queue: () => assessment.queue(),
-      policyLayers: async () => {
-        await registerRepos();
-        return { products: productsRepo.products(), repos: productsRepo.repos() };
-      },
     },
     availability,
     // 点了知道了：那张卡片里也去掉。
     switcher: { switch: (id, model) => switcher.switch(id, model), views: () => switcher.views(), dismiss: (id) => { switcher.dismiss(id); limits.resolved(id); } },
-    background: {
-      status: () => bgScheduler.status(),
-      act: (a) => bgScheduler.setKindPaused(a.kind, a.op === "pauseKind"),
-    },
     ciResend: async (item) => {
       const r = await ciDelivery.resend(item);
       ciStuckChanged();
@@ -3094,7 +2734,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     },
     linkOpen: (url) => openExternalLink(url, { openExternal: (u) => shell.openExternal(u), log: logger }),
     prWatchList: prWatchListHandler({ watcher: prWatcher, ticketKeys: () => tickets.list().map((t) => t.key) }),
-    terminalVisible: (id, v) => procServices.terminalVisible(id, v),
     memoryHistory: (since) => procServices.monitor.history(since),
     turnBoard: (filter) => turnService.board(filter),
     ticketGlance: (key) => ticketGlance(key, {
@@ -3110,8 +2749,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     // 进视图缓存（BTL-275）：每种 notify 都作废它（view-scopes.ts），只省掉同一批变化之间重复的 now:view。
     nowView: currentNow,
     dailyBrief: (day) => dailyBriefs!.view(day),
-    detectTrackerTools,
-    featurePolicy: () => readFeaturePolicy(db, (id) => productsRepo.product(id)?.name ?? null),
     workflow: workflowHandlers({
       service: workflow,
       products: () => productsRepo.products().map((p) => ({ id: p.id, name: p.name })),
@@ -3189,7 +2826,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
       // Shipherd 总控（BTL-190 第 5 点）的只读数据。
       shipherd: {
         shipherdSessions: () => sessions.listShipherd().map((x) => x.id),
-        patrolling: (id) => patrolTurns.active(id),
         featureRows: () => sessionService.featureRowsAll(),
         prs: () => tickets.list().flatMap((t) => prWatcher.statusOf(t.key)),
         prTurns: () => turnService.prTurns(),
@@ -3220,28 +2856,16 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
       // 和界面上点 × 一样（IPC pty:kill）：只关终端，session 留在列表里。不记成用户结束（BTL-256）。
       kill: (termId) => pty.kill(termId),
       // 后台恢复（BTL-256）：信箱已经调过同一个请求，这里拿到同一个结果。
-      // 休眠着的（总控复核 3）：等这次叫醒有了去向（在叫醒、在排队、没叫醒和原因），照实回给总控；急不急和信箱同一个判断。
-      resume: async (id) => {
-        if (isHibernated(id)) return hibernator ? resumeStartOfWake(await hibernator.wakeStart(id, { urgent: urgentMailFor(id) })) : { state: "hibernated" };
-        return resumer?.request(id, "mail") ?? null;
-      },
+      resume: async (id) => resumer?.request(id, "mail") ?? null,
       // 答的是「调用的这个总控现在发一条会怎样」（BTL-279）：和送信时同一个判断（mailboxControls）。epic 下列出的别的协调者、
       // 调用方不是它的总控时照常算（用户点 × 关的就是 ended_by_user）（BTL-279 second review）。
       // 调用方在做巡检那一轮：它发的不拉起用户关掉的（BTL-279 复核建议 3），答「用户结束了」。
       wakeState: (id, caller) => {
         const r = resumer;
         return wakeStateFor(id, caller, {
-          hibernated: isHibernated,
           controls: mailboxControls,
-          patrolling: (c) => patrolTurns.active(sessions.head(c)?.id ?? c),
           status: r ? (x, o) => r.status(x, o) : null,
         });
-      },
-      endHibernated: (id) => {
-        const h = sessions.get(id);
-        hibernator?.forget(id, "ended by end_session");
-        if (h?.waitingForInput) sessions.setWaiting(id, false, h.lastActivityAt ?? 0);
-        notify();
       },
       screenNeedsUser: (termId) => pty.screenNeedsUser(termId),
       submit: submitTask,
@@ -3306,8 +2930,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
   infoflow.start(Number(process.env.SHIPHERD_FLOW_TICK_MS) || undefined);
   procServices.start();
   usageScanner.start(usageScanMs(process.env));
-  bgScheduler.start();
-  bgQueue.start();
   void runDiscovery();
   // 启动时补齐记忆：老数据、上次退出时没写完的。
   // 补齐以后回填大脑账本（各 scope 现在的笔记、epic 存档），再算一次范围目录。都在后台，不挡启动。
@@ -3328,7 +2950,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     if (headlessAbort.signal.aborted) return;
     perfTick("tick.autoRefresh", () => refresher.autoCheck());
     perfTick("tick.cleanup", () => sessionCleanup.tick());
-    perfTick("tick.hibernator", () => hibernator?.tick());
     // 等着送的回答和汇报：Stop 那一刻没送成（用户在打字、有草稿）的，按这个节奏再试。
     void perfTick("tick.inbox", () => inboxService.flush());
     // 信箱：清扫投影、停着的再试直接输入、清理旧消息（永不 reject）。
@@ -3358,8 +2979,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     diag?.suspend();
     keepAwakeSwitch.set(false);
   });
-  // 共享 MCP 开着就现在启动 hub，免得第一批 session 还在等它起来、先用了 stdio（WS-M H）。
-  if (sharedMcpOn(settings) && existsSync(bundledHubPath())) mcpHub.start();
   // 原来栈 tick 每分钟无条件发一次 data notify，顺带盖住了好几样（BTL-275 去掉了它）：每分钟看一次，
   // 「现在」页只按时间出现的提醒（comment loop 超过 30 分钟没送到等）变了、本地日期变了（看板的「今天合并」过午夜翻篇）就发；
   // 另外兜底全量发一次，盖住只在内存里变了、又没 notify 的状态。基线现在就记（启动时的状态）。窗口藏着时 notify 照旧攒着。
@@ -3377,16 +2996,13 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     refresher.stop();
     mobileHost?.dispose();
     updateChecker.stop();
-    hibernator?.stop();
     wakeQueue?.stop();
-    mcpHub.stop();
     clearInterval(discoveryTimer);
     clearInterval(refreshTimer);
     clearInterval(scheduleTimer);
     clearInterval(backstopTimer);
     if (stacksTimer) clearInterval(stacksTimer);
     availability.dispose();
-    notifier?.dispose();
     clearTimeout(renameScan);
     clearInterval(renameVerify);
     if (hookDiscoveryTimer) clearTimeout(hookDiscoveryTimer);
@@ -3395,8 +3011,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     infoflow.stop();
     void procServices.stop();
     usageScanner.stop();
-    bgQueue.dispose();
-    bgScheduler.dispose();
+    idleSignal.dispose?.();
     memory.stop();
     brain.stop();
     brainDigest.stop();
@@ -3445,9 +3060,9 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     db.close();
     flushLogSync();
   };
-  // 窗口事件（主进程推来）：看得见的终端恢复优先级、补发攒下的推送；渲染进程重新加载了就清掉挂着的终端。
-  host.onWindow("show", () => (windowShownHook(), windowBackHook()));
-  host.onWindow("restore", () => (windowShownHook(), windowBackHook()));
+  // 窗口事件（主进程推来）：补发攒下的推送；渲染进程重新加载了就清掉挂着的终端。
+  host.onWindow("show", () => windowBackHook());
+  host.onWindow("restore", () => windowBackHook());
   host.onWindow("focus", () => windowBackHook());
   // 主进程说终端宿主没了（BTL-300 / BTL-310）。
   host.onNotice("termHost.lost", () => termHostLost?.());

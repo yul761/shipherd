@@ -1,6 +1,6 @@
 // 核心进程里的加密存储（BTL-310）。Electron 的 safeStorage 只在主进程里有，而且是同步接口用不了跨进程，
 // 所以主进程用 safeStorage 保管一把数据密钥（core-secret.key），启动核心进程时交给它；核心用这把密钥
-// AES-256-GCM 同步加解密（webhook 地址、手机配对）。旧版本直接用 safeStorage 加密的密文，启动时
+// AES-256-GCM 同步加解密（手机配对）。旧版本直接用 safeStorage 加密的密文，启动时
 // 一次性请主进程解开放进内存（warm），之后照样能读；新写的一律用数据密钥。
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import type { SecretBox } from "../notify/secret-box";

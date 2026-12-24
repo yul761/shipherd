@@ -127,7 +127,6 @@ export const ASK_USER_TOOL = {
         description: `可选：给用户点的选项，最多 ${OPTIONS_MAX} 个，每个最长 ${OPTION_LIMIT} 字符。用户也可以不选、自己打字回答。`,
       },
       context: { type: "string", description: `可选：背景，为什么要问、各个选项的利弊，最长 ${CONTEXT_LIMIT} 字符` },
-      recommended: { type: "integer", minimum: 0, description: "可选：你推荐第几个选项（从 0 数）。有推荐就给；用户设了默认答案时 Shipherd 可能直接替用户选它。" },
     },
     required: ["question"],
     additionalProperties: false,
@@ -150,10 +149,6 @@ export const ASK_USER_TOOL_EN = {
         description: `optional: choices for the user to click, at most ${OPTIONS_MAX}, each at most ${OPTION_LIMIT} characters. The user can also type an answer instead.`,
       },
       context: { type: "string", description: `optional: background, why you ask and the trade-offs of each option, at most ${CONTEXT_LIMIT} characters` },
-      recommended: {
-        ...ASK_USER_TOOL.inputSchema.properties.recommended,
-        description: "optional: which option you recommend (counted from 0). Give it when you have one; if the user set a default answer, Shipherd may pick it for them right away.",
-      },
     },
   },
 } as const;
@@ -169,7 +164,7 @@ export const REPORT_TOOL = {
     type: "object",
     properties: {
       text: { type: "string", description: `汇报内容：做了什么、结果、还剩什么，最长 ${REPORT_LIMIT} 字符` },
-      kind: { type: "string", enum: [...REPORT_KINDS], description: "progress（默认）、done、blocked，或 choice（按规则自己选了推荐项时记一笔，存进「替你做的选择」，不送总控）" },
+      kind: { type: "string", enum: [...REPORT_KINDS], description: "progress（默认）、done、blocked，或 choice（你自己在几个选项里选了一个时记一笔，存进「替你做的选择」，不送总控）" },
     },
     required: ["text"],
     additionalProperties: false,
@@ -186,7 +181,7 @@ export const REPORT_TOOL_EN = {
     ...REPORT_TOOL.inputSchema,
     properties: {
       text: { type: "string", description: `the report: what you did, the result, what is left, at most ${REPORT_LIMIT} characters` },
-      kind: { ...REPORT_TOOL.inputSchema.properties.kind, description: "progress (default), done, blocked, or choice (you picked the recommended option yourself under the rule; stored under \"Choices made for you\", not delivered)" },
+      kind: { ...REPORT_TOOL.inputSchema.properties.kind, description: "progress (default), done, blocked, or choice (you picked one of several options yourself; stored under \"Choices made for you\", not delivered)" },
     },
   },
 } as const;
@@ -724,7 +719,7 @@ export const FEATURE_TOOLS = [
   {
     name: "list_sessions",
     description: "列出这个 epic 的 session（epic 总控、修复 session 和每个 ticket 的）：属于哪个 ticket、哪个仓库、第一句话、是否在运行、是否在等用户输入、最近活动时间、是否由总控开启、此刻的活动（activity，不含输出；输出用 session_activity），以及最后一条回复的结尾（last_reply）。修复 session 的 fixes 是它在解决的卡住 session 的 id，其他行是 null。" +
-      "wake 说终端关着时给它发消息会怎样：running 开着；hibernated 休眠着，有消息就叫醒；resumes 关着，有消息时 Shipherd 在后台恢复它；resuming 正在恢复；" +
+      "wake 说终端关着时给它发消息会怎样：running 开着；resumes 关着，有消息时 Shipherd 在后台恢复它；resuming 正在恢复；" +
       "waiting_memory 内存不够、等着；resume_failed 恢复失败过、暂时不再试；ended_by_user 用户自己结束的，不自动恢复；not_managed 不是总控开的，下次打开时才送。" +
       "",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
@@ -839,7 +834,7 @@ export const FEATURE_TOOLS_EN = [
   {
     ...FEATURE_TOOLS[4],
     description: "List this epic's sessions (the epic coordinator's, fix sessions, and every ticket's): ticket, repo, first message, whether it is running, whether it waits for the user, last activity, and whether the coordinator started it, plus its current activity (without output; use session_activity for that) and the end of its last reply (last_reply). On a fix session, fixes is the id of the stuck session it is resolving; on other rows it is null. " +
-      "wake says what a message does when its terminal is closed: running (open); hibernated (woken by a message); resumes (closed; Shipherd resumes it in the background when a message arrives); resuming (being resumed); " +
+      "wake says what a message does when its terminal is closed: running (open); resumes (closed; Shipherd resumes it in the background when a message arrives); resuming (being resumed); " +
       "waiting_memory (memory is short, waiting); resume_failed (resuming failed, not retrying for now); ended_by_user (the user ended it, not resumed on its own); not_managed (not started by a coordinator, delivered the next time it opens). " +
       "",
   },
@@ -1850,7 +1845,7 @@ export class SessionsServer {
     base: { v: 1; from: string | null } & ({ ticketKey: string } | { featureId: number } | { shipherd: true }), tool: unknown, args: Record<string, unknown>,
   ): ControlRequest | ToolError | null {
     if (tool === "ask_user") {
-      const { question, options, context, recommended } = args;
+      const { question, options, context } = args;
       const okOptions = options === undefined
         || (Array.isArray(options) && options.length <= OPTIONS_MAX && options.every((x) => typeof x === "string" && x.trim() && x.length <= OPTION_LIMIT));
       if (typeof question !== "string" || !question.trim() || question.length > QUESTION_LIMIT || !okOptions) return toolError(this.text.needQuestion);
@@ -1860,7 +1855,6 @@ export class SessionsServer {
         ...(Array.isArray(options) && options.length > 0 && { options: options as string[] }),
         ...(typeof context === "string" && context.trim() && { context }),
         // 推荐项不对（不是整数、越界）就不带：问题照样记下，只是不能按默认答案选推荐项。
-        ...(Number.isInteger(recommended) && (recommended as number) >= 0 && Array.isArray(options) && (recommended as number) < options.length && { recommended }),
       } as ControlRequest;
     }
     if (tool === "report") {

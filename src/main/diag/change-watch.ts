@@ -23,7 +23,7 @@ export function changeWatcher(read: () => unknown, changed: () => void): () => v
 
 /**
  * 兜底刷新的间隔（BTL-275 审查；BTL-298 从 10 分钟改成这个）：检查也按这个间隔跑（index.ts 的 refreshTimer），所以每 45 秒全量作废、推一次。
- * 写数据库的已经按表作废、推送（table-watch.ts）；这一下盖住只在内存里变了、又没 notify 的状态（休眠的 hold 到期、CI 到点没递送等）。
+ * 写数据库的已经按表作废、推送（table-watch.ts）；这一下盖住只在内存里变了、又没 notify 的状态（ 到期、CI 到点没递送等）。
  */
 export const BACKSTOP_REFRESH_MS = 45_000;
 /**

@@ -7,7 +7,7 @@ import { FirstRunHome, FirstRunHomeView, type FirstRunHomeProps } from "./FirstR
 afterEach(() => setUiLang("zh"));
 
 const HAN = /[一-鿿]/;
-const noop = (): FirstRunHomeProps => ({ onNewTicket: vi.fn(), onNewFeature: vi.fn(), onOpenSettings: vi.fn() });
+const noop = (): FirstRunHomeProps => ({ onNewTicket: vi.fn(), onNewFeature: vi.fn() });
 const render = (p: FirstRunHomeProps = noop()) => renderToStaticMarkup(createElement(FirstRunHome, p));
 const text = (html: string) => html.replace(/<[^>]+>/g, " ");
 
@@ -47,11 +47,11 @@ describe("first-run home", () => {
     expect(flow).toContain(S.firstRun.flowNote);
   });
 
-  it("says nothing is done outside by default and links to settings", () => {
+  it("says nothing is done outside by default, with no settings link", () => {
     const html = render();
     expect(text(html)).toContain(S.firstRun.defaultsOff);
-    expect(html).toContain('data-testid="first-run-settings-link"');
-    expect(html).toContain(S.firstRun.openFeatureSettings);
+    expect(text(html)).toContain(S.firstRun.prDefaults);
+    expect(html).not.toContain("first-run-settings-link");
   });
 
   it("reads in both languages", () => {
@@ -64,7 +64,7 @@ describe("first-run home", () => {
   it("calls each callback once from its own button", () => {
     const p = noop();
     const tree = FirstRunHomeView(p);
-    for (const [id, cb] of [["first-run-new-ticket", p.onNewTicket], ["first-run-new-feature", p.onNewFeature], ["first-run-settings-link", p.onOpenSettings]] as const) {
+    for (const [id, cb] of [["first-run-new-ticket", p.onNewTicket], ["first-run-new-feature", p.onNewFeature]] as const) {
       const el = find(tree, id);
       expect(el, id).not.toBeNull();
       el!.props.onClick!();

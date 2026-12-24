@@ -89,3 +89,26 @@ describe("feature page header", () => {
     expect(html).toContain(S.archiveFeature);
   });
 });
+
+describe("feature page tabs", () => {
+  const tabs = (html: string) => [...html.matchAll(/class="page-tab tab-([a-z]+)/g)].map((m) => m[1]);
+  const headings = (html: string) => [S.lay.runningHeading, S.lay.ticketsHeading, S.lay.summaryHeading].map((h) => html.indexOf(`<h3>${h}`));
+  it("two tabs: overview and control", () => {
+    mock.board = boardFor({ featureId: 10 }, true);
+    expect(tabs(featurePage())).toEqual(["overview", "control"]);
+  });
+  it("overview stacks what needs you, running, all tickets and the status, in that order", () => {
+    mock.board = boardFor({ featureId: 10 }, true);
+    const html = featurePage();
+    const at = [html.indexOf('class="scope-you"'), ...headings(html), html.indexOf('class="feature-progress"')];
+    expect(at.every((n) => n >= 0)).toBe(true);
+    expect([...at].sort((a, b) => a - b)).toEqual(at);
+    expect(html).toContain('class="ticket-table"');
+  });
+  it("blockers are counted on the status heading", () => {
+    mock.board = boardFor({ featureId: 10 }, true);
+    const summary = { id: 1, featureId: 10, sessionId: null, trigger: "manual", createdAt: 0, coversUntil: null, degraded: false, rawText: null, sourceRef: null, prStatusAt: null,
+      payload: { summary: "s", blockers: ["a", "b"], next_steps: [], decisions: [], open_questions: [] } } as FeatureView["summary"];
+    expect(featurePage({ feature: feature({ summary }) })).toContain(`<h3>${S.lay.summaryHeading}<span class="blocker">${S.featureBlockedCount(2)}</span></h3>`);
+  });
+});

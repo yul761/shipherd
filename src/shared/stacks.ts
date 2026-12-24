@@ -141,26 +141,18 @@ export function sanitizeStackOverrides(raw: unknown): StackPolicyOverrides {
   return out as StackPolicyOverrides;
 }
 
-export interface StackPolicyKeyView {
-  key: StackPolicyKey;
-  effective: StackPolicyValue;
-  origin: { kind: "default" } | { kind: "global" } | { kind: "product"; productId: number; name: string } | { kind: "repo"; slug: string };
-  set: boolean;
-  override: StackPolicyValue | null;
-}
-
-export interface StackPolicyView {
-  scope: PolicyScope;
-  keys: StackPolicyKeyView[];
-}
-
 export interface StackPolicyLayer {
   scope: PolicyScope;
   label: string;
   overrides: StackPolicyOverrides;
 }
 
-export type StackPolicySetResult = { ok: true } | { ok: false; key: string; message: string };
+/** 设置 → 工作流程里栈的两个开关（BTL-317）。others：和这里不一样的产品、仓库层的名字。 */
+export interface StackSwitches {
+  autoRebase: boolean;
+  overviewIssue: boolean;
+  others: string[];
+}
 
 // ---- 栈 ----
 

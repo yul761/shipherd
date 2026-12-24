@@ -7,7 +7,7 @@ import { shortTime } from "../time-text";
 /** 一次「立即更新」的结果：bad 为真时标红（失败、限流、降级）。 */
 export interface SummaryRunMessage { text: string; bad: boolean }
 
-/** 这一页签要的 feature 字段（便于测试）。 */
+/** 这一节要的 feature 字段（便于测试）。 */
 export type FeatureSummaryFeature = Pick<FeatureView, "id" | "summary" | "brief"> & { tickets: Pick<FeatureView["tickets"][number], "key">[] };
 
 function formatTime(ms: number): string {
@@ -15,7 +15,7 @@ function formatTime(ms: number): string {
 }
 
 /**
- * feature 的「AI 总结」页签（设计文档 2026-10-28）：最新一份 feature 汇总的那段话、卡住的地方、下一步，
+ * feature 页「概况」里的状态汇总一节（设计文档 2026-10-28）：最新一份 feature 汇总的那段话、卡住的地方、下一步，
  * 以及生成时间、来源和「立即更新」按钮；下面是 feature 的规划（features.brief）。只显示最新一份，不做历史。
  * onRun 返回给人看的结果，不应 reject（reject 了也只显示通用错误）。
  */

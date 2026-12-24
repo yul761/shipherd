@@ -1,4 +1,4 @@
-import { DEFAULT_HANDOFF_PROMPT, DEFAULT_REFRESH_PROMPT, defaultHandoffPrompt, defaultRefreshPrompt, PREVIOUS_HANDOFF_PROMPTS, PREVIOUS_REFRESH_PROMPTS } from "../handoff/templates";
+import { DEFAULT_HANDOFF_PROMPT, defaultHandoffPrompt } from "../handoff/templates";
 import { currentLang } from "../i18n";
 import type { Lang } from "../../shared/i18n";
 import type { Db } from "./database";
@@ -12,13 +12,10 @@ export const SETTING_DEFAULTS = {
   /** 工作日，JS getDay()：0 = 周日。 */
   workingDays: "1,2,3,4,5",
   /** handoff 允许调用的 tracker MCP 工具，一行一个。 */
-  trackerTools: "",
   /** 后台 handoff / 刷新 / 探测也挂上仓库 .mcp.json（已批准的）和本地级的 MCP：1 开 0 关。 */
-  headlessProjectMcp: "0",
   /** 开始记 skill 事件的时间（毫秒，字符串）；空表示还没开始。PR 进度据此区分「没记」和「没做」。 */
   skillTrackingSince: "",
   handoffPrompt: DEFAULT_HANDOFF_PROMPT,
-  refreshPrompt: DEFAULT_REFRESH_PROMPT,
   /** 对外动作审计的保留天数（默认 90）。 */
   auditRetentionDays: "90",
   /** 首次启动向导做完（或跳过）了：1。迁移 4 给已经有 ticket 的老用户直接写 1。 */
@@ -44,7 +41,6 @@ export const SETTING_DEFAULTS = {
   /** 同时开着的终端最多几个，只当保险；0 = 不限（默认，只看内存）。 */
   sessionMaxRunning: "0",
   /** 每天几点让 Shipherd 总控巡检一次（BTL-190 第 5 点），HH:MM；空 = 关（默认）。 */
-  shipherdPatrolTime: "",
   /** 每日简报（BTL-319）每天几点生成，HH:MM；空 = 不定时（打开时照样生成）。纯代码汇总，不花额度。 */
   dailyBriefTime: "08:00",
   /** "1" = 简报里有要你处理的事时发一条系统通知（默认关）。 */
@@ -57,32 +53,9 @@ export const SETTING_DEFAULTS = {
   routingAutoSwitch: "1",
   /** 每分钟采样一次每个 session 的进程树内存（WS-M A）：1 开 0 关。只读，不改任何进程。 */
   memoryMonitor: "1",
-  /** 看不见又停着的 session 的进程树降到后台优先级（WS-M E）：1 开 0 关（默认关，先观察）。 */
-  backgroundPriority: "0",
   /** 定时清理 Shipherd 自己的 session 留下的孤儿进程（WS-M F）：1 开 0 关。 */
   orphanCleanup: "1",
-  /** claude 进程的内存超过这么多 MB 就在下一个空闲点换新（WS-M G）；0 = 关。 */
-  refreshMemoryMb: "0",
-  /** 停着的 session 过一阵就休眠（WS-M B）：结束 claude 进程，有事要递时再 --resume。1 开 0 关（默认关）。 */
-  hibernateEnabled: "0",
-  /** 在等你（需要你、有没回答的 ask_user）多少分钟后休眠；0 = 这种不休眠。 */
-  hibernateYouMinutes: "30",
-  /** 在等 CI（PR 的 CI 在跑、排在合并总控里）多少分钟后休眠；0 = 不休眠。 */
-  hibernateCiMinutes: "20",
-  /** 在等 review（PR 开着、CI 跑完、还没批准）多少分钟后休眠；0 = 不休眠。 */
-  hibernateReviewMinutes: "30",
-  /** 别的停着的多少分钟后休眠；0 = 不休眠。 */
-  hibernateIdleMinutes: "60",
-  /** 休眠时一起结束它起的 watcher 和 dev server（WS-M I）：1 是，0 留着（唤醒或结束时再清）。 */
-  hibernateEndWatchers: "1",
-  /** 系统可用内存低于下面的比例时，每次采样休眠一个闲着最久的 session（WS-M C）：1 开 0 关（默认关）。不需要打开 hibernateEnabled。 */
-  memoryPressureEnabled: "0",
-  /** 内存紧张的线：可用内存低于百分之几（1–50）。回到这条线以上 5 个点才停。 */
-  memoryPressureFreePercent: "10",
   /** 共享 MCP（WS-M H）：所有 session 的 Shipherd 记忆和 shipherd-sessions 由一个 hub 进程经本机回环 HTTP 提供，不再每个 session 各起一组。1 开 0 关（默认关）。 */
-  sharedMcp: "0",
-  /** Windows 终端用 node-pty 自带的 ConPTY（BTL-294，实验性）：1 开 0 关（默认关）。只在 win32 上生效；conpty.dll 不在或加载失败时退回系统 ConPTY。 */
-  winBundledConpty: "0",
   /** 对外动作（契约 4.8，ws-b）：每种一个开关，1 开 0 关，默认全关。见 src/main/external/actions.ts。 */
   externalCommentReply: "0",
   externalCommentResolve: "0",
@@ -94,35 +67,13 @@ export const SETTING_DEFAULTS = {
   externalForcePush: "0",
   externalCiRerun: "0",
   externalIssuePost: "0",
-  externalPushNotification: "0",
   /** BTL-273：工作流程里 Shipherd 替 session 请 Copilot / Codex review。关着时提醒 session 自己请。 */
   externalPrReviewRequest: "0",
-  /** 后台任务（工作流 L）什么时候跑：anytime（随时，默认）、idle（只在空闲时）、hours（只在 bgHours 里）、idle_or_hours。 */
-  bgWindow: "anytime",
-  /** 后台任务可以跑的小时（本地时间，可以跨午夜，逗号分开写几段）。 */
-  bgHours: "22:00-07:00",
-  /** 系统多少分钟没有键鼠输入算空闲（锁屏马上算）。 */
-  bgIdleMinutes: "10",
-  /** 该让路时：finish（跑着的跑完）或 interrupt（可打断的马上停、放回队列）。 */
-  bgYield: "finish",
-  /** 每种后台任务的优先级、时段、停用：JSON 对象 { "backtest": { "priority": "low", "window": "idle", "paused": true } }。 */
-  bgKinds: "",
   /** 工作流 J：确认过的权限档案规则写进 session 的 --settings：1 开 0 关。没确认过规则时和 2.1.0 一样。 */
   permissionProfiles: "1",
   /** 工作流 J：session 说明里加「没特别理由就选推荐项，用 report(kind: choice) 记下」：1 开 0 关。 */
-  interruptChoiceRule: "0",
   /** 工作流 J：选择题按用户设的默认答案自动答：1 开 0 关。 */
-  interruptChoiceDefaults: "0",
   /** 工作流 J：session 说明里加「缺信息先自己查（ticket、代码、记忆、总控），查不到再问」：1 开 0 关。 */
-  interruptSelfServe: "0",
-  /** 工作流 J：外部通知的格式：json（聊天工具的 webhook）或 ntfy。开关是 externalPushNotification。 */
-  notifyFormat: "json",
-  /** 工作流 J：推哪些事件，逗号分隔。 */
-  notifyEvents: "decision_needed,pr_high_risk,pr_ready,review_comment",
-  /** 工作流 J：通知里带上 ticket 号和 PR 号：1 开 0 关（默认只有事件种类和数量）。 */
-  notifyDetails: "0",
-  /** 工作流 J：安静时段 HH:MM-HH:MM（本地时间，可以跨午夜）；空 = 没有。这段时间里的事件不推。 */
-  notifyQuietHours: "",
   /** 4.0（BTL-244）：显示 Shipherd 之外开的 session（未认领）。默认关：关着时完全不扫描 ~/.claude/projects 去发现它们。 */
   showOutsideSessions: "0",
   /** BTL-253：每天最多一次经你的 gh 查 GitHub 上有没有新版本，有就在顶部提示（只提示，不下载）。只读，默认开（「新行为默认关」的例外）。 */
@@ -153,27 +104,19 @@ export const SETTING_DEFAULTS = {
 
 export type SettingKey = keyof typeof SETTING_DEFAULTS;
 
-type PromptKey = "handoffPrompt" | "refreshPrompt";
-const PROMPT_DEFAULTS: Record<PromptKey, (l: Lang) => string> = { handoffPrompt: defaultHandoffPrompt, refreshPrompt: defaultRefreshPrompt };
-const LANGS: Lang[] = ["zh", "en"];
-/** 以前版本的默认值：存的是它们也当作没改过。 */
-const PREVIOUS_PROMPT_DEFAULTS: Record<PromptKey, readonly string[]> = { handoffPrompt: PREVIOUS_HANDOFF_PROMPTS, refreshPrompt: PREVIOUS_REFRESH_PROMPTS };
-
+type PromptKey = "handoffPrompt";
+const PROMPT_DEFAULTS: Record<PromptKey, (l: Lang) => string> = { handoffPrompt: defaultHandoffPrompt };
 export class SettingsRepo {
-  constructor(private readonly db: Db) {}
+  /** pinned：这些项不读库里的值，一律给默认值（settings/pinned.ts）。测试不传，读什么存什么。 */
+  constructor(private readonly db: Db, private readonly pinned: ReadonlySet<SettingKey> = new Set()) {}
 
   get(key: SettingKey): string {
-    const row = this.db.prepare(`SELECT value FROM settings WHERE key = ?`).get(key) as { value: string } | undefined;
-    const lang = PROMPT_DEFAULTS[key as PromptKey];
-    if (lang) {
-      // 提示词跟着语言走（设计文档 2026-10-26）：没存过，或者存的就是某种语言的默认值（没改过，包括以前版本的默认值），都给当前语言的默认值。
-      const v = row?.value;
-      const unchanged = v === undefined || LANGS.some((l) => lang(l) === v) || PREVIOUS_PROMPT_DEFAULTS[key as PromptKey].includes(v);
-      return unchanged ? lang(currentLang()) : (v as string);
-    }
-    return row?.value ?? SETTING_DEFAULTS[key];
+    const row = this.pinned.has(key) ? undefined : (this.db.prepare(`SELECT value FROM settings WHERE key = ?`).get(key) as { value: string } | undefined);
+    if (row) return row.value;
+    // 提示词没有覆盖值时跟着语言走（设计文档 2026-10-26）。
+    const prompt = PROMPT_DEFAULTS[key as PromptKey];
+    return prompt ? prompt(currentLang()) : SETTING_DEFAULTS[key];
   }
-
   set(key: SettingKey, value: string): void {
     this.db.prepare(`INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).run(key, value);
   }
