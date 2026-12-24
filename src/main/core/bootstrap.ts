@@ -142,10 +142,9 @@ import { stageEventFromHook } from "../hooks/stage-hook";
 import { InboxRepo } from "../db/inbox-repo";
 import { PrStagesService } from "../prwatch/pr-stages-service";
 import { InboxService } from "../inbox/inbox-service";
-import { AutoChoicesRepo, ChoiceDefaultsRepo, NotificationLogRepo, PermissionProfileRepo } from "../db/interrupts-repo";
+import { AutoChoicesRepo, NotificationLogRepo, PermissionProfileRepo } from "../db/interrupts-repo";
 import { ChoiceService } from "../interrupts/choices";
 import { InterruptsFacade } from "../interrupts/facade";
-import { interruptGuideLines } from "../interrupts/guide";
 import { prSignal } from "../notify/claims";
 import { Notifier } from "../notify/notifier";
 import { WebhookStore } from "../notify/webhook-store";
@@ -1056,7 +1055,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
         defaultModel: settings.get("defaultModel"),
         extra: [
           ...(kind === "ticket" ? watcherGuideLines(currentLang(), repoPaths) : []),
-          ...interruptGuideLines(currentLang(), kind, { choiceRule: settings.get("interruptChoiceRule") === "1", selfServe: settings.get("interruptSelfServe") === "1" }),
           // 工作流程（BTL-273）：这个 ticket 的步骤和现在走到哪一步。
           ...(kind === "ticket" && ticketKey ? (workflowHooks.service?.guideLines(ticketKey) ?? []) : []),
         ],
@@ -1273,9 +1271,9 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     setting: (k) => settings.get(k), now: Date.now, cutoff: (now) => auditCutoff(now, auditRetentionDays(settings)),
     changed: notify, logError: logger,
   });
-  // 选择（ws-j 设计 3）：session 按规则自己做的选择、按默认答案替你答的，都存着等你事后看。
+  // 选择（ws-j 设计 3）：session 自己做的选择存着等你事后看。
   const choices = new ChoiceService({
-    choices: new AutoChoicesRepo(db), defaults: new ChoiceDefaultsRepo(db), setting: (k) => settings.get(k), now: Date.now,
+    choices: new AutoChoicesRepo(db), now: Date.now,
     notify,
   });
   const interruptsFacade = new InterruptsFacade({ profiles, choices });

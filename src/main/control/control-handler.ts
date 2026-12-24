@@ -595,7 +595,7 @@ export function controlHandler(d: ControlHandlerDeps): (req: ControlRequest, met
     const h = ownCaller(req);
     if (isResult(h)) return h;
     if (req.op === "ask_user") {
-      const id = d.inbox.ask(h, { question: req.question, options: req.options, context: req.context, recommended: req.recommended });
+      const id = d.inbox.ask(h, { question: req.question, options: req.options, context: req.context });
       return ok({ id, note: M().ctlAskNote });
     }
     const r = d.inbox.report(h, req.text, req.kind);

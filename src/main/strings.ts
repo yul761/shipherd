@@ -501,10 +501,6 @@ const ZH = {
     webhookHttp: (status: number) => `webhook 返回 HTTP ${status}`,
     webhookTimeout: "webhook 10 秒内没有回应",
     webhookNetwork: "连不上 webhook",
-    badPattern: "关键词要 1 到 200 个字符",
-    badAnswer: "默认答案最多 500 个字符",
-    autoAnswered: (answer: string) => `（这是用户设的默认答案，Shipherd 自动替用户答的；如果不合适，照常继续并在汇报里说明。）\n${answer}`,
-    autoChoiceDefault: (question: string, answer: string) => `问题：${question}\n默认答案：${answer}`,
     notifyTitle: "Shipherd",
     notifyBody: {
       decision_needed: (n: number) => `${n} 件事等你决定`,
@@ -1034,10 +1030,6 @@ const EN: MainStrings = {
     webhookHttp: (status: number) => `The webhook answered HTTP ${status}`,
     webhookTimeout: "The webhook did not answer within 10 seconds",
     webhookNetwork: "Could not reach the webhook",
-    badPattern: "Keywords must be 1 to 200 characters",
-    badAnswer: "A default answer can be at most 500 characters",
-    autoAnswered: (answer: string) => `(This is the user's default answer; Shipherd answered for the user. If it does not fit, carry on and say so in your report.)\n${answer}`,
-    autoChoiceDefault: (question: string, answer: string) => `Question: ${question}\nDefault answer: ${answer}`,
     notifyTitle: "Shipherd",
     notifyBody: {
       decision_needed: (n: number) => (n === 1 ? "1 thing needs your decision" : `${n} things need your decision`),

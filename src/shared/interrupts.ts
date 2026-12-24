@@ -56,15 +56,6 @@ export interface AutoChoice {
   reviewedAt: number | null;
 }
 
-/** 默认答案：问题里出现 pattern 的某个关键词（| 分隔，不分大小写）就答 answer；answer 为空表示「选推荐项」。 */
-export interface ChoiceDefault {
-  id: number;
-  pattern: string;
-  answer: string;
-  enabled: boolean;
-  createdAt: number;
-}
-
 export const NOTIFY_EVENTS = ["decision_needed", "pr_high_risk", "pr_ready", "review_comment"] as const;
 export type NotifyEvent = (typeof NOTIFY_EVENTS)[number];
 export const NOTIFY_FORMATS = ["json", "ntfy"] as const;

@@ -100,11 +100,8 @@ export const SETTING_DEFAULTS = {
   /** 工作流 J：确认过的权限档案规则写进 session 的 --settings：1 开 0 关。没确认过规则时和 2.1.0 一样。 */
   permissionProfiles: "1",
   /** 工作流 J：session 说明里加「没特别理由就选推荐项，用 report(kind: choice) 记下」：1 开 0 关。 */
-  interruptChoiceRule: "0",
   /** 工作流 J：选择题按用户设的默认答案自动答：1 开 0 关。 */
-  interruptChoiceDefaults: "0",
   /** 工作流 J：session 说明里加「缺信息先自己查（ticket、代码、记忆、总控），查不到再问」：1 开 0 关。 */
-  interruptSelfServe: "0",
   /** 工作流 J：外部通知的格式：json（聊天工具的 webhook）或 ntfy。开关是 externalPushNotification。 */
   notifyFormat: "json",
   /** 工作流 J：推哪些事件，逗号分隔。 */

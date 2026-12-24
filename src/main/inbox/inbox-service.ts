@@ -38,7 +38,7 @@ export interface InboxServiceDeps {
   /** 记下一条「待你决定」之后调（通知用）。按默认答案自动答了的不调。 */
   onAsked?(q: AskedQuestion): void;
   /** 选择（ws-j）：report kind choice 存进「替你做的选择」；ask_user 先看有没有匹配的默认答案。 */
-  choices?: Pick<ChoiceService, "recordRule" | "match" | "recordDefault">;
+  choices?: Pick<ChoiceService, "recordRule">;
   /** 大脑账本（BTL-280）：汇报记成它所在范围的 status。 */
   brain?: Pick<BrainService, "status">;
 }
@@ -119,22 +119,13 @@ export class InboxService {
   }
 
   /** ask_user：记一条「待你决定」。同一个 session 还没决的同一个问题被这条顶掉（superseded）。s 是提问的 session 的 head。 */
-  ask(s: Session, q: { question: string; options?: string[]; context?: string; recommended?: number }): number {
+  ask(s: Session, q: { question: string; options?: string[]; context?: string }): number {
     const now = this.d.now();
     const supersedes: number[] = [];
     for (const old of this.d.repo.pendingDecisions()) {
       if (old.text === q.question && this.headId(old.sessionId) === s.id && this.d.repo.resolve(old.id, "superseded", now)) supersedes.push(old.id);
     }
     const id = this.d.repo.addDecision({ ...this.owner(s), question: q.question, options: q.options ?? [], context: q.context ?? null, createdAt: now });
-    // 默认答案（ws-j）：匹配上就马上记下答案、等 session 停下来送进去；不通知，记进「替你做的选择」。
-    const auto = this.d.choices?.match({ question: q.question, options: q.options ?? [], recommended: q.recommended }) ?? null;
-    if (auto && this.d.repo.setAnswer(id, M().interrupts.autoAnswered(auto.answer))) {
-      this.d.choices?.recordDefault({ sessionId: s.id, ticketKey: s.ticketKey }, id, auto.defaultId, q.question, auto.answer);
-      this.d.notify();
-      this.queueAnswer(id);
-      this.withdrawSettled();
-      return id;
-    }
     this.d.notify();
     if (supersedes.length > 0) this.withdrawSettled();
     this.d.onAsked?.({ id, sessionId: s.id, ticketKey: s.ticketKey, question: q.question, options: q.options ?? [], context: q.context ?? null });
