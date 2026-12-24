@@ -28,16 +28,23 @@ const board = (page: Page) =>
     IPC.turnBoard,
   );
 
+/** Shipherd 读到的这个 ticket 的 PR 头提交；还没读到为 null。 */
+const prHead = (page: Page, key: string) =>
+  page.evaluate(
+    ([ch, k]) => (window as unknown as { shipherd: { invoke(c: string, a: string): Promise<{ value: { prId: number | null; headSha: string | null }[] }> } }).shipherd.invoke(ch, k).then((r) => r.value.find((p) => p.prId !== null)?.headSha ?? null),
+    [IPC.prWatchList, key] as const,
+  );
+
 async function shot(page: Page, name: string): Promise<void> {
   if (!SHOTS) return;
   mkdirSync(SHOTS, { recursive: true });
   await page.screenshot({ path: join(SHOTS, `${name}.png`) });
 }
 
-const fixture = (head: string): FakeGhFixture => {
-  const pr = { number: 61, url, state: "OPEN" as const, headRefName: "feature/DOD-1", createdAt: "2026-11-18T08:00:00Z", mergedAt: null, closedAt: null };
+const fixture = (head: string, branch = "feature/DOD-1"): FakeGhFixture => {
+  const pr = { number: 61, url, state: "OPEN" as const, headRefName: branch, createdAt: "2026-11-18T08:00:00Z", mergedAt: null, closedAt: null };
   return {
-    branches: { "feature/DOD-1": [pr] },
+    branches: { [branch]: [pr] },
     prs: {
       [url]: {
         ...pr, isDraft: false, reviewDecision: "", headRefOid: head, mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", author: { login: "dev" }, reviews: [], comments: [], commits: [],
@@ -87,6 +94,8 @@ test("acceptance criteria: entered with the ticket, proven item by item, blockin
   // 有界面的那一条：截当前窗口当证据图。
   writeFileSync(join(worktree, "order.png"), SHOTS ? await page.screenshot() : png);
 
+  // PR 刚关联、还没读到时交的先不算（BTL-323）：等读到再交。
+  await expect.poll(() => prHead(page, "DOD-1"), { timeout: 40_000 }).toBe(head);
   const first = await callTool(page, s, "submit_evidence", { checks: [], acceptance: [], ui: [{ path: "order.png", dod: 1 }] });
   expect(first).toContain("1/2");
   expect(first).toContain("[2] The API returns the total in cents");
@@ -124,5 +133,83 @@ test("acceptance criteria: entered with the ticket, proven item by item, blockin
   await shot(page, "5-your-turn");
   console.log("submit_evidence #2:", second);
   console.log("ready turn:", JSON.stringify((await board(page)).items.find((i) => i.ticketKey === "DOD-1" && i.pr)?.turn));
+  expect(unsupportedGhCalls(s)).toEqual([]);
+});
+
+/** BTL-323：证据跟着 PR 的提交走。push 了新提交旧证据作废，重交后恢复；还没开 PR 的仓库在对照表里标出来。 */
+test("evidence follows the pull request: void after a push, back after resubmitting, and marked where there is no PR", async ({ makeSandbox, launch }) => {
+  test.skip(process.platform === "win32", "the fake gh is an sh wrapper; resolveGh only accepts gh.exe on Windows");
+  test.setTimeout(240_000);
+  const s = makeSandbox({ gh: { branches: {}, prs: {} } });
+  const shop = join(s.dir, "shop");
+  const { page } = await launch(s);
+  await completeWizard(page, s);
+  makeGitRepo(join(shop, "app"), FAKE_GH_ORIGIN);
+  makeGitRepo(join(shop, "api"), "https://github.com/acme/api.git");
+  await create(page, await newButton(page, "newFeature"), S.featureName, "pay", shop);
+  await page.locator(".feature-page").getByRole("button", { name: `+ ${S.newTicket}`, exact: true }).click();
+  await page.getByLabel(S.ticketKey, { exact: true }).fill("DOD-2");
+  await page.getByTestId("new-ticket-dod").fill("- The order page shows a total\n- The API returns the total in cents");
+  for (const repo of ["app", "api"]) await page.locator(".modal").getByRole("checkbox", { name: repo, exact: true }).check();
+  await page.getByRole("button", { name: S.create, exact: true }).click();
+  await expect(page.getByRole("heading", { name: "DOD-2", exact: true })).toBeVisible();
+
+  const items = page.getByTestId("dod-item");
+  const openSession = async (repo: string) => {
+    await openTicketTab(page, "terminal");
+    await page.getByRole("combobox", { name: S.pickRepo }).selectOption({ label: repo });
+    await page.getByRole("button", { name: `+ ${S.newSession}`, exact: true }).click();
+    await expect(page.locator(".sessions-bar .session .place", { hasText: new RegExp(`^${repo}$`) })).toHaveCount(1);
+    await expect.poll(() => terminalText(page)).toContain("fake claude ready");
+  };
+  const prove = (dod: number, output: string) =>
+    callTool(page, s, "submit_evidence", { checks: [{ dod, category: "test", name: `item ${dod}`, command: "pnpm test", result: "pass", output }], acceptance: [] });
+
+  // 1. 两个仓库各交一条，都还没有 PR：算数，但标出来。
+  await openSession("api");
+  expect(await prove(2, "totalCents 4200")).toContain("1/2");
+  await openSession("app");
+  expect(await prove(1, "12 passed")).toContain("2/2");
+  await openTicketTab(page, "overview");
+  await expect(items.nth(0)).toHaveAttribute("data-met", "true");
+  await expect(items.nth(1)).toHaveAttribute("data-met", "true");
+  await shot(page, "1-overview-no-pr");
+  await expect(items.nth(0)).toContainText(S.dod.noPr("acme/app"));
+  await expect(items.nth(1)).toContainText(S.dod.noPr("acme/api"));
+
+  // 2. app 开了 PR：只剩 api 那条标着；「等你验收」的卡片上也标。
+  const worktree = join(s.dir, "shop-features", "pay", "app-dod-2");
+  const git = (...a: string[]) => execFileSync("git", ["-c", "user.name=e2e", "-c", "user.email=e2e@example.com", "-c", "commit.gpgsign=false", ...a], { cwd: worktree, encoding: "utf8" }).trim();
+  s.setGh(fixture(git("rev-parse", "HEAD"), "feature/DOD-2"));
+  await expect(items.nth(0)).not.toContainText(S.dod.noPr("acme/app"), { timeout: 60_000 });
+  await expect(items.nth(0)).toHaveAttribute("data-met", "true");
+  await expect(items.nth(1)).toContainText(S.dod.noPr("acme/api"));
+  await shot(page, "2-overview-app-pr");
+  await page.locator(".sidebar").getByRole("button", { name: S.home }).first().click();
+  const card = page.locator(".turn-dod").first();
+  await expect(card).toContainText("The API returns the total in cents", { timeout: 40_000 });
+  await shot(page, "3-your-turn");
+  await expect(card).toContainText(S.dod.noPr("acme/api"));
+  await expect(card).not.toContainText(S.dod.noPr("acme/app"));
+
+  // 3. app 又 push 了一个提交：第 1 条的证据作废，PR 不再等验收；api 那条不受影响。
+  await card.click();
+  await openTicketTab(page, "overview");
+  git("commit", "-q", "--allow-empty", "-m", "more work");
+  s.setGh(fixture(git("rev-parse", "HEAD"), "feature/DOD-2"));
+  await expect(items.nth(0)).toHaveAttribute("data-met", "false", { timeout: 60_000 });
+  await expect(items.nth(0)).toContainText(S.dod.stale);
+  await expect(items.nth(1)).toHaveAttribute("data-met", "true");
+  const turn = async () => (await board(page)).items.find((i) => i.ticketKey === "DOD-2" && i.pr)?.turn;
+  await expect.poll(turn, { timeout: 40_000 }).toMatchObject({ kind: "unattended", why: "no_evidence" });
+  await shot(page, "4-overview-stale");
+
+  // 4. 对着新提交重交：恢复。
+  await openTicketTab(page, "terminal");
+  await page.locator(".sessions-bar .session-wrap").filter({ has: page.locator(".place", { hasText: /^app$/ }) }).locator(".session").click();
+  expect(await prove(1, "13 passed")).toContain("2/2");
+  await openTicketTab(page, "overview");
+  await expect(items.nth(0)).toHaveAttribute("data-met", "true");
+  await expect.poll(turn, { timeout: 40_000 }).not.toMatchObject({ why: "no_evidence" });
   expect(unsupportedGhCalls(s)).toEqual([]);
 });

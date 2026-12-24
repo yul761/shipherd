@@ -18,6 +18,8 @@ import { parseControlRequest } from "../../shared/control";
 import { fakePtyFactory, makeRepo, memDb, tempDir } from "../test-utils";
 import { FeatureService } from "../tickets/feature-service";
 import { TicketService } from "../tickets/ticket-service";
+import { currentLang } from "../i18n";
+import { MAIN_STRINGS } from "../strings";
 import { controlHandler, type ControlHandlerDeps } from "./control-handler";
 import { sessionModelChoice } from "../routing/model-fallback";
 
@@ -114,7 +116,7 @@ describe("controlHandler", () => {
   });
 
   it("create_ticket stores the acceptance criteria, splitting a pasted list; edit_dod changes them (BTL-318)", async () => {
-    const { handle, sessionService, dod } = await setup();
+    const { handle, sessionService, sessions, dod } = await setup();
     await sessionService.openFeature({ featureId: 1 });
     const texts = (key: string) => dod.view(key).items.map((i) => i.text);
     const req = (o: object) => parseControlRequest({ ...base, from: "s-1", ...o })!;
@@ -133,8 +135,14 @@ describe("controlHandler", () => {
     expect(await handle(req({ op: "edit_dod", ticket: "FULL-2", remove: [999] }))).toMatchObject({ ok: false });
     // 别的 epic 的 ticket 动不了；不是开着的总控发的只能读
     expect((await handle(req({ op: "edit_dod", ticket: "NOPE-1", add: ["x"] }))).ok).toBe(false);
-    expect((await handle({ ...req({ op: "edit_dod", ticket: "FULL-2", add: ["x"] }), from: "someone" })).ok).toBe(false);
-    expect(await handle({ ...req({ op: "edit_dod", ticket: "FULL-2" }), from: "someone" })).toMatchObject({ ok: true });
+    const dev = await handle(req({ op: "start_session", ...start, repo: "api", task: "写接口" }));
+    const devId = (dev as { value: { sessionId: string } }).value.sessionId;
+    expect(sessions.head(devId)).toMatchObject({ ticketKey: "FULL-1", coordinator: false });
+    expect(sessionService.termIdOf(devId)).not.toBeNull();
+    for (const from of [devId, "someone"]) {
+      expect(await handle({ ...req({ op: "edit_dod", ticket: "FULL-2", add: ["x"] }), from })).toMatchObject({ ok: false, error: MAIN_STRINGS[currentLang()].ctlDodCoordinatorOnly });
+      expect(await handle({ ...req({ op: "edit_dod", ticket: "FULL-2" }), from })).toMatchObject({ ok: true });
+    }
     expect(texts("FULL-2")).toEqual(["login screen works", "new one"]);
   });
 

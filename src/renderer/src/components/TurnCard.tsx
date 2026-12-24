@@ -59,7 +59,7 @@ export const TurnCard = memo(function TurnCard({ item, ctx, now, onFix, onOpen, 
         {shipherd ? <Notice notice={t.notice} now={now} onOpen={onOpen} onGo={onGo} /> : <p className="sentence">{turnSentence(t, item, S)}</p>}
         {item.dod && item.ticketKey !== null && (t.kind === "merge" || t.kind === "unattended") && (
           <ul className="turn-dod" onClick={() => onOpen({ page: "ticket", key: item.ticketKey!, sessionId: null })}>
-            {item.dod.map((d) => <li key={d.id}><span className={d.met ? "dod-mark met" : "dod-mark"}>{d.met ? S.dod.has : S.dod.none}</span>{d.text}</li>)}
+            {item.dod.map((d) => <li key={d.id}><span className={d.met ? "dod-mark met" : "dod-mark"}>{d.met ? S.dod.has : S.dod.none}</span><span>{d.text}{d.noPr && <span className="muted dod-nopr"> · {S.dod.noPr(d.noPr.join(S.lay.nameSep))}</span>}</span></li>)}
           </ul>
         )}
         {t.kind === "stuck" && t.action && <p className="stuck-action">{S.hm.stuckAction(t.action)}</p>}

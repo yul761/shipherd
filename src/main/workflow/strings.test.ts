@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { sanitizeTask } from "../../shared/control";
+import { computeDod, DOD_LIMITS, missingLines } from "../../shared/dod";
 import { WORKFLOW_STEPS } from "../../shared/workflow";
 import { WORKFLOW_STRINGS } from "./strings";
 
@@ -24,5 +26,16 @@ describe("workflow strings (BTL-273)", () => {
     const { zh, en } = WORKFLOW_STRINGS;
     expect(zh.botAskSessionOff("copilot", ["gh x"])).toContain("设置 → 工作流程 → 请 Copilot / Codex review");
     expect(en.botAskSessionOff("copilot", ["gh x"])).toContain("Settings → Workflow → Ask Copilot / Codex to review");
+  });
+
+  it("the missing-evidence notice keeps its instructions and every item number after the length cut (BTL-323)", () => {
+    const items = Array.from({ length: DOD_LIMITS.items }, (_, i) => ({ id: 1001 + i, text: "条件".repeat(1000), updatedAt: 1 }));
+    const view = computeDod(items, [], []);
+    for (const lang of ["zh", "en"] as const) {
+      const body = sanitizeTask(WORKFLOW_STRINGS[lang].missingEvidence("T-1", view.met, view.total, missingLines(view)));
+      expect(body.indexOf("submit_evidence")).toBeGreaterThan(0);
+      expect(body.indexOf("submit_evidence")).toBeLessThan(body.indexOf("[1001]"));
+      for (const i of items) expect(body).toContain(`[${i.id}]`);
+    }
   });
 });

@@ -282,6 +282,9 @@ describe("TurnCard", () => {
     expect(html).toContain("API returns 200");
     expect(html).toContain(S.dod.none);
     expect(render(item({ owner: "you", kind: "merge", risk: null }, { pr }))).toContain(S.turn.merge);
+    expect(html).not.toContain("dod-nopr");
+    const noPr = render(item({ owner: "you", kind: "merge", risk: null }, { pr, dod: [{ ...dod[0], noPr: ["o/api"] }] }));
+    expect(noPr).toContain(S.dod.noPr("o/api"));
   });
 
   it("puts the full location in a title", () => {
