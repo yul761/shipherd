@@ -365,6 +365,17 @@ export class CommentLoop {
     }
   }
 
+  /**
+   * 启动时信箱一重建就调，要同步：撤回带着已经不排队的评论的消息（迁移 80 把一些退回给了你），不能等到下一次 flush
+   * 才撤，那之前信箱可能已经送出去了。还在排队的下一次 flush 重新送。
+   */
+  withdrawStale(): void {
+    for (const ref of this.d.mailbox.queuedRefs("comments")) {
+      const ids = (this.d.mailbox.queuedByRef(ref)?.meta as { items?: number[] } | null)?.items ?? [];
+      if (ids.some((id) => this.d.items.get(id)?.state !== "queued")) this.d.mailbox.withdraw(ref);
+    }
+  }
+
   /** 把排着队的评论送进 session：每个 PR 一条消息。PrWatcher 每轮结束、session 停下来、分类完都调。 */
   async flush(): Promise<void> {
     const byPr = new Map<number, CommentItem[]>();

@@ -2976,6 +2976,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     .catch((e: unknown) => logger("brain: backfill failed", e));
   // 信箱上次退出时留下的投影（hook 已经写出去的 .done、认领到一半的）：按库重建。送达回调都注册好了才做。
   mailbox.rebuild();
+  commentLoop.withdrawStale();
   brainDigest.start();
   const discoveryTimer = setInterval(() => void perfTick("tick.discovery", () => runDiscovery()), DISCOVERY_INTERVAL_MS);
   // 自动换新也按活动的节奏再看一遍：活动没变时 activityMonitor 不 notify，而停着的 session 要等「需要你」判断完、

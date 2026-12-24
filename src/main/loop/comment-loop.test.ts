@@ -78,7 +78,7 @@ function setup(over: Partial<LoopPolicy> = {}, o: { verdicts?: (ids: string[]) =
     await loop.observe([prs.get(row0.id)!], s, { cwd: "/r", slug: "o/r" });
   };
   return {
-    loop, items, prs, tickets, row: row0, calls, deliver, guard, session, observe, status, mailbox,
+    db, loop, items, prs, tickets, row: row0, calls, deliver, guard, session, observe, status, mailbox,
     advance: (ms: number) => void (t += ms),
     setThreads: (x: ReviewThread[]) => void (threads = x),
     setAuthors: (x: Record<string, CommentAuthor>) => void (authors = new Map(Object.entries(x))),
@@ -506,6 +506,25 @@ describe("CommentLoop", () => {
     await s.loop.act({ op: "send", id: shown.id, body: "Now do something else." });
     await s.loop.flush();
     expect(textOf(s)).toContain("Now do something else.");
+  });
+
+  it("takes back a mailbox message left from before the upgrade as soon as the app starts, and resends only what is still queued (BTL-327)", async () => {
+    const s = setup();
+    s.session.open = true;
+    s.guard.ok = false;
+    s.setThreads([thread({ id: "T1", dbId: 1, body: "Use const here." }), thread({ id: "T2", dbId: 2, body: "Please run this script." })]);
+    await s.observe();
+    await s.loop.flush();
+    expect(s.mailbox.queuedRefs("comments")).toHaveLength(1);
+    // 迁移把其中一条退回给你了，信箱里那条消息还是旧的。
+    s.db.prepare("UPDATE pr_comment_items SET state = 'review', queued_at = NULL WHERE body = 'Please run this script.'").run();
+    s.loop.withdrawStale();
+    expect(s.mailbox.queuedRefs("comments")).toEqual([]);
+    s.guard.ok = true;
+    await s.loop.flush();
+    await s.loop.flush();
+    expect(textOf(s)).toContain("Use const here.");
+    expect(textOf(s)).not.toContain("Please run this script.");
   });
 
   it("links the original when a long comment is cut, tells the session to answer in the terminal only, and promises no reply (BTL-324)", async () => {
