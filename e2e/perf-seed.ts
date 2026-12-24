@@ -109,8 +109,8 @@ export function seedRefreshBench(dbFile: string, root: string, scale: SeedScale 
       // 总控：/clear 过一次的链。
       const c0 = `c-${fid}-0`;
       const c1 = `c-${fid}-1`;
-      insSession.run(c0, null, join(root, "features", `epic-${f + 1}`), "butler", "总控", now - day, 0, c1, createdAt, null, 1, fid, null, null);
-      insSession.run(c1, null, join(root, "features", `epic-${f + 1}`), "butler", "总控", now - 60_000, 0, null, createdAt + 1, null, 1, fid, f % 2 === 0 ? now - 60_000 : null, f % 2 === 0 ? "idle" : null);
+      insSession.run(c0, null, join(root, "features", `epic-${f + 1}`), "butler", "总控", now - day, 0, c1, createdAt, null, 1, fid);
+      insSession.run(c1, null, join(root, "features", `epic-${f + 1}`), "butler", "总控", now - 60_000, 0, null, createdAt + 1, null, 1, fid);
       for (let h = 0; h < scale.featureHandoffs; h++) {
         insFeatureHandoff.run(fid, createdAt + h * 3_600_000, JSON.stringify({ summary: filler(2000, `epic ${f} ${h}`), blockers: [], next_steps: [{ ticket: null, text: filler(300, "next") }] }), filler(3000, "raw"));
       }
