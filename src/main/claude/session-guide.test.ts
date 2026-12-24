@@ -2,7 +2,7 @@ import { existsSync, readFileSync, statSync, utimesSync, writeFileSync } from "n
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { tempDir } from "../test-utils";
-import { GUIDE_SECTIONS, pruneSessionGuides, sessionGuide, writeSessionGuide } from "./session-guide";
+import { GUIDE_SECTIONS, pruneSessionGuides, sessionGuide, writeSessionGuide, dodGuideLines } from "./session-guide";
 
 describe("session guide", () => {
   it("包含 CI 那一段，中英各一份", () => {
@@ -190,5 +190,23 @@ describe("session guide and the default model (BTL-311)", () => {
       expect(sessionGuide(lang, "ticket", { defaultModel: "claude-opus-5-6" })).toContain('model: "opus"');
       expect(sessionGuide(lang, "coordinator", { defaultModel: "haiku" })).not.toContain("sonnet");
     }
+  });
+});
+
+describe("acceptance criteria in the guide (BTL-318)", () => {
+  it("tells ticket sessions to prove each criterion and coordinators to pass them, in both languages", () => {
+    for (const lang of ["zh", "en"] as const) {
+      const ticket = sessionGuide(lang, "ticket");
+      expect(ticket).toContain("submit_evidence");
+      expect(ticket).toContain("dod");
+      expect(sessionGuide(lang, "coordinator")).toContain("edit_dod");
+      expect(sessionGuide(lang, "shipherd")).not.toContain("edit_dod");
+    }
+  });
+  it("lists a ticket's criteria with their ids, or nothing when it has none", () => {
+    expect(dodGuideLines("zh", [])).toEqual([]);
+    const [block] = dodGuideLines("en", [{ id: 3, text: "login works" }, { id: 4, text: "returns 200" }]);
+    expect(block).toContain("[3] login works");
+    expect(block).toContain("[4] returns 200");
   });
 });

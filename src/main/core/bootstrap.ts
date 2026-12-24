@@ -112,7 +112,7 @@ import { currentLang, setLang } from "../i18n";
 import { DailyBriefRepo } from "../db/brief-repo";
 import { DailyBriefService } from "../brief/brief-service";
 import { briefSources } from "../brief/brief-sources";
-import { pruneSessionGuides, writeSessionGuide } from "../claude/session-guide";
+import { dodGuideLines, pruneSessionGuides, writeSessionGuide } from "../claude/session-guide";
 import { resolveLang } from "../../shared/i18n";
 import { FeatureService } from "../tickets/feature-service";
 import { ticketGlance } from "../tickets/ticket-glance";
@@ -494,6 +494,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
   });
   await finishLegacyHome(legacyHome, paths, db, (m) => logger(m));
   const tickets = new TicketsRepo(db);
+  const dodRepo = new DodRepo(db);
   const sessions = new SessionsRepo(db);
   const features = new FeaturesRepo(db);
   const blocks = new BlocksRepo(db);
@@ -965,6 +966,8 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
           ...(kind === "ticket" ? watcherGuideLines(currentLang(), repoPaths) : []),
           // 工作流程（BTL-273）：这个 ticket 的步骤和现在走到哪一步。
           ...(kind === "ticket" && ticketKey ? (workflowHooks.service?.guideLines(ticketKey) ?? []) : []),
+          // 验收条件（BTL-318）和编号。
+          ...(kind === "ticket" && ticketKey ? dodGuideLines(currentLang(), dodRepo.list(ticketKey)) : []),
         ],
       }),
     featureMcpConfig,
@@ -1854,7 +1857,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     for (const p of ticketPrs.byTicket(ticketKey)) void assessment.assess(p.id);
     void workflow.evaluate(ticketKey);
   };
-  const dodService = new DodService({ dod: new DodRepo(db), evidence: evidenceRepo, prs: ticketPrs, now: Date.now, changed: dodChanged });
+  const dodService = new DodService({ dod: dodRepo, evidence: evidenceRepo, prs: ticketPrs, now: Date.now, changed: dodChanged });
   const evidenceDeps: SubmitEvidenceDeps = {
     dod: (key) => dodService.view(key).items,
     status: (key) => dodService.view(key),

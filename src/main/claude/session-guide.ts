@@ -137,6 +137,20 @@ export const GUIDE_SECTIONS: Array<(lang: Lang, kind: GuideKind, sw: GuideSwitch
       : lang === "zh"
         ? "做完自我 review（code-review 这类 skill）以后，用 report（kind 用 progress）一句话说明找到了什么、改了什么；Shipherd 会把它放进这个 PR 的进度时间线。"
         : "After you finish a self-review (a skill like code-review), send one line with report (kind progress) saying what you found and what you changed; Shipherd puts it on this PR's progress timeline.",
+  // 验收条件（BTL-318）：ticket session 逐条交证据。
+  (lang, kind) =>
+    kind !== "ticket"
+      ? null
+      : lang === "zh"
+        ? "ticket 有验收条件（DoD）时，做完、提交后用 submit_evidence 逐条交证据：checks、ui 里用 dod 写证明的是哪几条的编号。界面的交截图（ui），后端的交实际跑过并通过的检查和输出（checks）；只写说明不算。提交一变要重新交。有一条没证据，这个 PR 就不算 ready，用户看不到它。没有验收条件的 ticket 照旧。"
+        : "When the ticket has acceptance criteria, hand in proof item by item with submit_evidence once the work is committed: set dod on the checks and ui entries to the ids they prove. Screenshots (ui) for UI items, checks you actually ran that passed, with output (checks), for backend items; a description alone does not count. A new commit needs new proof. While any item lacks it the PR is not ready and does not reach the user. Tickets without criteria work as before.",
+  // 验收条件（BTL-318）：epic 总控建 ticket 时带上，之后能改。
+  (lang, kind) =>
+    kind !== "coordinator"
+      ? null
+      : lang === "zh"
+        ? "用户给的要求和验收条件（含 Jira 里的 Acceptance Criteria）在建 ticket 时用 create_ticket 的 dod 带上，原样的措辞，一条一项；要求变了用 edit_dod 改并告诉那个 ticket 的 session。不要为了让 PR 过而删改条件，要删改先问用户。"
+        : "Pass the user's requirements and acceptance criteria (including the Acceptance Criteria in Jira) in create_ticket's dod when you create a ticket, in their wording, one item each; when they change use edit_dod and tell that ticket's session. Do not remove or weaken a criterion to let a PR through; ask the user first.",
   // 换新：所有 session 都可能被换新。
   (lang) =>
     lang === "zh"
@@ -171,6 +185,13 @@ export const GUIDE_SECTIONS: Array<(lang: Lang, kind: GuideKind, sw: GuideSwitch
           " Information only goes up: send progress and questions upward with report and ask_user; what other sessions decide is not pushed to you, so look it up.";
   },
 ];
+
+/** 这个 ticket 现在的验收条件和编号（BTL-318）；没有条件时什么都不加。 */
+export function dodGuideLines(lang: Lang, items: { id: number; text: string }[]): string[] {
+  if (items.length === 0) return [];
+  const head = lang === "zh" ? "这个 ticket 的验收条件（[编号] 内容，submit_evidence 的 dod 用这个编号）：" : "This ticket's acceptance criteria ([id] text; use the id as dod in submit_evidence):";
+  return [[head, ...items.map((i) => `[${i.id}] ${i.text}`)].join("\n")];
+}
 
 export interface GuideOptions {
   /** 设置里的默认模型（BTL-311）。 */
