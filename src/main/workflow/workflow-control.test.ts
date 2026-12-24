@@ -31,6 +31,7 @@ function setup() {
     productName: (id) => (id === 9 ? "Shipherd" : null),
     slugOf: () => "o/a",
     slugKnown: () => true,
+    originKnown: () => true,
     slugNames: () => ["o/a"],
     prs: { byTicket: () => [] },
     stages: { forTicket: () => [] },

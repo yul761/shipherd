@@ -134,8 +134,9 @@ Shipherd 开的每个 session 都有两个工具，`ask_user` 和 `report`，所
 
 工作流程可以按全局、仓库、epic 或单个 ticket 设。设了的层里最下面那层生效，整个替换上面的层；都没设就按默认流程：写代码、自我 review、开 PR、CI 通过、bot review、处理意见、人工 review。最后一步等你看：你自己合，或者告诉 epic 总控或全局总控可以合了。Shipherd 不会自己发起合并，也不催。ticket 页有一条 **工作流程**；epic 页有 **这个 epic 的流程**，显示每个 ticket 走到哪一步。
 
-- **Shipherd 告诉 session 下一步。** 每走完一步，它往 ticket session 的信箱里放一条消息，比如「第 3/6 步是……」。大部分步骤按实际发生的事来判断（PR、CI、review）。其余几步由 session 自己用 `workflow_step_done` 标：写代码、自我 review、处理意见、再请 review。前面由 Shipherd 判断的步骤（比如 CI、bot review）没做完时，不能标后面的。
-- **顺序不对会被拦住。** session 在前面的步骤还没做完时跑 `gh pr create`，hook 会拦下来，并说还差什么。合并（`gh pr merge`，或者合并、推送进目标分支）在前面的步骤没做完、流程规定由你来合、或者流程规定总控合而别人去合时，都会被拦下。默认流程下，只有全局总控和这个 epic 的现任总控能合，它们被要求只在你说可以合某个 PR 时才合；ticket session 去合会被拦下，并被告知等着。这里只看是谁在合：Shipherd 不检查你说过什么，也不检查前面的步骤做完没有。
+- **Shipherd 告诉 session 下一步。** 每走完一步，它往 ticket session 的信箱里放一条消息，比如「第 3/6 步是……」。大部分步骤按实际发生的事来判断（PR、CI、review）。其余几步由 session 自己用 `workflow_step_done` 标：写代码、自我 review、处理意见、再请 review。前面由 Shipherd 判断的步骤（比如 CI、bot review）没做完时，不能标后面的；改完意见 push 后 CI 正在重跑，不妨碍标 **处理意见**。
+- **请不动 bot 不会卡住 ticket。** 最后由你来合的流程（包括默认流程和 **严格**）里，Shipherd 没请成、交给 session 去请而它写明原因说请不动，或者 60 分钟还没有 review，**bot review** 就跳过。那条流程上会标出这一步跳过了，并写明原因。之后真的来了 review 照样算：意见转给 session，ticket 退回 **处理意见**。由总控来合的流程不跳过，免得没有你要的 review 就合了。
+- **顺序不对会被拦住。** session 在前面的步骤还没做完时跑 `gh pr create`，hook 会拦下来，并说还差什么。可能设过工作流程、这次却读不出来时也会拦，比如 git 没能及时说出一个目录是哪个 GitHub 仓库。合并（`gh pr merge`，或者合并、推送进目标分支）在前面的步骤没做完、流程规定由你来合、或者流程规定总控合而别人去合时，都会被拦下。默认流程下，只有全局总控和这个 epic 的现任总控能合，它们被要求只在你说可以合某个 PR 时才合；ticket session 去合会被拦下，并被告知等着。这里只看是谁在合：Shipherd 不检查你说过什么，也不检查前面的步骤做完没有。
 - **总控能看、能设工作流程**，用 `get_workflow`、`set_workflow` 和 `list_workflow_presets`。epic 总控只能改它自己的 epic 和其中的 ticket，并被要求先和你确认步骤。
 
 ### 告诉总控 PR 可以合了

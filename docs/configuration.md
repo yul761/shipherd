@@ -27,7 +27,7 @@ The **Workflow** tab sets the steps a ticket goes through; [How Shipherd works](
 - **Notes.** Each step can have **What this step needs** (up to 2,000 characters), and the workflow can have **Notes for the whole workflow** (up to 4,000). They are sent to the session as they are, so a workflow that is too long can't be saved.
 - **Set it up with Claude** opens the **Global control** with "Help me set up the ticket workflow: " already typed in; finish the sentence and it sets the workflow up with `set_workflow`.
 
-When a workflow reaches **Bot review** and **Ask a bot to review** (`externalPrReviewRequest`, off by default, under **Settings → Workflow**, see [Outward actions](#outward-actions)) is on, Shipherd asks the step's **Reviewer** itself: it requests a Copilot review or comments `@codex review` on the PR. Otherwise the session is told to ask. Review comments always go to the session; whether replies go to GitHub follows the **Reply to review comments** switch.
+When a workflow reaches **Bot review** and **Ask a bot to review** (`externalPrReviewRequest`, off by default, under **Settings → Workflow**, see [Outward actions](#outward-actions)) is on, Shipherd asks the step's **Reviewer** itself: it requests a Copilot review or comments `@codex review` on the PR. Otherwise the session is told to ask. If the bot can't be asked, the step is [skipped with a reason](how-it-works.md#workflows), unless the coordinator merges. Review comments always go to the session; whether replies go to GitHub follows the **Reply to review comments** switch.
 
 ## Health check
 

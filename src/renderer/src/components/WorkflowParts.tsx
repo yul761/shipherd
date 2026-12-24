@@ -16,16 +16,16 @@ import { fullTimeSec } from "../time-text";
  */
 
 /** 一排步骤：做完的打勾，当前这一步高亮。 */
-export function WorkflowSteps({ steps, current }: { steps: { id: WorkflowStepId; state?: "done" | "current" | "todo"; doneAt?: number | null; rounds?: number }[]; current?: WorkflowStepId | null }) {
+export function WorkflowSteps({ steps, current }: { steps: { id: WorkflowStepId; state?: "done" | "current" | "todo"; doneAt?: number | null; rounds?: number; skipped?: string }[]; current?: WorkflowStepId | null }) {
   const t = S.workflow;
   return (
     <ol className="workflow-steps" data-testid="workflow-steps">
       {steps.map((s) => {
         const state = s.state ?? (s.id === current ? "current" : "todo");
-        const title = [s.doneAt ? t.doneAt(fullTimeSec(s.doneAt)) : null, s.rounds ? t.rounds_(s.rounds) : null].filter(Boolean).join(" · ");
+        const title = [s.skipped !== undefined ? t.skippedWhy(s.skipped) : s.doneAt ? t.doneAt(fullTimeSec(s.doneAt)) : null, s.rounds ? t.rounds_(s.rounds) : null].filter(Boolean).join(" · ");
         return (
-          <li key={s.id} className={`workflow-step ${state}`} data-step={s.id} data-state={state} title={title || undefined}>
-            {state === "done" ? "✓ " : ""}{t.steps[s.id]}
+          <li key={s.id} className={`workflow-step ${s.skipped !== undefined ? "skipped" : state}`} data-step={s.id} data-state={s.skipped !== undefined ? "skipped" : state} title={title || undefined}>
+            {s.skipped === undefined && state === "done" ? "✓ " : ""}{t.steps[s.id]}{s.skipped !== undefined ? t.skippedMark : ""}
           </li>
         );
       })}
@@ -38,11 +38,14 @@ export function TicketWorkflowStrip({ view }: { view: TicketWorkflowView | null 
   if (!view?.workflow) return null;
   const t = S.workflow;
   const where = view.source ? layerTitle(view.source.scope, view.source.label) : "";
+  // 请不动 bot 的原因直接写出来（BTL-324）；「处理意见」是跟着跳过的，原因看悬停就行。
+  const skipped = view.steps.filter((s) => s.skipped !== undefined && (s.id === "bot_review" || s.id === "re_review"));
   return (
     <section className="workflow-strip" data-testid="ticket-workflow">
       <span className="muted">{t.strip}</span>
       <WorkflowSteps steps={view.steps} />
       <span className="muted">{view.current ? `${t.current}${t.steps[view.current]}` : t.allDone}{where ? ` · ${t.from(where)}` : ""}</span>
+      {skipped.map((s) => <span key={s.id} className="muted" data-testid="workflow-skipped">{t.skippedStep(t.steps[s.id], s.skipped!)}</span>)}
     </section>
   );
 }

@@ -27,7 +27,7 @@ Shipherd 没有配置文件。所有设置都在 **设置** 页里改，存在 `
 - **说明。** 每一步可以写 **这一步的要求**（最多 2000 字），整个流程可以写 **整体说明**（最多 4000 字）。它们原样发给 session，所以太长的流程存不了。
 - **用 Claude 设置** 打开 **全局总控**，输入框里已经填好「帮我设一下 ticket 的工作流程：」；把话说完，它会用 `set_workflow` 设好。
 
-流程走到 **bot review** 时，**请 bot review**（`externalPrReviewRequest`，默认关，在 **设置 → 工作流程** 里，见[对外动作](#对外动作)）开着，Shipherd 就按这一步的 **请谁** 自己去请：请 Copilot review，或者在 PR 上评论 `@codex review`。否则提醒 session 自己去请。review 评论一律转给 session；回复要不要发到 GitHub，看 **回复 review 评论** 这个开关。
+流程走到 **bot review** 时，**请 bot review**（`externalPrReviewRequest`，默认关，在 **设置 → 工作流程** 里，见[对外动作](#对外动作)）开着，Shipherd 就按这一步的 **请谁** 自己去请：请 Copilot review，或者在 PR 上评论 `@codex review`。否则提醒 session 自己去请。请不动 bot 时这一步会[写明原因跳过](how-it-works.zh-CN.md#工作流程)，由总控来合的流程除外。review 评论一律转给 session；回复要不要发到 GitHub，看 **回复 review 评论** 这个开关。
 
 ## 健康检查
 

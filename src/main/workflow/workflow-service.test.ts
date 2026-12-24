@@ -8,7 +8,7 @@ import { WorkflowRepo } from "../db/workflow-repo";
 import { setLang } from "../i18n";
 import { memDb } from "../test-utils";
 import type { BotReviewResult } from "./bot-review";
-import { NO_CI_GRACE_MS, splitBotRounds, WorkflowService } from "./workflow-service";
+import { BOT_REVIEW_WAIT_MS, NO_CI_GRACE_MS, splitBotRounds, WorkflowService } from "./workflow-service";
 
 afterEach(() => setLang("zh"));
 
@@ -44,6 +44,7 @@ function setup(o: { tickets?: Ticket[] } = {}) {
   let recipient: string | null = "sess-1";
   let coord: string | null = "coord-4";
   let current: string | null = "coord-4";
+  const changes = { n: 0 };
   const unread = new Set<string>();
   const otherNames: string[] = [];
   /** 有一个 remote 没查出来，但另一个查到了名字的仓库。 */
@@ -57,6 +58,7 @@ function setup(o: { tickets?: Ticket[] } = {}) {
       productName: (id) => (id === 9 ? "Shipherd" : null),
       slugOf: (p) => (unread.has(p) || partial.has(p) ? null : p === "/r/a" ? "o/a" : p === "/r/b" ? "o/b" : null),
       slugKnown: (p) => !unread.has(p) && !partial.has(p),
+      originKnown: (p) => !unread.has(p) && !partial.has(p),
       slugNames: (p) => (unread.has(p) ? [] : partial.has(p) ? ["up/a"] : p === "/r/a" ? ["o/a", ...otherNames] : p === "/r/b" ? ["o/b"] : []),
       prs: { byTicket: (k) => prs.filter((p) => p.ticketKey === k) },
       stages: { forTicket: (k) => events.filter((e) => e.ticketKey === k) },
@@ -83,11 +85,11 @@ function setup(o: { tickets?: Ticket[] } = {}) {
       ghCwd: () => "/r/a-wt",
       now: () => now,
       log: () => {},
-      onChange: () => {},
+      onChange: () => void changes.n++,
       missingEvidence: () => dod.missing,
     });
   return {
-    dod, db, repo, tickets, prs, events, sent, queued, sessions, bot, counts, mk,
+    changes, dod, db, repo, tickets, prs, events, sent, queued, sessions, bot, counts, mk,
     svc: mk(),
     tick: (ms: number) => (now += ms),
     now: () => now,
@@ -693,6 +695,7 @@ describe("WorkflowService: review fixes (BTL-273)", () => {
 
 describe("WorkflowService: bot review", () => {
   const botFlow = { steps: ["implement", "open_pr", { id: "bot_review", bot: "copilot" }, "address_comments", { id: "re_review", maxRounds: 1 }, { id: "merge", mergeBy: "user" }] };
+  const coordFlow = { steps: [...botFlow.steps.slice(0, -1), { id: "merge", mergeBy: "coordinator" }] };
 
   it("asks once even when two evaluations race, and waits for the bot", async () => {
     const t = setup();
@@ -711,9 +714,9 @@ describe("WorkflowService: bot review", () => {
     expect(t.queued.get("workflow:X-1")?.body).toContain("已经请了 Copilot review");
   });
 
-  it("a failed request is not done and hands the command to the session", async () => {
+  it("in a workflow the coordinator merges, a failed request is not done and hands the command to the session", async () => {
     const t = setup();
-    t.svc.setLayer({ kind: "global" }, botFlow);
+    t.svc.setLayer({ kind: "global" }, coordFlow);
     t.prs.push(pr({ id: 1, ticketKey: "X-1", repoId: 1 }));
     t.bot.result = { ok: false, error: "HTTP 422: not eligible" };
     await t.svc.evaluate("X-1");
@@ -913,6 +916,158 @@ describe("WorkflowService: bot review", () => {
   });
 });
 
+describe("WorkflowService: a bot that can't be asked is skipped (BTL-324)", () => {
+  const OFF: BotReviewResult = { ok: false, off: true, error: "outward action pr_review_request is off" };
+  const review = (at: number, id = 7) => ev({ kind: "review", at, data: { id, who: "copilot", author: "copilot-pull-request-reviewer" } });
+  const inline = (at: number, id = 8, reviewId = 7) => ev({ kind: "comment", at, data: { id, reviewId, who: "copilot", author: "copilot-pull-request-reviewer" } });
+  /** 默认流程走到 bot review：自审标过、PR 开着、CI 绿。 */
+  const atBot = async (result: BotReviewResult, layer?: unknown) => {
+    const t = setup();
+    if (layer) t.svc.setLayer({ kind: "global" }, layer);
+    t.svc.markStep("X-1", "self_review", null);
+    t.prs.push(pr({ id: 1, ticketKey: "X-1", repoId: 1, ci: "passing", checkedAt: t.now() }));
+    t.bot.result = result;
+    await t.svc.evaluate("X-1");
+    return t;
+  };
+  /** 过了 ms，PR 又读了一次。 */
+  const readAfter = async (t: Awaited<ReturnType<typeof atBot>>, ms: number) => {
+    t.tick(ms);
+    for (const p of t.prs) p.checkedAt = t.now();
+    await t.svc.evaluate("X-1");
+  };
+  const step = (t: ReturnType<typeof setup>, id: string) => t.svc.view("X-1").steps.find((s) => s.id === id)!;
+
+  it("a failed request is skipped with its reason, and the default workflow reaches the user", async () => {
+    const t = await atBot({ ok: false, error: "HTTP 422: not eligible" });
+    expect(t.svc.view("X-1").current).toBe("human_review");
+    expect(step(t, "bot_review")).toMatchObject({ state: "done", skipped: expect.stringContaining("HTTP 422: not eligible") });
+    expect(step(t, "address_comments")).toMatchObject({ state: "done", skipped: expect.any(String) });
+    // 同一次判断里提醒就跟上，不会先叫 session 去请一次
+    expect(t.queued.get("workflow:X-1")?.body).toContain("「人工 review」");
+  });
+
+  it("missing evidence is reported once the bot step is skipped", async () => {
+    const t = await atBot({ ok: false, error: "HTTP 422" });
+    t.dod.missing = { items: [{ id: 7, text: "table", updatedAt: 1, met: false, stale: false, evidence: [] }], met: 0, total: 1 };
+    await t.svc.evaluate("X-1");
+    expect(t.queued.get("workflow:X-1")?.body).toContain("[7] table");
+  });
+
+  it("when the session was told to ask, it can skip with a reason", async () => {
+    const t = await atBot(OFF);
+    expect(t.svc.view("X-1").current).toBe("bot_review");
+    expect(t.queued.get("workflow:X-1")?.body).toContain("step: bot_review");
+    expect(t.svc.markStep("X-1", "bot_review", "  ")).toMatchObject({ ok: false, message: expect.stringContaining("note") });
+    expect(t.svc.markStep("X-1", "bot_review", "no Copilot on this repo")).toMatchObject({ ok: true, message: expect.stringContaining("跳过") });
+    await t.svc.evaluate("X-1");
+    expect(t.svc.view("X-1").current).toBe("human_review");
+    expect(step(t, "bot_review").skipped).toContain("no Copilot on this repo");
+  });
+
+  it("the session can't skip a review Shipherd asked for, or one nobody asked for yet", async () => {
+    const t = await atBot({ ok: true, via: "api" });
+    expect(t.svc.markStep("X-1", "bot_review", "bored")).toMatchObject({ ok: false });
+    const none = setup();
+    expect(none.svc.markStep("X-1", "bot_review", "bored")).toMatchObject({ ok: false });
+    expect(none.svc.view("X-1").steps.find((s) => s.id === "bot_review")!.state).toBe("todo");
+  });
+
+  it("no review for long enough counts as skipped, whether the session or Shipherd asked", async () => {
+    for (const result of [OFF, { ok: true, via: "api" } as BotReviewResult]) {
+      const t = await atBot(result);
+      await readAfter(t, BOT_REVIEW_WAIT_MS - 1);
+      expect(t.svc.view("X-1").current).toBe("bot_review");
+      // 时间到了、PR 还没再读过（刚打开 Shipherd）：review 可能已经在 GitHub 上，先不跳
+      t.tick(1);
+      expect(t.svc.view("X-1").current).toBe("bot_review");
+      const n = t.changes.n;
+      await readAfter(t, 0);
+      expect(t.svc.view("X-1").current).toBe("human_review");
+      // 什么都没记进库，界面也要跟着刷新
+      expect(t.changes.n).toBeGreaterThan(n);
+      expect(step(t, "bot_review").skipped).toContain("60");
+    }
+  });
+
+  it("a review that came but whose comments couldn't be counted is not skipped", async () => {
+    const t = await atBot({ ok: false, error: "HTTP 500" });
+    t.counts.result = null;
+    t.events.push(review(t.now() + 5));
+    await readAfter(t, BOT_REVIEW_WAIT_MS);
+    expect(t.svc.view("X-1").current).toBe("bot_review");
+  });
+
+  it("a review that comes after the skip brings the ticket back to its comments", async () => {
+    for (const how of ["failed", "session"] as const) {
+      const t = await atBot(how === "failed" ? { ok: false, error: "HTTP 422" } : OFF);
+      if (how === "session") t.svc.markStep("X-1", "bot_review", "not available");
+      // 跳过的时候标「处理意见」不算数：那时还没有意见
+      t.svc.markStep("X-1", "address_comments", null);
+      await t.svc.evaluate("X-1");
+      expect(t.svc.view("X-1").current).toBe("human_review");
+      t.events.push(review(t.now() + 5), inline(t.now() + 5));
+      await readAfter(t, 10);
+      expect(t.svc.view("X-1").current, how).toBe("address_comments");
+      expect(step(t, "bot_review").skipped, how).toBeUndefined();
+      expect(t.queued.get("workflow:X-1")?.body).toContain("「处理意见」");
+      t.svc.markStep("X-1", "address_comments", null);
+      expect(t.svc.view("X-1").current).toBe("human_review");
+      expect(step(t, "address_comments").skipped).toBeUndefined();
+    }
+  });
+
+  it("with two PRs, one reviewed and one skipped: its comments still have to be handled, and a late review reopens the step", async () => {
+    const t = await atBot({ ok: false, error: "HTTP 422" });
+    t.bot.result = { ok: true, via: "api" };
+    t.prs.push(pr({ id: 2, ticketKey: "X-1", repoId: 1, ci: "passing", checkedAt: t.now() }));
+    await t.svc.evaluate("X-1");
+    expect(t.svc.view("X-1").current).toBe("bot_review");
+    t.events.push({ ...review(t.now() + 5, 20), prId: 2 }, { ...inline(t.now() + 5, 21, 20), prId: 2 });
+    await readAfter(t, 10);
+    expect(t.svc.view("X-1").current).toBe("address_comments");
+    t.svc.markStep("X-1", "address_comments", null);
+    await t.svc.evaluate("X-1");
+    expect(t.svc.view("X-1").current).toBe("human_review");
+    // PR 1 的 review 这时才来
+    t.tick(1000);
+    t.events.push(review(t.now()), inline(t.now()));
+    await readAfter(t, 10);
+    expect(t.svc.view("X-1").current).toBe("address_comments");
+  });
+
+  it("the strict preset gets past the bot steps too, up to the user's merge", async () => {
+    const t = await atBot({ ok: false, error: "HTTP 422" }, presetWorkflow("strict"));
+    expect(t.svc.view("X-1").current).toBe("merge");
+    expect(step(t, "re_review").skipped).toEqual(expect.any(String));
+    expect(t.svc.merge({ ticketKey: "X-1", sessionId: null })).toContain("用户自己合");
+  });
+
+  it("a second round that can't be asked is skipped as well", async () => {
+    const t = await atBot({ ok: true, via: "api" }, presetWorkflow("strict"));
+    t.events.push(review(t.now() + 5), inline(t.now() + 5));
+    await readAfter(t, 10);
+    t.svc.markStep("X-1", "address_comments", null);
+    t.bot.result = { ok: false, error: "HTTP 422" };
+    t.prs[0].headSha = "s2";
+    await readAfter(t, 10);
+    expect(t.bot.calls).toBe(2);
+    expect(t.svc.view("X-1").current).toBe("merge");
+    expect(step(t, "bot_review").skipped).toBeUndefined();
+    expect(step(t, "re_review").skipped).toContain("HTTP 422");
+  });
+
+  it("a workflow the coordinator merges never skips the review: that would let the merge through without it", async () => {
+    const flow = { steps: ["self_review", "open_pr", "ci_green", "bot_review", "address_comments", "merge"] };
+    const t = await atBot({ ok: false, error: "HTTP 422" }, flow);
+    await readAfter(t, BOT_REVIEW_WAIT_MS);
+    expect(t.svc.view("X-1").current).toBe("bot_review");
+    expect(t.svc.markStep("X-1", "bot_review", "not available")).toMatchObject({ ok: false });
+    t.sessions.set("coord-4", session({ id: "coord-4", featureId: 4 }));
+    expect(t.svc.merge({ ticketKey: "X-1", sessionId: "coord-4" })).toContain("bot review");
+  });
+});
+
 describe("WorkflowService: guide", () => {
   it("lists the steps, notes and the current step", () => {
     const t = setup();
@@ -986,7 +1141,168 @@ describe("WorkflowService: the default workflow on upgrade and without a GitHub 
   });
 });
 
+describe("WorkflowService: when the repo or a layer can't be read (BTL-324)", () => {
+  const draftFlow = { steps: ["implement", "self_review", { id: "open_pr", draft: true }, "ci_green"] };
+
+  it("a repo that can't be identified right now follows the full default workflow, not the one without a remote", () => {
+    const t = setup();
+    t.unread.add("/r/a");
+    expect(t.svc.view("X-1").steps).toHaveLength(7);
+    expect(t.svc.prCreate({ ticketKey: "X-1", draft: false })).toContain("「自我 review」");
+    expect(t.svc.prOpenMode({ ticketKey: "X-1" })).toMatchObject({ mode: "blocked" });
+    t.svc.markStep("X-1", "self_review", null);
+    // 没有任何仓库、产品层：不会漏掉什么，自审过了就能开
+    expect(t.svc.prOpenMode({ ticketKey: "X-1" })).toEqual({ mode: "open" });
+  });
+
+  it("holds the PR while a repo or product workflow may be hidden, then applies it", () => {
+    for (const scope of [{ kind: "repo", slug: "o/a" }, { kind: "product", productId: 9 }] as const) {
+      const t = setup();
+      t.svc.markStep("X-1", "self_review", null);
+      t.svc.setLayer({ kind: "global" }, presetWorkflow("fast"));
+      t.svc.setLayer(scope, draftFlow);
+      t.unread.add("/r/a");
+      expect(t.svc.prCreate({ ticketKey: "X-1", draft: false }), scope.kind).toContain("/r/a");
+      expect(t.svc.prOpenMode({ ticketKey: "X-1" })).toMatchObject({ mode: "blocked" });
+      t.unread.clear();
+      expect(t.svc.prOpenMode({ ticketKey: "X-1" })).toEqual({ mode: "draft" });
+    }
+  });
+
+  it("an epic or ticket workflow decides on its own, whether or not the repo can be read", async () => {
+    const t = setup();
+    t.svc.setLayer({ kind: "repo", slug: "o/a" }, presetWorkflow("strict"));
+    t.svc.setLayer({ kind: "feature", featureId: 4 }, { steps: ["implement", "open_pr"] });
+    t.unread.add("/r/a");
+    expect(t.svc.prCreate({ ticketKey: "X-1", draft: false })).toBeNull();
+    await t.svc.evaluate("X-1");
+    expect(t.queued.get("workflow:X-1")?.body).toContain("1/2");
+  });
+
+  it("a layer whose content can't be read holds the PR instead of falling back to the layer above", () => {
+    const scopes = [{ kind: "global" }, { kind: "product", productId: 9 }, { kind: "repo", slug: "o/a" }, { kind: "feature", featureId: 4 }, { kind: "ticket", ticketKey: "X-1" }] as const;
+    for (const scope of scopes) {
+      const t = setup();
+      t.svc.markStep("X-1", "self_review", null);
+      t.svc.setLayer(scope, draftFlow);
+      t.db.prepare(`UPDATE workflow_layers SET workflow = 'not json'`).run();
+      expect(t.svc.prCreate({ ticketKey: "X-1", draft: true }), scope.kind).toContain("读不出");
+      // 重新设一份就好了
+      t.svc.setLayer(scope, draftFlow);
+      expect(t.svc.prOpenMode({ ticketKey: "X-1" }), scope.kind).toEqual({ mode: "draft" });
+    }
+  });
+
+  it("a broken layer that a deeper one replaces doesn't matter", () => {
+    const t = setup();
+    t.svc.setLayer({ kind: "global" }, draftFlow);
+    t.db.prepare(`UPDATE workflow_layers SET workflow = 'not json'`).run();
+    t.svc.setLayer({ kind: "feature", featureId: 4 }, { steps: ["implement", "open_pr"] });
+    expect(t.svc.prCreate({ ticketKey: "X-1", draft: false })).toBeNull();
+  });
+
+  it("skips the evaluation while the repo can't be identified: no reminder is withdrawn or resent, and an old ticket stays quiet", async () => {
+    const t = setup();
+    await t.svc.evaluate("X-1");
+    const sent = t.sent.length;
+    for (const off of [true, false]) {
+      if (off) t.unread.add("/r/a");
+      else t.unread.clear();
+      await t.svc.evaluate("X-1");
+      expect(t.queued.get("workflow:X-1")?.body).toContain("1/7");
+    }
+    expect(t.sent).toHaveLength(sent);
+
+    const old = setup();
+    old.db.prepare(`INSERT INTO tickets (key, title, repo_path, work_mode, branch, status, created_at, workflow_quiet) VALUES ('X-1', 'x', '/r/a', 'branch', 'feature/X-1', 'active', 1, 'bot_review')`).run();
+    for (const s of ["implement", "self_review"] as const) old.repo.markDone("X-1", s, 1, "session", null);
+    old.prs.push(pr({ id: 1, ticketKey: "X-1", repoId: 1, ci: "passing" }));
+    old.unread.add("/r/a");
+    await old.svc.evaluate("X-1");
+    old.unread.clear();
+    await old.svc.evaluate("X-1");
+    expect(old.repo.quiet("X-1")).toBe("bot_review");
+    expect(old.sent).toEqual([]);
+  });
+
+  it("with a second repo that can be read, an unreadable first one only matters when a repo or product workflow is set", async () => {
+    const t = setup({ tickets: [ticket("X-1", [repoRow(1, "X-1", "/r/a", "feature/X-1"), repoRow(2, "X-1", "/r/b", "feature/X-1")])] });
+    t.unread.add("/r/a");
+    await t.svc.evaluate("X-1");
+    expect(t.sent).toHaveLength(1);
+    t.svc.markStep("X-1", "self_review", null);
+    expect(t.svc.prCreate({ ticketKey: "X-1", draft: false })).toBeNull();
+    t.svc.setLayer({ kind: "repo", slug: "o/a" }, draftFlow);
+    expect(t.svc.prCreate({ ticketKey: "X-1", draft: false })).toContain("/r/a");
+  });
+});
+
+describe("WorkflowService: marking address_comments while CI runs again (BTL-324)", () => {
+  it("the push that fixes the comments doesn't block marking them handled, but nothing else gets past CI", async () => {
+    const t = setup();
+    t.svc.setLayer({ kind: "global" }, { steps: ["open_pr", "ci_green", "bot_review", "address_comments", "re_review", { id: "merge", mergeBy: "user" }] });
+    t.prs.push(pr({ id: 1, ticketKey: "X-1", repoId: 1, ci: "passing" }));
+    await t.svc.evaluate("X-1");
+    t.prs[0].ci = "pending";
+    // bot 还没回：照旧不收
+    expect(t.svc.markStep("X-1", "address_comments", null)).toMatchObject({ ok: false, message: expect.stringContaining("bot review") });
+    t.events.push(ev({ kind: "review", at: t.now(), data: { id: 7, who: "copilot", author: "copilot-pull-request-reviewer" } }));
+    t.events.push(ev({ kind: "comment", at: t.now(), data: { id: 8, reviewId: 7, who: "copilot", author: "copilot-pull-request-reviewer" } }));
+    await t.svc.evaluate("X-1");
+    expect(t.svc.markStep("X-1", "address_comments", "fixed")).toMatchObject({ ok: true });
+    expect(t.svc.view("X-1").current).toBe("ci_green");
+    expect(t.svc.markStep("X-1", "re_review", null)).toMatchObject({ ok: false, message: expect.stringContaining("CI 通过") });
+  });
+});
+
 describe("WorkflowService: acceptance-criteria evidence (BTL-318)", () => {
+  /** 默认流程上线前的老 ticket，停在 at 那一步。 */
+  const oldTicket = (at: string) => {
+    const t = setup();
+    t.db.prepare(`INSERT INTO tickets (key, title, repo_path, work_mode, branch, status, created_at, workflow_quiet) VALUES ('X-1', 'x', '/r/a', 'branch', 'feature/X-1', 'active', 1, ?)`).run(at);
+    t.prs.push(pr({ id: 1, ticketKey: "X-1", repoId: 1, headSha: "aaaaaaa1", ci: "passing" }));
+    return t;
+  };
+  const notice = (t: ReturnType<typeof setup>) => t.queued.get("workflow:X-1")?.body;
+
+  it("on an old ticket, handing in the evidence withdraws the reminder, and the same gap after a push is told again (BTL-324)", async () => {
+    const t = oldTicket("human_review");
+    for (const step of ["self_review", "address_comments"] as const) t.repo.markDone("X-1", step, 1, "session", null);
+    t.repo.markDone("X-1", "bot_review", 1, "shipherd", null);
+    t.dod.missing = lacking;
+    await t.svc.evaluate("X-1");
+    expect(notice(t)).toContain("[7]");
+    t.dod.missing = null;
+    await t.svc.evaluate("X-1");
+    expect(notice(t)).toBeUndefined();
+    expect(t.repo.quiet("X-1")).toBe("human_review");
+    t.dod.missing = lacking;
+    await t.svc.evaluate("X-1");
+    expect(notice(t)).toContain("[7]");
+    expect(t.sent).toHaveLength(2);
+  });
+
+  it("an old ticket quiet at an earlier step is told about missing evidence once its PR's CI is green (BTL-324)", async () => {
+    for (const at of ["self_review", "bot_review"]) {
+      const t = oldTicket(at);
+      if (at === "bot_review") t.repo.markDone("X-1", "self_review", 1, "session", null);
+      await t.svc.evaluate("X-1");
+      expect(t.sent).toEqual([]);
+      t.dod.missing = lacking;
+      // CI 还没过：先不说（停在 bot_review 的，CI 一重跑就算走到别的步骤了，不在这里测）
+      if (at === "self_review") {
+        t.prs[0].ci = "pending";
+        await t.svc.evaluate("X-1");
+        expect(t.sent).toEqual([]);
+        t.prs[0].ci = "passing";
+      }
+      await t.svc.evaluate("X-1");
+      expect(notice(t), at).toContain("[7]");
+      expect(t.repo.quiet("X-1")).toBe(at);
+      expect(t.bot.calls).toBe(0);
+    }
+  });
+
   const lacking: DodView = { items: [{ id: 7, text: "screenshot of the table", updatedAt: 1, met: false, stale: false, evidence: [] }], met: 0, total: 1 };
 
   it("tells the session which criteria lack evidence instead of waiting for the user, and again once resolved and broken", async () => {

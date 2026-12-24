@@ -725,6 +725,11 @@ describe("workflow tools (BTL-273)", () => {
     const done = callTool(t.server, "workflow_step_done", { step: "self_review", note: " ran code-review " });
     expect(await t.answer({ v: 1, ok: true, value: {} })).toEqual({ v: 1, ticketKey: "P-1", from: "boss", op: "workflow_step_done", step: "self_review", note: "ran code-review" });
     await done;
+    // 请不动 bot 时用它跳过（BTL-324）
+    const skip = callTool(t.server, "workflow_step_done", { step: "bot_review", note: "no Copilot here" });
+    expect(await t.answer({ v: 1, ok: true, value: {} })).toMatchObject({ op: "workflow_step_done", step: "bot_review", note: "no Copilot here" });
+    await skip;
+    expect(JSON.stringify((await tools(t.server)).find((x) => x.name === "workflow_step_done"))).toContain('"bot_review"');
     const bad = setup(200, { ticketKey: "P-1" });
     for (const [name, args] of [["workflow_step_done", { step: "fly" }], ["workflow_step_done", {}], ["set_workflow", { steps: null }]] as const) {
       expect(await callTool(bad.server, name, args), name).toMatchObject({ result: { isError: true } });

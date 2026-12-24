@@ -2,12 +2,12 @@ import { ticketFinished, type Session, type Ticket } from "../../shared/types";
 import {
   botOf, defaultWorkflow, hasStep, localDefaultWorkflow, maxRoundsOf, mergeByOf, parseWorkflow, pendingBefore, presetOf, progressOf, scopeKey, stepOf,
   type ReviewBot, type TicketWorkflowView, type Workflow, type WorkflowLayerView, type WorkflowProblem, type WorkflowScope, type WorkflowSourceScope, type WorkflowStep,
-  type WorkflowStepId,
+  type StepDoneAt, type WorkflowStepId,
   WORKFLOW_SCOPE_KINDS,
 } from "../../shared/workflow";
 import type { StageEvent } from "../db/pr-stage-repo";
 import type { TicketPr } from "../db/ticket-prs-repo";
-import type { BotRequest, WorkflowRepo } from "../db/workflow-repo";
+import type { BotRequest, StepDone, WorkflowRepo } from "../db/workflow-repo";
 import { LayeredResolver, type ScopeRef } from "../scope/layered";
 import { aiReviewerOf } from "../tickets/gh";
 import { botReviewCommands, type BotReviewResult } from "./bot-review";
@@ -32,6 +32,11 @@ const ciOk = (p: TicketPr, now: number): boolean =>
   p.state === "merged" || p.ci === "passing" || (p.ci === "none" && p.checkedAt > 0 && now - Math.max(p.openedAt ?? p.linkedAt, p.statusChangedAt ?? 0) >= NO_CI_GRACE_MS);
 /** bot 的 review 比请求早一点也算这一轮的（请求的时间是 gh 返回的时间）。 */
 const RESPONSE_SLACK_MS = 60_000;
+/**
+ * 请了 bot（Shipherd 请的，或者交给 session 请的）这么久还没有 review，就算请不动、跳过这一步（BTL-324）。
+ * 从请求到最近一次读到 PR 的时间算：Shipherd 关着的时候 review 可能已经来了，要读过才算数。
+ */
+export const BOT_REVIEW_WAIT_MS = 60 * 60_000;
 /** 请求行的 error 写这个：对外动作开关关着，交给 session 请的（提醒里说开关在哪）。 */
 const OFF_SWITCH = "external_off";
 /** session 自己标的步骤；其余的按实际情况判断，session 标不了。 */
@@ -45,6 +50,17 @@ const NOTICE_REF = (key: string) => `workflow:${key}`;
 const MERGE_REF = (key: string) => `workflow-merge:${key}`;
 /** workflow_notices 里给总控的那一条用的键。 */
 const MERGE_NOTICE = (key: string) => `${key}#merge`;
+
+/**
+ * 请不动 bot 时能不能跳过（BTL-324）：最后由人来看、来合的流程才行（默认流程、「严格」）。
+ * 总控合的流程里跳过等于没 review 就合了，用户明确设的 bot review 不能这样绕过，照旧等着。
+ */
+const botSkippable = (w: Workflow): boolean => mergeByOf(w) !== "coordinator";
+
+/** workflow_progress.source：session 标的，但当时 bot review 是跳过的。bot 晚来的 review 会让它作废。 */
+const MARKED_WITHOUT_BOT = "session_without_bot";
+
+interface Skip { at: number; reason: string }
 
 type WorkflowHolder = { workflow: Workflow | null };
 
@@ -60,6 +76,8 @@ export interface WorkflowServiceDeps {
   slugOf(path: string): string | null;
   /** slugNames 查全了没有：origin 和 upstream 都有结论（包括确定没有）为 true；有一个这次没查出来（git 超时、盘没挂上）为 false。先调 slugNames 再问。 */
   slugKnown(path: string): boolean;
+  /** slugOf 返回 null 时：origin 真查出来过结果（确定没有 GitHub 远端）是 true，这次没读出来（超时、磁盘没挂上）是 false。 */
+  originKnown(path: string): boolean;
   /** 这个仓库所有已知的名字（origin、upstream、改名前后的）；认不出来为空。 */
   slugNames(path: string): string[];
   prs: { byTicket(key: string): TicketPr[] };
@@ -99,6 +117,8 @@ export class WorkflowService {
   private readonly resolver: LayeredResolver<WorkflowHolder>;
   /** 每个 ticket 的 evaluate 串起来跑：两次并发的判断不能各请一次 bot、各送一次提醒。 */
   private readonly chains = new Map<string, Promise<void>>();
+  /** 上次判断时每个 ticket 在哪一步：跳过、CI 这些不记进库，变了也要让界面重读。 */
+  private readonly lastCurrent = new Map<string, WorkflowStepId | null>();
 
   constructor(private readonly d: WorkflowServiceDeps) {
     this.resolver = new LayeredResolver<WorkflowHolder>({
@@ -184,13 +204,64 @@ export class WorkflowService {
     return out;
   }
 
-  /** 生效的流程：最深的那一层整份生效；都没设是默认流程（仓库没有 GitHub 远端的只到自审）。读不出来的层当成没设。 */
+  /** 按顺序找第一个认得出的仓库（slugOfTicket 认的那个），在它之前有没有这次没读出来的；返回第一个没读出来的路径（BTL-324）。 */
+  private unreadRepo(t: Ticket): string | null {
+    let unread: string | null = null;
+    for (const r of [...t.repos].sort((a, b) => a.id - b.id)) {
+      if (this.d.slugOf(r.repoPath) !== null) return unread;
+      if (unread === null && !this.d.originKnown(r.repoPath)) unread = r.repoPath;
+    }
+    return unread;
+  }
+
+  /** 仓库这次没读出来，生效的流程是不是定不下来：epic 或 ticket 自己设了的不受影响；全局设了、又没有仓库和产品层的也不受影响。 */
+  private flowUnsure(t: Ticket): boolean {
+    if (this.layer({ kind: "ticket", ticketKey: t.key }) || (t.featureId !== null && this.layer({ kind: "feature", featureId: t.featureId }))) return false;
+    if (this.d.repo.hasRepoOrProductLayer()) return this.unreadRepo(t) !== null;
+    return !this.layer({ kind: "global" }) && this.slugOfTicket(t) === null && this.unreadRepo(t) !== null;
+  }
+
+  /**
+   * 开 PR 前，可能有一层设过却没读出来：说明原因，先不放行（BTL-324，「读不出来」不能当成「没设」）。
+   * 从最深的一层往上找：先遇到读得出来的就没事，先遇到内容解析不了的就拦。
+   */
+  private layerUnread(t: Ticket): string | null {
+    const s = WF();
+    const check = (scope: WorkflowScope): "ok" | "none" | string =>
+      this.d.repo.layer(scope) ? "ok" : this.d.repo.hasLayer(scope) ? s.prLayerBroken(scope.kind, this.label(scope)) : "none";
+    const own: WorkflowScope[] = [{ kind: "ticket", ticketKey: t.key }];
+    if (t.featureId !== null) own.push({ kind: "feature", featureId: t.featureId });
+    for (const scope of own) {
+      const r = check(scope);
+      if (r !== "none") return r === "ok" ? null : r;
+    }
+    if (this.d.repo.hasRepoOrProductLayer()) {
+      const path = this.unreadRepo(t);
+      if (path !== null) return s.prRepoUnread(path);
+      const slug = this.slugOfTicket(t);
+      if (slug) {
+        // layersFor 只列读得出来的层，这里要的正是读不出来的，所以自己按同样的顺序排。
+        const products = this.resolver.productsFor(slug).map((p): WorkflowScope => ({ kind: "product", productId: p.id }));
+        for (const scope of [{ kind: "repo", slug } as WorkflowScope, ...products.reverse()]) {
+          const r = check(scope);
+          if (r !== "none") return r === "ok" ? null : r;
+        }
+      }
+    }
+    const r = check({ kind: "global" });
+    return r === "ok" || r === "none" ? null : r;
+  }
+
+  /**
+   * 生效的流程：最深的那一层整份生效；都没设是默认流程（确定没有 GitHub 远端的只到自审；这次没读出来的按完整的算）。
+   * 读不出来的层当成没设，开 PR 和合并的闸门另外查（layerUnread、layerMissed）。
+   */
   effective(ticketKey: string): EffectiveWorkflow {
     const c = this.chain(ticketKey);
     const last = c[c.length - 1];
     if (!last) {
       const t = this.d.tickets.get(ticketKey);
-      const workflow = t && this.slugOfTicket(t) === null ? localDefaultWorkflow() : defaultWorkflow();
+      const workflow = t && this.slugOfTicket(t) === null && this.unreadRepo(t) === null ? localDefaultWorkflow() : defaultWorkflow();
       return { workflow, scope: { kind: "default" }, label: "" };
     }
     return { workflow: last.workflow, scope: last.scope, label: last.label };
@@ -325,9 +396,9 @@ export class WorkflowService {
   }
 
   /** 每个开着的 PR 的各轮请求（第 1 轮是 bot_review，后面是 re_review），已经对过回来没有。 */
-  private rounds(ticketKey: string, prs: TicketPr[], events: StageEvent[]): Map<number, BotRequest[]> {
+  private rounds(ticketKey: string, prs: TicketPr[], events: StageEvent[], byRound = new Map<number, StageEvent[]>()): Map<number, BotRequest[]> {
     const reqs = this.d.repo.botRequests(ticketKey).filter((r) => prs.some((p) => p.id === r.prId));
-    const byRound = this.botEventsByRound(reqs, events);
+    for (const [id, ev] of this.botEventsByRound(reqs, events)) byRound.set(id, ev);
     const byPr = new Map<number, BotRequest[]>();
     for (const r of reqs) (byPr.get(r.prId) ?? byPr.set(r.prId, []).get(r.prId)!).push(this.settleBot(r, byRound.get(r.id) ?? []));
     for (const list of byPr.values()) list.sort((a, b) => a.round - b.round);
@@ -335,9 +406,70 @@ export class WorkflowService {
   }
 
   /**
+   * 这一轮 bot review 算不算跳过（BTL-324）：没请成，或者请了很久没人回。bot 已经回了（哪怕意见条数还没数到）的不算。
+   */
+  private skipOf(req: BotRequest, pr: TicketPr, events: StageEvent[]): Skip | null {
+    if (req.reviewedAt !== null || req.status === "requesting" || events.length > 0) return null;
+    if (req.status === "failed") return { at: req.requestedAt, reason: WF().skipFailed(req.bot, req.error ?? "") };
+    if (pr.checkedAt - req.requestedAt < BOT_REVIEW_WAIT_MS) return null;
+    return { at: req.requestedAt + BOT_REVIEW_WAIT_MS, reason: WF().skipNoAnswer(req.bot, BOT_REVIEW_WAIT_MS / 60_000) };
+  }
+
+  /**
+   * 请不动 bot 时跳过的步骤（BTL-324）：只按现在的情况算，不记进库，这样 bot 后来真的 review 了，流程会自己退回「处理意见」。
+   * session 标的「请不动」（mark）管所有还没回来的 PR。
+   */
+  private skips(w: Workflow, open: TicketPr[], rounds: Map<number, BotRequest[]>, byRound: Map<number, StageEvent[]>, mark: StepDone | null, addressedMark: boolean): Map<WorkflowStepId, Skip> {
+    const out = new Map<WorkflowStepId, Skip>();
+    if (!botSkippable(w) || !hasStep(w, "bot_review") || open.length === 0) return out;
+    const merged = (list: Skip[]): Skip => ({ at: Math.max(...list.map((x) => x.at)), reason: [...new Set(list.map((x) => x.reason))].join("; ") });
+    const first = open.map((p) => {
+      const r = rounds.get(p.id)?.[0];
+      if (r?.reviewedAt != null) return "back" as const;
+      const ev = r ? (byRound.get(r.id) ?? []) : [];
+      if (mark && ev.length === 0) return { at: mark.doneAt, reason: mark.detail ?? "" };
+      return r ? this.skipOf(r, p, ev) : null;
+    });
+    if (first.some((x) => x === null)) return out;
+    const skipped = first.filter((x): x is Skip => x !== null && x !== "back");
+    if (skipped.length > 0) {
+      const skip = merged(skipped);
+      out.set("bot_review", skip);
+      if (hasStep(w, "address_comments") && open.every((p) => !rounds.get(p.id)?.[0]?.reviewComments)) out.set("address_comments", { at: skip.at, reason: WF().skipNoComments });
+    }
+    if (!hasStep(w, "re_review") || (hasStep(w, "address_comments") && !addressedMark && !out.has("address_comments"))) return out;
+    const last = open.map((p, i) => {
+      const rs = rounds.get(p.id) ?? [];
+      const l = rs[rs.length - 1];
+      if (first[i] !== "back") return first[i] as Skip;
+      if (l.reviewedAt === null) return this.skipOf(l, p, byRound.get(l.id) ?? []);
+      return l.reviewComments === 0 || rs.length - 1 >= maxRoundsOf(stepOf(w, "re_review")) ? ("back" as const) : null;
+    });
+    const again = last.filter((x): x is Skip => x !== null && x !== "back");
+    if (again.length > 0 && !last.includes(null)) out.set("re_review", merged(again));
+    return out;
+  }
+
+  /**
+   * bot 晚来的 review（BTL-324）让之前标的作废：bot review 跳过时标的「处理意见」「再请 review」没看到这些意见；真的 review 过了，session 标的「请不动」也不算了。
+   * 只看跳过时标的：本机和 GitHub 的时钟有偏差，正常标的不能拿时间去比。
+   */
+  private dropOutdated(t: Ticket): void {
+    const open = this.prsOf(t.key).filter((p) => p.state === "open");
+    if (open.length === 0) return;
+    const rounds = this.rounds(t.key, open, this.d.stages.forTicket(t.key));
+    const first = open.map((p) => rounds.get(p.id)?.[0]);
+    const lateAt = Math.max(-Infinity, ...first.flatMap((r) => (r?.reviewedAt != null && (r.reviewComments ?? 0) > 0 ? [r.reviewedAt] : [])));
+    const allBack = first.every((r) => r?.reviewedAt != null);
+    for (const d of this.d.repo.done(t.key)) {
+      if (d.step === "bot_review" ? allBack && d.source === "session" : d.source === MARKED_WITHOUT_BOT && d.doneAt < lateAt) this.d.repo.unmark(t.key, d.step);
+    }
+  }
+
+  /**
    * 按实际情况现在算得上做完的步骤（live）。ci_green、human_review、merge 只看现在（闸门用它）；其余的一旦成立就记下来。
    */
-  private facts(t: Ticket, w: Workflow, done: ReadonlySet<WorkflowStepId>): Map<WorkflowStepId, string | null> {
+  private facts(t: Ticket, w: Workflow, done: ReadonlySet<WorkflowStepId>, mark: StepDone | null): { live: Map<WorkflowStepId, string | null>; skipped: Map<WorkflowStepId, Skip> } {
     const out = new Map<WorkflowStepId, string | null>();
     const prs = this.prsOf(t.key);
     const open = prs.filter((p) => p.state === "open");
@@ -357,7 +489,8 @@ export class WorkflowService {
       if (prs.every((p) => p.state === "merged" || p.review === "approved")) out.set("human_review", prList);
       if (open.length === 0) out.set("merge", prList);
     }
-    const rounds = this.rounds(t.key, open, events);
+    const byRound = new Map<number, StageEvent[]>();
+    const rounds = this.rounds(t.key, open, events, byRound);
     if (open.length > 0 || prs.length > 0) {
       const firstBack = open.every((p) => rounds.get(p.id)?.[0]?.reviewedAt != null);
       if (hasStep(w, "bot_review") && (open.length === 0 ? prs.length > 0 : firstBack)) out.set("bot_review", null);
@@ -376,17 +509,23 @@ export class WorkflowService {
         if (settled) out.set("re_review", null);
       }
     }
-    return out;
+    return { live: out, skipped: this.skips(w, open, rounds, byRound, mark, done.has("address_comments") || out.has("address_comments")) };
   }
 
   /**
    * 记下的 + 现在成立的，按步骤。CI 通过、人工 review 只认现在成立的（不记进库：push 以后 CI 又红了，界面和提醒都要跟着退回去），
-   * 放进 done 时时间用现在。
+   * 放进 done 时时间用现在。请不动 bot 跳过的（skipped）也算做完，带着原因。
    */
-  private doneSet(t: Ticket, w: Workflow): { done: Map<WorkflowStepId, { at: number; detail: string | null }>; live: Map<WorkflowStepId, string | null> } {
-    const done = new Map<WorkflowStepId, { at: number; detail: string | null }>();
-    for (const d of this.d.repo.done(t.key)) if (!LIVE_ONLY.includes(d.step)) done.set(d.step, { at: d.doneAt, detail: d.detail });
-    const live = this.facts(t, w, new Set(done.keys()));
+  private doneSet(t: Ticket, w: Workflow): { done: Map<WorkflowStepId, StepDoneAt>; live: Map<WorkflowStepId, string | null> } {
+    const done = new Map<WorkflowStepId, StepDoneAt>();
+    // session 标的 bot_review 是「请不动，跳过」，不是真的 review 过：交给 skips 判断（流程换成总控合的就不认）。
+    let mark: StepDone | null = null;
+    for (const d of this.d.repo.done(t.key)) {
+      if (d.step === "bot_review" && d.source === "session") mark = d;
+      else if (!LIVE_ONLY.includes(d.step)) done.set(d.step, { at: d.doneAt, detail: d.detail });
+    }
+    const { live, skipped } = this.facts(t, w, new Set(done.keys()), mark);
+    for (const [step, s] of skipped) if (!done.has(step) && !live.has(step)) done.set(step, { at: s.at, detail: null, skipped: s.reason });
     const now = this.d.now();
     for (const [step, detail] of live) if (LIVE_ONLY.includes(step)) done.set(step, { at: now, detail });
     // PR 都合了：流程算走完（不记进库：之后再开 PR 的话按实际情况重新算），别卡在处理评论、再请 review 上一直提醒。
@@ -429,20 +568,38 @@ export class WorkflowService {
   markStep(ticketKey: string, step: WorkflowStepId, note: string | null): { ok: true; message: string } | { ok: false; message: string } {
     const eff = this.effective(ticketKey);
     if (!hasStep(eff.workflow, step)) return { ok: false, message: WF().stepNotInWorkflow(step) };
-    if (!SESSION_STEPS.includes(step)) return { ok: false, message: WF().stepAuto(step) };
     const text = note?.trim() || null;
     if (text !== null && text.length > STEP_NOTE_MAX) return { ok: false, message: WF().stepNoteTooLong(STEP_NOTE_MAX) };
+    if (step === "bot_review" && botSkippable(eff.workflow)) return this.skipBotReview(ticketKey, text);
+    if (!SESSION_STEPS.includes(step)) return { ok: false, message: WF().stepAuto(step) };
+    // 「处理意见」不看 CI：改完意见刚 push，CI 正在重跑（BTL-324）。
     // 前面还有 Shipherd 按实际情况判断的步骤没做完（例如 bot 还没 review 就标「处理意见」）：不收，不然那一轮的意见会被跳过。
     const t = this.d.tickets.get(ticketKey);
+    let source = "session";
     if (t) {
       const { done, live } = this.doneSet(t, eff.workflow);
+      if (done.get("bot_review")?.skipped !== undefined && (step === "address_comments" || step === "re_review")) source = MARKED_WITHOUT_BOT;
       const ids = eff.workflow.steps.map((s) => s.id);
-      const blocking = ids.slice(0, ids.indexOf(step)).find((s) => !SESSION_STEPS.includes(s) && !done.has(s) && !live.has(s));
+      const blocking = ids.slice(0, ids.indexOf(step)).find((s) => !SESSION_STEPS.includes(s) && !done.has(s) && !live.has(s) && !(step === "address_comments" && s === "ci_green"));
       if (blocking) return { ok: false, message: WF().stepTooEarly(step, blocking) };
+      // 跳过了 bot review，没有意见要处理：不记，不然 bot 晚来的意见会被这次标的盖过去。
+      if (done.get(step)?.skipped !== undefined) return { ok: true, message: WF().stepSkippedAlready(step) };
     }
-    if (this.d.repo.markDone(ticketKey, step, this.d.now(), "session", text)) this.d.onChange();
+    if (this.d.repo.markDone(ticketKey, step, this.d.now(), source, text)) this.d.onChange();
     void this.evaluate(ticketKey);
     return { ok: true, message: WF().stepDone(step, this.view(ticketKey).current) };
+  }
+
+  /** session 请不动 bot（BTL-324）：交给它请的那一轮，带着原因标成跳过。Shipherd 请成了的要等 bot 回。 */
+  private skipBotReview(ticketKey: string, reason: string | null): { ok: true; message: string } | { ok: false; message: string } {
+    const open = this.prsOf(ticketKey).filter((p) => p.state === "open");
+    const rounds = this.rounds(ticketKey, open, this.d.stages.forTicket(ticketKey));
+    const waiting = open.map((p) => rounds.get(p.id)?.[0]).filter((r) => r?.reviewedAt == null);
+    if (waiting.length === 0 || !waiting.every((r) => r?.status === "asked_session" || r?.status === "failed")) return { ok: false, message: WF().skipNotNow };
+    if (reason === null) return { ok: false, message: WF().skipNeedsReason };
+    if (this.d.repo.markDone(ticketKey, "bot_review", this.d.now(), "session", reason)) this.d.onChange();
+    void this.evaluate(ticketKey);
+    return { ok: true, message: WF().stepSkipped("bot_review", this.view(ticketKey).current) };
   }
 
   // ---------------------------------------------------------------- 判断、提醒、请 bot
@@ -481,8 +638,16 @@ export class WorkflowService {
       this.withdrawNotice(ticketKey);
       return;
     }
+    if (this.flowUnsure(t)) {
+      // 这次没读出仓库，不知道该按哪份流程：什么都不动，等下次读出来再判断。不然提醒会撤回又重发，老 ticket 也会被当成动了。
+      this.d.log(`workflow: ${ticketKey}: repo identity not readable now, evaluation skipped`);
+      return;
+    }
     const w = this.effective(ticketKey).workflow;
-    if (hasStep(w, "bot_review") || hasStep(w, "re_review")) await this.confirmBots(t);
+    if (hasStep(w, "bot_review") || hasStep(w, "re_review")) {
+      await this.confirmBots(t);
+      this.dropOutdated(t);
+    }
     const now = this.d.now();
     const { done, live } = this.doneSet(t, w);
     let changed = false;
@@ -493,12 +658,19 @@ export class WorkflowService {
         changed = true;
       }
     }
-    const { current } = progressOf(w, done);
+    let { current } = progressOf(w, done);
     const quiet = this.stayQuiet(ticketKey, current);
     const asked = !quiet && (current === "bot_review" || current === "re_review") ? await this.askBot(t, w, current) : false;
-    if (changed || asked) this.d.onChange();
-    // 验收条件是用户新加的要求：默认流程上线前的老 ticket 缺证据也要说。
-    if (!quiet || this.evidenceNotice(t, current) !== null) this.notify(t, w, current);
+    // 没请成的当场就跳过了：提醒按跳过以后的那一步说。
+    if (asked) current = progressOf(w, this.doneSet(t, w).done).current;
+    const moved = this.lastCurrent.has(ticketKey) && this.lastCurrent.get(ticketKey) !== current;
+    this.lastCurrent.set(ticketKey, current);
+    if (changed || asked || moved) this.d.onChange();
+    // 验收条件是用户新加的要求：默认流程上线前的老 ticket 缺证据也要说；交齐了就撤回，之后又缺才会再说一遍。
+    // 老 ticket 停在哪一步都不往下走，所以不看走到哪，CI 过了就说。
+    if (!quiet) this.notify(t, w, current);
+    else if (this.evidenceNotice(t, live.has("ci_green") ? null : current) !== null) this.notify(t, w, live.has("ci_green") ? null : current);
+    else this.withdrawSessionNotice(ticketKey);
   }
 
   /** 默认流程上线前就有的 ticket（BTL-320）：停在原来那一步时不提醒、不请 bot；走到别的步骤以后照常。设了某一层流程的不受影响。 */
@@ -685,6 +857,7 @@ export class WorkflowService {
 
   private botInstruction(t: Ticket, w: Workflow, step: WorkflowStep): string {
     const s = WF();
+    const skip = step.id === "bot_review" && botSkippable(w) ? `\n${s.botSkipHint}` : "";
     const bot = botOf(step);
     const open = this.prsOf(t.key).filter((p) => p.state === "open");
     const reqs = this.d.repo.botRequests(t.key).filter((r) => open.some((p) => p.id === r.prId));
@@ -701,7 +874,7 @@ export class WorkflowService {
         continue;
       }
       if (last.status === "failed") out.push(s.botFailed(bot, last.error ?? "", cmds));
-      else if (last.status === "asked_session") out.push(last.error === OFF_SWITCH ? s.botAskSessionOff(bot, cmds) : s.botAskSession(bot, cmds));
+      else if (last.status === "asked_session") out.push(`${last.error === OFF_SWITCH ? s.botAskSessionOff(bot, cmds) : s.botAskSession(bot, cmds)}${skip}`);
       else if (step.id === "re_review") out.push(s.reReviewAsked(bot, last.round - 1, max));
       else out.push(s.botAsked(bot));
     }
@@ -738,8 +911,11 @@ export class WorkflowService {
   /** 开 PR 之前：排在 open_pr 前面的步骤都做完，draft 要带 --draft。 */
   prCreate(i: { ticketKey: string; draft: boolean }): string | null {
     const t = this.d.tickets.get(i.ticketKey);
-    const eff = t ? this.effective(i.ticketKey) : null;
-    if (!t || !eff || !hasStep(eff.workflow, "open_pr")) return null;
+    if (!t) return null;
+    const unread = this.layerUnread(t);
+    if (unread !== null) return unread;
+    const eff = this.effective(i.ticketKey);
+    if (!hasStep(eff.workflow, "open_pr")) return null;
     const w = eff.workflow;
     const { done, live } = this.doneSet(t, w);
     const have = new Set<WorkflowStepId>([...done.keys(), ...live.keys()]);

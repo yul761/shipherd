@@ -144,9 +144,11 @@ describe("RepoIdentity", () => {
     const id = new RepoIdentity({ git: () => { if (fail) throw new Error("timeout"); return null; }, upstreamGit: () => null, exists: (p) => !p.startsWith("/gone") });
     expect(id.remoteSlugsOf("/a")).toEqual([]);
     expect(id.remotesKnown("/a")).toBe(false);
+    expect(id.originKnown("/a")).toBe(false);
     fail = false;
     expect(id.remoteSlugsOf("/a")).toEqual([]);
     expect(id.remotesKnown("/a")).toBe(true);
+    expect(id.originKnown("/a")).toBe(true);
     expect(id.remoteSlugsOf("/gone")).toEqual([]);
     expect(id.remotesKnown("/gone")).toBe(false);
   });
