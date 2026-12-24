@@ -478,6 +478,19 @@ export const test = base.extend<{ e2eCleanup: Tracker; makeSandbox: (opts?: Sand
 export { expect };
 
 /**
+ * 设置 › 工作流程：全局一层设成「快速」预设（写完 → 开 PR → CI 绿 → 总控合并，没有自审）。
+ * 什么都不设时是默认流程（BTL-320），由用户合；要总控合、或不要求自审的测试先调这个。
+ */
+export async function setGlobalFastWorkflow(page: Page): Promise<void> {
+  await openSettingsTab(page, "workflow");
+  await page.getByTestId("workflow-add").click();
+  const editor = page.getByTestId("workflow-editor");
+  await expect(editor.getByTestId("workflow-preset-fast")).toHaveClass(/active/);
+  await editor.getByTestId("workflow-save").click();
+  await expect(page.getByTestId("workflow-settings").getByRole("status")).toHaveText(S.workflow.saved);
+}
+
+/**
  * 页面上面的 tab（ticket、feature、总控页）：名字开头是 name 的那个（后面跟着数量和记号）。
  * tab 永远有一个选中，页面记着上次停在哪个；openTab 已选中就不点，点完等它选中。
  */

@@ -4,8 +4,9 @@ import { existsSync, readdirSync, readFileSync, rmSync, watch, writeFileSync } f
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { M } from "../src/main/strings";
+import { WF } from "../src/main/workflow/strings";
 import { S } from "../src/renderer/src/strings";
-import { completeWizard, expect, makeGitRepo, terminalText, test, type Sandbox, newButton, openTicketTab } from "./fixtures";
+import { completeWizard, expect, FAKE_GH_ORIGIN, makeGitRepo, openTab, setGlobalFastWorkflow, terminalText, test, unsupportedGhCalls, type Sandbox, newButton, openTicketTab } from "./fixtures";
 
 /** 在当前显示的终端里输入一行并回车。 */
 async function typeLine(page: Page, line: string): Promise<void> {
@@ -36,15 +37,16 @@ function db(s: Sandbox): DatabaseSync {
 const squash = (t: string) => t.replace(/\s+/g, "");
 
 /**
- * 设计文档 2026-11-04（合并总控）：两个 ticket 在同一个仓库里改了同一行 → DMS-2 占着合并 → DMS-1 合并被 gate 拦下（等 DMS-2）
- * → 「现在」页的“最近合并”有这条 → DMS-2 真的合进 main 后，停着的 DMS-1 收到“已经合完” → 再合是 rebase 提醒
+ * 设计文档 2026-11-04（合并总控）：两个 ticket 在同一个仓库里改了同一行 → 默认流程下 DMS-1 的 session 自己合被拦（BTL-320：用户合）
+ * → 工作流程设成总控合（「快速」），DMS-1 的 PR CI 绿 → DMS-2 占着合并 → epic 总控合 DMS-1 被 gate 拦下（等 DMS-2）
+ * → 「现在」页的“最近合并”有这条 → DMS-2 真的合进 main 后，停着的总控收到“已经合完” → 再合是 rebase 提醒
  * → 不审核的命令不发请求 → Shipherd 不在时立即放行。
  */
 test("merge coordinator: a conflicting merge waits for the holder, is told when it merges, then is asked to rebase", async ({ makeSandbox, launch }) => {
   // /fake-run 用 Git Bash 执行带 Windows 路径的命令、gate 的引号解析和 Git Bash 的不一样：Windows 上还没验证过。
   test.skip(process.platform === "win32", "not verified on Windows yet: /fake-run passes Windows paths through Git Bash and the gate's command parser");
-  const s = makeSandbox();
-  // 刚在 DMS-1 的终端里打过字：通知默认要等用户 30 秒没打字才贴，这里调短。
+  const s = makeSandbox({ gh: { branches: {}, prs: {} } });
+  // 刚在终端里打过字：通知默认要等用户 30 秒没打字才贴，这里调短。
   s.env = { SHIPHERD_GATE_CHECK_MS: "500", SHIPHERD_GATE_TYPING_QUIET_MS: "1000" };
   const fakeLog = () => (existsSync(s.fakeLog) ? readFileSync(s.fakeLog, "utf8") : "");
   const gateDir = join(s.shipherdHome, "gate");
@@ -55,7 +57,8 @@ test("merge coordinator: a conflicting merge waits for the holder, is told when 
   // 1. feature 下两个只用 backend 的 ticket（worktree 方式）。
   const shop = join(s.dir, "shop");
   makeGitRepo(join(shop, "frontend"));
-  makeGitRepo(join(shop, "backend"));
+  // backend 带 GitHub 的 origin（https 关着，不连网）：DMS-1 的 PR 按它认。
+  makeGitRepo(join(shop, "backend"), FAKE_GH_ORIGIN);
   await (await newButton(page, "newFeature")).click();
   await page.getByLabel(S.featureName, { exact: true }).fill("checkout");
   const dir = page.getByRole("textbox", { name: `${S.repo} ${S.pick}`, exact: true });
@@ -68,7 +71,7 @@ test("merge coordinator: a conflicting merge waits for the holder, is told when 
   await page.locator(".feature-link").getByRole("button", { name: "checkout", exact: true }).click();
   await newBackendTicket(page, "DMS-2");
 
-  const d = db(s);
+  let d = db(s);
   const repos = d.prepare("SELECT ticket_key, repo_path, branch, worktree_path FROM ticket_repos ORDER BY ticket_key").all() as {
     ticket_key: string; repo_path: string; branch: string; worktree_path: string;
   }[];
@@ -76,6 +79,7 @@ test("merge coordinator: a conflicting merge waits for the holder, is told when 
   const [one, two] = repos;
   const backend = one.repo_path;
   expect(two.repo_path).toBe(backend);
+  d.close();
 
   // 2. 两个 worktree 改 README.md 的同一行并提交。
   for (const r of repos) {
@@ -83,20 +87,60 @@ test("merge coordinator: a conflicting merge waits for the holder, is told when 
     git(r.worktree_path, "commit", "-q", "-am", `${r.ticket_key} edits the readme`);
   }
 
-  // 3. DMS-2 拿着合并占位（本地合并进 main）。
-  d.prepare("INSERT INTO merge_holds (repo_path, branch, target, kind, pr_url, session_id, ticket_key, created_at) VALUES (?, ?, 'main', 'local', NULL, NULL, 'DMS-2', ?)")
-    .run(backend, two.branch, Date.now());
-  d.close();
+  const mainBefore = git(backend, "rev-parse", "main");
+  const merge = `git -C ${backend} merge ${one.branch}`;
+  const denies = () => fakeLog().split("\n").filter((l) => l.includes(" gate deny "));
+  /** 假 claude 收到过含这句话的输入（经信箱送来的提醒、通知）。 */
+  const received = (part: string) => [...fakeLog().matchAll(/ prompt (.+)$/gm)].some((m) => (JSON.parse(m[1]) as string).includes(part));
+  /** 终端里最后一次「收到：」之后（这一轮回了什么）含这句话：那条输入处理完了，可以输入下一条。 */
+  const answered = (part: string) =>
+    expect
+      .poll(async () => {
+        const t = squash(await terminalText(page));
+        return t.slice(t.lastIndexOf("收到："));
+      })
+      .toContain(squash(part));
 
-  // 4. DMS-1 的 session 里合并：被拦下，理由说等 DMS-2，main 没动。
+  // 3. 默认流程下 ticket session 自己合：被拦（合并由用户来），main 没动。
   await page.locator(".sidebar .feature-tickets .ticket").filter({ hasText: "DMS-1" }).click();
   await openTicketTab(page, "terminal");
   await page.getByRole("button", { name: `+ ${S.newSession}`, exact: true }).click();
   await expect.poll(() => terminalText(page)).toContain("fake claude ready");
-  const mainBefore = git(backend, "rev-parse", "main");
-  const merge = `git -C ${backend} merge ${one.branch}`;
   await typeLine(page, `/fake-run ${merge}`);
-  await expect.poll(fakeLog).toMatch(/ gate deny .*DMS-2/);
+  await expect.poll(() => denies().length).toBe(1);
+  expect(denies()[0]).toContain(WF().mergeByUser);
+  expect(git(backend, "rev-parse", "main")).toBe(mainBefore);
+
+  // 4. 流程改成总控合，DMS-1 开了 PR、CI 绿：epic 总控被叫醒「可以合」（合并前的步骤都过了）。DMS-2 拿着合并占位（本地合并进 main）。
+  await setGlobalFastWorkflow(page);
+  const url = "https://github.com/acme/app/pull/71";
+  const row = { number: 71, url, state: "OPEN" as const, headRefName: one.branch, createdAt: new Date().toISOString(), mergedAt: null, closedAt: null };
+  s.setGh({
+    branches: { [one.branch]: [row] },
+    prs: {
+      [url]: {
+        ...row, baseRefName: "main", isDraft: false, reviewDecision: "", headRefOid: git(backend, "rev-parse", one.branch), author: { login: "dev" },
+        reviews: [], comments: [], commits: [], statusCheckRollup: [{ __typename: "StatusContext", context: "test", state: "SUCCESS", targetUrl: "" }],
+      },
+    },
+  });
+  await page.locator(".sidebar .feature-tickets .ticket").filter({ hasText: "DMS-1" }).click();
+  await page.locator(".feature-link").getByRole("button", { name: "checkout", exact: true }).click();
+  await openTab(page, S.lay.tabControl);
+  await page.locator(".feature-page").getByRole("button", { name: `+ ${S.newCoordinator}`, exact: true }).click();
+  await expect.poll(() => terminalText(page)).toContain("fake claude ready");
+  await expect.poll(() => received("PR #71 CI 全绿"), { timeout: 60_000 }).toBe(true);
+  await answered("可以合");
+
+  d = db(s);
+  d.prepare("INSERT INTO merge_holds (repo_path, branch, target, kind, pr_url, session_id, ticket_key, created_at) VALUES (?, ?, 'main', 'local', NULL, NULL, 'DMS-2', ?)")
+    .run(backend, two.branch, Date.now());
+  d.close();
+
+  // 总控合 DMS-1：被拦下，理由说等 DMS-2，main 没动。
+  await typeLine(page, `/fake-run ${merge}`);
+  await expect.poll(() => denies().length).toBe(2);
+  expect(denies()[1]).toContain("DMS-2");
   await expect.poll(() => terminalText(page)).toContain("denied:");
   expect(git(backend, "rev-parse", "main")).toBe(mainBefore);
 
@@ -112,26 +156,22 @@ test("merge coordinator: a conflicting merge waits for the holder, is told when 
   await toggle.click();
   await expect(section.locator(".merge-event").filter({ hasText: "DMS-1" }).filter({ hasText: "DMS-2" })).toHaveCount(1);
 
-  // 6. DMS-2 真的合进 main：停着等输入的 DMS-1 收到“已经合完”。
+  // 6. DMS-2 真的合进 main：停着等输入的总控收到“已经合完”。
   await page.locator(".sidebar .feature-tickets .ticket").filter({ hasText: "DMS-1" }).click();
+  await page.locator(".feature-link").getByRole("button", { name: "checkout", exact: true }).click();
+  await openTab(page, S.lay.tabControl);
   await expect.poll(() => terminalText(page)).toContain("denied:");
   git(backend, "merge", "-q", "--ff-only", two.branch);
   // 通知排进信箱、作为输入交给 claude（前面是信箱的说明）：等它这一轮结束（回了“收到”）再输入下一条。
-  await expect
-    .poll(async () => {
-      const t = squash(await terminalText(page));
-      return t.slice(t.lastIndexOf("收到："));
-    })
-    .toContain(squash(M().gateMergedNotice("DMS-2（checkout）")));
+  await answered(M().gateMergedNotice("DMS-2（checkout）"));
 
   // 7. 再合并：这次是 rebase 提醒。同时看着请求目录：审核的命令会写请求文件（第 8 步的对照）。
-  const denies = () => fakeLog().split("\n").filter((l) => l.includes(" gate deny "));
   const seen: string[] = [];
   const watcher = watch(requests, (_e, name) => seen.push(String(name)));
   try {
     await typeLine(page, `/fake-run ${merge}`);
-    await expect.poll(() => denies().length).toBe(2);
-    expect(denies()[1]).toContain("rebase");
+    await expect.poll(() => denies().length).toBe(3);
+    expect(denies()[2]).toContain("rebase");
     await expect.poll(() => seen.length).toBeGreaterThan(0);
     // 等 Shipherd 删掉这次的请求文件、watcher 送完它的事件，再清空。
     await expect.poll(() => readdirSync(requests)).toEqual([]);
@@ -158,4 +198,5 @@ test("merge coordinator: a conflicting merge waits for the holder, is told when 
     return Date.parse(l.split(" ")[0]);
   };
   expect(at(` gate allow ${merge}`) - at(` fake-run ${merge}`)).toBeLessThan(2000);
+  expect(unsupportedGhCalls(s)).toEqual([]);
 });

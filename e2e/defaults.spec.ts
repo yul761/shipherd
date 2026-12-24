@@ -1,5 +1,7 @@
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { M } from "../src/main/strings";
 import { S } from "../src/renderer/src/strings";
 import { completeWizard, expect, FAKE_GH_ORIGIN, ghCalls, makeGitRepo, terminalText, test, unsupportedGhCalls, type FakeGhFixture, newButton, openTicketTab, auditKinds } from "./fixtures";
@@ -48,12 +50,13 @@ function writes(calls: string[][]): string[][] {
 }
 
 /**
- * 工作流 R（总设计第 8 节）：全新安装、什么设置都不改，行为和 2.1.0 一样。一个开着的 PR，CI 因为网络超时挂了，
- * 上面还有一条 Copilot 的行内评论：CI 失败照 2.1.0 送进 session；不重跑 CI，评论不送进 session、不回复、不 resolve，
- * 不改 PR、不贴任何东西，对外动作记录是空的。
+ * 工作流 R（总设计第 8 节）：全新安装、什么设置都不改，不往 GitHub 上写任何东西。一个开着的 PR，CI 因为网络超时挂了，
+ * 上面还有一条 Copilot 的行内评论：CI 失败和评论都送进 session（BTL-320 起评论总是送，和 2.1.0 不同）；不重跑 CI，
+ * 不回复、不 resolve，不改 PR、不贴任何东西，对外动作记录里只有检查更新，
+ * 和一条因为开关关着没做的 CI 重跑（分类现在总是开着）。
  * Windows 上跳过：假 gh 是 sh 包装，resolveGh 只认 gh.exe（Windows 上「对外动作默认全关」由 progress.spec.ts 覆盖）。
  */
-test("a fresh install that changes no settings behaves like 2.1.0 and leaves nothing on GitHub", async ({ makeSandbox, launch }) => {
+test("a fresh install passes CI failures and review comments to the session and leaves nothing on GitHub", async ({ makeSandbox, launch }) => {
   test.skip(process.platform === "win32", "the fake gh is an sh wrapper; resolveGh only accepts gh.exe on Windows");
   const s = makeSandbox({ gh: fixture });
   const repo = makeGitRepo(join(s.dir, "proj", "app"), FAKE_GH_ORIGIN);
@@ -72,10 +75,14 @@ test("a fresh install that changes no settings behaves like 2.1.0 and leaves not
   await page.getByRole("button", { name: `+ ${S.newSession}`, exact: true }).click();
   await expect.poll(() => terminalText(page)).toContain("fake claude ready");
 
-  // 2.1.0 的行为：CI 失败直接送进 session（没有分类，也不重跑）。
+  // CI 失败直接送进 session（没有分类，也不重跑）。
   const failedHead = M().ciFailedNotice(M().ciWherePr(43), SHA.slice(0, 7), [{ name: "test" }]).split("\n")[0];
   const failed = failedHead.slice(failedHead.indexOf("PR #43"), failedHead.indexOf(SHA.slice(0, 7)));
   await expect.poll(() => terminalText(page), { timeout: 90_000 }).toContain(failed);
+  // Copilot 的行内评论也送进 session（按假 claude 收到的输入核对：屏幕上的可能已经滚走）。
+  const delivered = () => [...readFileSync(s.fakeLog, "utf8").matchAll(/ prompt (.+)$/gm)].map((m) => JSON.parse(m[1]) as string).filter((p) => p.includes("Prefer a const here."));
+  await expect.poll(() => delivered().length, { timeout: 90_000 }).toBeGreaterThan(0);
+  expect(delivered()[0]).toContain("src/a.ts:3");
 
   // 评论循环和 CI 分诊都挂在同一轮 PR 读取上（onPrRead），通知送到时它们已经跑过；再等 gh 调用停下来（连续两次采样不变），
   // 自动的东西要做早就做了。失败的 PR 每 5 分钟才再读一次，不等下一轮。
@@ -83,10 +90,16 @@ test("a fresh install that changes no settings behaves like 2.1.0 and leaves not
   await expect.poll(() => { const n = ghCalls(s).length; const same = n === last; last = n; return same; }, { timeout: 30_000, intervals: [2000] }).toBe(true);
   expect(ghCalls(s).some((a) => a[0] === "run" && a[1] === "view" && a.includes("--log-failed"))).toBe(true);
 
-  expect(await terminalText(page)).not.toContain("Prefer a const here.");
   expect(writes(ghCalls(s))).toEqual([]);
   expect(unsupportedGhCalls(s)).toEqual([]);
 
-  // 审计里只有只读的检查更新（BTL-253，唯一默认开的；假 gh 没有 release，记一条没查成），没有任何对外动作。
-  await expect.poll(() => new Set(auditKinds(s))).toEqual(new Set(["update_check"]));
+  // 审计里只有只读的检查更新（BTL-253，唯一默认开的；假 gh 没有 release，记一条没查成），和分类想重跑、开关关着记下的
+  // ci_rerun（skipped）：没有任何做了的对外动作。
+  await expect.poll(() => new Set(auditKinds(s))).toEqual(new Set(["update_check", "ci_rerun"]));
+  const db = new DatabaseSync(join(s.shipherdHome, "app.db"), { readOnly: true });
+  try {
+    expect(db.prepare("SELECT DISTINCT outcome FROM external_action_audit WHERE kind != 'update_check'").all()).toEqual([{ outcome: "skipped" }]);
+  } finally {
+    db.close();
+  }
 });

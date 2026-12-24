@@ -22,8 +22,20 @@ const fakeLog = (s: Sandbox) => (existsSync(s.fakeLog) ? readFileSync(s.fakeLog,
 const prompts = (s: Sandbox) => [...fakeLog(s).matchAll(/ prompt (.+)$/gm)].map((m) => JSON.parse(m[1]) as string);
 /** /clear 换出来的新 session id。 */
 const clearedIds = (s: Sandbox) => [...fakeLog(s).matchAll(/ clear (\S+)$/gm)].map((m) => m[1]);
-/** 输入按种类归一：换新的那句话只留 "resume"，其余原样（/clear 也是一条输入）。 */
-const steps = (s: Sandbox) => prompts(s).map((p) => (p.includes(RESUME) ? "resume" : p));
+/** 默认流程（BTL-320）经信箱给停着的 ticket session 送的提醒里的一句（src/main/workflow/strings.ts 的 noticeHead）。 */
+const REMINDER = "的工作流程：现在是第";
+/** 输入按种类归一：换新的那句话只留 "resume"，工作流程的提醒只留 "reminder"，其余原样（/clear 也是一条输入）。 */
+const steps = (s: Sandbox) => prompts(s).map((p) => (p.includes(RESUME) ? "resume" : p.includes(REMINDER) ? "reminder" : p));
+
+/**
+ * 换新的几步要紧挨着、按顺序：前面这些输入一条不差就是 expected（/handoff 和 /clear 之间不能插任何东西），
+ * 后面只可能再来工作流程的提醒。
+ */
+const sequence = (s: Sandbox, expected: string[]) => {
+  const all = steps(s);
+  return { head: all.slice(0, expected.length), unexpected: all.slice(expected.length).filter((p) => p !== "reminder") };
+};
+const only = (expected: string[]) => ({ head: expected, unexpected: [] });
 
 /** 在当前显示的终端里输入一行并回车。 */
 async function typeLine(page: Page, line: string): Promise<void> {
@@ -122,7 +134,8 @@ for (const { title, judgeDelayMs } of [
     await expect.poll(() => terminalText(page)).toContain("收到：hello");
 
     // 2. /handoff → 收进来 → /clear → 新 id 接上 → 接着做的话，按这个顺序，各一次。
-    await expect.poll(() => steps(s), { timeout: 90_000 }).toEqual(["hello", "/handoff", "/clear", "resume"]);
+    const expected = ["hello", "/handoff", "/clear", "resume"];
+    await expect.poll(() => sequence(s, expected), { timeout: 90_000 }).toEqual(only(expected));
     const cleared = clearedIds(s);
     expect(cleared).toHaveLength(1);
     // 接着做的那句话点名这个 ticket。
@@ -137,7 +150,7 @@ for (const { title, judgeDelayMs } of [
     await expectHandoffStored(page);
     // 新的一段上下文没过阈值：不会再换一次。
     await page.waitForTimeout(2000);
-    expect(steps(s)).toEqual(["hello", "/handoff", "/clear", "resume"]);
+    expect(sequence(s, expected)).toEqual(only(expected));
   });
 });
 
@@ -152,6 +165,8 @@ test("the refresh button works and a draft blocks it", { tag: "@smoke" }, async 
     const first = await openSession(page);
     await typeLine(page, "hello");
     await expect.poll(() => terminalText(page)).toContain("收到：hello");
+    // 第一次停下后工作流程的提醒经信箱送到：等它进来再往下做。
+    await expect.poll(() => steps(s)).toEqual(["hello", "reminder"]);
 
     // 1. 输入框里留了几个字没回车：等"刚打过字"的 1 秒过去，草稿照样挡着，按钮上显示"在忙"，什么都没输入。
     await page.locator(".terminal-wrap:visible .xterm").click();
@@ -161,7 +176,7 @@ test("the refresh button works and a draft blocks it", { tag: "@smoke" }, async 
     await button.click();
     await expect(button).toHaveText(S.refreshRefused.busy);
     await expect(button).toHaveAttribute("title", S.refreshRefused.busy);
-    expect(steps(s)).toEqual(["hello"]);
+    expect(steps(s)).toEqual(["hello", "reminder"]);
 
     // 2. 回车把草稿发出去，再点：这次开始换新，三步都输入了。
     await page.locator(".terminal-wrap:visible .xterm").click();
@@ -172,7 +187,8 @@ test("the refresh button works and a draft blocks it", { tag: "@smoke" }, async 
       await button.click();
       await expect.poll(() => steps(s), { timeout: 2000 }).toContain("/handoff");
     }).toPass({ timeout: 30_000 });
-    await expect.poll(() => steps(s), { timeout: 90_000 }).toEqual(["hello", "half", "/handoff", "/clear", "resume"]);
+    const expected = ["hello", "reminder", "half", "/handoff", "/clear", "resume"];
+    await expect.poll(() => sequence(s, expected), { timeout: 90_000 }).toEqual(only(expected));
     const cleared = clearedIds(s);
     expect(cleared).toHaveLength(1);
     await expect.poll(() => activeSessionId(page)).toBe(cleared[0]);
@@ -275,6 +291,7 @@ test("a refresh reopens the terminal on the default model before /clear (BTL-311
     await expect.poll(() => terminalText(page)).toContain("收到：hello");
     const models = () => [...readFileSync(s.fakeLog, "utf8").matchAll(new RegExp(`interactive-model ${first} (\\S+)`, "g"))].map((m) => m[1]);
     expect(models()).toEqual(["-"]);
+    await expect.poll(() => steps(s)).toEqual(["hello", "reminder"]);
 
     // 开着的终端没带 --model；设了默认模型后换新：先带上模型接着原来的对话重开，再 /handoff、/clear。
     await openSettingsTab(page, "basic");
@@ -286,7 +303,8 @@ test("a refresh reopens the terminal on the default model before /clear (BTL-311
       await refreshButton(page).click();
       await expect.poll(() => steps(s), { timeout: 2000 }).toContain("/handoff");
     }).toPass({ timeout: 30_000 });
-    await expect.poll(() => steps(s), { timeout: 90_000 }).toEqual(["hello", "/handoff", "/clear", "resume"]);
+    const expected = ["hello", "reminder", "/handoff", "/clear", "resume"];
+    await expect.poll(() => sequence(s, expected), { timeout: 90_000 }).toEqual(only(expected));
     expect(models()).toEqual(["-", "sonnet"]);
     await expect.poll(() => terminalText(page)).toContain(RESUME);
   });
