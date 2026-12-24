@@ -15,6 +15,8 @@ export interface BriefSourceDeps {
   headId(sessionId: string): string;
   prs(): TicketPr[];
   evidence(prId: number, slug: string, branch: string | null): number;
+  /** 验收条件逐条对照的结果（BTL-318）；total 为 0 是没写条件。 */
+  dod(ticketKey: string): { met: number; total: number };
   workflow: DailyBriefDeps["workflow"];
 }
 
@@ -62,7 +64,9 @@ export function briefSources(d: BriefSourceDeps): Pick<DailyBriefDeps, "features
       const byUrl = new Map(d.prs().map((p) => [p.url.toLowerCase(), p]));
       return (url) => {
         const p = byUrl.get(url.toLowerCase());
-        return p ? { ci: p.ci, evidence: d.evidence(p.id, p.slug, p.headBranch) } : null;
+        if (!p) return null;
+        const { met, total } = d.dod(p.ticketKey);
+        return { ci: p.ci, evidence: total > 0 ? { met, total } : d.evidence(p.id, p.slug, p.headBranch) };
       };
     },
     workflow: d.workflow,

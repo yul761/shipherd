@@ -2492,6 +2492,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
       headId: (id) => sessions.head(id)?.id ?? id,
       prs: () => ticketPrs.all(),
       evidence: (id, slug, branch) => briefRepo.evidenceCount(id, slug, branch),
+      dod: (key) => dodService.view(key),
       workflow: (key) => workflow.summary(key),
     }),
   });

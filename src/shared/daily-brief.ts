@@ -20,14 +20,16 @@ interface BriefBase {
   target: NowTarget | null;
 }
 
+export type BriefEvidence = number | { met: number; total: number };
+
 /** 要你处理的。 */
 export interface BriefAttention extends BriefBase {
   pr: BriefPr | null;
   turn: Turn;
   since: number;
-  /** 有 PR 时的 CI 和证据；evidence 是 pr_evidence 里的记录条数（BTL-318 以后在这里加对照表）。 */
+  /** 有 PR 时的 CI 和证据；evidence：ticket 有验收条件时是几条有证据（BTL-318），没有时是 pr_evidence 里的记录条数。 */
   ci: WatchedPr["ci"] | null;
-  evidence: number | null;
+  evidence: BriefEvidence | null;
 }
 
 /** 昨天（这个时间窗里）做完的。 */

@@ -1,3 +1,4 @@
+import type { BriefEvidence } from "../../shared/daily-brief";
 // 每日简报的拼装（BTL-319）。纯函数：取数在 brief-service.ts。
 import { BRIEF_KEEP_DAYS, type BriefAttention, type BriefDoing, type BriefDone, type BriefPr, type BriefUnattended, type DailyBrief } from "../../shared/daily-brief";
 import { turnRank, type Turn, type TurnItem } from "../../shared/turn";
@@ -43,7 +44,7 @@ export interface BriefInput {
   merged: (BriefPr & { ticketKey: string; mergedAt: number })[];
   /** 开着的 session 的 head。 */
   sessions: { sessionId: string; ticketKey: string | null; featureId: number | null; title: string | null; lastActivityAt: number }[];
-  prInfo(url: string): { ci: WatchedPr["ci"]; evidence: number } | null;
+  prInfo(url: string): { ci: WatchedPr["ci"]; evidence: BriefEvidence } | null;
   workflow(ticketKey: string): { current: WorkflowStepId | null; done: number; total: number } | null;
   /** 今天已经存下的那份（重算时接着它）。 */
   current?: DailyBrief | null;
