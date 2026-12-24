@@ -48,8 +48,6 @@ export interface ControlHandlerDeps {
   activityOutput?: (sessionId: string) => Promise<string>;
   /** end_session：关掉终端，和用户在界面上点 × 一样（pty.kill；session 留在列表里，之后能恢复）。 */
   kill: (termId: string) => void;
-  /** end_session 结束一个休眠着的 session（WS-M B）：不再算休眠、不再自动唤醒，留下的 watcher 放开，等待标记清掉。 */
-  endHibernated?: (headId: string) => void;
   /** refresh_session（计划 16）：先同步 precheck，能开始就在后台换新，不等它跑完。不给就拒绝。 */
   refresher?: Pick<SessionRefresher, "precheck" | "refresh">;
   /** 屏幕上有权限确认或启动对话框（PtyManager.screenNeedsUser）：这时不能结束。 */
@@ -221,8 +219,6 @@ export function controlHandler(d: ControlHandlerDeps): (req: ControlRequest, met
     repo: s.coordinator ? M().ctlCoordinator : t ? repoNameOf(t, s.repoId) : null,
     firstPrompt: s.firstPrompt,
     running,
-    // 休眠着（WS-M B）：进程被 Shipherd 结束了，不占内存；有消息时自动唤醒，不要了就 end_session。
-    hibernated: !running && !!s.hibernatedAt,
     waitingForInput: s.waitingForInput,
     lastActivityAt: s.lastActivityAt ? new Date(s.lastActivityAt).toISOString() : null,
     startedByCoordinator: s.spawnedBy !== null,
@@ -272,12 +268,6 @@ export function controlHandler(d: ControlHandlerDeps): (req: ControlRequest, met
     const self = req.from ? (d.sessions.head(req.from)?.id ?? req.from) : null;
     if (!h || !belongs(h) || h.id === self) return fail(M().ctlNoSuchSession(req.session));
     const termId = d.sessionService.termIdOf(h.id);
-    if (!termId && h.hibernatedAt && d.endHibernated) {
-      // 休眠着的：进程早就结束了，这里只是让它不再占上限、不再自动唤醒。
-      d.endHibernated(h.id);
-      d.log?.(`end_session ${h.id} (hibernated) by ${req.from ?? "?"}: ${req.reason.replace(/\s+/g, " ").trim()}`);
-      return ok({ ended: true });
-    }
     if (!termId) return fail(M().ctlSessionNotRunning(h.id));
     // 监控还没看到（刚开的终端）也当作在忙：看不准就不关。
     const refusal = endSessionRefusal(h.id, { kind: d.activity?.(h.id)?.kind ?? null, waitingForInput: h.waitingForInput, screenNeedsUser: () => d.screenNeedsUser(termId) });

@@ -34,7 +34,7 @@ const ask = (id: number, sessionId: string, over: Partial<InboxItem> = {}): Inbo
 
 function fakeDeps(over: Partial<TurnServiceDeps> = {}): TurnServiceDeps {
   return {
-    tickets: () => [], features: () => [], hibernatedHeads: () => [], coordinators: () => [],
+    tickets: () => [], features: () => [], coordinators: () => [],
     head: (id) => ({ id }) as never, prs: () => [], prRow: () => null, recipient: () => ({ ok: false, reason: "no_session" }),
     activity: () => null, lastReplyAt: () => null, needsYou: () => ({ reasons: new Map(), categories: new Map() }), decisions: () => [],
     lastReport: () => null, refreshing: () => false, mergeQueued: () => false, risk: () => null, ciUndelivered: () => [],
@@ -91,16 +91,16 @@ describe("TurnService.board", () => {
     expect(s.board(null).items[0].turn).toEqual({ owner: "you", kind: "unattended", why: "ci_failing", canSend: false, sessionId: "s1" });
   });
 
-  it("a hibernated or wake-failed pusher is not fixing anything, whatever was delivered to it", () => {
+  it("a wake-failed pusher is not fixing anything, whatever was delivered to it", () => {
     const delivered = row({ deliveredKey: "abc:failing", deliveredAt: 500, deliveredTo: "s1" });
-    for (const state of [{ hibernatedAt: 600 }, { wakeError: "boom" }]) {
+    for (const state of [{ wakeError: "boom" }]) {
       const s = new TurnService(failingPr({ prRow: () => delivered, head: (id) => ({ id, ...state }) as never, lastReplyAt: () => null }));
       expect(s.board(null).items[0].turn, JSON.stringify(state)).toMatchObject({ owner: "you", kind: "unattended", why: "ci_failing" });
     }
     const human = { login: "amy", state: "changes_requested" as const, at: 1, bot: false };
     const reviewed = new TurnService(failingPr({
       prs: () => [watched({ ci: "passing" })], prRow: () => row({ ci: "passing", reviewers: [human] }),
-      head: (id) => ({ id, hibernatedAt: 600 }) as never, lastReplyAt: () => null,
+      head: (id) => ({ id, wakeError: "boom" }) as never, lastReplyAt: () => null,
       comments: { deliveredAt: () => 500, sendable: () => true, sendAll: vi.fn(async () => 1) },
     }));
     expect(reviewed.board(null).items[0].turn).toMatchObject({ owner: "you", kind: "unattended", why: "changes_requested", canSend: true });

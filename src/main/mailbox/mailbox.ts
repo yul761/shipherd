@@ -14,7 +14,6 @@ import type { DeliveryCheck } from "../sessions/delivery-guard";
 import type { DeliverResult } from "../sessions/pty-manager";
 import { perfTick } from "../diag/perf-stats";
 import { M } from "../strings";
-import { wakesUrgently } from "./wake";
 
 /** 送到之后这么久没回复就不再等。 */
 export const REPLY_WAIT_MS = 24 * 3600_000;
@@ -149,8 +148,6 @@ export interface MailboxDeps {
    * 同一个判断（isControllerOf），方向反过来。它在等用户回答时这些也送进去，注明不是用户的回答。没接时都不算。
    */
   fromSubordinate?(m: SessionMessage, headId: string): boolean;
-  /** 这个 session（head）休眠着（终端是 Shipherd 为了省内存关的）。没接时都算关着。 */
-  hibernated?(headId: string): boolean;
   deliver(termId: string, text: string, recheck: () => boolean): Promise<DeliverResult>;
   /** 叫停：现在能不能按 Esc（在忙、屏幕上没有要用户回答的对话框、用户没在打字、没有草稿）。 */
   canInterrupt(termId: string): boolean;
@@ -181,12 +178,8 @@ export interface MailboxDeps {
    * 答案是总控写的原文，by 是总控的名字。
    */
   coordinatorAnswered?(headId: string, o: { asks: number[]; answer: string; by: string; queuedAt: number }): void;
-  /**
-   * 目标没开着终端、排着的不只是约定广播：休眠着的就叫它醒（醒来停下时 stopped 再送）；真关了的什么都不做，下次打开再送。
-   * 约定广播不为它叫醒谁。urgent：排着的里有它自己的总控直接发的指示（fromController）、用户的话、答案（wakesUrgently，BTL-290）。
-   * byUser：用户在界面上点了「现在送」（deliverNow）：按用户点开叫醒（总控复核 2），排着的是什么都叫。
-   */
-  wake?(headId: string, o: { urgent: boolean; byUser?: boolean }): void;
+  /** 目标没开着终端、排着的里有该叫醒它的（约定广播不为它叫醒谁）：能在后台恢复就恢复，不然下次打开再送。 */
+  wake?(headId: string): void;
   /**
    * 寄给这个地址（原来写的收件人 id）的总控角色现在是谁担着（新开的全局总控、同一个 epic 新开的总控）；它不是总控、
    * 或者现任就是它，返回 null（BTL-279、BTL-313）。跟着角色走的消息改投给现任：不然用户换了一个总控对话，
@@ -234,7 +227,7 @@ export interface MailboxDiagRow {
   to: string;
   /** 现在的收件人（按 head 链找到的最新一个）。 */
   head: string;
-  /** 排着的：收件人现在跑在哪个终端（null = 关着、休眠着）。 */
+  /** 排着的：收件人现在跑在哪个终端（null = 关着）。 */
   term: string | null;
   status: SessionMessage["status"];
   via: SessionMessage["via"];
@@ -265,7 +258,7 @@ const EXPECTS_REPLY: ReadonlySet<MessageKind> = new Set(["instruction", "shipher
 /**
  * 排给这个 head 的（收件人现在的 head 是它的），先排的在前（BTL-305）。信箱自己和 index.ts 里按 head 看信（叫醒、恢复、
  * 等着回执的发件人）都用这一个：先看排着的有哪些收件人（只走 (status, to_session) 索引），挑出 head 是它的，再按这几个 id 读正文。
- * 原来每处都把全部排着的读出来再按 head 过滤，几十个休眠的 head × 几百条，每个 tick 一两秒。
+ * 原来每处都把全部排着的读出来再按 head 过滤，几十个关着的 head × 几百条，每个 tick 一两秒。
  * recipients：同一段同步代码里已经读过的收件人（tick 派发各个 flush 时共用一份）；不给就现读。
  */
 export function queuedForHead(
@@ -322,18 +315,18 @@ export class Mailbox {
     this.handlers.set(prefix, fn);
   }
 
-  /** 这条该改投给谁（head）；不用改投为 null。只交给开着或休眠着的，免得在两个关着的之间来回改投。 */
+  /** 这条该改投给谁（head）；不用改投为 null。只交给开着的，免得在两个关着的之间来回改投。 */
   private successorOf(kind: string, to: string, memo: Map<string, string | null> | null = null): string | null {
     if (STAYS_PUT.has(kind)) return null;
     try {
       const head = this.headOf(to);
-      // 回答留给提问的对话：它开着或休眠着（会被叫醒）就不挪。
-      if (kind === "answer" && (this.d.termOf(head) !== null || this.d.hibernated?.(head))) return null;
+      // 回答留给提问的对话：它开着就不挪。
+      if (kind === "answer" && this.d.termOf(head) !== null) return null;
       const known = memo?.get(to);
       if (known !== undefined) return known;
       const found = this.d.successor?.(to) ?? null;
       const next = found === null ? null : this.headOf(found);
-      const result = next === null || next === head || (this.d.termOf(next) === null && !this.d.hibernated?.(next)) ? null : next;
+      const result = next === null || next === head || this.d.termOf(next) === null ? null : next;
       memo?.set(to, result);
       return result;
     } catch (e) {
@@ -504,7 +497,7 @@ export class Mailbox {
    */
   private block(head: string, list: SessionMessage[], reason: MailboxBlockReason, tried = false): void {
     if (list.length === 0) return;
-    // 原因没变的不写库（BTL-305）：list 是这一刻刚从库里读的，原因一样的 setBlocked 本来也不会改。休眠着、关着的 head
+    // 原因没变的不写库（BTL-305）：list 是这一刻刚从库里读的，原因一样的 setBlocked 本来也不会改。关着的 head
     // 每个 tick 都照样挡着，几百条排着的原来每条一次 UPDATE。setBlocked 自己还会再按库里的原因比一次。
     const stale = list.filter((m) => m.blockedReason !== reason);
     if (stale.length === 0 && !tried) return;
@@ -578,7 +571,7 @@ export class Mailbox {
   /**
    * 排给这个 head 的，按排进来的先后；换新以后的「接着做」排最前：新上下文先 recall，再看换新期间来的。
    * 只读它自己的（BTL-305）：先看排着的有哪些收件人（只走索引），挑出现在的 head 是它的，再按这几个 id 读。
-   * 原来每个 head 都把全部排着的读一遍，几十个休眠的 head × 几百条，每个 tick 一两秒。
+   * 原来每个 head 都把全部排着的读一遍，几十个关着的 head × 几百条，每个 tick 一两秒。
    */
   private queuedFor(headId: string): SessionMessage[] {
     const mine = queuedForHead(this.d.repo, (id) => this.headOf(id), headId, this.recipientsMemo ?? undefined);
@@ -837,24 +830,23 @@ export class Mailbox {
 
   /**
    * 直接输入：目标停着、guard 让送时，把它排队的消息合成一段贴进去。在忙、关着、guard 不让时什么都不做（消息留着，hook 或下一次再送）。
-   * 永不 reject。byUser：用户点了「现在送」（deliverNow），要叫醒时按用户点开叫。
+   * 永不 reject。
    */
-  async flush(sessionId: string, o: { byUser?: boolean } = {}): Promise<void> {
+  async flush(sessionId: string): Promise<void> {
     const head = this.headOf(sessionId);
     const { takers, kept } = this.handOver(head, this.queuedFor(head));
-    await this.flushOwn(head, kept, o);
+    await this.flushOwn(head, kept);
     // 改投的那几条放到最后再送（BTL-279 review）：往接手的里贴最多要一分钟，等完再按之前读的状态挡 head、叫醒它就过时了。
-    for (const next of takers) await this.flushOwn(next, this.queuedFor(next), {});
+    for (const next of takers) await this.flushOwn(next, this.queuedFor(next));
   }
 
-  private async flushOwn(head: string, mine: SessionMessage[], o: { byUser?: boolean }): Promise<void> {
+  private async flushOwn(head: string, mine: SessionMessage[]): Promise<void> {
     const term = this.d.termOf(head);
     if (term === null) {
       const queued = mine;
       if (queued.length > 0) {
-        this.block(head, queued, this.d.hibernated?.(head) ? "hibernated" : "closed");
-        const urgent = queued.some((m) => wakesUrgently(m, (x) => this.fromController(x, head)));
-        if (this.d.wake && (o.byUser || queued.some(wakesTarget))) this.d.wake(head, { urgent, ...(o.byUser && { byUser: true }) });
+        this.block(head, queued, "closed");
+        if (queued.some(wakesTarget)) this.d.wake?.(head);
       }
       return;
     }
@@ -947,12 +939,12 @@ export class Mailbox {
     const head = this.headOf(m.toSession);
     const term = this.d.termOf(head);
     if (term === null) {
-      await this.flush(head, { byUser: true });
+      await this.flush(head);
       // flush 可能把它改投给了接替的那个、而且送进去了（BTL-279 review）：按它现在的状态回答。
       const after = this.d.repo.get(id);
       if (after && after.status !== "queued") return { delivered: true, reason: null };
       if (after && this.headOf(after.toSession) !== head) return { delivered: false, reason: after.blockedReason };
-      return { delivered: false, reason: this.d.hibernated?.(head) ? "hibernated" : "closed" };
+      return { delivered: false, reason: "closed" };
     }
     if (this.inputting.has(term)) return { delivered: false, reason: this.inFlight.has(id) ? "delivering" : "auto_input" };
     const o = { answer: true, force: true };
@@ -1144,7 +1136,7 @@ export class Mailbox {
       // 各送各的（BTL-279）：一个 session 的输入框一直没就绪（deliver 最多等 1 分钟）不能拖住别的 session。
       // 上一次 tick 还在给它贴的，flush 里 inputting 会挡住，不会贴两次。
       // flush 本应永不 reject；万一哪个抛了，别的 head 照送，查回复、回执这一拍也照做（BTL-279 second review）。
-      // 每个 head 的同步部分各记一次（BTL-299：Windows 上每个休眠的 session 每轮约 50ms，要知道是不是这里）。
+      // 每个 head 的同步部分各记一次（BTL-299：Windows 上每个关着的 session 每轮约 50ms，要知道是不是这里）。
       let heads: Set<string>;
       let list: string[];
       let flushing: Promise<void>[];
@@ -1179,7 +1171,7 @@ export class Mailbox {
    *   不看一眼的话，要等下一条消息排进来才校正，【回复】一直回不来。
    * - 记录说在等输入、可从送到以后一直没停下过（复核：那一轮的 UserPromptSubmit 和 Stop 都丢了，记录停在贴之前的「在等」，
    *   guard 不会去校正它）：transcript 显示那一轮已经结束了，就直接查回复（checkReplies 只认送到以后的回复）。
-   * 只看开着的：guard 对关着的会去叫醒休眠的，不能为了查回复叫醒它。有排队消息的 flush 已经过过 guard，只跳过第一种。
+   * 只看开着的。有排队消息的 flush 已经过过 guard，只跳过第一种。
    * 节奏（复核建议 4）：送到后 PROBE_DENSE_MS 之内每个 tick 都看，之后间隔从 PROBE_FIRST_GAP_MS 起翻倍，最长 PROBE_MAX_GAP_MS。
    */
   private probeAwaiting(flushed: Set<string>): void {

@@ -49,10 +49,6 @@ export const IPC = {
   sessionsCloseIdle: "sessions:closeIdle",
   /** 隐藏列表里的「全部删除」（BTL-190 第 8 点）：删掉这些隐藏的 session 行，返回删掉的个数。transcript 不动。 */
   sessionsDeleteHidden: "sessions:deleteHidden",
-  /** 「钉住」（WS-M B）：钉住的 session 不休眠、不降优先级。 */
-  sessionsPin: "sessions:pin",
-  /** 唤醒一个休眠的 session（--resume），等到它起来或者失败；返回 WakeResult。 */
-  sessionsWake: "sessions:wake",
   sessionOpenFix: "sessions:openFix",
   /** session 撞限后「换下一个模型继续」（BTL-312）：结束终端，用 --resume + --model 接着。 */
   sessionsSwitchModel: "sessions:switchModel",
@@ -63,7 +59,6 @@ export const IPC = {
   usageSummary: "usage:summary",
   ptyKill: "pty:kill",
   /** 终端出现在屏幕上 / 不在了（WS-M D、E）。 */
-  ptyVisible: "pty:visible",
   /** 渲染进程要一条直连终端宿主的 MessagePort（BTL-300）；主进程用 webContents.postMessage("term:port") 回。 */
   termPortRequest: "term:port-request",
   /** 性能诊断（BTL-242）：渲染进程每分钟报一次 long task；快照给 e2e 测量；导出写一份诊断文件。 */
@@ -189,7 +184,7 @@ export const INVOKE_CHANNELS: readonly string[] = [
   IPC.featuresList, IPC.featuresCreate, IPC.featuresRename, IPC.featuresAddRepo, IPC.featuresRemoveRepo, IPC.featuresArchive,
   IPC.featuresSummaryRun, IPC.featuresArchived, IPC.featuresUnarchive, IPC.featuresOpenSession, IPC.reposScan, IPC.ticketsRecheckCleanup,
   IPC.shipherdView, IPC.dailyBrief, IPC.shipherdOpenSession, IPC.messagesList,
-  IPC.sessionsOpen, IPC.sessionsUnclaimed, IPC.sessionsUnclaimedCount, IPC.sessionsClaim, IPC.sessionsDismiss, IPC.sessionsHide, IPC.sessionsUnhide, IPC.sessionsRefresh, IPC.sessionsCloseIdle, IPC.sessionsDeleteHidden, IPC.sessionsPin, IPC.sessionsWake, IPC.sessionOpenFix, IPC.activityDismiss, IPC.usageSummary,
+  IPC.sessionsOpen, IPC.sessionsUnclaimed, IPC.sessionsUnclaimedCount, IPC.sessionsClaim, IPC.sessionsDismiss, IPC.sessionsHide, IPC.sessionsUnhide, IPC.sessionsRefresh, IPC.sessionsCloseIdle, IPC.sessionsDeleteHidden, IPC.sessionOpenFix, IPC.activityDismiss, IPC.usageSummary,
   IPC.ptyKill, IPC.healthGet, IPC.healthInstallHooks, IPC.healthUninstallHooks, IPC.dialogPickDir,
   IPC.mergeEvents, IPC.prWatchList, IPC.prStages, IPC.prOpen, IPC.linkOpen,
 
@@ -225,7 +220,7 @@ export const CORE_PORT_REQUEST = "core:port-request";
 export const CORE_PORT = "core:port";
 export const CORE_DOWN = "core:down";
 
-export const SEND_CHANNELS: readonly string[] = [IPC.ptyVisible, IPC.termPortRequest, IPC.diagRenderer];
+export const SEND_CHANNELS: readonly string[] = [IPC.termPortRequest, IPC.diagRenderer];
 /** 只有主进程收的 send（BTL-310）：终端宿主由主进程管，要宿主的 port 得问主进程，不能走核心的 port。 */
 export const MAIN_ONLY_SEND: readonly string[] = [IPC.termPortRequest];
 /** 主进程 → 渲染进程。 */

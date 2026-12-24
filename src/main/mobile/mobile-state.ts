@@ -19,9 +19,8 @@ export function openQuestions<T extends Pick<InboxItemView, "kind" | "answer">>(
   return items.filter((d) => d.kind === "decision" && d.answer === null);
 }
 
-/** 行的状态，顺序就是优先级：休眠、要你的（有问题、等确认）、卡住、撞限额、在干活、在换新或排队合并、停着。 */
+/** 行的状态，顺序就是优先级：要你的（有问题、等确认）、卡住、撞限额、在干活、在换新或排队合并、停着。 */
 export function rowStatus(r: NowRow): MobileRowStatus {
-  if (r.hibernated) return "hibernated";
   if (r.decisions > 0) return "needs_you";
   if (r.activity?.stuck === true) return "stuck";
   if (r.needsYou !== null) return "needs_you";

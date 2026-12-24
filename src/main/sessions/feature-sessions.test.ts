@@ -77,7 +77,6 @@ async function setup() {
     shipherdWorkspace,
     shipherdMcpConfig: () => "/mcp/shipherd.json",
     guidePath: (kind, paths) => (guidesAsked.push([kind, paths]), null),
-    hidden: (id) => void retired.push(id),
   });
   return { blocks,
     retired,
@@ -166,16 +165,6 @@ describe("feature coordinator sessions (design 2026-10-26)", () => {
     await service.open({ ticketKey: "SOLO-1", force: true });
     expect(service.featureTerminalCount(feature.id)).toBe(2);
     expect(service.hasFeatureTerminal(feature.id)).toBe(true);
-  });
-
-  it("a hibernated session counts toward the limit but does not block archiving (WS-M B)", async () => {
-    const { service, sessions, spawned, feature } = await setup();
-    const r = await service.open({ ticketKey: "DMS-1" });
-    if (!r.ok) throw new Error("did not open");
-    sessions.setHibernated(r.termId, 5, "idle", null);
-    spawned[0].pty.kill();
-    expect(service.featureTerminalCount(feature.id)).toBe(1);
-    expect(service.hasFeatureTerminal(feature.id)).toBe(false);
   });
 
   it("tells the memory config which feature a ticket session belongs to", async () => {
@@ -526,14 +515,6 @@ describe("the Shipherd 总控 session (BTL-190 5)", () => {
     expect(await service.openShipherd({})).toEqual({ ok: true, termId: "new-1", alreadyOpen: true });
     expect(await service.openShipherd({ sessionId: "old" })).toEqual({ ok: true, termId: "new-1", alreadyOpen: true });
     expect(spawned).toHaveLength(1);
-  });
-
-  it("opening another conversation retires a hibernated Shipherd 总控, so deliveries stop waking it (WS-M B)", async () => {
-    const { service, sessions, shipherdWorkspace, retired } = await setup();
-    sessions.insertIfAbsent({ id: "old", ticketKey: null, cwd: shipherdWorkspace, origin: "shipherd", createdAt: 1, shipherd: true });
-    sessions.setHibernated("old", 5, "idle", null);
-    expect(await service.openShipherd({})).toMatchObject({ ok: true, termId: "new-1" });
-    expect(retired).toEqual(["old"]);
   });
 
   it("resumes its own session and refuses anyone else's", async () => {

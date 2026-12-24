@@ -7,7 +7,7 @@ import type { ProcInfo, ProcTable } from "./proc-table";
  *   不用打开进程，没权限的进程也有（Win32_Process 读的也是这份数据）；
  * - 命令行：OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION) + NtQueryInformationProcess(ProcessCommandLineInformation)，
  *   打不开的留空，和 Win32_Process 的 CommandLine 为空一样退回进程名。只读「用得到」的那些（BTL-293）：
- *   Shipherd 主进程的子孙，加上孤儿清理、休眠登记过的 pid 和它们的子孙；系统里别的 300–500 个进程只给进程名。
+ *   Shipherd 主进程的子孙，加上孤儿清理登记过的 pid 和它们的子孙；系统里别的 300–500 个进程只给进程名。
  *   要整张表的命令行（找旧版留下的进程）时传 full。
  * 只在 win32 上加载；加载不了或者调用出错时抛错，由调用方退回 PowerShell。
  */

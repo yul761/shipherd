@@ -128,11 +128,10 @@ export const unclosableError = (u: UnclosablePr): PrCloseError =>
 /** 点名能关的：能关的，和核对失败、再试可能成的（RETRYABLE_CLOSE_PR_ERRORS）。 */
 const nameable = (open: OpenPrs): number => open.closable.length + open.unclosable.filter((u) => RETRYABLE_CLOSE_PR_ERRORS.includes(u.kind)).length;
 
-/** ticket 的一个还在的 session（head）：终端开着（termId），或者休眠着。 */
+/** ticket 的一个还在的 session（head）：终端开着（termId）。 */
 export interface LiveSession {
   id: string;
   termId: string | null;
-  hibernated: boolean;
 }
 
 export interface TicketCloseDeps {
@@ -144,10 +143,10 @@ export interface TicketCloseDeps {
   openPrs(key: string, onlyPrs?: ReadonlySet<string>): Promise<OpenPrs>;
   /** 关一个 PR：closed 关了；skipped 开关关着没跑（抛错是 gh 失败）。key 是审计里记的 ticket。 */
   closePr(pr: ClosablePr, reason: string, o: { key: string; source: TicketCloseSource }): Promise<"closed" | "skipped">;
-  /** 这个 ticket 开着终端或休眠着的 session。 */
+  /** 这个 ticket 开着终端的 session。 */
   liveSessions(key: string): LiveSession[];
   /**
-   * 关终端（休眠着的不再唤醒），记成用户结束的。用户自己关的和点 × 一样直接关；总控、路由发起的和 end_session 一样，
+   * 关终端，记成用户结束的。用户自己关的和点 × 一样直接关；总控、路由发起的和 end_session 一样，
    * 正在干活、屏幕上有等用户回答的确认不关（返回原因）。
    */
   endSession(s: LiveSession, source: TicketCloseSource): { ok: true } | { ok: false; error: string };
@@ -174,7 +173,7 @@ export interface CloseOptions {
    * ticket 也不关，让它点名再来；一个能点名的都没有就直接关 ticket，关不了的列进 prErrors（BTL-270 审查）。
    */
   prUrls?: string[];
-  /** 顺便结束 ticket 的 session（开着的关终端、休眠着的不再唤醒）。 */
+  /** 顺便结束 ticket 的 session（开着的关终端）。 */
   endSessions?: boolean;
   /** 不结束的 session（发起关闭的那个自己）。 */
   except?: string | null;

@@ -22,7 +22,6 @@ import {
   type TicketRepo,
   type TicketView,
   type UnclaimedSession,
-  type WakeHold,
 } from "../../shared/types";
 import { launchEnv, type LaunchDeps, resolveLaunch, withArgs } from "../claude/launch";
 import type { GuideKind } from "../claude/session-guide";
@@ -115,12 +114,8 @@ export interface SessionServiceDeps {
   /** 读 claude.cmd shim 用的文件系统（测试注入；默认读真实磁盘）。 */
   launchFs?: Pick<LaunchDeps, "read" | "exists">;
   log?: (msg: string, err?: unknown) => void;
-  /** 终端打开了（新开或恢复，pty.open 成功之后）：休眠在这里清掉（WS-M B，Hibernator.opened）。 */
+  /** 终端打开了（新开或恢复，pty.open 成功之后）。 */
   opened?: (termId: string) => void;
-  /** 休眠着的 session 不再算休眠（Hibernator.forget）：被隐藏了，或者被另开的 Shipherd 总控取代了。 */
-  hidden?: (headId: string) => void;
-  /** 休眠着的为什么还没为消息叫醒（Hibernator.holdOf，BTL-290）：放进 SessionView.wakeHold 给界面。 */
-  wakeHold?: (headId: string) => WakeHold | null;
 }
 
 type OpenFailure = Extract<OpenSessionResult, { ok: false }>;
@@ -401,13 +396,6 @@ export class SessionService {
         row: { shipherd: true },
       }, claude, head);
     });
-    // 全局只有一个 Shipherd 总控（WS-M B）：开了另一个对话，休眠着的旧总控就不再算休眠，不然投递会一直去叫醒它。
-    if (r.ok) {
-      const now = this.d.sessions.head(r.termId)?.id ?? r.termId;
-      for (const h of this.d.sessions.listHibernated()) {
-        if (h.shipherd && h.ticketKey === null && h.id !== now) this.d.hidden?.(h.id);
-      }
-    }
     return r;
   }
 
@@ -416,26 +404,26 @@ export class SessionService {
     return this.runningRole("shipherd");
   }
 
-  /** 这个总控角色（`epic:<id>` 或 `shipherd`）现任的 head：开着或休眠着的优先（coordinator-role.ts）。寄给总控的东西用它。 */
+  /** 这个总控角色（`epic:<id>` 或 `shipherd`）现任的 head：开着的优先（coordinator-role.ts）。寄给总控的东西用它。 */
   currentCoordinator(role: string): Session | null {
     const heads = this.openHeads();
-    return currentCoordinator(this.roleDeps(heads, (id) => !!this.d.sessions.get(id)?.hibernatedAt), role);
+    return currentCoordinator(this.roleDeps(heads), role);
   }
 
   private runningRole(role: string): Session | null {
     const heads = this.openHeads();
-    const c = currentCoordinator(this.roleDeps(heads, () => false), role);
+    const c = currentCoordinator(this.roleDeps(heads), role);
     return c && heads.has(c.id) ? c : null;
   }
 
-  private roleDeps(heads: Map<string, string>, hibernated: (id: string) => boolean): CoordinatorDeps {
-    return { sessions: this.d.sessions, termOf: (id) => heads.get(id) ?? null, hibernated, lastUserInputAt: (t) => this.d.pty.lastUserInputAt(t) };
+  private roleDeps(heads: Map<string, string>): CoordinatorDeps {
+    return { sessions: this.d.sessions, termOf: (id) => heads.get(id) ?? null, lastUserInputAt: (t) => this.d.pty.lastUserInputAt(t) };
   }
 
   /** 开着两个以上的总控时，给现任那个打上标记（界面上显示）。 */
   private markCurrent(sessions: SessionView[], role: string, heads: Map<string, string>): SessionView[] {
     if (sessions.filter((s) => s.termId !== null && roleOfSession(s) === role).length < 2) return sessions;
-    const now = currentCoordinator(this.roleDeps(heads, () => false), role)?.id;
+    const now = currentCoordinator(this.roleDeps(heads), role)?.id;
     return sessions.map((s) => (s.id === now ? { ...s, current: true } : s));
   }
 
@@ -639,8 +627,6 @@ export class SessionService {
   handleExit(termId: string, o: { hostLost?: boolean } = {}): void {
     this.launchModels.delete(termId);
     const head = this.d.sessions.head(termId);
-    // 休眠（WS-M B）：进程是 Shipherd 结束的，session 还在等（等你、等 CI……），等待标记留着；它有 transcript，也不删。
-    if (head?.hibernatedAt) return;
     if (head?.waitingForInput) this.d.sessions.setWaiting(head.id, false, head.lastActivityAt ?? 0);
     // 终端宿主崩了（BTL-300）：不是 claude 自己退的，马上要用 --resume 接回来（还没说过话的照常按新对话开），不删。
     if (o.hostLost) return;
@@ -701,18 +687,14 @@ export class SessionService {
   }
 
   /**
-   * 开着终端的 head 加上休眠着的 head（WS-M B）：合并闸门和 PR watcher 把休眠的也算成在跑。
-   * 同一个 head 只算一次。
+   * 开着终端的 head，同一个 head 只算一次。
    */
-  private liveHeads(withHibernated = true): Session[] {
+  private liveHeads(): Session[] {
     const out = new Map<string, Session>();
     for (const termId of this.d.pty.openIds()) {
       const h = this.d.sessions.head(termId);
-      if (h) out.set(`t:${termId}`, h);
+      if (h) out.set(termId, h);
     }
-    if (!withHibernated) return [...out.values()];
-    const open = new Set([...out.values()].map((h) => h.id));
-    for (const h of this.d.sessions.listHibernated()) if (!open.has(h.id)) out.set(`h:${h.id}`, h);
     return [...out.values()];
   }
 
@@ -721,24 +703,24 @@ export class SessionService {
     return (h) => h.featureId === featureId || (h.ticketKey !== null && keys.has(h.ticketKey));
   }
 
-  /** 这个 ticket 正在运行的终端数，休眠的也算（合并闸门用）。开新 session 按内存放行，不看这个数（工作流 W）。 */
+  /** 这个 ticket 正在运行的终端数（合并闸门用）。开新 session 按内存放行，不看这个数（工作流 W）。 */
   openTerminalCount(ticketKey: string): number {
     return this.liveHeads().filter((h) => h.ticketKey === ticketKey).length;
   }
 
-  /** feature 正在运行的终端数：feature 级 session（总控和修复 session），加上它所有 ticket 的终端；休眠的也算。 */
+  /** feature 正在运行的终端数：feature 级 session（总控和修复 session），加上它所有 ticket 的终端。 */
   featureTerminalCount(featureId: number): number {
     return this.liveHeads().filter(this.inFeature(featureId)).length;
   }
 
-  /** 这个 ticket（给了 repoId 时同 hasOpenTerminal 的口径）有没有开着或者休眠着的 session：PR watcher 照样常看它的 CI。 */
+  /** 这个 ticket（给了 repoId 时同 hasOpenTerminal 的口径）有没有开着的 session：PR watcher 照样常看它的 CI。 */
   hasLiveSession(ticketKey: string, repoId?: number): boolean {
     return this.liveSessionCheck()(ticketKey, repoId);
   }
 
   /**
-   * 和 hasLiveSession 同一个判断，开着、休眠着的 head 只在这里读一次（BTL-299）：PR watcher 一轮要对每个 ticket 仓库、
-   * 每条 PR 各问一次，以前每问一次都重新列一遍休眠的、给每个开着的终端找一次 head。拿到的是此刻的快照：一段同步代码里用完就扔。
+   * 和 hasLiveSession 同一个判断，开着的 head 只在这里读一次（BTL-299）：PR watcher 一轮要对每个 ticket 仓库、
+   * 每条 PR 各问一次，以前每问一次都给每个开着的终端找一次 head。拿到的是此刻的快照：一段同步代码里用完就扔。
    */
   liveSessionCheck(): (ticketKey: string, repoId?: number) => boolean {
     const heads = this.liveHeads();
@@ -746,18 +728,17 @@ export class SessionService {
   }
 
   /**
-   * 归档前的检查：只算真开着的终端。休眠的界面上看不到终端，不拦归档；
-   * 归档以后再唤醒它会打不开（no_ticket），唤醒失败时就不再算休眠。
+   * 归档前的检查：只算开着的终端。
    */
   hasFeatureTerminal(featureId: number): boolean {
-    return this.liveHeads(false).some(this.inFeature(featureId));
+    return this.liveHeads().some(this.inFeature(featureId));
   }
 
-  /** session 行 → 界面上的：加上终端、链根，休眠着的加上为什么还没叫醒。 */
+  /** session 行 → 界面上的：加上终端、链根。 */
   view(s: Session, heads: Map<string, string>, roots: Map<string, string>): SessionView {
     const termId = heads.get(s.id) ?? null;
     const runningModel = (termId ? (this.d.actualModel?.(s.id) ?? this.launchModels.get(termId)) : null) ?? s.model;
-    return { ...s, termId, ...(runningModel && { runningModel }), rootId: roots.get(s.id) ?? s.id, wakeHold: termId === null && s.hibernatedAt ? (this.d.wakeHold?.(s.id) ?? null) : null };
+    return { ...s, termId, ...(runningModel && { runningModel }), rootId: roots.get(s.id) ?? s.id };
   }
 
   /** session 行加上它的终端；分成显示的和隐藏的（正在运行的终端永远显示，隐藏只对没在跑的 session 起作用）。 */
@@ -917,7 +898,6 @@ export class SessionService {
     if (!s || (!s.ticketKey && s.featureId === null && !s.shipherd)) throw new TicketError("not_found", M().sessionNotFound);
     if (this.openHeads().has(s.id)) throw new TicketError("sessions_open", M().sessionTerminalHide);
     this.d.sessions.dismiss(s.id, this.d.now());
-    if (s.hibernatedAt) this.d.hidden?.(s.id);
   }
 
   unhide(sessionId: string): void {

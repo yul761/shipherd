@@ -128,13 +128,10 @@ export const api = {
   refreshSession: (sessionId: string) => call<RefreshSessionResult>(IPC.sessionsRefresh, sessionId),
   closeIdleSessions: (sessionIds: string[]) => call<number>(IPC.sessionsCloseIdle, sessionIds),
   deleteHiddenSessions: (sessionIds: string[]) => call<number>(IPC.sessionsDeleteHidden, sessionIds),
-  pinSession: (sessionId: string, pinned: boolean) => call<void>(IPC.sessionsPin, sessionId, pinned),
-  wakeSession: (sessionId: string) => call<"woken" | "not_hibernated" | "cooldown" | "failed" | "held">(IPC.sessionsWake, sessionId),
   ptyKill: (termId: string) => call<void>(IPC.ptyKill, termId),
   /** 按键、改尺寸直接写给终端宿主（BTL-300），不经过主进程。 */
   ptyWrite: (termId: string, data: string) => termPort().write(termId, data),
   ptyResize: (termId: string, cols: number, rows: number) => termPort().resize(termId, cols, rows),
-  ptyVisible: (termId: string, visible: boolean) => window.shipherd.send(IPC.ptyVisible, termId, visible),
   /** 性能诊断（BTL-242）。 */
   diagReport: (totals: LongTaskTotals) => window.shipherd.send(IPC.diagRenderer, totals),
   diagSnapshot: (resetMeasure = false) => call<DiagSnapshot | null>(IPC.diagSnapshot, resetMeasure),

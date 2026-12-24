@@ -3,13 +3,11 @@ import type { SessionMessage } from "../db/session-messages-repo";
 import { M } from "../strings";
 import { controllerInstruction } from "../mailbox/wake";
 import type { TranscriptState } from "./discovery";
-import type { WakeStart } from "./hibernator";
 
 /**
  * 在后台恢复关着的 session（BTL-256，设计 docs/superpowers/specs/2026-11-21-btl-256-resume-closed-sessions-design.md）。
  * 信箱里有给它的消息、它的终端关着（Shipherd 重启过、闲置时自动关掉、总控 end_session 过）时，按它的种类 --resume 接上原来的对话。
  * claude 起来以后 SessionStart(resume) 照常调 sessionStopped，信箱按「停着的 session」的方式把消息送进去（看屏幕、等信任框，guard 照旧）。
- * 休眠着的不归这里（Hibernator.wake）。
  */
 
 /** 内存不够以后这么久之内不再问内存（信箱每个 tick 都会来问）。 */
@@ -27,30 +25,11 @@ const POLL_MS = 250;
 const PERMANENT_OPEN = new Set(["no_ticket", "no_session", "no_repo", "pick_repo", "old_workdir", "kind"]);
 
 /** 总控看得到的、一个关着的 session 收到消息时会怎样（list_sessions 的 wake）。 */
-export type WakeState = "running" | "hibernated" | "resumes" | "resuming" | "waiting_memory" | "resume_failed" | "ended_by_user" | "not_managed";
+export type WakeState = "running" | "resumes" | "resuming" | "waiting_memory" | "resume_failed" | "ended_by_user" | "not_managed";
 
-/** wake_queued、wake_held：休眠着的，为这条消息叫醒在排队、这次没叫醒（Hibernator.wakeStart，总控复核 3）。 */
 export type ResumeStart =
-  | { state: "resuming" | "running" | "hibernated" | "wake_queued" | "ended_by_user" | "not_managed" }
-  | { state: "waiting_memory" | "resume_failed" | "wake_held"; error: string };
-
-/** 休眠着的这次叫醒的去向，换成 send_message 回给总控的 ResumeStart：在叫醒、在排队、没叫醒和原因、失败。 */
-export function resumeStartOfWake(w: WakeStart): ResumeStart {
-  switch (w.state) {
-    case "waking":
-      return { state: "hibernated" };
-    case "queued":
-      return { state: "wake_queued" };
-    case "not_hibernated":
-      return { state: "running" };
-    case "held": {
-      const why = w.hold ? M().wakeHoldReason[w.hold] : M().wakeHoldOther;
-      return { state: "wake_held", error: w.error && w.error !== why ? `${why}: ${w.error}` : why };
-    }
-    case "failed":
-      return { state: "resume_failed", error: w.error };
-  }
-}
+  | { state: "resuming" | "running" | "ended_by_user" | "not_managed" }
+  | { state: "waiting_memory" | "resume_failed"; error: string };
 
 export interface ResumableContext {
   ticketArchived(key: string): boolean;
@@ -87,16 +66,14 @@ export function crashResumable(h: Session): boolean {
 export type ResumeWhy = "mail" | "restart" | "hostCrash";
 
 /**
- * list_sessions 的 wake（BTL-279）：答的是「调用的这个总控现在发一条会怎样」。休眠着的是 hibernated；不然问 Resumer，
- * 调用方是它的总控（和送信同一个判断 controls）时按总控发的算，epic 下别的协调者、不管它的调用方照常算（用户点 × 关的就是 ended_by_user）。
- * 没有 Resumer 时 not_managed。
+ * list_sessions 的 wake（BTL-279）：答的是「调用的这个总控现在发一条会怎样」。问 Resumer，调用方是它的总控（和送信同一个判断
+ * controls）时按总控发的算，epic 下别的协调者、不管它的调用方照常算（用户点 × 关的就是 ended_by_user）。没有 Resumer 时 not_managed。
  */
 export function wakeStateFor(
   id: string,
   caller: string | null,
-  d: { hibernated(id: string): boolean; controls(caller: string | null, id: string): boolean; status: ((id: string, o: { asController: boolean }) => WakeState) | null },
+  d: { controls(caller: string | null, id: string): boolean; status: ((id: string, o: { asController: boolean }) => WakeState) | null },
 ): WakeState {
-  if (d.hibernated(id)) return "hibernated";
   if (!d.status) return "not_managed";
   return d.status(id, { asController: d.controls(caller, id) });
 }
@@ -134,10 +111,10 @@ export interface ResumerDeps {
   controllerMailSince?(headId: string): number | null;
   transcript(headId: string): TranscriptState;
   /**
-   * 排队拿名额、问内存（和休眠唤醒共用的 WakeQueue，BTL-290；准入和 start_session 一样）。
+   * 排队拿名额、问内存（WakeQueue，BTL-290；准入和 start_session 一样）。
    * release 把内存的预留还回去；done 让出同时打开的名额（起来了、失败了）。
    */
-  admit(what: string, headId: string): Promise<{ ok: true; release: () => void; done?: () => void } | { ok: false; error: string; reason?: string }>;
+  admit(what: string, headId: string): Promise<{ ok: true; release: () => void; done?: () => void } | { ok: false; error: string }>;
   /** 按种类 --resume（ticket、epic 总控、修复 session）。 */
   open(h: Session): Promise<{ ok: true; termId: string; alreadyOpen: boolean } | { ok: false; reason: string }>;
   started(termId: string): boolean;
@@ -194,7 +171,6 @@ export class Resumer {
     const h = this.d.head(sessionId);
     if (!h) return "not_managed";
     if (this.d.running(h.id)) return "running";
-    if (h.hibernatedAt) return "hibernated";
     const insisted = o.asController === true || this.insisted(h);
     if (!this.d.resumable(h, insisted)) return "not_managed";
     if (h.userEndedAt != null && !insisted) return "ended_by_user";
@@ -237,7 +213,7 @@ export class Resumer {
   }
 
   /**
-   * 这个 session 被别的路径打开了（用户点开、总控、唤醒）：失败和内存的记录都清掉。
+   * 这个 session 被别的路径打开了（用户点开、总控）：失败和内存的记录都清掉。
    * 这里自己打开时也会调到（sessionService.opened），那时不清：成没成功要等 SessionStart 才知道，失败次数要接着数。
    */
   opened(sessionId: string): void {
@@ -294,7 +270,7 @@ export class Resumer {
       if (this.d.now() - f.at < RESUME_RETRY_MS) return f.error;
       return null;
     }
-    // 上一次 Shipherd 运行（或休眠唤醒）留下的失败：一样等过 10 分钟。
+    // 上一次 Shipherd 运行留下的失败：一样等过 10 分钟。
     if (h.wakeError && h.wakeErrorAt != null && this.d.now() - h.wakeErrorAt < RESUME_RETRY_MS) return h.wakeError;
     return null;
   }
@@ -314,7 +290,6 @@ export class Resumer {
   private refusal(h: Session, why: ResumeWhy): ResumeStart | null {
     if (this.stopped) return { state: "not_managed" };
     if (this.d.running(h.id)) return { state: "running" };
-    if (h.hibernatedAt) return { state: "hibernated" };
     const insisted = this.insisted(h);
     const ok = why === "hostCrash" ? (this.d.crashResumable ?? crashResumable)(h) : this.d.resumable(h, insisted);
     if (!ok) return { state: "not_managed" };
@@ -335,8 +310,6 @@ export class Resumer {
     const room = await this.d.admit(`resume ${h.id}`, h.id);
     if (!room.ok) {
       if (this.stopped) return { state: "not_managed" };
-      // 从队里拿掉的（用户自己点开了）：不是内存不够。
-      if (room.reason === "cancelled") return this.refusal(this.d.head(h.id) ?? h, why) ?? { state: "running" };
       this.memory.set(h.id, { at: this.d.now(), error: room.error });
       this.d.log(`resume ${h.id} (${why}): not started: ${room.error}; its messages stay in the mailbox`);
       this.d.notify();
@@ -345,7 +318,7 @@ export class Resumer {
     // 名额交给 waitStarted 以后由它让出；在那之前的每条路都在 finally 里让出。
     let handedOff = false;
     try {
-      // 排队、问内存可能等了几分钟：期间它可能被打开、休眠、隐藏、用户点了 ×、ticket 归档、链接上了新的一段，
+      // 排队、问内存可能等了几分钟：期间它可能被打开、隐藏、用户点了 ×、ticket 归档、链接上了新的一段，
       // 或者 Shipherd 在退出。按现在的情况、和排队前同一套条件再看一次。
       const now = this.d.head(h.id);
       if (!now || now.id !== h.id) {

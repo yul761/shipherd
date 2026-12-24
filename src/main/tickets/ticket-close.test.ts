@@ -52,7 +52,7 @@ describe("closeTicket", () => {
     const { d, calls } = setup({
       prs,
       unclosable: [{ url: "https://github.com/o/r/pull/9", number: 9, kind: "never_read" }],
-      sessions: [{ id: "s1", termId: "s1", hibernated: false }, { id: "s2", termId: null, hibernated: true }, { id: "busy", termId: "busy", hibernated: false }, { id: "me", termId: "me", hibernated: false }],
+      sessions: [{ id: "s1", termId: "s1" }, { id: "s2", termId: null }, { id: "busy", termId: "busy" }, { id: "me", termId: "me" }],
       closePr: async (pr, _reason, o) => {
         sources.push(`${o.key}:${o.source}`);
         if (pr.number === 2) throw new Error("gh: not allowed");
@@ -84,7 +84,7 @@ describe("closeTicket", () => {
     const closed: number[] = [];
     const { d, calls, tickets } = setup({
       prs,
-      sessions: [{ id: "s1", termId: "s1", hibernated: false }],
+      sessions: [{ id: "s1", termId: "s1" }],
       closePr: async (pr) => {
         await gate;
         closed.push(pr.number);
@@ -156,7 +156,7 @@ describe("closeTicket", () => {
   it("a coordinator or routing close asking to close PRs without naming them does nothing and returns what could be closed (BTL-270 review)", async () => {
     for (const source of ["coordinator", "routing"] as const) {
       const prs: ClosablePr[] = [{ url: "https://github.com/o/r/pull/1", number: 1, slug: "o/r", cwd: "/r" }];
-      const { d, tickets, calls } = setup({ prs, unclosable: [{ url: "https://github.com/o/r/pull/9", number: 9, kind: "given_up" }], sessions: [{ id: "s1", termId: "s1", hibernated: false }] });
+      const { d, tickets, calls } = setup({ prs, unclosable: [{ url: "https://github.com/o/r/pull/9", number: 9, kind: "given_up" }], sessions: [{ id: "s1", termId: "s1" }] });
       const r = await closeTicket(d, "T-1", { reason: "不做了", source, closePrs: true, endSessions: true });
       expect(r).toEqual({
         ok: false, error: "pick_prs", ticket: "T-1", closable: [{ url: "https://github.com/o/r/pull/1", number: 1 }],
@@ -287,7 +287,7 @@ describe("closeTicket on a ticket that is already closed (closing the PRs left o
         if (ref.tickets!.get("T-1")?.statusManual === "closed") reopenTicket(ref.d!, "T-1", "user");
         return { closable: [pr(1)], unclosable: [] };
       },
-      sessions: [{ id: "s1", termId: "s1", hibernated: false }],
+      sessions: [{ id: "s1", termId: "s1" }],
     });
     ref.tickets = tickets;
     ref.d = d;
@@ -318,7 +318,7 @@ describe("closeTicket on a ticket that is already closed (closing the PRs left o
   });
 
   it("the user's close dialog on a ticket closed meanwhile with nothing ticked: an ok that did nothing, not already_closed; other sources still get already_closed (BTL-270 review)", async () => {
-    const { d, tickets, calls } = setup({ prs: [pr(1)], sessions: [{ id: "s1", termId: "s1", hibernated: false }] });
+    const { d, tickets, calls } = setup({ prs: [pr(1)], sessions: [{ id: "s1", termId: "s1" }] });
     tickets.close("T-1", { at: 50, reason: "需求变了", source: "coordinator" });
     calls.length = 0;
     expect(await closeTicket(d, "T-1", { reason: "我也不做了", source: "user", closePrs: false, prUrls: [], endSessions: false })).toEqual({
@@ -340,7 +340,7 @@ describe("closeTicket on a ticket that is already closed (closing the PRs left o
   });
 
   it("end_sessions on a closed ticket ends the sessions still left, even with no PR to close", async () => {
-    const { d, calls } = setup({ sessions: [{ id: "s1", termId: "s1", hibernated: false }] });
+    const { d, calls } = setup({ sessions: [{ id: "s1", termId: "s1" }] });
     await closeTicket(d, "T-1", { reason: "需求变了", source: "user" });
     calls.length = 0;
     const r = await closeTicket(d, "T-1", { reason: "x", source: "coordinator", closePrs: true, endSessions: true });
@@ -369,7 +369,7 @@ describe("retryClose (the close dialog's retry)", () => {
     let fail = true;
     const { d, calls } = setup({
       prs,
-      sessions: [{ id: "s1", termId: "s1", hibernated: false }, { id: "busy", termId: "busy", hibernated: false }],
+      sessions: [{ id: "s1", termId: "s1" }, { id: "busy", termId: "busy" }],
       closePr: async (pr, reason) => {
         reasons.push(reason);
         if (pr.number === 2 && fail) throw new Error("gh: timeout");

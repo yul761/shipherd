@@ -1,6 +1,6 @@
 /**
  * 用户在不在（工作流 L）。只看人：系统多久没有键鼠输入、屏幕锁没锁、机器睡没睡。
- * Claude session 在不在干活、休眠没有，都不算「用户活跃」。
+ * Claude session 在不在干活，都不算「用户活跃」。
  */
 export interface IdleSignal {
   /** 系统多久没有键鼠输入（秒）。 */

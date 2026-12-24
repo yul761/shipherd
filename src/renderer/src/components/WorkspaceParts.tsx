@@ -7,7 +7,7 @@ import { lastSegment } from "../repos";
 import { initialPane, sessionLabel } from "../sessions";
 import { S } from "../strings";
 import { EndSessionButton } from "./EndSessionButton";
-import { HibernateBadges, hibernationOf, isHibernated, PinButton, sessionTitle } from "./HibernateParts";
+import { sessionTitle, WakeErrorBadge } from "./SessionParts";
 import { CloseIdleButton, DeleteHiddenButton } from "./SessionCleanupButtons";
 import { RefreshSessionButton } from "./RefreshSessionButton";
 import { SessionLimit } from "./SessionLimit";
@@ -177,14 +177,13 @@ export function ModelTag({ model }: { model?: string }) {
   return model ? <span className="muted" data-testid="session-model" title={model}>{familyOf(model) ?? model}</span> : null;
 }
 
-/** session 条上的一个 session：切换 / 打开（休眠的打开就是唤醒），开着时换新和结束，关着时隐藏；能休眠的可以钉住。 */
+/** session 条上的一个 session：切换 / 打开，开着时换新和结束，关着时隐藏 */
 export function SessionButton({ s, panes, place }: { s: SessionView; panes: SessionPanes; place: string }) {
   const label = sessionLabel(s, S.untitledSession);
-  const hibernated = isHibernated(s);
   return (
     <span className="session-wrap">
       <button
-        className={s.termId && s.termId === panes.active ? "session active" : hibernated ? "session hibernated" : "session"}
+        className={s.termId && s.termId === panes.active ? "session active" : "session"}
         title={sessionTitle(s)}
         onClick={() => (s.termId ? panes.setActive(s.termId) : void panes.open(s.id))}
       >
@@ -193,10 +192,9 @@ export function SessionButton({ s, panes, place }: { s: SessionView; panes: Sess
         {s.current && <span className="current-coordinator" title={S.currentCoordinatorHint}>{S.currentCoordinator}</span>}
         <span className="label">{label}</span>
         <ModelTag model={s.runningModel} />
-        <HibernateBadges s={s} />
-        <span className="action">{s.termId ? S.switchTo : hibernated ? S.hib.open : S.open}</span>
+        <WakeErrorBadge s={s} />
+        <span className="action">{s.termId ? S.switchTo : S.open}</span>
       </button>
-      <PinButton s={s} label={label} />
       {s.termId ? (
         <>
           {/* 修复 session 和复盘分析 session 不换新（计划 16）。 */}
@@ -280,7 +278,7 @@ export function SessionArea({ repos, reposHint, onAddRepo, onRemoveRepo, session
 
       <div className="terminals">
         {panes.panes.map((id) => (
-          <TerminalPane key={id} termId={id} visible={id === panes.active} hibernated={hibernationOf(sessions, id)} onClose={() => panes.close(id)} onResume={() => void panes.open(id)} />
+          <TerminalPane key={id} termId={id} visible={id === panes.active} onClose={() => panes.close(id)} onResume={() => void panes.open(id)} />
         ))}
       </div>
     </>

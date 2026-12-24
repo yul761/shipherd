@@ -44,8 +44,8 @@ export function seedRefreshBench(dbFile: string, root: string, scale: SeedScale 
     );
     const insRepo = db.prepare("INSERT INTO ticket_repos (ticket_key, repo_path, work_mode, worktree_path, branch, created_at) VALUES (?, ?, 'worktree', ?, ?, ?)");
     const insSession = db.prepare(
-      `INSERT INTO sessions (id, ticket_key, cwd, origin, first_prompt, last_activity_at, waiting_for_input, replaced_by, created_at, repo_id, coordinator, feature_id, hibernated_at, hibernate_reason)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO sessions (id, ticket_key, cwd, origin, first_prompt, last_activity_at, waiting_for_input, replaced_by, created_at, repo_id, coordinator, feature_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     const insHandoff = db.prepare("INSERT INTO handoffs (ticket_key, session_id, trigger, created_at, payload, degraded, raw_text) VALUES (?, ?, ?, ?, ?, 0, ?)");
     const insFeatureHandoff = db.prepare("INSERT INTO feature_handoffs (feature_id, session_id, trigger, created_at, payload, degraded, raw_text) VALUES (?, NULL, 'nightly', ?, ?, 0, ?)");
@@ -60,7 +60,7 @@ export function seedRefreshBench(dbFile: string, root: string, scale: SeedScale 
     );
     const insRisk = db.prepare("INSERT INTO pr_risk (pr_id, head_sha, level, rules_version, computed_at) VALUES (?, ?, 'low', 1, ?)");
 
-    const addTicket = (key: string, featureId: number | null, createdAt: number, hibernate: boolean) => {
+    const addTicket = (key: string, featureId: number | null, createdAt: number) => {
       ticketKeys.push(key);
       insTicket.run(key, `工作 ${key}`, "active", createdAt, featureId);
       const repoId = Number(insRepo.run(key, join(root, "repos", "app"), join(root, "wt", key), `feature/${key}`, createdAt).lastInsertRowid);
@@ -69,8 +69,7 @@ export function seedRefreshBench(dbFile: string, root: string, scale: SeedScale 
       for (let i = 0; i < scale.sessionsPerTicket; i++) ids.push(`s-${++sid}`);
       ids.forEach((id, i) => {
         const replacedBy = i < 2 ? ids[i + 1] : null;
-        const hib = hibernate && i === 2 ? now - 60_000 : null;
-        insSession.run(id, key, join(root, "wt", key), "butler", `做 ${key}`, now - i * 3_600_000, 0, replacedBy, createdAt + i, repoId, 0, null, hib, hib ? "idle" : null);
+        insSession.run(id, key, join(root, "wt", key), "butler", `做 ${key}`, now - i * 3_600_000, 0, replacedBy, createdAt + i, repoId, 0, null);
       });
       const head = ids[2];
       insBranch.run(repoId, key, `feature/${key}`, now);
@@ -115,14 +114,14 @@ export function seedRefreshBench(dbFile: string, root: string, scale: SeedScale 
       for (let h = 0; h < scale.featureHandoffs; h++) {
         insFeatureHandoff.run(fid, createdAt + h * 3_600_000, JSON.stringify({ summary: filler(2000, `epic ${f} ${h}`), blockers: [], next_steps: [{ ticket: null, text: filler(300, "next") }] }), filler(3000, "raw"));
       }
-      for (let t = 0; t < scale.ticketsPerFeature; t++) addTicket(`EP${f + 1}-${t + 1}`, fid, createdAt + t * 60_000, t === 0);
+      for (let t = 0; t < scale.ticketsPerFeature; t++) addTicket(`EP${f + 1}-${t + 1}`, fid, createdAt + t * 60_000);
       // 一个等你回答的问题。
       insInbox.run("decision", c1, null, fid, `Epic ${f + 1} 要不要先合？`, JSON.stringify(["合", "等等"]), null, "pending", now - 120_000);
     }
-    for (let t = 0; t < scale.looseTickets; t++) addTicket(`LOOSE-${t + 1}`, null, now - (scale.looseTickets - t) * day, t === 0);
+    for (let t = 0; t < scale.looseTickets; t++) addTicket(`LOOSE-${t + 1}`, null, now - (scale.looseTickets - t) * day);
     // Shipherd 之外开的 session（ticket_key 为空）：列表不显示，但同一张表。
     for (let i = 0; i < scale.discoveredSessions; i++) {
-      insSession.run(`d-${i}`, null, join(root, "elsewhere", `p${i % 40}`), "discovered", `随手问 ${i}`, now - i * 600_000, 0, null, now - i * 600_000, null, 0, null, null, null);
+      insSession.run(`d-${i}`, null, join(root, "elsewhere", `p${i % 40}`), "discovered", `随手问 ${i}`, now - i * 600_000, 0, null, now - i * 600_000, null, 0, null);
     }
     db.exec("COMMIT");
   } catch (e) {

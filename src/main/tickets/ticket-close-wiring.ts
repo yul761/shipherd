@@ -48,8 +48,6 @@ export interface CloseWiringDeps {
     screenNeedsUser(termId: string): boolean;
     setUserEnded(id: string, at: number): void;
     kill(termId: string): void;
-    /** 休眠着的不再唤醒，等用户回答的标记也清掉。 */
-    forgetHibernated(id: string): void;
   };
   now(): number;
   log(msg: string, e?: unknown): void;
@@ -160,7 +158,7 @@ export function closeWiring(d: CloseWiringDeps): Pick<TicketCloseDeps, "openPrs"
         throw e;
       }
     },
-    // 关终端并记成用户结束的（不会被自动恢复）；休眠着的不再唤醒。用户自己勾的和点 × 一样；
+    // 关终端并记成用户结束的（不会被自动恢复）；用户自己勾的和点 × 一样；
     // 总控、路由发起的和 end_session 一样：正在干活、屏幕上有等用户回答的确认，不关。
     endSession: (s: LiveSession, source: TicketCloseSource) => {
       if (s.termId && source !== "user") {
@@ -172,7 +170,6 @@ export function closeWiring(d: CloseWiringDeps): Pick<TicketCloseDeps, "openPrs"
       }
       d.sessions.setUserEnded(s.id, d.now());
       if (s.termId) d.sessions.kill(s.termId);
-      else if (s.hibernated) d.sessions.forgetHibernated(s.id);
       return { ok: true };
     },
   };

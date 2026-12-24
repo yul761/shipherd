@@ -16,7 +16,7 @@ import type { ReportKind } from "../../shared/control";
 import type { YouKind } from "../../shared/turn";
 import type { TurnTone } from "./turn-tone";
 import type { StackLayerState, StackMarkersWhere, StackRunOutcome, StackSource, StackTrigger } from "../../shared/stacks";
-import type { ClosePrErrorKind, FeatureHandoffTrigger, HandoffTrigger, HibernateReason, InboxRole, MailboxBlockReason, MessageKind, MessageStatus, RefreshRefusal, TicketStatus, UsageKind } from "../../shared/types";
+import type { ClosePrErrorKind, FeatureHandoffTrigger, HandoffTrigger, InboxRole, MailboxBlockReason, MessageKind, MessageStatus, RefreshRefusal, TicketStatus, UsageKind } from "../../shared/types";
 
 const ZH_STATUS: Record<TicketStatus, string> = {
   active: "进行中",
@@ -776,34 +776,7 @@ const ZH = {
       hub: "共享 MCP",
     } as Record<string, string>,
   },
-  hib: {
-    badge: "休眠",
-    now: "休眠中",
-    reason: {
-      you: "停着等你；为了省内存结束了进程，点开就接着原来的对话",
-      ci: "在等 CI；CI 有结论时自动唤醒",
-      review: "在等 review；有新的结论或评论时自动唤醒",
-      idle: "闲置了；点开就接着原来的对话",
-      pressure: "内存紧张时休眠的；点开就接着原来的对话",
-      memory: "内存过大，正在重启",
-    } as Record<HibernateReason, string>,
-    open: "唤醒",
-    pin: "钉住",
-    unpin: "取消钉住",
-    pinHint: "钉住的 session 不休眠，也不降优先级",
-    pinNamed: (label: string) => `钉住 ${label}`,
-    unpinNamed: (label: string) => `取消钉住 ${label}`,
-    wakeFailed: (why: string) => `上次自动唤醒失败（${why}）。点开会再试一次。`,
-    wakeFailedNow: "唤醒失败：claude --resume 没有启动。点开重试，或者新开一个 session",
-    /** 有消息在等、还没为它叫醒的原因（BTL-290）。点开照样马上唤醒。 */
-    held: {
-      queued: "有消息在等，正在排队唤醒（同时最多唤醒 2 个）；点开就马上唤醒",
-      memory: "有消息在等，但内存不够再开一个 session，先不叫醒，消息留在信箱里；用户的话、ask_user 的回答、它的总控直接发的指示照样叫醒；点开就马上唤醒",
-      max_running: "有消息在等，但开着的 session 已经到上限，先不叫醒，消息留在信箱里；用户的话、ask_user 的回答、它的总控直接发的指示照样叫醒；点开就马上唤醒",
-      pressure: "有消息在等，但系统内存紧张，先不叫醒，消息留在信箱里；用户的话、ask_user 的回答、它的总控直接发的指示照样叫醒；点开就马上唤醒",
-      pressure_recent: "刚因为内存紧张休眠，普通消息先不叫醒它；用户的话、ask_user 的回答、它的总控直接发的指示照样叫醒；点开就马上唤醒",
-    } as Record<import("../../shared/types").WakeHold, string>,
-  },
+  wakeFailed: (why: string) => `上次自动恢复失败（${why}）。点开会再试一次。`,
   /** 信箱（BTL-245）：全局总控页和 epic 页「总控」tab 对话下面的消息列表。 */
   messagesNone: "还没有消息。",
   messageStatus: { queued: "已排队", delivered: "已送达", replied: "已回复" } as Record<MessageStatus, string>,
@@ -1172,7 +1145,6 @@ const ZH = {
       typing: "你刚在它的终端里打过字",
       draft: "它的输入框里有你没发出去的字",
       closed: "它的终端关着",
-      hibernated: "它在休眠",
       deliver_failed: "Shipherd 往里输入时没等到它的输入框就绪",
     } as Record<MailboxBlockReason, string>,
     line: (why: string, since: string | null) => `排队中：${why}${since ? `（从 ${since} 起）` : ""}`,

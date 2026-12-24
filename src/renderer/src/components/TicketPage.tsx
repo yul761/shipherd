@@ -11,7 +11,6 @@ import { showPr } from "../pr-focus";
 import type { TicketTab } from "../ticket-tabs";
 import { convFocusRoot, conversationSessions, ticketLanding } from "../ticket-view";
 import { ConversationTab } from "./ConversationTab";
-import { hibernationOf } from "./HibernateParts";
 import { PageTabs } from "./PageTabs";
 import { TicketHomeTab } from "./TicketHome";
 import { TicketDod } from "./TicketDod";
@@ -190,7 +189,7 @@ function ConversationSlot({ ticket, focus, renderTerminal }: {
 }
 
 /**
- * 对话 tab「并排显示终端」的左边：同一个 TerminalPane（同终端 tab 一样的 termId、休眠、关闭和恢复），状态是 TicketPage 已有的那份。
+ * 对话 tab「并排显示终端」的左边：同一个 TerminalPane（同终端 tab 一样的 termId、关闭和恢复），状态是 TicketPage 已有的那份。
  * sessionId 是链上任意一段（对话 tab 用链根）；没开着就说一句，给个按钮去终端 tab 打开。
  */
 function SideTerminal({ ticket, term, sessionId, onGoTab }: { ticket: TicketView; term: TicketTerminals; sessionId: string; onGoTab: (tab: TicketTab) => void }) {
@@ -207,7 +206,7 @@ function SideTerminal({ ticket, term, sessionId, onGoTab }: { ticket: TicketView
   return (
     <div className="terminals">
       <TerminalPane
-        key={termId} termId={termId} visible hibernated={hibernationOf(ticket.sessions, termId)}
+        key={termId} termId={termId} visible
         onClose={() => term.closePane(termId)} onResume={() => void term.open({ ticketKey: ticket.key, sessionId: termId })}
       />
     </div>

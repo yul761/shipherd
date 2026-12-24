@@ -13,7 +13,7 @@ import type { ReportKind } from "../../shared/control";
 import type { YouKind } from "../../shared/turn";
 import type { TurnTone } from "./turn-tone";
 import type { StackLayerState, StackMarkersWhere, StackRunOutcome, StackSource, StackTrigger } from "../../shared/stacks";
-import type { ClosePrErrorKind, FeatureHandoffTrigger, HandoffTrigger, HibernateReason, InboxRole, MailboxBlockReason, MessageKind, MessageStatus, RefreshRefusal, TicketStatus, UsageKind } from "../../shared/types";
+import type { ClosePrErrorKind, FeatureHandoffTrigger, HandoffTrigger, InboxRole, MailboxBlockReason, MessageKind, MessageStatus, RefreshRefusal, TicketStatus, UsageKind } from "../../shared/types";
 import type { UiStrings } from "./strings";
 import type { MergeBy, WorkflowPresetId, WorkflowScopeKind, WorkflowStepId } from "../../shared/workflow";
 
@@ -765,33 +765,7 @@ export const EN: UiStrings = {
       hub: "Shared MCP",
     } as Record<string, string>,
   },
-  hib: {
-    badge: "Hibernated",
-    now: "Hibernated",
-    reason: {
-      you: "Waiting for you; its processes were ended to save memory, and opening it resumes the same conversation",
-      ci: "Waiting for CI; it wakes up when CI finishes",
-      review: "Waiting for review; it wakes up when a review or comment arrives",
-      idle: "Idle; opening it resumes the same conversation",
-      pressure: "Hibernated while memory was low; opening it resumes the same conversation",
-      memory: "Using too much memory, restarting",
-    } as Record<HibernateReason, string>,
-    open: "Wake",
-    pin: "Pin",
-    unpin: "Unpin",
-    pinHint: "A pinned session is never hibernated or lowered in priority",
-    pinNamed: (label: string) => `Pin ${label}`,
-    unpinNamed: (label: string) => `Unpin ${label}`,
-    wakeFailed: (why: string) => `The last automatic wake failed (${why}). Opening it tries again.`,
-    wakeFailedNow: "Wake failed: claude --resume did not start. Open it to retry, or start a new session",
-    held: {
-      queued: "Messages are waiting; queued to be woken (at most 2 wake at once). Open it to wake it now",
-      memory: "Messages are waiting, but there is not enough memory for another session, so it is not woken yet and the messages stay in the mailbox. Your messages, ask_user answers and its coordinator's direct instructions still wake it. Open it to wake it now",
-      max_running: "Messages are waiting, but the limit on open sessions is reached, so it is not woken yet and the messages stay in the mailbox. Your messages, ask_user answers and its coordinator's direct instructions still wake it. Open it to wake it now",
-      pressure: "Messages are waiting, but system memory is tight, so it is not woken yet and the messages stay in the mailbox. Your messages, ask_user answers and its coordinator's direct instructions still wake it. Open it to wake it now",
-      pressure_recent: "Hibernated for memory pressure a moment ago, so ordinary messages do not wake it yet. Your messages, ask_user answers and its coordinator's direct instructions still wake it. Open it to wake it now",
-    },
-  },
+  wakeFailed: (why: string) => `The last automatic resume failed (${why}). Opening it tries again.`,
   messagesNone: "No messages yet.",
   messageStatus: { queued: "Queued", delivered: "Delivered", replied: "Replied" } as Record<MessageStatus, string>,
   messageKind: {
@@ -1151,7 +1125,6 @@ export const EN: UiStrings = {
       typing: "you just typed in its terminal",
       draft: "its input box has text you have not sent",
       closed: "its terminal is closed",
-      hibernated: "it is hibernating",
       deliver_failed: "Shipherd tried to type it in but its input box never became ready",
     } as Record<MailboxBlockReason, string>,
     line: (why: string, since: string | null) => `Queued: ${why}${since ? ` (since ${since})` : ""}`,

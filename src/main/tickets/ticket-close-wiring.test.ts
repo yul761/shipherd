@@ -58,7 +58,6 @@ function setup(o: { defaultBranch?: string | ((repoPath: string) => Promise<stri
       screenNeedsUser: () => o.screen ?? false,
       setUserEnded: (id) => void calls.push(`ended ${id}`),
       kill: (termId) => void calls.push(`kill ${termId}`),
-      forgetHibernated: (id) => void calls.push(`forget ${id}`),
     },
     now: () => 7,
     log: () => {},
@@ -96,24 +95,19 @@ describe("closeWiring.closePr", () => {
 describe("closeWiring.endSession", () => {
   it("the user ends an open session without the end check; a coordinator's end is refused while it works or waits for the user", () => {
     const busy = setup({ kind: "working", waiting: false });
-    expect(busy.w.endSession({ id: "s1", termId: "t1", hibernated: false }, "user")).toEqual({ ok: true });
+    expect(busy.w.endSession({ id: "s1", termId: "t1" }, "user")).toEqual({ ok: true });
     expect(busy.calls).toEqual(["ended s1", "kill t1"]);
     const refused = setup({ kind: "working", waiting: false });
-    expect(refused.w.endSession({ id: "s1", termId: "t1", hibernated: false }, "coordinator")).toEqual({ ok: false, error: M().ctlSessionBusy("s1", "working") });
+    expect(refused.w.endSession({ id: "s1", termId: "t1" }, "coordinator")).toEqual({ ok: false, error: M().ctlSessionBusy("s1", "working") });
     expect(refused.calls).toEqual([]);
     const prompt = setup({ screen: true });
-    expect(prompt.w.endSession({ id: "s1", termId: "t1", hibernated: false }, "routing")).toEqual({ ok: false, error: M().ctlSessionNeedsUser("s1") });
+    expect(prompt.w.endSession({ id: "s1", termId: "t1" }, "routing")).toEqual({ ok: false, error: M().ctlSessionNeedsUser("s1") });
     expect(prompt.calls).toEqual([]);
     const idle = setup();
-    expect(idle.w.endSession({ id: "s1", termId: "t1", hibernated: false }, "coordinator")).toEqual({ ok: true });
+    expect(idle.w.endSession({ id: "s1", termId: "t1" }, "coordinator")).toEqual({ ok: true });
     expect(idle.calls).toEqual(["ended s1", "kill t1"]);
   });
 
-  it("a hibernated session is never woken again, whoever ends it", () => {
-    const s = setup({ kind: "working", waiting: false });
-    expect(s.w.endSession({ id: "s2", termId: null, hibernated: true }, "coordinator")).toEqual({ ok: true });
-    expect(s.calls).toEqual(["ended s2", "forget s2"]);
-  });
 });
 
 describe("closeWiring.openPrs", () => {

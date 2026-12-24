@@ -385,75 +385,21 @@ describe("ciRecipient (pickRecipient plus hibernated sessions, workstream M)", (
       waitingForInput: true, replacedBy: null, dismissed: false, createdAt: 0, spawnedBy: null, featureId: null, fixesSession: null, model: null,
       ...o,
     }) as Session;
-  const pick = (o: { open?: Session[]; asleep?: Session[]; owner?: string | null; ownerTermOpen?: boolean; chain?: Record<string, string>; branch?: string }) =>
+  const pick = (o: { open?: Session[]; owner?: string | null; ownerTermOpen?: boolean; chain?: Record<string, string>; branch?: string }) =>
     ciRecipient({
       ticketKey: "BTL-1", repoId: 1, branch: o.branch ?? "feat", ticketBranch: "main",
-      openHeads: o.open ?? [], hibernatedHeads: o.asleep ?? [],
+      openHeads: o.open ?? [],
       ownerSessionId: o.owner ?? null, ownerTermOpen: o.ownerTermOpen ?? false,
       headOf: (id) => {
         const hid = o.chain?.[id] ?? id;
-        return [...(o.open ?? []), ...(o.asleep ?? [])].find((h) => h.id === hid) ?? null;
+        return (o.open ?? []).find((h) => h.id === hid) ?? null;
       },
     });
-
-  it("a hibernated owner gets it, ahead of an open session on the same branch", () => {
-    expect(pick({ owner: "o", asleep: [head("o", "feat")], open: [head("a", "feat")] })).toEqual({ ok: true, sessionId: "o", via: "owner" });
-  });
-
-  it("an owner recorded under an older id in the chain still matches its hibernated head", () => {
-    expect(pick({ owner: "o-old", chain: { "o-old": "o" }, asleep: [head("o", "feat")], open: [head("a", "feat")] })).toEqual({ ok: true, sessionId: "o", via: "owner" });
-  });
-
-  it("an open owner comes first; a hibernated session on the branch does not take it", () => {
-    expect(pick({ owner: "o", ownerTermOpen: true, open: [head("o", "feat")], asleep: [head("z", "feat")] })).toEqual({ ok: true, sessionId: "o", via: "owner" });
-  });
-
-  it("open sessions are tried alone first: one open and one hibernated on the same branch goes to the open one, on or off the ticket branch", () => {
-    expect(pick({ open: [head("a", "feat")], asleep: [head("z", "feat")] })).toEqual({ ok: true, sessionId: "a", via: "branch" });
-    expect(pick({ branch: "main", open: [head("a", "main")], asleep: [head("z", "main")] })).toEqual({ ok: true, sessionId: "a", via: "ticket" });
-  });
-
-  it("hibernated sessions join only when the open ones give no single pick", () => {
-    expect(pick({ asleep: [head("z", "feat")] })).toEqual({ ok: true, sessionId: "z", via: "branch" });
-    expect(pick({ open: [head("a", "other")], asleep: [head("z", "feat")] })).toEqual({ ok: true, sessionId: "z", via: "branch" });
-    // 归属者关了（不是休眠）：同一个分支上休眠着的那个顶上。
-    expect(pick({ owner: "o", asleep: [head("z", "feat")] })).toEqual({ ok: true, sessionId: "z", via: "branch" });
-  });
 
   it("keeps pickRecipient's reasons when nobody fits", () => {
     expect(pick({})).toEqual({ ok: false, reason: "no_session" });
     expect(pick({ owner: "o", open: [head("a", "other")] })).toEqual({ ok: false, reason: "owner_closed" });
-    expect(pick({ asleep: [head("z", "other")] })).toEqual({ ok: false, reason: "unowned", candidates: ["z"], promised: false });
-  });
-
-  it("hibernated coordinators and heads of other tickets or repos are not candidates; a head open and hibernated counts once", () => {
-    const others = [head("k", "feat", { coordinator: true }), head("x", "feat", { ticketKey: "BTL-2" }), head("y", "feat", { repoId: 2 })];
-    expect(pick({ asleep: others })).toEqual({ ok: false, reason: "no_session" });
-    expect(pick({ open: [head("a", "feat"), head("a", "feat")], asleep: [head("a", "feat")] })).toEqual({ ok: true, sessionId: "a", via: "branch" });
-  });
-});
-
-describe("CiDelivery to a hibernated session", () => {
-  it("queues it for the hibernated owner (the mailbox wakes it), delivers once, and never again for the same result", async () => {
-    const t = setup({
-      recipient: (key, rid, branch) => {
-        const asleepHead = { id: "o", ticketKey: "BTL-1", repoId: t.repoId, gitBranch: "b", coordinator: false } as Session;
-        return ciRecipient({ ticketKey: key, repoId: rid, branch, ticketBranch: "b", ownerSessionId: "o", headOf: () => asleepHead, ownerTermOpen: false, openHeads: [], hibernatedHeads: [asleepHead] });
-      },
-    });
-    t.state.canDeliver = false;
-    const r = t.pr();
-    await t.settled({ kind: "pr", id: r.id });
-    expect(t.mailbox.queued.get(ciRef({ kind: "pr", id: r.id }))!.toSession).toBe("o");
-    t.state.now = 1 + CI_UNDELIVERED_MS;
-    expect(t.d.undelivered()).toEqual([]);
-    // 醒来停下：信箱送进去。
-    t.state.canDeliver = true;
-    t.mailbox.deliverQueued();
-    expect(t.deliver).toHaveBeenCalledTimes(1);
-    await t.flush();
-    await t.settled({ kind: "pr", id: r.id });
-    expect(t.deliver).toHaveBeenCalledTimes(1);
+    expect(pick({ open: [head("z", "other")] })).toEqual({ ok: false, reason: "unowned", candidates: ["z"], promised: false });
   });
 });
 

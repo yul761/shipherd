@@ -139,8 +139,7 @@ export function applyHookEnvelope(
       return { kind: "waiting", sessionId: id, waiting: false };
     case "SessionEnd":
       ensure();
-      // 休眠（WS-M B）是 Shipherd 结束的进程：session 还在等（等你、等 CI……），等待标记留着（同 handleExit）。
-      if (!sessions.head(id)?.hibernatedAt) sessions.setWaiting(id, false, at);
+      sessions.setWaiting(id, false, at);
       return { kind: "ended", sessionId: id };
     default:
       return { kind: "ignored", reason: `unhandled_event:${event}` };

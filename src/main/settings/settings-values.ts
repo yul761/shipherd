@@ -285,7 +285,7 @@ export function sessionAdmission(s: Pick<SettingsRepo, "get">): { reserveMb: num
 /** 开关读法：存成 "1" 才算开，其余（包括损坏的值）都按默认值。 */
 function flagOn(
   s: Pick<SettingsRepo, "get">,
-  key: "memoryMonitor" | "orphanCleanup" | "hibernateEnabled" | "hibernateEndWatchers" | "memoryPressureEnabled",
+  key: "memoryMonitor" | "orphanCleanup",
 ): boolean {
   const v = s.get(key).trim();
   return v === "0" || v === "1" ? v === "1" : SETTING_DEFAULTS[key] === "1";
@@ -293,45 +293,8 @@ function flagOn(
 
 /** 内存采样（WS-M A）开着没有。 */
 export const memoryMonitorOn = (s: Pick<SettingsRepo, "get">): boolean => flagOn(s, "memoryMonitor");
-/** 后台优先级（WS-M E）开着没有。 */
 /** 孤儿进程清理（WS-M F）开着没有。 */
 export const orphanCleanupOn = (s: Pick<SettingsRepo, "get">): boolean => flagOn(s, "orphanCleanup");
-
-/** 休眠（WS-M B）开着没有。 */
-export const hibernateOn = (s: Pick<SettingsRepo, "get">): boolean => flagOn(s, "hibernateEnabled");
-/** 休眠时结束 watcher 和 dev server（WS-M I）。 */
-export const hibernateEndWatchersOn = (s: Pick<SettingsRepo, "get">): boolean => flagOn(s, "hibernateEndWatchers");
-/** 内存紧张时休眠（WS-M C）开着没有。 */
-export const memoryPressureOn = (s: Pick<SettingsRepo, "get">): boolean => flagOn(s, "memoryPressureEnabled");
-
-/** 休眠的分钟数：0 或者最多 5 位的整数。 */
-const HIBERNATE_MINUTES_RE = /^\d{1,5}$/;
-/** 休眠最短的等待：再短的话刚停下就被结束了。 */
-const MIN_HIBERNATE_MINUTES = 5;
-const MAX_PRESSURE_PERCENT = 50;
-
-const HIBERNATE_MINUTE_KEYS = {
-  you: "hibernateYouMinutes",
-  ci: "hibernateCiMinutes",
-  review: "hibernateReviewMinutes",
-  idle: "hibernateIdleMinutes",
-} as const;
-
-/** 在 state 这种等待里停多少分钟后休眠（WS-M B）：0 = 不休眠；存的值不合法时用默认值。 */
-export function hibernateMinutes(s: Pick<SettingsRepo, "get">, state: keyof typeof HIBERNATE_MINUTE_KEYS): number {
-  const key = HIBERNATE_MINUTE_KEYS[state];
-  const t = s.get(key).trim();
-  const n = Number(t);
-  return HIBERNATE_MINUTES_RE.test(t) && (n === 0 || n >= MIN_HIBERNATE_MINUTES) ? n : Number(SETTING_DEFAULTS[key]);
-}
-
-/** 内存紧张的线（memoryPressureFreePercent，WS-M C）：可用内存低于百分之几；不合法时用默认的 10。 */
-export function memoryPressureFreePercent(s: Pick<SettingsRepo, "get">): number {
-  const t = s.get("memoryPressureFreePercent").trim();
-  const n = Number(t);
-  return /^\d{1,2}$/.test(t) && n >= 1 && n <= MAX_PRESSURE_PERCENT ? n : Number(SETTING_DEFAULTS.memoryPressureFreePercent);
-}
-
 
 
 /** 审计的保留天数（auditRetentionDays，对外动作的审计用）：范围 1–3650 的整数，否则回退 90。 */

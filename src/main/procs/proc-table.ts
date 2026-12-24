@@ -226,7 +226,7 @@ export function timedProcTable(read: () => Promise<ProcTable | null>, now: () =>
  * 原来各起各的 ps。正在读的那次大家等同一个结果；读失败（null）不留，下一个读者重读。
  * fresh：要一张这一刻以后才开始读的表（开了、关了终端以后的补采：留着的表、正在读的那次都可能早于那个终端，BTL-285）。
  * 它读到的表照样留给后面的读者；比它早开始、晚读完的那次不会把它换掉。
- * 孤儿清理、休眠要杀进程，要现读的表，不用这个。
+ * 孤儿清理要杀进程，要现读的表，不用这个。
  */
 export function sharedProcTable(
   read: () => Promise<ProcTable | null>,

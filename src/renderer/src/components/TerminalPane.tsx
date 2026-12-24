@@ -1,6 +1,5 @@
 import "@xterm/xterm/css/xterm.css";
 import { useEffect, useRef, useState } from "react";
-import type { HibernateReason } from "../../../shared/types";
 import { api, pathForFile, platform } from "../api";
 import { dropText } from "../drop";
 import { compositionShift } from "./composition-fit";
@@ -10,33 +9,19 @@ import { S } from "../strings";
 
 /**
  * 看得见的终端挂着一个 xterm（WS-M D）；切走只是摘下来，最近看过的几个留在 terminalCache 里（BTL-242），切回来不用从快照重建。
- * 被挤出缓存的才 dispose，下次从主进程的快照重建。可见性同时报给主进程（pty:visible），后台优先级（E）按它判断。
+ * 被挤出缓存的才 dispose，下次从主进程的快照重建。
  */
-export function TerminalPane({ termId, visible, hibernated = null, onClose, onResume }: {
+export function TerminalPane({ termId, visible, onClose, onResume }: {
   termId: string;
   visible: boolean;
-  /** 这个终端是 Shipherd 为了省内存结束的（WS-M B），值是原因：切到它就自动唤醒（--resume）。 */
-  hibernated?: HibernateReason | null;
   onClose: () => void;
   onResume: () => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const liveRef = useRef<LiveTerminal | null>(null);
   const [exitCode, setExitCode] = useState<number | null>(null);
-  // 切到休眠的终端：每次休眠唤醒一次（失败了留着横幅，用户自己点恢复）。醒了、或者不再算休眠以后，下次休眠再自动唤醒。
-  const woke = useRef(false);
-  useEffect(() => {
-    if (!hibernated || exitCode === null) woke.current = false;
-  }, [hibernated, exitCode]);
-  useEffect(() => {
-    if (!visible || !hibernated || exitCode === null || woke.current) return;
-    woke.current = true;
-    onResume();
-  }, [visible, hibernated, exitCode, onResume]);
-
   useEffect(() => {
     if (!visible) return;
-    api.ptyVisible(termId, true);
     // 同一个终端已经挂在别处（两个视图同时开着）：这里另建一个不进缓存的，摘下时就拆掉。
     const cached = terminalCache().peek(termId);
     const own = cached?.attached ? new LiveTerminal(termId) : null;
@@ -90,7 +75,6 @@ export function TerminalPane({ termId, visible, hibernated = null, onClose, onRe
 
     return () => {
       disposed = true;
-      api.ptyVisible(termId, false);
       ro.disconnect();
       cancelAnimationFrame(firstFrame);
       cancelAnimationFrame(fitFrame);
@@ -103,13 +87,12 @@ export function TerminalPane({ termId, visible, hibernated = null, onClose, onRe
     };
   }, [termId, visible]);
 
-  // 退出了又开回来（续接、终端宿主重启后恢复，BTL-300）：主进程在退出时忘了它在显示，新进程按默认尺寸开的，重新告诉一次。
+  // 退出了又开回来（续接、终端宿主重启后恢复，BTL-300）：新进程按默认尺寸开的，重新告诉一次尺寸。
   const lastExit = useRef<number | null>(null);
   useEffect(() => {
     const was = lastExit.current;
     lastExit.current = exitCode;
     if (!visible || was === null || exitCode !== null) return;
-    api.ptyVisible(termId, true);
     const live = liveRef.current;
     if (live) api.ptyResize(termId, live.term.cols, live.term.rows);
   }, [exitCode, visible, termId]);
@@ -135,7 +118,7 @@ export function TerminalPane({ termId, visible, hibernated = null, onClose, onRe
     <div className="terminal-wrap" style={{ display: visible ? "flex" : "none" }} onDragOver={(e) => e.preventDefault()} onDrop={onDrop} onContextMenu={onContextMenu}>
       {exitCode !== null && (
         <div className="exited">
-          {hibernated ? S.hib.reason[hibernated] : S.exited(exitCode)} <button onClick={onResume}>{hibernated ? S.hib.open : S.resume}</button> <button onClick={onClose}>{S.close}</button>
+          {S.exited(exitCode)} <button onClick={onResume}>{S.resume}</button> <button onClick={onClose}>{S.close}</button>
         </div>
       )}
       <div className="terminal" ref={ref} />

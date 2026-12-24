@@ -9,8 +9,6 @@ import { SessionMessagesRepo } from "../db/session-messages-repo";
 import type { DeliveryCheck } from "../sessions/delivery-guard";
 import type { DeliverResult } from "../sessions/pty-manager";
 import { memDb } from "../test-utils";
-import { Hibernator, type HibernatorDeps } from "../sessions/hibernator";
-import { WakeQueue } from "../sessions/wake-queue";
 import { AGE_NOTE_MS, type AwaitingUser, JUDGING_HOLD_MS, UNSURE_DELIVER_MS, Mailbox, type MailboxDeps, MESSAGE_KEEP_MS, PROBE_DENSE_MS, PROBE_FIRST_GAP_MS, PROBE_MAX_GAP_MS, PRUNE_EVERY_MS, REPLY_WAIT_MS, STUCK_RECEIPT_MS, STUCK_TURN_RECEIPT_MS, TAKEN_STALE_MS } from "./mailbox";
 
 const flushPromises = () => new Promise((r) => setTimeout(r, 0));
@@ -30,8 +28,6 @@ function world(opt: { wake?: MailboxDeps["wake"] } = {}) {
   const interrupts: string[] = [];
   const typed: string[] = [];
   const woken: string[] = [];
-  const urgentWakes: boolean[] = [];
-  const byUserWakes: boolean[] = [];
   const deliveredMsgs: { id: string; via: string | null }[] = [];
   const held = new Set<string>();
   /** head -> 它的总控（fromController 认的发件人）。 */
@@ -48,8 +44,6 @@ function world(opt: { wake?: MailboxDeps["wake"] } = {}) {
   const lenientRechecks: boolean[] = [];
   /** head -> 接替它的、开着的那个（新开的全局总控、同一个 epic 新开的总控；BTL-279）。 */
   const successors = new Map<string, string>();
-  /** 休眠着的 head（BTL-279 review：不改投，叫醒它）。 */
-  const hibernated = new Set<string>();
   /** 这些 head 记录说在干活、屏幕证据说停了：guard 校正成在等，按停下处理（和 index.ts 的 healed 一样放到下一拍）。 */
   const healOnCheck = new Set<string>();
   /** transcript 显示最近一轮已经结束的 head（turnClosed）。 */
@@ -118,9 +112,8 @@ function world(opt: { wake?: MailboxDeps["wake"] } = {}) {
     typing: (h, phase) => typed.push(`${h}:${phase}`),
     coordinatorAnswered: (h, o) => coordinatorAnswered.push({ head: h, ...o }),
     awaitingUser: (h) => (!needsYou.has(h) ? null : awaiting.has(h) ? awaiting.get(h)! : { asks: [], text: { reason: "asked in text", at: 0 } }),
-    wake: opt.wake ?? ((h, o) => (woken.push(h), urgentWakes.push(o.urgent), byUserWakes.push(o.byUser === true))),
+    wake: opt.wake ?? ((h) => woken.push(h)),
     successor: (h) => successors.get(h) ?? null,
-    hibernated: (h) => hibernated.has(h),
     delivered: (m) => deliveredMsgs.push({ id: m.id, via: m.via }),
     held: (h) => held.has(h),
     featureOf: (h) => (h === "t9" ? 9 : null),
@@ -135,8 +128,8 @@ function world(opt: { wake?: MailboxDeps["wake"] } = {}) {
   };
   const dirFiles = (term: string) => (existsSync(join(root, term)) ? readdirSync(join(root, term)).sort() : null);
   return {
-    root, repo, mb, sessions, terms, replies, blocked, needsYou, delivered, deliver, interrupts, typed, woken, urgentWakes, byUserWakes, deliveredMsgs, held, add, dirFiles,
-    controllerOf, subordinates, busyReason, typing, lenientRechecks, successors, hibernated, healOnCheck, turnClosed, replyReads, checked, drafts, logs, coordinatorAnswered, awaiting, whileWaiting,
+    root, repo, mb, sessions, terms, replies, blocked, needsYou, delivered, deliver, interrupts, typed, woken, deliveredMsgs, held, add, dirFiles,
+    controllerOf, subordinates, busyReason, typing, lenientRechecks, successors, healOnCheck, turnClosed, replyReads, checked, drafts, logs, coordinatorAnswered, awaiting, whileWaiting,
     setWaiting: (id: string, w: boolean) => (sessions.get(id)!.waitingForInput = w),
     tick: (ms: number) => (now += ms),
     now: () => now,
@@ -443,10 +436,9 @@ describe("Mailbox", () => {
     expect(w.repo.get(other.id)?.status).toBe("delivered");
     // 它因为这条开始干活，写完回复，但 Stop 没来：记录一直说在干活，也没有别的消息排给它。
     w.setWaiting("t1", false);
-    // t2 也在等回复，但终端关了（休眠）。
+    // t2 也在等回复，但终端关了。
     w.setWaiting("t2", false);
     w.terms.delete("t2");
-    w.hibernated.add("t2");
     w.tick(5000);
     w.replies.set("t1", { id: "r1", text: "answer", at: w.now() });
     w.healOnCheck.add("t1");
@@ -457,7 +449,7 @@ describe("Mailbox", () => {
     await flushPromises();
     expect(w.repo.get(id)).toMatchObject({ status: "replied", replyText: "answer" });
     expect(w.repo.queued().filter((m) => m.kind === "reply")).toMatchObject([{ toSession: "boss", fromSession: "t1" }]);
-    // 关着的不为查回复去看：guard 会去叫醒休眠的。
+    // 关着的不为查回复去看。
     expect(w.checked).not.toContain("t2");
     expect(w.woken).not.toContain("t2");
   });
@@ -761,86 +753,6 @@ describe("Mailbox", () => {
     w.mb.send({ kind: "fact", from: "a", to: "z", featureId: 1, body: "BTL-12 不做了", meta: { item: 2, wake: true } });
     await flushPromises();
     expect(w.woken).toEqual(["z"]);
-  });
-
-  it("says whether the waking mail is urgent: an important fact is not, a coordinator's instruction is (BTL-290)", async () => {
-    const w = world();
-    w.add("z", true, false);
-    w.mb.send({ kind: "fact", from: "a", to: "z", featureId: 1, body: "BTL-12 不做了", meta: { item: 2, wake: true } });
-    await flushPromises();
-    expect(w.urgentWakes).toEqual([false]);
-    // 预审：发件人不是 z 的总控，指示也不急（和 controllerMailSince 同一个判断，fromController）。
-    w.mb.send(msg("z", "先停一下"));
-    await flushPromises();
-    expect(w.urgentWakes.at(-1)).toBe(false);
-    w.controllerOf.set("z", "boss");
-    w.mb.send(msg("z", "真的先停一下"));
-    await flushPromises();
-    expect(w.urgentWakes.at(-1)).toBe(true);
-    expect(w.byUserWakes).toEqual([false, false, false]);
-  });
-
-  // 总控复核 2：用户在界面上点「现在送」是用户自己要的：按用户点开叫醒（不排队、不看刚因内存紧张休眠），连不叫醒的约定广播也叫。
-  it("the user pressing deliver now on a hibernated target wakes it as the user", async () => {
-    const w = world();
-    w.add("z", true, false);
-    w.hibernated.add("z");
-    const c = w.mb.send({ kind: "convention", from: "a", to: "z", featureId: 1, body: "以后都用 pnpm" });
-    await flushPromises();
-    expect(w.woken).toEqual([]);
-    expect(await w.mb.deliverNow(c.id)).toEqual({ delivered: false, reason: "hibernated" });
-    expect(w.woken).toEqual(["z"]);
-    expect(w.byUserWakes).toEqual([true]);
-  });
-
-  // 预审（e6b1092）：用真实的 Hibernator 和排队走一遍「现在送」，和 index.ts 一样接线。内存一律不够、它刚因为内存紧张休眠：
-  // 普通消息不叫醒它；用户点「现在送」真的打开它。
-  it("deliver now on a session just hibernated for memory, with no memory to spare, really opens it (real Hibernator and wake queue)", async () => {
-    const MIN = 60_000;
-    let now = 100 * MIN;
-    const rows = new Map<string, Session>();
-    const opened: { id: string; admitted: boolean }[] = [];
-    const queue = new WakeQueue({
-      admit: async () => ({ ok: false, reason: "memory", freeMb: 100, needMb: 900 }) as never,
-      describe: () => "not enough memory",
-      now: () => now,
-      log: () => {},
-    });
-    const deps: HibernatorDeps = {
-      enabled: () => true, minutes: () => 60, endWatchers: () => true, pressureOn: () => false, pressureLine: () => 10,
-      terminals: () => [], candidate: () => { throw new Error("no ticks here"); }, waitInput: () => ({ needsYou: false, ciPending: false, reviewPending: false }),
-      sessions: {
-        head: (id) => rows.get(id) ?? null,
-        setHibernated: () => {},
-        clearHibernated: (id) => rows.set(id, { ...rows.get(id)!, hibernatedAt: null, hibernateReason: null }),
-        setWakeError: (id, error, at) => rows.set(id, { ...rows.get(id)!, wakeError: error, wakeErrorAt: at }),
-      },
-      readTable: async () => null, pid: () => null, isOpen: () => false, started: (t) => opened.some((o) => o.id === t),
-      reserve: () => () => {}, endTerminal: () => {}, kill: () => {}, spare: () => {}, release: () => {},
-      open: async (head, o) => {
-        opened.push({ id: head.id, admitted: o.admitted });
-        hib.opened(head.id);
-        return { ok: true, termId: head.id };
-      },
-      notify: () => {}, now: () => now, sleep: async (ms) => void (now += ms), log: () => {},
-      queue,
-    };
-    const hib = new Hibernator(deps);
-    const isHibernated = (id: string) => rows.get(id)?.hibernatedAt != null;
-    // 和 index.ts 的 wake 依赖一样。
-    const w = world({ wake: (id, o) => { if (isHibernated(id)) void hib.wake(id, o.byUser ? "user" : "delivery", { urgent: o.urgent }); } });
-    w.add("z", true, false);
-    w.hibernated.add("z");
-    rows.set("z", { ...(w.sessions.get("z") as Session), hibernatedAt: now - 2 * MIN, hibernateReason: "pressure", wakeError: null, wakeErrorAt: null } as Session);
-    const m = w.mb.send({ kind: "report", from: "a", to: "z", featureId: 1, body: "done" });
-    await flushPromises();
-    await flushPromises();
-    expect(opened).toEqual([]);
-    expect(await w.mb.deliverNow(m.id)).toEqual({ delivered: false, reason: "hibernated" });
-    await flushPromises();
-    await flushPromises();
-    expect(opened).toEqual([{ id: "z", admitted: false }]);
-    expect(rows.get("z")?.wakeError ?? null).toBeNull();
   });
 
   it("tells the delivered callback about each message it delivers (BTL-256)", async () => {
@@ -1194,18 +1106,6 @@ describe("Mailbox: getting into an idle session (BTL-269)", () => {
     expect(w.woken).not.toContain("new");
   });
 
-  it("a reply to a hibernated control that is still the current one stays its own: it is woken, not readdressed (BTL-279 review)", async () => {
-    const w = world();
-    w.add("old", false, false);
-    w.add("new", true);
-    w.hibernated.add("old");
-    const { id } = w.mb.send({ kind: "reply", from: "t1", to: "old", featureId: 1, body: "【回复】x" });
-    await flushPromises();
-    expect(w.repo.get(id)).toMatchObject({ status: "queued", toSession: "old", blockedReason: "hibernated" });
-    expect(w.woken).toContain("old");
-    expect(w.delivered).toEqual([]);
-  });
-
   it("when another control takes over while the old one is still open, mail to the old one goes to the new one (BTL-313)", async () => {
     const w = world();
     w.add("old", false);
@@ -1269,18 +1169,6 @@ describe("Mailbox: getting into an idle session (BTL-269)", () => {
     w.terms.delete("old");
     await w.mb.flush("old");
     expect(w.repo.get(open.id)).toMatchObject({ status: "delivered", toSession: "new" });
-  });
-
-  it("an answer for a hibernated control that asked is not handed to another one: the asker is woken (BTL-313)", async () => {
-    const w = world();
-    w.add("old", false, false);
-    w.add("new", true);
-    w.hibernated.add("old");
-    w.successors.set("old", "new");
-    const { id } = w.mb.send({ kind: "answer", from: null, to: "old", featureId: 1, body: "yes" });
-    await flushPromises();
-    expect(w.repo.get(id)).toMatchObject({ status: "queued", toSession: "old" });
-    expect(w.woken).toContain("old");
   });
 
   it("a reply to a closed control with no one taking over waits for it and asks to wake it (BTL-279)", async () => {
@@ -1855,22 +1743,20 @@ describe("Mailbox.tick finding heads (BTL-299)", () => {
   });
 });
 
-describe("Mailbox.tick with many sleeping heads (BTL-305)", () => {
-  /** 几十个关着、休眠着的 head，几百条排着的：Windows 4.4.4 上 44 个 head × 791 条，一个 tick 1～3 秒。 */
+describe("Mailbox.tick with many closed heads (BTL-305)", () => {
+  /** 几十个关着的 head，几百条排着的：Windows 4.4.4 上 44 个 head × 791 条，一个 tick 1～3 秒。 */
   const crowded = (heads = 40, perHead = 20) => {
     const repo = new SessionMessagesRepo(memDb());
-    const hibernated = new Set<string>();
     const woken: string[] = [];
     const mb = new Mailbox({
       repo, root: mkdtempSync(join(tmpdir(), "mbox-")), head: (id) => ({ id }) as Session, termOf: () => null, openTerms: () => [],
       check: () => ({ ok: false, block: "closed" }), recheckAfter: () => () => true, deliver: async () => "sent",
       canInterrupt: () => false, interrupt: () => undefined, interruptRecheck: () => () => true, lastReply: () => null,
       nameOf: (id) => String(id), notify: () => undefined, now: () => 1_000_000, log: () => undefined,
-      hibernated: (h) => hibernated.has(h), wake: (h) => woken.push(h),
+      wake: (h) => woken.push(h),
     });
     for (let h = 0; h < heads; h++) {
       const id = `s${h}`;
-      if (h % 2 === 0) hibernated.add(id);
       for (let i = 0; i < perHead; i++) {
         // 大多是不叫醒的 fact（infoflow 推的），每个 head 一条叫醒的指示。
         if (i === 0) mb.send(msg(id, `do ${h}`));
@@ -1900,7 +1786,7 @@ describe("Mailbox.tick with many sleeping heads (BTL-305)", () => {
     expect(new Set(w.woken).size).toBe(40);
   });
 
-  it("a tick over 40 closed or hibernated heads and 800 queued messages takes tens of milliseconds", async () => {
+  it("a tick over 40 closed heads and 800 queued messages takes tens of milliseconds", async () => {
     const w = crowded();
     await w.mb.tick();
     let best = Infinity;
@@ -1915,7 +1801,7 @@ describe("Mailbox.tick with many sleeping heads (BTL-305)", () => {
   it("a head whose reason changes is still updated in one go, and the blocked reason follows it", async () => {
     const w = crowded(2, 5);
     await w.mb.tick();
-    expect(new Set(w.repo.queued().filter((m) => m.toSession === "s0").map((m) => m.blockedReason))).toEqual(new Set(["hibernated"]));
+    expect(new Set(w.repo.queued().filter((m) => m.toSession === "s0").map((m) => m.blockedReason))).toEqual(new Set(["closed"]));
     expect(new Set(w.repo.queued().filter((m) => m.toSession === "s1").map((m) => m.blockedReason))).toEqual(new Set(["closed"]));
   });
 });

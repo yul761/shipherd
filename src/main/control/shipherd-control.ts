@@ -210,7 +210,7 @@ export function shipherdControl(d: ControlHandlerDeps, h: ShipherdControlHelpers
       const key = `f${f.id}`;
       if (!svc.openFeature) return fail(M().ctlStartUnavailable);
       const given = target.session && target.session.coordinator && target.session.replacedBy === null ? target.session : undefined;
-      // 休眠着的现任优先：信箱会把总控邮件改投给现任，接着别的那个它就收不到这条。
+      // 现任优先：信箱会把总控邮件改投给现任，接着别的那个它就收不到这条。
       const current = svc.currentCoordinator?.(`epic:${f.id}`);
       const resume = given ?? (current?.coordinator ? current : undefined) ?? d.sessions.listFeatureCoordinators(f.id).find((x) => x.coordinator && x.replacedBy === null && !x.dismissed);
       // 用户点 × 结束的也接着打开（BTL-279「关了的就打开」）：这条是全局总控在这之后新发的，总控要它干活。

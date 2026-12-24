@@ -1,4 +1,4 @@
-import type { HibernateReason, Session, SessionOrigin } from "../../shared/types";
+import type { Session, SessionOrigin } from "../../shared/types";
 import { withTransaction, type Db } from "./database";
 import { QUIET_WRITE } from "./table-watch";
 
@@ -28,9 +28,6 @@ interface SessionRow {
   lesson_run_id: number | null;
   mem_kb?: number | null;
   mem_at?: number | null;
-  hibernated_at?: number | null;
-  hibernate_reason?: string | null;
-  pinned?: number;
   wake_error?: string | null;
   wake_error_at?: number | null;
   user_ended_at?: number | null;
@@ -68,9 +65,6 @@ function toSession(r: SessionRow): Session {
     lessonRunId: r.lesson_run_id === null ? null : Number(r.lesson_run_id),
     memKb: r.mem_kb == null ? null : Number(r.mem_kb),
     memAt: r.mem_at == null ? null : Number(r.mem_at),
-    hibernatedAt: r.hibernated_at == null ? null : Number(r.hibernated_at),
-    hibernateReason: (r.hibernate_reason ?? null) as HibernateReason | null,
-    pinned: r.pinned === 1,
     wakeError: r.wake_error ?? null,
     wakeErrorAt: r.wake_error_at == null ? null : Number(r.wake_error_at),
     userEndedAt: r.user_ended_at == null ? null : Number(r.user_ended_at),
@@ -297,19 +291,7 @@ export class SessionsRepo {
     });
   }
 
-  /** 休眠（WS-M B）：在结束进程之前写，handleExit 才知道这次退出是休眠。memKb 是休眠前那棵树的内存。 */
-  setHibernated(id: string, at: number, reason: HibernateReason, memKb: number | null): void {
-    this.db
-      .prepare(`UPDATE sessions SET hibernated_at = ?, hibernate_reason = ?, mem_kb = COALESCE(?, mem_kb), mem_at = CASE WHEN ? IS NULL THEN mem_at ELSE ? END WHERE id = ?`)
-      .run(at, reason, memKb === null ? null : Math.round(memKb), memKb, at, id);
-  }
-
-  /** 醒了（或者唤醒失败、退回成普通的关着的 session）：清掉休眠。链上任何一个 id 都清，免得旧段留着标记。 */
-  clearHibernated(id: string): void {
-    this.db.prepare(`UPDATE sessions SET hibernated_at = NULL, hibernate_reason = NULL WHERE id = ? AND hibernated_at IS NOT NULL`).run(id);
-  }
-
-  /** 自动唤醒失败：记下原因和时间（「现在」页提醒，10 分钟内不再自动唤醒）。error 为 null 时清掉。 */
+  /** 后台恢复失败：记下原因和时间（「现在」页提醒，10 分钟内不再自动试）。error 为 null 时清掉。 */
   setWakeError(id: string, error: string | null, at: number | null): void {
     this.db.prepare(`UPDATE sessions SET wake_error = ?, wake_error_at = ? WHERE id = ?`).run(error, error === null ? null : at, id);
   }
@@ -333,15 +315,6 @@ export class SessionsRepo {
     const ids = (this.db.prepare(`SELECT id FROM sessions WHERE term_open_at IS NOT NULL ORDER BY term_open_at, id`).all() as { id: string }[]).map((r) => r.id);
     this.db.prepare(`UPDATE sessions SET term_open_at = NULL WHERE term_open_at IS NOT NULL`).run();
     return ids;
-  }
-
-  setPinned(id: string, pinned: boolean): void {
-    this.db.prepare(`UPDATE sessions SET pinned = ? WHERE id = ?`).run(pinned ? 1 : 0, id);
-  }
-
-  /** 休眠着的 head（没被替换的）。以前的 epic session（BTL-246 去掉了）不算：升级前休眠的那些再也唤醒不了。 */
-  listHibernated(): Session[] {
-    return (this.db.prepare(`SELECT * FROM sessions WHERE hibernated_at IS NOT NULL AND replaced_by IS NULL AND epic_id IS NULL ORDER BY hibernated_at, id`).all() as unknown as SessionRow[]).map(toSession);
   }
 
   setWaiting(id: string, waiting: boolean, at: number): void {

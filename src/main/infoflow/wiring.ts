@@ -20,7 +20,7 @@ export interface InfoflowLookupDeps {
   features: Pick<FeaturesRepo, "get" | "list">;
   blocks: Pick<BlocksRepo, "list" | "get">;
   sessions: Pick<SessionsRepo, "head" | "listFeatureCoordinators" | "listShipherd">;
-  /** 开着终端，或者休眠着。 */
+  /** 开着终端。 */
   live(headId: string): boolean;
   /** ticket 已经关掉了（BTL-270 的 closed：effectiveStatus 是 closed）。 */
   closed(t: Ticket): boolean;

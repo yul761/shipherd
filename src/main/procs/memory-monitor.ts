@@ -46,7 +46,7 @@ export interface TermSample extends MonitorTerm {
   summary: TreeSummary;
 }
 
-/** 一次采样：给 F（孤儿）以及休眠和内存压力用。 */
+/** 一次采样：给 F（孤儿）用。 */
 export interface MonitorSample {
   at: number;
   table: ProcTable;

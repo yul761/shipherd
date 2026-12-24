@@ -204,15 +204,6 @@ const ZH = {
     `再开一个预计要 ${needGb}${measured ? "（按开着的 session 实测的平均）" : ""}，开完还要留 ${reserveGb} 给系统。` +
     "先等一些 session 做完，或者用 end_session 关掉已经做完的；也可以请用户关掉别的程序。",
   ctlMemoryPressure: "系统的内存压力已经是「严重」，现在不再开新 session。先等一些 session 做完，或者用 end_session 关掉已经做完的；也可以请用户关掉别的程序。",
-  /** send_message 说休眠的为什么这次没叫醒（总控复核 3）。 */
-  wakeHoldReason: {
-    memory: "内存不够再开一个 session",
-    max_running: "开着的 session 到了上限",
-    pressure: "系统可用内存低于休眠的压力线",
-    pressure_recent: "它刚因为内存紧张休眠，普通消息先不叫醒它",
-  } as Record<"memory" | "max_running" | "pressure" | "pressure_recent", string>,
-  wakeHoldOther: "Shipherd 在退出，或者用户正在打开它",
-  wakeHeldPressure: "系统可用内存低于休眠的压力线，现在不为普通消息唤醒或恢复 session（用户的话、ask_user 的回答、总控直接的指示照样叫醒）；消息留在信箱里，内存缓过来或者用户点开时再送。",
   ctlMaxRunning: (n: number) => `Shipherd 已经开着 ${n} 个终端，到了同时开着的上限。先等其中一些结束，或者用 end_session 关掉已经做完的。`,
   ctlTaskNote: "任务会在新 session 的输入框就绪后提交；如果它先弹出信任文件夹之类的确认，要等用户在 Shipherd 里处理。",
   ctlCoordinator: "总控",
@@ -354,7 +345,7 @@ const ZH = {
       : `它在等用户回答：${reason ?? ""}。要替用户回答就在 send_message 里带 answers: true；不带的不算回答。`,
   ctlNotPendingAsk: (id: number) => `${id} 不是它现在还没答的提问（看 list_sessions 的 waiting_on_user；用户可能已经答了）。没发出去。`,
   // BTL-256：给关着的 session 发消息时在后台恢复它。
-  mailboxWakeNote: (wake: "resuming" | "waiting_memory" | "ended_by_user" | "resume_failed" | "not_managed" | "hibernated" | "wake_queued" | "wake_held", error?: string): string =>
+  mailboxWakeNote: (wake: "resuming" | "waiting_memory" | "ended_by_user" | "resume_failed" | "not_managed", error?: string): string =>
     wake === "resuming"
       ? "它的终端关着：Shipherd 正在后台恢复它（接着原来的对话），起来以后马上把消息送进去，送到时你会收到一条【回执】。"
       : wake === "waiting_memory"
@@ -363,13 +354,7 @@ const ZH = {
           ? "用户自己结束了这个 session，Shipherd 不自动恢复它。消息排着，用户打开它时会送到；真要它接着做，用 ask_user 问用户。"
           : wake === "resume_failed"
             ? `Shipherd 之前没能恢复它（${error ?? ""}），暂时不再自动试。消息排着，用户打开它时会送到。`
-            : wake === "hibernated"
-              ? "它在休眠，Shipherd 正在叫醒它，醒来就送。"
-              : wake === "wake_queued"
-                ? "它在休眠，正在排队叫醒（同时最多叫醒 2 个）；轮到就叫醒，醒来就送。"
-                : wake === "wake_held"
-                  ? `它在休眠，这次没叫醒（${error ?? ""}）。消息排着，内存缓过来、或者用户点开它时会送到。`
-                  : "它已经隐藏或归档了，或者不是 Shipherd 管的 session，Shipherd 不自动恢复它。消息排着，下次打开时送到。",
+            : "它已经隐藏或归档了，或者不是 Shipherd 管的 session，Shipherd 不自动恢复它。消息排着，下次打开时送到。",
   resumeReceiptDelivered: (name: string, ids: string[]) => `【回执】${name} 的终端原来关着，Shipherd 已在后台恢复它（接着原来的对话），你的消息 ${ids.join("、")} 已经送到。它的回复会以【回复】另外送来。`,
   resumeReceiptFailed: (name: string, ids: string[], why: string, retry: boolean) =>
     `【回执】Shipherd 没能在后台恢复 ${name}：${why}。你的消息 ${ids.join("、")} 还排在它的信箱里，用户打开它时会送到。${retry ? "过 10 分钟 Shipherd 会再试一次。" : "Shipherd 不再自动试；要它接着做，用 ask_user 告诉用户。"}`,
@@ -508,7 +493,6 @@ const ZH = {
     typing: "用户刚在它的终端里打过字",
     draft: "它的输入框里有用户没发出去的字",
     closed: "它的终端关着",
-    hibernated: "它在休眠",
     deliver_failed: "Shipherd 往里输入时没等到它的输入框就绪",
   } as Record<MailboxBlockReason, string>,
   mailboxEta: {
@@ -522,7 +506,6 @@ const ZH = {
     typing: "用户停手 30 秒以后送到",
     draft: "用户发出或者清空输入框以后送到",
     closed: "它下次打开时送到",
-    hibernated: "叫醒以后送到",
     deliver_failed: "Shipherd 每 10 秒会再试，它下一次调用工具时也会读到",
   } as Record<MailboxBlockReason, string>,
   mailboxDelivered: "消息已经送进去了。",
@@ -739,14 +722,6 @@ const EN: MainStrings = {
     `another one needs about ${needGb}${measured ? " (the measured average of the open sessions)" : ""}, and ${reserveGb} must stay free for the system. ` +
     "Wait for some sessions to finish, or close finished ones with end_session; you can also ask the user to quit other apps.",
   ctlMemoryPressure: "The system's memory pressure is critical, so no new session is opened now. Wait for some sessions to finish, or close finished ones with end_session; you can also ask the user to quit other apps.",
-  wakeHoldReason: {
-    memory: "not enough memory to open another session",
-    max_running: "the limit on running sessions is reached",
-    pressure: "free system memory is below the hibernation pressure line",
-    pressure_recent: "it was just hibernated for memory pressure, so ordinary mail does not wake it yet",
-  } as Record<"memory" | "max_running" | "pressure" | "pressure_recent", string>,
-  wakeHoldOther: "Shipherd is quitting or the user is opening it",
-  wakeHeldPressure: "Free system memory is below the hibernation pressure line, so no session is woken or resumed for ordinary messages now (user messages, ask_user answers and direct coordinator instructions still wake it); the messages stay in the mailbox until memory recovers or the user opens the session.",
   ctlMaxRunning: (n: number) => `Shipherd already has ${n} terminals open, the cap on terminals open at once. Wait for some of them to end, or close finished ones with end_session.`,
   ctlTaskNote: "The task is submitted once the new session's prompt is ready. If it first shows a confirmation such as trusting the folder, the user has to answer it in Shipherd.",
   ctlCoordinator: "coordinator",
@@ -866,7 +841,7 @@ const EN: MainStrings = {
       ? `It is waiting for the user to answer: ${asks.map((a) => `"${a.question}" (id ${a.id})`).join(", ")}. To answer for the user, pass answers (that id) to send_message; without it the message is not an answer and the question stays with the user. `
       : `It is waiting for the user to answer: ${reason ?? ""}. To answer for the user, pass answers: true to send_message; without it the message is not an answer. `,
   ctlNotPendingAsk: (id: number) => `${id} is not a question it is still waiting on (see waiting_on_user in list_sessions; the user may have answered it). Nothing was sent.`,
-  mailboxWakeNote: (wake: "resuming" | "waiting_memory" | "ended_by_user" | "resume_failed" | "not_managed" | "hibernated" | "wake_queued" | "wake_held", error?: string): string =>
+  mailboxWakeNote: (wake: "resuming" | "waiting_memory" | "ended_by_user" | "resume_failed" | "not_managed", error?: string): string =>
     wake === "resuming"
       ? "Its terminal is closed. Shipherd is resuming it in the background (continuing its conversation) and types the message in as soon as it is up; you get a [Receipt] when it is delivered."
       : wake === "waiting_memory"
@@ -875,13 +850,7 @@ const EN: MainStrings = {
           ? "The user ended this session, so Shipherd does not resume it on its own. The message stays queued and is delivered when the user opens it; if it really should continue, ask the user with ask_user."
           : wake === "resume_failed"
             ? `Shipherd could not resume it earlier (${error ?? ""}) and is not retrying for now. The message stays queued and is delivered when the user opens it.`
-            : wake === "hibernated"
-              ? "It is hibernating; Shipherd is waking it and delivers the message when it is up."
-              : wake === "wake_queued"
-                ? "It is hibernating and waits in line to be woken (at most 2 wake at once); it is woken when its turn comes and gets the message once it is up."
-                : wake === "wake_held"
-                  ? `It is hibernating and was not woken this time (${error ?? ""}). The message stays queued and is delivered when memory recovers or the user opens it.`
-                  : "It is hidden or archived, or not a session Shipherd manages, so Shipherd does not resume it on its own. The message stays queued and is delivered the next time it opens.",
+            : "It is hidden or archived, or not a session Shipherd manages, so Shipherd does not resume it on its own. The message stays queued and is delivered the next time it opens.",
   resumeReceiptDelivered: (name: string, ids: string[]) => `[Receipt] ${name}'s terminal was closed. Shipherd resumed it in the background (continuing its conversation) and delivered your message ${ids.join(", ")}. Its reply comes separately as [Reply].`,
   resumeReceiptFailed: (name: string, ids: string[], why: string, retry: boolean) =>
     `[Receipt] Shipherd could not resume ${name} in the background: ${why}. Your message ${ids.join(", ")} is still queued in its mailbox and is delivered when the user opens it. ${retry ? "Shipherd tries once more in 10 minutes." : "Shipherd will not retry on its own; if it should continue, tell the user with ask_user."}`,
@@ -1016,7 +985,6 @@ const EN: MainStrings = {
     typing: "the user just typed in its terminal",
     draft: "its input box has text the user has not sent",
     closed: "its terminal is closed",
-    hibernated: "it is hibernating",
     deliver_failed: "Shipherd tried to type it in but its input box never became ready",
   } as Record<MailboxBlockReason, string>,
   mailboxEta: {
@@ -1030,7 +998,6 @@ const EN: MainStrings = {
     typing: "It goes in 30 seconds after the user stops typing",
     draft: "It goes in once the user sends or clears the input box",
     closed: "It goes in the next time it opens",
-    hibernated: "It goes in once it is awake",
     deliver_failed: "Shipherd retries every 10 seconds; it also reads it at its next tool call",
   } as Record<MailboxBlockReason, string>,
   mailboxDelivered: "The message has gone in.",

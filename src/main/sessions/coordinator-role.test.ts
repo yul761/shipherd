@@ -8,7 +8,6 @@ function setup() {
   db.prepare(`INSERT INTO features (id, name, workspace_dir, created_at) VALUES (1, 'f', '/w', 1)`).run();
   const sessions = new SessionsRepo(db);
   const open = new Set<string>();
-  const sleeping = new Set<string>();
   const typed = new Map<string, number>();
   const deps: CoordinatorDeps = {
     sessions,
@@ -16,7 +15,6 @@ function setup() {
       for (const t of open) if (sessions.head(t)?.id === id) return t;
       return null;
     },
-    hibernated: (id) => sleeping.has(id),
     lastUserInputAt: (t) => typed.get(t) ?? 0,
   };
   const add = (id: string, createdAt: number, o: { origin?: "shipherd" | "discovered"; shipherd?: boolean } = {}) =>
@@ -25,7 +23,7 @@ function setup() {
       coordinator: !o.shipherd, featureId: o.shipherd ? null : 1, shipherd: o.shipherd,
     });
   const current = () => currentCoordinator(deps, "epic:1")?.id ?? null;
-  return { sessions, open, sleeping, typed, deps, add, current };
+  return { sessions, open, typed, deps, add, current };
 }
 
 describe("currentCoordinator (BTL-313)", () => {
@@ -45,26 +43,6 @@ describe("currentCoordinator (BTL-313)", () => {
     w.add("b", 200);
     w.open.add("a").add("b");
     w.typed.set("a", 300);
-    expect(w.current()).toBe("a");
-  });
-
-  it("an open one beats a newer closed one; a hibernated one counts as open", () => {
-    const w = setup();
-    w.add("a", 100);
-    w.add("b", 200);
-    w.open.add("a");
-    expect(w.current()).toBe("a");
-    w.open.clear();
-    w.sleeping.add("a");
-    expect(w.current()).toBe("a");
-  });
-
-  it("an open one stays current over a newer hibernated one", () => {
-    const w = setup();
-    w.add("a", 100);
-    w.add("b", 200);
-    w.open.add("a");
-    w.sleeping.add("b");
     expect(w.current()).toBe("a");
   });
 

@@ -120,8 +120,6 @@ export interface IpcDeps {
   onWrite?: () => void;
   /** 缓存过的视图（BTL-242）；不给就直接调 sessionService。 */
   views?: { tickets(): TicketView[]; features(): FeatureView[] };
-  /** 渲染进程报的终端可见性（WS-M D、E）。 */
-  terminalVisible?: (termId: string, visible: boolean) => void;
   /** 内存历史（WS-M A），since 以后的点。 */
   memoryHistory?: (since: number) => MemoryHistoryPoint[];
   /** 「现在」页：session、活动、PR、合并排队和「需要你」拼成的一份（buildNowView），merges 是“最近合并”。 */
@@ -150,10 +148,6 @@ export interface IpcDeps {
   closeIdleSessions: (sessionIds: string[]) => number;
   /** 隐藏列表里的「全部删除」（BTL-190 第 8 点）：返回删掉的个数。 */
   deleteHiddenSessions: (sessionIds: string[]) => number;
-  /** 「钉住」（WS-M B）。 */
-  pinSession: (sessionId: string, pinned: boolean) => void;
-  /** 唤醒休眠的 session（用户点的：不管上次唤醒失败的冷却）。 */
-  wakeSession: (sessionId: string) => Promise<string>;
   runner: HandoffRunner;
   featureRunner: Pick<FeatureSummaryRunner, "runManual">;
   scheduler: Scheduler;
@@ -426,11 +420,6 @@ export function registerIpc(d: IpcDeps): void {
     d.notify();
     return n;
   });
-  handle(IPC.sessionsPin, (raw: unknown, on: unknown) => {
-    d.pinSession(sessionIdArg(raw), boolArg(on));
-    d.notify();
-  });
-  handle(IPC.sessionsWake, (raw: unknown): Promise<string> => d.wakeSession(sessionIdArg(raw)));
   handle(IPC.sessionsDismiss, (id: string) => {
     d.sessionService.dismiss(id);
     d.notify();
@@ -465,9 +454,6 @@ export function registerIpc(d: IpcDeps): void {
   handle(IPC.feedbackDiagSave, () => {
     if (!d.feedback) throw new Error("feedback unavailable");
     return d.feedback.saveDiagnostics();
-  });
-  d.router.on(IPC.ptyVisible, (id: unknown, visible: unknown) => {
-    if (typeof id === "string") d.terminalVisible?.(id, visible === true);
   });
 
   handle(IPC.healthGet, () => d.health.refresh());

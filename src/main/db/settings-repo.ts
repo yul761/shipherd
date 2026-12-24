@@ -55,22 +55,6 @@ export const SETTING_DEFAULTS = {
   memoryMonitor: "1",
   /** 定时清理 Shipherd 自己的 session 留下的孤儿进程（WS-M F）：1 开 0 关。 */
   orphanCleanup: "1",
-  /** 停着的 session 过一阵就休眠（WS-M B）：结束 claude 进程，有事要递时再 --resume。1 开 0 关（默认关）。 */
-  hibernateEnabled: "0",
-  /** 在等你（需要你、有没回答的 ask_user）多少分钟后休眠；0 = 这种不休眠。 */
-  hibernateYouMinutes: "30",
-  /** 在等 CI（PR 的 CI 在跑、排在合并总控里）多少分钟后休眠；0 = 不休眠。 */
-  hibernateCiMinutes: "20",
-  /** 在等 review（PR 开着、CI 跑完、还没批准）多少分钟后休眠；0 = 不休眠。 */
-  hibernateReviewMinutes: "30",
-  /** 别的停着的多少分钟后休眠；0 = 不休眠。 */
-  hibernateIdleMinutes: "60",
-  /** 休眠时一起结束它起的 watcher 和 dev server（WS-M I）：1 是，0 留着（唤醒或结束时再清）。 */
-  hibernateEndWatchers: "1",
-  /** 系统可用内存低于下面的比例时，每次采样休眠一个闲着最久的 session（WS-M C）：1 开 0 关（默认关）。不需要打开 hibernateEnabled。 */
-  memoryPressureEnabled: "0",
-  /** 内存紧张的线：可用内存低于百分之几（1–50）。回到这条线以上 5 个点才停。 */
-  memoryPressureFreePercent: "10",
   /** 共享 MCP（WS-M H）：所有 session 的 Shipherd 记忆和 shipherd-sessions 由一个 hub 进程经本机回环 HTTP 提供，不再每个 session 各起一组。1 开 0 关（默认关）。 */
   /** 对外动作（契约 4.8，ws-b）：每种一个开关，1 开 0 关，默认全关。见 src/main/external/actions.ts。 */
   externalCommentReply: "0",

@@ -189,7 +189,7 @@ export class PtyHostClient implements PtyApi {
             if (st.started) this.localStarted.delete(st.id);
             else st.started = true;
           }
-          // 宿主那边的 openedAt 是它自己的钟：后端以 open 时记的为准（休眠、换新按它算）。
+          // 宿主那边的 openedAt 是它自己的钟：后端以 open 时记的为准（换新按它算）。
           this.terms.set(st.id, { ...st, openedAt: cur.openedAt, pid: st.pid || cur.pid });
         }
         return;

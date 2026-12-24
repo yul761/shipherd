@@ -74,15 +74,13 @@ function adopt(procs: Map<number, OwnedProc>, table: ProcTable): void {
 export class OrphanSweeper {
   /** termId → 那棵树里见过、上次采样时还活着的进程。 */
   private owned = new Map<string, Map<number, OwnedProc>>();
-  /** 不要清理的（休眠时留下的 watcher）：pid → 那个进程和留下它的 session（head）。 */
-  private readonly spared = new Map<number, OwnedProc & { owner: string }>();
   private saved = "";
 
   constructor(private readonly d: OrphanDeps) {}
 
-  /** 记着的所有进程的 pid（包括休眠时留下的）：进程表要读它们的命令行才认得回来（BTL-293）。 */
+  /** 记着的所有进程的 pid：进程表要读它们的命令行才认得回来（BTL-293）。 */
   watchedPids(): number[] {
-    const out = new Set<number>(this.spared.keys());
+    const out = new Set<number>();
     for (const m of this.owned.values()) for (const pid of m.keys()) out.add(pid);
     return [...out];
   }
@@ -106,29 +104,6 @@ export class OrphanSweeper {
       }
     });
     await this.save();
-  }
-
-  /**
-   * 这些进程先不清理（休眠时留下的 watcher 和 dev server，WS-M B）。owner 是休眠的 session。
-   * 照样写进 owned.json：Shipherd 重启时（留着它们的 session 已经不在跑了）启动扫描会结束它们。
-   */
-  spare(owner: string, procs: OwnedProc[]): void {
-    for (const p of procs) this.spared.set(p.pid, { ...p, owner });
-    void this.save();
-  }
-
-  /** owner 醒了、结束了或者被删了：它留下的 watcher 变成普通的孤儿，现在就清理。返回结束掉的个数。 */
-  async release(owner: string): Promise<number> {
-    const mine = [...this.spared.values()].filter((p) => p.owner === owner);
-    if (mine.length === 0) return 0;
-    for (const p of mine) this.spared.delete(p.pid);
-    if (!this.d.enabled()) {
-      await this.save();
-      return 0;
-    }
-    const n = await this.sweep(mine.map(({ pid, start, args }) => ({ pid, start, args })), `session ${owner} no longer hibernated`);
-    await this.save();
-    return n;
   }
 
   /** 终端结束了：等一会儿，把它底下还活着的孤儿结束掉。返回结束掉的个数。 */
@@ -169,7 +144,7 @@ export class OrphanSweeper {
     adopt(all, table);
     const children = childrenIndex(table);
     const underLive = new Set(this.d.liveRoots().flatMap((r) => treeOf(r, table, children).map((p) => p.pid)));
-    const victims = [...all.values()].filter((c) => same(c, table.get(c.pid)) && !underLive.has(c.pid) && this.spared.get(c.pid)?.start !== c.start);
+    const victims = [...all.values()].filter((c) => same(c, table.get(c.pid)) && !underLive.has(c.pid));
     if (victims.length === 0) return 0;
     for (const v of victims) {
       this.d.log(`orphan cleanup (${why}): ending pid ${v.pid} ${v.args.slice(0, 200)}`);
@@ -196,8 +171,7 @@ export class OrphanSweeper {
 
   /** 内容变了才写；先写临时文件再改名，崩在中间也不会留下半个文件。 */
   private async save(force = false): Promise<void> {
-    const kept = [...this.spared.values()].map(({ pid, start, args }) => ({ pid, start, args }));
-    const procs = [...this.owned.values()].flatMap((m) => [...m.values()]).filter((p) => !this.spared.has(p.pid)).concat(kept);
+    const procs = [...this.owned.values()].flatMap((m) => [...m.values()]);
     const text = JSON.stringify({ procs });
     if (!force && text === this.saved) return;
     this.saved = text;

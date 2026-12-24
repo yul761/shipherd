@@ -6,8 +6,7 @@ import type { PtyManager } from "./pty-manager";
 export const USER_TYPING_QUIET_MS = 30_000;
 
 /** 现在不能往这个终端里自动输入的原因。 */
-/** hibernated：终端是 Shipherd 为了省内存结束的（WS-M B），check 已经叫它醒了，醒来以后 sessionStopped 会再递一次。 */
-export type DeliveryBlock = "closed" | "hibernated" | "busy" | "screen" | "needs_you" | "typing" | "draft";
+export type DeliveryBlock = "closed" | "busy" | "screen" | "needs_you" | "typing" | "draft";
 
 /**
  * busy 的细分（BTL-269）：turn = 这一轮在跑；unsure = 记录说在跑、屏幕看着停了，Shipherd 在等证据够了再确认；
@@ -30,11 +29,6 @@ export interface DeliveryGuardDeps {
    */
   refreshing?: (headId: string) => boolean;
   /**
-   * 这个 session（链上任何一个 id）休眠着：叫它醒（Hibernator.wake，幂等），返回 true。没接时没有休眠这回事。
-   * 醒来以后 SessionStart(resume) 调 sessionStopped，压着的东西在那里再递。
-   */
-  wakeIfHibernated?: (sessionId: string, o: WakeAsk) => boolean;
-  /**
    * 屏幕和输出给出的空闲证据（IdleEvidence.check）。记录说在跑（waitingForInput 不是 true、活动是「在想」）而证据说停着时，
    * 当它停着放行，并调 healed 校正记录（BTL-269 B：Stop hook 没来、transcript 没写结束，就会一直卡着）。没接时只看记录。
    */
@@ -48,15 +42,6 @@ export interface DeliveryGuardDeps {
   /** 打过字之后多久之内不自动输入，默认 USER_TYPING_QUIET_MS（e2e 用环境变量调短）。 */
   typingQuietMs?: number;
   now(): number;
-}
-
-/**
- * 碰上休眠着的时怎么叫醒它（总控复核 4）：byUser 是用户自己点的（按用户点开叫醒），urgent 是急的（Hibernator 的 urgent：
- * 刚因内存紧张休眠的、内存不够时也叫醒）。都不给就是普通的送消息叫醒。
- */
-export interface WakeAsk {
-  urgent?: boolean;
-  byUser?: boolean;
 }
 
 export type DeliveryCheck = { ok: true; termId: string; headId: string } | { ok: false; block: DeliveryBlock; busy?: BusyReason };
@@ -83,9 +68,9 @@ export class DeliveryGuard {
    * lenient（BTL-279）：信箱里的消息已经「在确认」（unsure）挡了很久：屏幕画着空输入框、没有转圈和确认框，只是输出一直没安静够久，
    * 判断不准时倾向送达（消息里写着是谁发的）。只跳过 unsure，别的和平常一样挡。
    */
-  check(sessionId: string, o: { force?: boolean; lenient?: boolean; wake?: WakeAsk } = {}): DeliveryCheck {
+  check(sessionId: string, o: { force?: boolean; lenient?: boolean } = {}): DeliveryCheck {
     const termId = this.d.termOf(sessionId);
-    if (termId === null) return { ok: false, block: this.d.wakeIfHibernated?.(sessionId, o.wake ?? {}) ? "hibernated" : "closed" };
+    if (termId === null) return { ok: false, block: "closed" };
     const head = this.d.head(termId);
     if (!head) return { ok: false, block: "busy", busy: "turn" };
     const turn = this.turn(head, termId);
