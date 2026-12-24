@@ -10,12 +10,12 @@
 - **在一个地方回答。** session 需要你的时候，**轮到你** 页上就会出现一张卡片：一个问题、一个权限确认、一个可以合并的 PR。停住不动的 session 也会有一张卡片，附上可能的原因。
 - **session 共享记忆。** 一个 session 存进 epic 记忆的约定，比如 API 约定，这个 epic 里的 session 都读得到。session 学到的东西还会记进同一个[共用大脑](docs/how-it-works.zh-CN.md#共用大脑)，Shipherd 开的每个 session 都能查。上下文太长的 session 会先写交接、清空，再从记忆里接着做。
 
-**本地优先。** Shipherd 自己没有模型，也没有 API key：后台的活都经你自己的 `claude` 做，也不发遥测。这些后台的活（handoff、汇总、卡住检查）用的是你自己的 Claude 额度。数据只会经你自己的 `claude`、`git` 和 `gh` 离开你的电脑，另外就是你自己设了的通知 webhook。连每天一次的更新检查也走 `gh`，只提示，不下载不安装。
+**本地优先。** Shipherd 自己没有模型，也没有 API key：后台的活都经你自己的 `claude` 做，也不发遥测。这些后台的活（handoff、汇总、卡住检查）用的是你自己的 Claude 额度。数据只会经你自己的 `claude`、`git` 和 `gh` 离开你的电脑。连每天一次的更新检查也走 `gh`，只提示，不下载不安装。
 
 ## 快速开始
 
 1. 装好 Claude Code 并登录一次：在终端里运行 `claude`。然后下载、安装并打开 Shipherd（Windows 安装时要多点一下，见[安装](#安装)）。向导 **欢迎使用 Shipherd** 会检查 Claude Code、装好 Shipherd 的 hook。
-2. 在 **全部工作** 页点 **+ 新建 epic**，起个名字，选好仓库。
+2. 在 **轮到你** 页点 **+ 新建 epic**，起个名字，选好仓库。
 3. 在 epic 的 **总控** tab 里点 **+ 总控 session**，把要做的活讲给它听。总控会建好 ticket，在每个 ticket 里开 session。你在 **轮到你** 页回答问题，把它说可以合的 PR 合进去。
 
 [Shipherd 是怎么工作的](docs/how-it-works.zh-CN.md) · [和并排开几个 session 有什么不同](docs/compare.zh-CN.md) · [配置说明](docs/configuration.zh-CN.md)
@@ -25,7 +25,7 @@
 - Apple silicon 的 macOS，或 Windows 10/11 x64。Intel Mac 可以[从源码构建](CONTRIBUTING.zh-CN.md)。
 - 已安装并登录 Claude Code：终端里 `claude --version` 要能运行。
 - 可选：GitHub CLI（`gh`），并用 `gh auth login` 登录。不装 session 照样能用，只是 PR、CI、review 相关的功能不工作。
-- 可选：在 Claude Code 里配置好一个 tracker MCP server（Jira、Linear、GitLab……），handoff 就能读到 ticket 状态。
+- 可选：在 Claude Code 里配置好一个 tracker MCP server（Jira、Linear、GitLab……），`/handoff` 和你的 session 就能读到 ticket 状态（Shipherd 后台的运行不启动 MCP server）。
 - `PATH` 上有 Git。Windows 上请安装 **Git for Windows**：Claude Code 通过 Git Bash 运行 hook，Shipherd 找不到 `git.exe` 时不会运行 git。
 
 ## 安装
@@ -64,7 +64,7 @@ Windows 安装包还没有代码签名（见[代码签名](docs/how-it-works.zh-
 
 然后是 **准备好了**，点 **开始使用** 进入首页。可以像[快速开始](#快速开始)那样从一个 epic 开始，也可以只开一个 ticket：新建 ticket，给它添加一个仓库（Claude 在那里干活），在它的概况上点 **开第一个 session**。session 停下来等你时，**轮到你** 里会出现它。
 
-有两样不在向导里，之后在设置页配：tracker（Jira、Linear、GitLab……）的只读 MCP 工具在 **设置 → 高级 → 定时与状态**；[权限档案](docs/configuration.zh-CN.md#权限档案) 在 **设置 → 高级 → 打断与通知**。向导可以在 **设置 → 基本** 里重新运行。
+[权限档案](docs/configuration.zh-CN.md#权限档案) 不在向导里，之后在 **设置 → 基本** 里配。向导也可以在这里重新运行。
 
 每一项设置都写在 [docs/configuration.zh-CN.md](docs/configuration.zh-CN.md) 里，包括怎么让 Shipherd 适配你的 tracker 和习惯。
 
@@ -72,11 +72,11 @@ Windows 安装包还没有代码签名（见[代码签名](docs/how-it-works.zh-
 
 1. **设置 → 健康检查 → 卸载** 会从 Claude Code 里移除 Shipherd 的 hook 和 `/handoff` 命令。
 2. 删除 app：macOS 上把它从"应用程序"里拖出去；Windows 上在 设置 → 应用 → Shipherd → 卸载。
-3. 如果也要删除数据，删掉 `~/.shipherd` 和 Electron 的配置文件夹（macOS 上是 `~/Library/Application Support/shipherd`，Windows 上是 `%APPDATA%\shipherd`）。在 macOS 上，如果你保存过 webhook 地址，还要在"钥匙串访问"里删掉"shipherd Safe Storage"这一项。从 Butler 升级的，Electron 配置文件夹还是旧名字 `butler`，`~/.butler` 那个链接或说明文件也可以删掉。
+3. 如果也要删除数据，删掉 `~/.shipherd` 和 Electron 的配置文件夹（macOS 上是 `~/Library/Application Support/shipherd`，Windows 上是 `%APPDATA%\shipherd`）。在 macOS 上，还要在"钥匙串访问"里删掉"shipherd Safe Storage"这一项。从 Butler 升级的，Electron 配置文件夹还是旧名字 `butler`，`~/.butler` 那个链接或说明文件也可以删掉。
 
 ## 反馈
 
-发现 bug 或有想法？**帮助 → 发送反馈…**（或者 **设置 → 关于** 里的按钮）会在浏览器里打开填好的 GitHub issue，由你自己提交，Shipherd 自己不往外发任何东西。诊断可选，脱敏后先给你看，再存进「下载」文件夹，由你拖进 issue。有问题可以去 [Discussions](https://github.com/yul761/shipherd/discussions) 问。
+发现 bug 或有想法？**帮助 → 发送反馈…**（或者 **设置 → 基本** 里的按钮）会在浏览器里打开填好的 GitHub issue，由你自己提交，Shipherd 自己不往外发任何东西。诊断可选，脱敏后先给你看，再存进「下载」文件夹，由你拖进 issue。有问题可以去 [Discussions](https://github.com/yul761/shipherd/discussions) 问。
 
 ## 开发
 

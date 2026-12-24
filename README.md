@@ -10,12 +10,12 @@
 - **Answer in one place.** Whenever a session needs you, a card shows up on the **Your turn** page: a question, a permission prompt, a PR ready to merge. A session that has stopped moving gets a card too, with its likely cause.
 - **Sessions share memory.** A convention one session saves to the epic's memory, such as an API contract, is there for every session in the epic. Everything sessions learn also goes into one [shared brain](docs/how-it-works.md#shared-brain) that every session Shipherd opens can search. A long session is handed off, cleared and picks up from memory where it left off.
 
-**Local-first.** Shipherd has no model or API key of its own: its background work runs through your own `claude`, and it sends no telemetry. That background work (handoffs, summaries, stuck checks) counts against your own Claude usage. Your data leaves your machine only through your own `claude`, `git` and `gh`, plus a notification webhook if you set one up. Even the once-a-day update check goes through `gh` and only tells you; it never downloads or installs anything.
+**Local-first.** Shipherd has no model or API key of its own: its background work runs through your own `claude`, and it sends no telemetry. That background work (handoffs, summaries, stuck checks) counts against your own Claude usage. Your data leaves your machine only through your own `claude`, `git` and `gh`. Even the once-a-day update check goes through `gh` and only tells you; it never downloads or installs anything.
 
 ## Quick start
 
 1. Install Claude Code and log in once: run `claude` in a terminal. Then download Shipherd, install it and open it (on Windows the installer needs one extra click, see [Install](#install)). The **Welcome to Shipherd** wizard checks Claude Code and installs Shipherd's hooks.
-2. On the **All work** page, click **+ New epic**, give it a name and pick its repos.
+2. On the **Your turn** page, click **+ New epic**, give it a name and pick its repos.
 3. On the epic's **Control** tab, click **+ Coordinator session** and describe the work. The coordinator creates the tickets and starts a session in each one. You answer on **Your turn** and merge the PRs it says are ready.
 
 [How it works](docs/how-it-works.md) · [Compared with running sessions side by side](docs/compare.md) · [Configuration](docs/configuration.md)
@@ -25,7 +25,7 @@
 - macOS on Apple silicon, or Windows 10/11 x64. Intel Macs can [build from source](CONTRIBUTING.md).
 - Claude Code installed and logged in: `claude --version` must work in a terminal.
 - Optional: the GitHub CLI (`gh`), logged in with `gh auth login`. Sessions work without it, but PR, CI and review features don't.
-- Optional: a tracker MCP server (Jira, Linear, GitLab, …) set up in Claude Code, so handoffs can read ticket status.
+- Optional: a tracker MCP server (Jira, Linear, GitLab, …) set up in Claude Code, so `/handoff` and your sessions can read ticket status (Shipherd's background runs don't start MCP servers).
 - Git on `PATH`. On Windows, install **Git for Windows**: Claude Code runs hooks through Git Bash, and Shipherd won't run git if it can't find `git.exe`.
 
 ## Install
@@ -64,7 +64,7 @@ The **Welcome to Shipherd** wizard has two steps:
 
 Then **All set** and **Get started** take you to the home page. Start with an epic as in [Quick start](#quick-start), or with a single ticket: create a ticket, add a repository to it (Claude works there) and click **Start the first session** on its overview. When the session stops to wait for you, it shows up on **Your turn**.
 
-Two things are set up later in Settings, not in the wizard: your tracker's read-only MCP tools (Jira, Linear, GitLab, …) under **Settings → Advanced → Schedule & status**, and the [permission profile](docs/configuration.md#permission-profile) under **Settings → Advanced → Interruptions & notifications**. You can run the wizard again from **Settings → Basics**.
+The [permission profile](docs/configuration.md#permission-profile) is set up later, under **Settings → Basics**, not in the wizard. You can run the wizard again from the same tab.
 
 Every setting is described in [docs/configuration.md](docs/configuration.md), including how to adapt Shipherd to your tracker and conventions.
 
@@ -72,11 +72,11 @@ Every setting is described in [docs/configuration.md](docs/configuration.md), in
 
 1. **Settings → Health check → Uninstall** removes Shipherd's hooks and `/handoff` command from Claude Code.
 2. Delete the app: drag it out of Applications on macOS, or use Settings → Apps → Shipherd → Uninstall on Windows.
-3. To remove your data too, delete `~/.shipherd` and Electron's profile folder (`~/Library/Application Support/shipherd` on macOS, `%APPDATA%\shipherd` on Windows). On macOS, if you saved a webhook address, also delete the "shipherd Safe Storage" item in Keychain Access. If you upgraded from Butler, the profile folder keeps its old name `butler`, and you can also delete the `~/.butler` link or note.
+3. To remove your data too, delete `~/.shipherd` and Electron's profile folder (`~/Library/Application Support/shipherd` on macOS, `%APPDATA%\shipherd` on Windows). On macOS, also delete the "shipherd Safe Storage" item in Keychain Access. If you upgraded from Butler, the profile folder keeps its old name `butler`, and you can also delete the `~/.butler` link or note.
 
 ## Feedback
 
-Found a bug or have an idea? **Help → Send Feedback…** (or the button under **Settings → About**) opens a filled-in GitHub issue in your browser; you submit it yourself, and Shipherd sends nothing on its own. Diagnostics are optional, redacted, and shown to you before they're saved to your Downloads folder for you to drag into the issue. Questions go to [Discussions](https://github.com/yul761/shipherd/discussions).
+Found a bug or have an idea? **Help → Send Feedback…** (or the button under **Settings → Basics**) opens a filled-in GitHub issue in your browser; you submit it yourself, and Shipherd sends nothing on its own. Diagnostics are optional, redacted, and shown to you before they're saved to your Downloads folder for you to drag into the issue. Questions go to [Discussions](https://github.com/yul761/shipherd/discussions).
 
 ## Development
 
