@@ -1,12 +1,13 @@
 import { execFileSync } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import type { GateAction } from "../../shared/gate-command";
+import { classifyGateCommand, gateActions, type GateAction } from "../../shared/gate-command";
 import type { GateRequest } from "../../shared/gate";
 import type { MergeEvent, Ticket, TicketRepo, WorkMode } from "../../shared/types";
 import { MergeGateRepo } from "../db/merge-gate-repo";
 import { M } from "../strings";
+import { WF } from "../workflow/strings";
 import { copyRepo, makeRepo, memDb, tempDir } from "../test-utils";
 import * as git from "../tickets/git";
 import type { PrInfo } from "../tickets/gh";
@@ -52,7 +53,7 @@ function ticket(key: string, repoPath: string, branch: string, workMode: WorkMod
  */
 const TEST_DEADLINE_MS = 60_000;
 
-function setup(o: { tickets?: (repo: string) => Ticket[]; repo?: string; pr?: (pr: string | null) => (Omit<PrInfo, "headSha"> & { headSha?: string | null }) | null; terminals?: Record<string, number>; git?: Partial<MergeGateDeps["git"]>; now?: () => number; deadlineMs?: number; repoOfSlug?: MergeGateDeps["repoOfSlug"]; workflow?: MergeGateDeps["workflow"] } = {}) {
+function setup(o: { tickets?: (repo: string) => Ticket[]; repo?: string; pr?: (pr: string | null) => (Omit<PrInfo, "headSha"> & { headSha?: string | null }) | null; terminals?: Record<string, number>; git?: Partial<MergeGateDeps["git"]>; now?: () => number; deadlineMs?: number; repoOfSlug?: MergeGateDeps["repoOfSlug"]; workflow?: MergeGateDeps["workflow"]; prUrlOfNode?: MergeGateDeps["prUrlOfNode"] } = {}) {
   const repoPath = o.repo ?? makeScenarioRepo();
   const tickets = o.tickets ? o.tickets(repoPath) : ["DMS-1", "DMS-2", "DMS-3"].map((k) => ticket(k, repoPath, k.toLowerCase()));
   const db = memDb();
@@ -67,13 +68,13 @@ function setup(o: { tickets?: (repo: string) => Ticket[]; repo?: string; pr?: (p
     return r ? { headSha: null, ...r } : null;
   });
   const gitDeps: MergeGateDeps["git"] = {
-    mainRepoRoot: git.mainRepoRoot, mergeConflicts: vi.fn(git.mergeConflicts), isAncestor: git.isAncestor, fetchQuiet: git.fetchQuiet, upstreamRef: git.upstreamRef,
+    mainRepoRoot: git.mainRepoRoot, repoRoot: git.repoRoot, mergeConflicts: vi.fn(git.mergeConflicts), isAncestor: git.isAncestor, fetchQuiet: git.fetchQuiet, upstreamRef: git.upstreamRef,
     currentBranch: vi.fn(git.currentBranch), branchExists: git.branchExists, defaultBranch: git.defaultBranch, mergeTreeSupported: git.mergeTreeSupported, ...o.git,
   };
   const gate = new MergeGate({
     tickets: { list: () => tickets, listRepos: (key: string) => tickets.find((t) => t.key === key)?.repos ?? [] },
     repo, openTerminals, git: gitDeps, prInfo, notify: (e) => events.push(e), now: o.now ?? (() => 1000), log: (m) => logs.push(m), deadlineMs: o.deadlineMs ?? TEST_DEADLINE_MS,
-    whoOf: (t, b) => (t ? `${t}（支付）` : b), checkSoon, onPrHold, repoOfSlug: o.repoOfSlug, workflow: o.workflow,
+    whoOf: (t, b) => (t ? `${t}（支付）` : b), checkSoon, onPrHold, repoOfSlug: o.repoOfSlug, workflow: o.workflow, prUrlOfNode: o.prUrlOfNode,
   });
   const ask = (action: GateAction, extra: Partial<Pick<GateRequest, "session" | "ticket" | "cwd" | "phase" | "prCreate">> = {}, meta?: { ageMs?: number }) =>
     gate.handle({ v: 1, phase: "pre", action, cwd: repoPath, session: "s-req", ticket: null, ...extra } as GateRequest, meta);
@@ -838,5 +839,205 @@ describe("MergeGate: workflow (BTL-273)", () => {
     const t = setup({ workflow: w.workflow });
     expect(await t.merge("dms-3")).toEqual({ v: 1, decision: "allow" });
     expect(t.repo.activeHold(t.repoPath, "dms-3")).not.toBeNull();
+  });
+});
+
+/** 从命令原文走到裁决（和 hook 组请求的方式一样）：这些写法要和 gh pr merge 得到同一个回答（BTL-326）。 */
+describe("MergeGate: other ways to merge (BTL-326)", () => {
+  const TICKET = { session: "s-ticket", ticket: "DMS-3" };
+  const COORD = { session: "s-coord", ticket: null };
+  const ALLOWED = { v: 1, decision: "allow" };
+  const DENIED = () => ({ v: 1, decision: "deny", reason: WF().mergeDefaultWait });
+  const pr = { number: 7, url: "https://github.com/o/r/pull/7", head: "dms-3", base: "main", state: "OPEN" as const, autoMerge: false };
+
+  /** 默认流程：只有总控能合（WorkflowService.merge 自己的规则在 workflow-service.test.ts 里测）。 */
+  const start = (o: Parameters<typeof setup>[0] = {}) => {
+    const asked: string[] = [];
+    const t = setup({
+      pr: () => pr,
+      prUrlOfNode: async (_cwd, id) => (id === "PR_7" ? pr.url : null),
+      workflow: {
+        prCreate: () => null,
+        merge: (i) => {
+          asked.push(i.ticketKey);
+          return i.sessionId === COORD.session ? null : WF().mergeDefaultWait;
+        },
+      },
+      ...o,
+    });
+    const sh = (command: string, extra: Partial<GateRequest> = TICKET) => {
+      const action = classifyGateCommand(command);
+      if (!action) return Promise.resolve("not reviewed" as const);
+      const steps = gateActions(command);
+      return t.gate.handle({ v: 1, phase: "pre", action, ...(steps.length > 1 && { steps }), cwd: t.repoPath, ...TICKET, ...extra } as GateRequest);
+    };
+    return { ...t, sh, asked };
+  };
+
+  const API_MERGES = [
+    "gh pr merge 7 -R o/r",
+    "gh api -X PUT repos/o/r/pulls/7/merge",
+    "gh api --method PUT repos/{owner}/{repo}/pulls/7/merge",
+    "gh api -X PUT https://api.github.com/repos/o/r/pulls/7/merge",
+    `gh api graphql -f query='mutation{mergePullRequest(input:{pullRequestId:"PR_7"}){clientMutationId}}'`,
+  ];
+  const LOCAL_MERGES = [
+    "git checkout main && git merge dms-3",
+    "git switch main; git merge --no-ff dms-3",
+    "git checkout main 2>&1 | tail -1 && git merge dms-3",
+    "git checkout main && git pull origin main && git merge dms-3",
+    "git checkout main && git merge origin/dms-3",
+    "git checkout main && git pull origin dms-3",
+    "git checkout dms-3 && git merge origin/main && git checkout main && git merge dms-3",
+    "git checkout dms-3 && git push origin HEAD:main",
+  ];
+
+  it("asks the host in --hostname which pull request a GraphQL id is", async () => {
+    const prUrlOfNode = vi.fn(async () => pr.url);
+    const t = start({ prUrlOfNode });
+    const c = (host: string) => `gh api --hostname ${host} graphql -f query='mutation{mergePullRequest(input:{pullRequestId:"PR_7"}){clientMutationId}}'`;
+    expect(await t.sh(c("ghe.corp"), COORD)).toEqual(ALLOWED);
+    expect(prUrlOfNode).toHaveBeenCalledWith(t.repoPath, "PR_7", expect.any(Number), "ghe.corp");
+    prUrlOfNode.mockClear();
+    expect(await t.sh(c('"$H"'))).toEqual(DENIED());
+    expect(prUrlOfNode).not.toHaveBeenCalled();
+  });
+
+  it("fetches what git pull will merge before checking it for conflicts", async () => {
+    // 别人推了新的 dms-3，改了 dms-1 也改的那一行；本机的 origin/dms-3 是旧的，或者根本没有。
+    for (const tracking of ["stale", "missing"]) {
+      const t = start();
+      const other = copyRepo(t.repoPath);
+      run(t.repoPath, "remote", "add", "origin", other);
+      run(t.repoPath, "fetch", "-q", "origin");
+      run(other, "checkout", "-q", "dms-3");
+      commitFile(other, "app.txt", "three\n", "newer");
+      if (tracking === "missing") run(t.repoPath, "update-ref", "-d", "refs/remotes/origin/dms-3");
+      expect(await t.sh("git merge dms-1", COORD), tracking).toEqual(ALLOWED);
+      expect(await t.sh("git pull origin dms-3", COORD), tracking).toMatchObject({ decision: "deny", reason: expect.stringContaining("app.txt") });
+    }
+  });
+
+  it("checks the local branch when the pulled one can't be fetched and has no tracking ref", async () => {
+    const t = start();
+    expect(await t.sh("git merge dms-1", COORD)).toEqual(ALLOWED);
+    expect(await t.sh("git pull origin dms-2", COORD)).toMatchObject({ decision: "deny", reason: expect.stringContaining("app.txt") });
+  });
+
+  it("stops a ticket session with the same words as gh pr merge, and lets the coordinator through", async () => {
+    const t = start();
+    for (const c of API_MERGES) expect(await t.sh(c), c).toEqual(DENIED());
+    expect(new Set(t.asked)).toEqual(new Set(["DMS-3"]));
+    expect(t.repo.activeHolds()).toEqual([]);
+    for (const c of API_MERGES) expect(await t.sh(c, COORD), c).toEqual(ALLOWED);
+    expect(t.repo.activeHold(t.repoPath, "dms-3")).toMatchObject({ kind: "pr", prUrl: pr.url, target: "main" });
+  });
+
+  it("stops switching to the target branch and merging there, in one command", async () => {
+    const t = start();
+    run(t.repoPath, "checkout", "-q", "dms-3");
+    for (const c of LOCAL_MERGES) expect(await t.sh(c), c).toEqual(DENIED());
+    const inDir = `git -C ${JSON.stringify(t.repoPath)}`;
+    expect(await t.sh(`${inDir} checkout main && ${inDir} merge dms-3`)).toEqual(DENIED());
+    for (const c of LOCAL_MERGES) expect(await t.sh(c, COORD), c).toEqual(ALLOWED);
+    expect(t.repo.activeHold(t.repoPath, "dms-3")).toMatchObject({ kind: "local", target: "main" });
+  });
+
+  it("stops the merge when the switch was an earlier command: the working tree is on the target branch by then", async () => {
+    const t = start();
+    run(t.repoPath, "checkout", "-q", "dms-3");
+    expect(await t.sh("git checkout main")).toEqual(ALLOWED);
+    expect(await t.sh("git merge dms-3 --abort")).toBe("not reviewed");
+    run(t.repoPath, "checkout", "-q", "main");
+    for (const c of ["git merge dms-3", "git pull origin dms-3", "git merge origin/dms-3"]) {
+      expect(await t.sh(c), c).toEqual(DENIED());
+      expect(await t.sh(c, COORD), c).toEqual(ALLOWED);
+    }
+  });
+
+  it("releases the hold after git checkout main && git merge ran", async () => {
+    const t = start();
+    run(t.repoPath, "checkout", "-q", "dms-3");
+    const c = "git checkout main && git merge dms-3";
+    await t.sh(c, COORD);
+    run(t.repoPath, "checkout", "-q", "main");
+    run(t.repoPath, "merge", "-q", "dms-3");
+    await t.sh(c, { ...COORD, phase: "post" });
+    expect(t.outcomes()).toEqual([{ branch: "dms-3", outcome: "merged" }]);
+  });
+
+  it("doesn't stop reading a PR with gh api", async () => {
+    const t = start();
+    for (const c of ["gh api repos/o/r/pulls/7", "gh api repos/o/r/pulls/7/merge", `gh api graphql -f query='{repository(owner:"o",name:"r"){pullRequest(number:7){mergeable}}}'`])
+      expect(await t.sh(c), c).toBe("not reviewed");
+  });
+
+  it("doesn't stop bringing main into one's own branch", async () => {
+    const t = start();
+    run(t.repoPath, "checkout", "-q", "dms-3");
+    run(t.repoPath, "update-ref", "refs/remotes/origin/main", "main");
+    for (const c of [
+      "git merge origin/main", "git fetch origin && git merge origin/main", "git pull origin main", "git pull --rebase origin main",
+      "git checkout main && git pull origin main && git checkout dms-3 && git merge main",
+    ]) expect(await t.sh(c), c).toEqual(ALLOWED);
+    expect(t.asked).toEqual([]);
+    expect(t.repo.activeHolds()).toEqual([]);
+  });
+
+  it("doesn't stop merges between branches that aren't the target, or updating the target branch itself", async () => {
+    const t = start();
+    for (const c of [
+      "git checkout dms-1 && git merge dms-3", "git checkout -b try-it main && git merge dms-3", "git checkout --detach main && git merge dms-3",
+      "git checkout -b try-it main && git pull origin dms-3", "git checkout main && git pull origin main", "git checkout main && git merge origin/main",
+    ]) expect(await t.sh(c), c).toEqual(ALLOWED);
+    expect(t.asked).toEqual([]);
+    expect(t.repo.activeHolds()).toEqual([]);
+  });
+
+  it("doesn't stop updating a branch when the folder is a shell variable, the remote is a fork's upstream, or there is no commit yet", async () => {
+    const calls: unknown[] = [];
+    const t = start({ pr: (n) => (calls.push(n), pr) });
+    run(t.repoPath, "update-ref", "refs/remotes/upstream/main", "dms-1");
+    const empty = tempDir();
+    run(empty, "init", "-q", "-b", "main");
+    for (const c of [
+      'cd "$WT" && git pull origin main', 'cd "$WT" && git pull origin dms-3', 'cd "$WT" && git checkout -b x origin/main && git push -u origin HEAD',
+      "git pull upstream main", "git merge upstream/main", `cd ${JSON.stringify(empty)} && git pull origin main`,
+    ]) expect(await t.sh(c), c).toEqual(ALLOWED);
+    run(t.repoPath, "checkout", "-q", "-b", "mine");
+    expect(await t.sh("git pull origin main")).toEqual(ALLOWED);
+    expect(calls).toEqual([]);
+    expect(t.repo.activeHolds()).toEqual([]);
+  });
+
+  it("follows the switch across subfolders of one worktree, and past a git checkout of a file", async () => {
+    const t = start();
+    mkdirSync(join(t.repoPath, "sub"));
+    run(t.repoPath, "checkout", "-q", "dms-3");
+    for (const c of ["git checkout main && cd sub && git merge dms-3", "git checkout main && git checkout app.txt && git merge dms-3", "git checkout main && git pull fork dms-3"]) expect(await t.sh(c), c).toEqual(DENIED());
+    run(t.repoPath, "checkout", "-q", "main");
+    expect(await t.sh("git checkout dms-1 && cd sub && git merge dms-3")).toEqual(ALLOWED);
+  });
+
+  it("a git checkout of a file is not a switch: the merge is judged by the current branch", async () => {
+    const t = start();
+    expect(await t.sh("git checkout app.txt && git merge dms-3")).toEqual(DENIED());
+    run(t.repoPath, "checkout", "-q", "dms-1");
+    expect(await t.sh("git checkout main app.txt && git merge dms-3")).toEqual(ALLOWED);
+  });
+
+  it("when the GraphQL id can't be resolved: a ticket session is judged by its own ticket, a coordinator is stopped once", async () => {
+    const t = start();
+    const c = `gh api graphql -f id="$ID" -f query='mutation($id:ID!){mergePullRequest(input:{pullRequestId:$id}){clientMutationId}}'`;
+    expect(await t.sh(c)).toEqual(DENIED());
+    expect(await t.sh(c)).toEqual(DENIED());
+    expect(await t.sh(c, COORD)).toMatchObject({ decision: "deny", reason: expect.stringContaining("shell variable") });
+    expect(await t.sh(c, COORD)).toEqual(ALLOWED);
+  });
+
+  it("still guards a shared folder when a merge follows the switch", async () => {
+    const t = start({ tickets: (r) => [ticket("DMS-1", r, "dms-1", "branch"), ticket("DMS-3", r, "dms-3", "branch")], terminals: { "DMS-1": 1 } });
+    run(t.repoPath, "checkout", "-q", "dms-1");
+    expect(await t.sh("git checkout dms-3 && git merge main")).toEqual({ v: 1, decision: "deny", reason: M().gateDirBusy("DMS-1（支付）", "dms-1") });
   });
 });

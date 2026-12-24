@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classifyGateCommand, classifyPush, classifyShip, classifyPrState, gatePrCreate } from "./gate-command";
+import { classifyGateCommand, gateActions, classifyPush, classifyShip, classifyPrState, gatePrCreate } from "./gate-command";
 
 describe("classifyGateCommand", () => {
   it("recognises gh pr merge", () => {
@@ -109,6 +109,79 @@ describe("classifyGateCommand", () => {
     expect(classifyGateCommand("git push -u origin HEAD && gh pr create --fill")).toMatchObject({ kind: "push" });
     expect(gatePrCreate("git push -u origin HEAD && cd sub && gh pr create --fill -d")).toEqual({ kind: "pr_create", dir: "sub", head: null, draft: true, repo: null });
     expect(gatePrCreate("git push origin HEAD:feat")).toBeNull();
+  });
+
+  it("recognises gh api calls to the PR merge endpoint (BTL-326)", () => {
+    const merge = { kind: "pr_merge", dir: null, pr: "12", repo: "o/r" };
+    for (const c of [
+      "gh api -X PUT repos/o/r/pulls/12/merge",
+      "gh api repos/o/r/pulls/12/merge -X PUT -f merge_method=squash",
+      "gh api --method PUT /repos/o/r/pulls/12/merge",
+      "gh api --method=put repos/o/r/pulls/12/merge --silent",
+      "gh api -XPUT -H 'Accept: application/vnd.github+json' repos/o/r/pulls/12/merge",
+      "gh api -X PUT https://api.github.com/repos/o/r/pulls/12/merge",
+      "gh api -X PUT 'repos/o/r/pulls/12/merge?x=1' 2>&1 | tail -3",
+    ]) expect(classifyGateCommand(c), c).toEqual(merge);
+    expect(classifyGateCommand("cd /w && gh api -X PUT repos/{owner}/{repo}/pulls/12/merge")).toEqual({ ...merge, dir: "/w", repo: null });
+    expect(classifyGateCommand("GH_REPO=a/b gh api -X PUT repos/:owner/:repo/pulls/12/merge")).toEqual({ ...merge, repo: "a/b" });
+    expect(classifyGateCommand("gh api -X PUT https://ghe.corp/api/v3/repos/o/r/pulls/12/merge")).toEqual({ ...merge, repo: "ghe.corp/o/r" });
+    expect(classifyGateCommand("gh api --hostname ghe.corp -X PUT repos/o/r/pulls/12/merge")).toEqual({ ...merge, repo: "ghe.corp/o/r" });
+    expect(classifyGateCommand('gh api -X PUT "repos/$REPO/pulls/$N/merge"')).toEqual({ ...merge, pr: "$N", repo: "$REPO" });
+  });
+
+  it("recognises the GraphQL merge mutations and reads the PR id (BTL-326)", () => {
+    const by = (nodeId: string | null) => ({ kind: "pr_merge", dir: null, pr: null, repo: null, nodeId });
+    expect(classifyGateCommand(`gh api graphql -f query='mutation{mergePullRequest(input:{pullRequestId:"PR_1",mergeMethod:SQUASH}){clientMutationId}}'`)).toEqual(by("PR_1"));
+    expect(classifyGateCommand(`gh api graphql -F id=PR_2 -f query='mutation($id:ID!){ mergePullRequest(input: {pullRequestId: $id}) { clientMutationId } }'`)).toEqual(by("PR_2"));
+    expect(classifyGateCommand(`gh api graphql -f 'input[pullRequestId]=PR_3' --raw-field query='mutation($input:MergePullRequestInput!){mergePullRequest(input:$input){clientMutationId}}'`)).toEqual(by("PR_3"));
+    expect(classifyGateCommand(`gh api graphql -f query='mutation{enablePullRequestAutoMerge(input:{pullRequestId:"PR_4"}){clientMutationId}}'`)).toEqual(by("PR_4"));
+    expect(classifyGateCommand(`gh api graphql -f id="$ID" -f query='mutation($id:ID!){mergePullRequest(input:{pullRequestId:$id}){clientMutationId}}'`)).toEqual(by("$ID"));
+    expect(classifyGateCommand("gh api graphql -f query='mutation{mergePullRequest(input:$input){clientMutationId}}'")).toEqual(by(null));
+    expect(classifyGateCommand(`gh api --hostname ghe.corp graphql -f query='mutation{mergePullRequest(input:{pullRequestId:"PR_5"}){clientMutationId}}'`)).toEqual({ ...by("PR_5"), host: "ghe.corp" });
+  });
+
+  it("leaves gh api reads alone (BTL-326)", () => {
+    for (const c of [
+      "gh api repos/o/r/pulls/12", "gh api repos/o/r/pulls/12/merge", "gh api -X GET repos/o/r/pulls/12/merge -i", "gh api repos/o/r/pulls/12/commits --paginate",
+      "gh api repos/o/r/pulls/12 --jq .mergeable_state", "gh api -X PUT repos/o/r/pulls/12/update-branch", "gh api -X POST repos/o/r/pulls/12/comments -f body='PUT repos/o/r/pulls/12/merge'",
+      `gh api graphql -f query='{repository(owner:"o",name:"r"){pullRequest(number:12){mergeable mergeStateStatus}}}'`,
+      `gh api graphql -f query='mutation{resolveReviewThread(input:{threadId:"T"}){clientMutationId}}'`, "gh api user", "gh api",
+    ]) expect(classifyGateCommand(c), c).toBeNull();
+  });
+
+  it("looks past a branch switch for the merge after it and keeps every step in order (BTL-326)", () => {
+    const main = { kind: "switch", dir: null, branch: "main", create: false };
+    const x = { kind: "local_merge", dir: null, source: "x" };
+    expect(classifyGateCommand("git checkout main && git merge x")).toEqual(x);
+    expect(gateActions("git checkout main && git merge x")).toEqual([main, x]);
+    expect(gateActions("git switch main 2>&1 | tail -1; git merge x > /dev/null")).toEqual([main, x]);
+    expect(gateActions("git -C /r checkout main && git -C /r merge x")).toEqual([{ ...main, dir: "/r" }, { ...x, dir: "/r" }]);
+    expect(gateActions("cd /w && git -C repo merge x")).toEqual([{ ...x, dir: "/w/repo" }]);
+    expect(gateActions("git checkout main && git pull origin main && git merge x")).toEqual([main, { ...x, source: "origin/main", pull: true }, x]);
+    expect(classifyGateCommand("git switch main && gh pr merge 12")).toMatchObject({ kind: "pr_merge", pr: "12" });
+    // 后面没有合并：照旧是切分支。
+    expect(classifyGateCommand("git push -u origin x && git checkout main && git status")).toEqual(main);
+    expect(gateActions("git checkout --detach main")).toEqual([{ ...main, detach: true }]);
+    expect(gateActions("git checkout -t origin/feat/x")).toEqual([{ ...main, branch: "feat/x", create: true }]);
+    // 从 main 取文件，不是切分支。
+    expect(gateActions("git checkout main package.json && git merge x")).toEqual([x]);
+  });
+
+  it("reads git pull with a branch as a merge of that branch (BTL-326)", () => {
+    expect(classifyGateCommand("git pull origin feat/x")).toEqual({ kind: "local_merge", dir: null, source: "origin/feat/x", pull: true });
+    expect(classifyGateCommand("git -C /r pull --no-rebase -X theirs origin +refs/heads/feat/x:foo")).toEqual({ kind: "local_merge", dir: "/r", source: "origin/feat/x", pull: true });
+    expect(classifyGateCommand("git pull . feat/x")).toEqual({ kind: "local_merge", dir: null, source: "feat/x", pull: true });
+    for (const c of ["git pull", "git pull --ff-only", "git pull origin"]) expect(classifyGateCommand(c), c).toBeNull();
+  });
+
+  it("tells redirects from quoted text, and skips heredoc bodies (BTL-326)", () => {
+    expect(classifyGateCommand('gh pr create --title x --body "<!-- s --> hi" --draft --head feat')).toMatchObject({ kind: "pr_create", draft: true, head: "feat" });
+    expect(classifyGateCommand('gh pr merge --squash --body "<b>" 12')).toMatchObject({ pr: "12" });
+    const merge = { kind: "local_merge", dir: null, source: "feat" };
+    for (const c of ['git merge -m "> x" feat', "git merge feat 2>&1 | tail", "git merge 2>/dev/null feat", "git merge feat &>out.log", "git merge feat>out.log", "echo $((1<<2))\ngit merge feat"])
+      expect(classifyGateCommand(c), c).toEqual(merge);
+    expect(gateActions("cat > n.md <<'EOF'\ngit checkout main\ngit merge feat\nEOF\ngit status")).toEqual([]);
+    expect(gateActions("cat <<-EOF > n.md && git merge feat\n\tgit merge other\n\tEOF\ngit push origin feat:main")).toEqual([merge, { kind: "push", dir: null, source: "feat", target: "main" }]);
   });
 
   it("ignores everything else", () => {

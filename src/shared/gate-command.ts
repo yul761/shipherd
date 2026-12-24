@@ -3,11 +3,14 @@
 
 export type GateAction =
   /** repo：`-R/--repo` 写的仓库，或 PR 参数是链接时链接里的 owner/repo；都没有是 null（gh 按 dir 所在的仓库找）。 */
-  | { kind: "pr_merge"; dir: string | null; pr: string | null; repo: string | null }
-  | { kind: "local_merge"; dir: string | null; source: string }
+  /** nodeId：`gh api graphql` 的 mergePullRequest 按 GraphQL id 认 PR（这时 pr、repo 都是 null）；命令里读不出 id 时是 null。别的写法没有这个字段。host：查这个 id 要问的主机（`--hostname`），没写就没有这个字段。 */
+  | { kind: "pr_merge"; dir: string | null; pr: string | null; repo: string | null; nodeId?: string | null; host?: string }
+  /** `git merge`；pull：写了远端分支的 `git pull`（source 是 `origin/x`）。 */
+  | { kind: "local_merge"; dir: string | null; source: string; pull?: true }
   /** source：推的是哪个本地分支（可能是 HEAD，即当前分支）。没写 `src:` 时和 target 同名。 */
   | { kind: "push"; dir: string | null; target: string; source?: string }
-  | { kind: "switch"; dir: string | null; branch: string; create: boolean }
+  /** detach：`--detach`，切过去以后不在任何分支上。 */
+  | { kind: "switch"; dir: string | null; branch: string; create: boolean; detach?: true }
   /** `gh pr create`（BTL-273 的工作流程闸门）：head 是 --head 写的分支（去掉 `owner:`），没写是 null（当前分支）；draft：带了 --draft / -d。 */
   | { kind: "pr_create"; dir: string | null; head: string | null; draft: boolean; repo: string | null };
 
@@ -19,15 +22,24 @@ export type GateAction =
  */
 export const HOOK_PREFILTER_WORDS: readonly string[] = ["git", "gh"];
 
-/** 分词并按 && || ; | & 换行切段。引号里的内容留在同一个词里，不当分隔符。 */
+/**
+ * 分词并按 && || ; | & 换行切段。引号里的内容留在同一个词里，不当分隔符。
+ * 重定向（`2>&1`、`> out.log`、`&>/dev/null`）和 heredoc 的正文在这里去掉：切完以后就分不出 `> x` 是重定向还是引号里的字了。
+ */
 function splitSegments(command: string): string[][] {
   const segments: string[][] = [];
   let tokens: string[] = [];
   let cur = "";
   let has = false; // 当前词是否存在（空引号 '' 也算）
   let quote: "'" | '"' | null = null;
+  let redirect: "file" | "heredoc" | "heredoc-tabs" | null = null; // 下一个词是重定向的目标，不算命令的词
+  let heredocs: { end: string; tabs: boolean }[] = []; // 这一行开了、正文还没到的 heredoc
   const endToken = (): void => {
-    if (has) tokens.push(cur);
+    if (has && redirect === null) tokens.push(cur);
+    else if (has) {
+      if (redirect !== "file") heredocs.push({ end: cur, tabs: redirect === "heredoc-tabs" });
+      redirect = null;
+    }
     cur = "";
     has = false;
   };
@@ -35,6 +47,23 @@ function splitSegments(command: string): string[][] {
     endToken();
     if (tokens.length) segments.push(tokens);
     tokens = [];
+    redirect = null;
+  };
+  /** 从 at（一行的开头）跳过 heredoc 的正文，返回后面命令的开头；找不到结束的那一行就不跳（`$((1<<2))` 不是 heredoc）。 */
+  const skipHeredocs = (at: number): number => {
+    for (const h of heredocs) {
+      for (let p = at; p < command.length; ) {
+        const nl = command.indexOf("\n", p);
+        const line = command.slice(p, nl < 0 ? undefined : nl).replace(/\r$/, "");
+        p = nl < 0 ? command.length : nl + 1;
+        if ((h.tabs ? line.replace(/^\t+/, "") : line) === h.end) {
+          at = p;
+          break;
+        }
+      }
+    }
+    heredocs = [];
+    return at;
   };
   for (let i = 0; i < command.length; i++) {
     const c = command[i];
@@ -55,7 +84,16 @@ function splitSegments(command: string): string[][] {
       cur += command[++i];
       has = true;
     } else if (c === " " || c === "\t" || c === "\r") endToken(); // \r：Windows 换行留下的
-    else if (c === "\n" || c === ";" || c === "|" || c === "&") endSegment();
+    else if (/^(?:&>|[<>](?!\())/.test(command.slice(i, i + 2))) {
+      if (/^\d+$/.test(cur)) [cur, has] = ["", false]; // `2>`：文件描述符
+      endToken();
+      const op = /^(?:&>>?|<<<|<<-?|<>|[<>]&|>>|>\||[<>])/.exec(command.slice(i, i + 3))![0];
+      redirect = op === "<<" ? "heredoc" : op === "<<-" ? "heredoc-tabs" : "file";
+      i += op.length - 1;
+    } else if (c === "\n") {
+      endSegment();
+      if (heredocs.length) i = skipHeredocs(i + 1) - 1;
+    } else if (c === ";" || c === "|" || c === "&") endSegment();
     else {
       cur += c;
       has = true;
@@ -94,7 +132,7 @@ function prMergeRepo(args: string[], pr: string | null, env: string | null): str
 }
 
 /** PR 链接里的仓库：`https://HOST/owner/repo/pull/N`。github.com（含 www.）只留 owner/repo，GHE 带上主机名（和 -R 的写法一样）。 */
-function prUrlRepo(pr: string): string | null {
+export function prUrlRepo(pr: string): string | null {
   const m = /^https?:\/\/([^/\s]+)\/([^/\s]+\/[^/\s]+)\/pull\/\d+/i.exec(pr);
   if (!m) return null;
   const host = m[1].toLowerCase().replace(/^www\./, "");
@@ -148,6 +186,74 @@ function prCreate(args: string[], dir: string | null, env: string | null): GateA
   return { kind: "pr_create", dir, head: branch, draft, repo: prMergeRepo(args, null, env) };
 }
 
+/** `gh api` 带值的选项，长短写法对到同一个名字。 */
+const GH_API_VALUE_OPTS: Readonly<Record<string, string>> = {
+  "-X": "method", "--method": "method", "-f": "field", "--raw-field": "field", "-F": "field", "--field": "field", "--hostname": "hostname",
+  "-H": "", "--header": "", "--input": "", "-q": "", "--jq": "", "-t": "", "--template": "", "-p": "", "--preview": "", "--cache": "",
+};
+
+/**
+ * `gh api` 里合并 PR 的两种写法，和 `gh pr merge` 走同一套审核（BTL-326）：
+ * - REST：`PUT repos/<o>/<r>/pulls/<N>/merge`。同一个地址的 GET 是问合没合，不算。
+ * - GraphQL：mergePullRequest，和 `gh pr merge --auto` 用的 enablePullRequestAutoMerge。
+ * 请求体、查询写在文件里的（--input、query=@file）看不到，不认。
+ */
+function ghApiMerge(args: string[], dir: string | null, env: string | null): GateAction | null {
+  let method = "";
+  let host = "";
+  let endpoint: string | null = null;
+  const fields: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (!isOption(a)) {
+      endpoint ??= a;
+      continue;
+    }
+    // `-X PUT`、`--method=PUT`、`-XPUT`、`-X=PUT`
+    const eq = a.startsWith("--") ? a.indexOf("=") : -1;
+    const name = a.startsWith("--") ? (eq < 0 ? a : a.slice(0, eq)) : a.slice(0, 2);
+    const opt = GH_API_VALUE_OPTS[name];
+    if (opt === undefined) continue;
+    const value = a === name ? (args[++i] ?? "") : eq >= 0 ? a.slice(eq + 1) : a.slice(2).replace(/^=/, "");
+    if (opt === "method") method = value.toUpperCase();
+    else if (opt === "hostname") host = value;
+    else if (opt === "field") fields.push(value);
+  }
+  if (endpoint === null) return null;
+  if (endpoint === "graphql") {
+    const query = fields.find((f) => f.startsWith("query="));
+    if (!query || !/\b(?:mergePullRequest|enablePullRequestAutoMerge)\s*\(/.test(query)) return null;
+    return { kind: "pr_merge", dir, pr: null, repo: null, nodeId: graphqlPrId(query, fields), ...(host && { host }) };
+  }
+  if (method !== "PUT") return null;
+  // 完整 URL：https://api.github.com/repos/…，GHE 是 https://HOST/api/v3/repos/…
+  const url = /^https?:\/\/([^/]+)\/(?:api\/v3\/)?(.*)$/i.exec(endpoint);
+  if (url) host = url[1].replace(/^api\./i, "");
+  const m = /^\/?repos\/(.+)\/pulls\/([^/]+)\/merge\/?$/.exec((url ? url[2] : endpoint).replace(/[?#].*$/, ""));
+  if (!m) return null;
+  // {owner}/{repo}、:owner/:repo 由 gh 按当前目录（或 GH_REPO）填。
+  const repo = /\{(?:owner|repo)\}|(?:^|\/):(?:owner|repo)\b/.test(m[1]) ? env : host && host.toLowerCase() !== "github.com" ? `${host}/${m[1]}` : m[1];
+  return { kind: "pr_merge", dir, pr: m[2], repo };
+}
+
+/** mergePullRequest 合的 PR 的 id：直接写在查询里、经变量传（`pullRequestId:$id` 加 `-f id=…`），或 `-f 'input[pullRequestId]=…'`。读不出是 null。 */
+function graphqlPrId(query: string, fields: string[]): string | null {
+  const literal = /\bpullRequestId\s*:\s*"([^"]+)"/.exec(query);
+  if (literal) return literal[1];
+  const variable = /\bpullRequestId\s*:\s*\$(\w+)/.exec(query);
+  const given = fields.find((f) => (variable !== null && f.startsWith(`${variable[1]}=`)) || /^\w+\[pullRequestId\]=/.test(f));
+  return given ? given.slice(given.indexOf("=") + 1) || null : null;
+}
+
+/** `git pull <remote> <分支>` 把那个远端分支合进（或 rebase 进）当前分支。没写分支的是更新当前分支自己，不算。 */
+function pullSource(args: string[]): string | null {
+  const [remote, refspec] = positionals(args, ["-s", "--strategy", "-X", "--strategy-option", "-o", "--server-option", "-j", "--jobs", "--depth", "--deepen", "--upload-pack"]);
+  const src = refspec?.replace(/^\+/, "").split(":")[0].replace(/^refs\/heads\//, "");
+  if (!src) return null;
+  // remote 写成 URL 或目录（`git pull . x`）时没有对应的远端跟踪分支，只留分支名。
+  return /^[\w-]+$/.test(remote) ? `${remote}/${src}` : src;
+}
+
 function classifySegment(tokens: string[], dir: string | null): GateAction | null {
   let i = 0;
   let ghRepoEnv: string | null = null; // GH_REPO=o/r gh pr merge 12
@@ -157,6 +263,7 @@ function classifySegment(tokens: string[], dir: string | null): GateAction | nul
   }
   const cmd = tokens[i];
   if (cmd === "gh") {
+    if (tokens[i + 1] === "api") return ghApiMerge(tokens.slice(i + 2), dir, ghRepoEnv);
     const s = ghPrSub(tokens, i);
     if (s && (s.sub === "create" || s.sub === "new")) return prCreate(s.args, dir, ghRepoEnv);
     const c = ghPrCommand(tokens, i, ghRepoEnv);
@@ -167,7 +274,7 @@ function classifySegment(tokens: string[], dir: string | null): GateAction | nul
   // git 的全局选项：-C <dir>、-c k=v
   while (i < tokens.length && isOption(tokens[i])) {
     if (tokens[i] === "-C" && i + 1 < tokens.length) {
-      dir = tokens[i + 1];
+      dir = joinDir(dir, tokens[i + 1]);
       i += 2;
     } else if (tokens[i] === "-c") i += 2;
     else i++;
@@ -178,6 +285,10 @@ function classifySegment(tokens: string[], dir: string | null): GateAction | nul
     if (args.some((a) => a === "--abort" || a === "--continue" || a === "--quit")) return null;
     const source = positionals(args, ["-m", "--message", "-F", "--file", "-s", "--strategy", "-X", "--strategy-option"])[0];
     return source ? { kind: "local_merge", dir, source } : null;
+  }
+  if (sub === "pull") {
+    const source = pullSource(args);
+    return source ? { kind: "local_merge", dir, source, pull: true } : null;
   }
   if (sub === "push") {
     const pos = positionals(args, ["--repo", "-o", "--push-option", "--receive-pack", "--exec"]);
@@ -201,22 +312,21 @@ function classifySegment(tokens: string[], dir: string | null): GateAction | nul
       const branch = args[ci + 1];
       return branch && !isOption(branch) ? { kind: "switch", dir, branch, create: true } : null;
     }
-    const branch = positionals(args, [])[0];
-    if (!branch || branch === ".") return null;
+    const [branch, ...paths] = positionals(args, []);
+    // `git checkout main a.txt` 是从 main 取文件，不是切分支。
+    if (!branch || branch === "." || paths.length > 0) return null;
+    if (args.includes("--detach") || args.includes("-d")) return { kind: "switch", dir, branch, create: false, detach: true };
+    // `-t origin/x`：新建跟踪它的本地分支 x。
+    if (args.some((a) => a === "-t" || a.startsWith("--track")) && branch.includes("/")) return { kind: "switch", dir, branch: branch.slice(branch.indexOf("/") + 1), create: true };
     return { kind: "switch", dir, branch, create: false };
   }
   return null;
 }
 
-/**
- * 命令里要审核的第一个动作。推自己的分支到同名远端分支（`git push -u origin feature/x`）不用审核：后面还有别的动作时
- * （`git push -u origin feature/x && gh pr merge -R o/r 12`）审核后面那个，只有它自己时照旧返回它。
- */
-export function classifyGateCommand(command: string): GateAction | null {
+/** 命令里认得出的所有动作，按出现的顺序。 */
+export function gateActions(command: string): GateAction[] {
+  const out: GateAction[] = [];
   let dir: string | null = null;
-  let ownPush: GateAction | null = null;
-  // 开 PR 也一样往后放：`gh pr create … && gh pr merge --auto` 审核合并（合并的检查已经要求 PR 开之前的步骤都做完）。
-  let prOpen: GateAction | null = null;
   for (const tokens of splitSegments(command)) {
     let i = 0;
     while (i < tokens.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[i])) i++;
@@ -226,33 +336,40 @@ export function classifyGateCommand(command: string): GateAction | null {
       continue;
     }
     const action = classifySegment(tokens, dir);
-    if (action?.kind === "push" && action.source && action.source !== "HEAD" && action.source === action.target) ownPush ??= action;
-    else if (action?.kind === "pr_create") prOpen ??= action;
-    else if (action) return action;
+    if (action) out.push(action);
   }
-  // 推自己的分支再开 PR：主动作仍是推送（跑完以后照旧马上查一次），开 PR 由 gatePrCreate 带上、闸门先审。
-  return ownPush ?? prOpen;
+  return out;
+}
+
+/** 推自己的分支到同名远端分支（`git push -u origin feature/x`）：不用审核。 */
+export const isOwnPush = (a: GateAction): boolean => a.kind === "push" && !!a.source && a.source !== "HEAD" && a.source === a.target;
+
+/**
+ * 命令的主动作：第一个合并或推送；没有就是切分支，再没有是推自己的分支、开 PR。推自己的分支、切分支、开 PR 后面还有合并时
+ * （`git push -u origin feature/x && gh pr merge -R o/r 12`、`git checkout main && git merge x`、`gh pr create … && gh pr merge --auto`）
+ * 审核后面那个合并。一条命令有好几个动作时，闸门按 gateActions 的顺序逐个看（请求里的 steps，BTL-326）。
+ */
+export function classifyGateCommand(command: string): GateAction | null {
+  const all = gateActions(command);
+  return (
+    all.find((a) => a.kind !== "switch" && a.kind !== "pr_create" && !isOwnPush(a)) ??
+    all.find((a) => a.kind === "switch") ??
+    // 推自己的分支再开 PR：主动作仍是推送（跑完以后照旧马上查一次），开 PR 由 gatePrCreate 带上、闸门先审。
+    all.find(isOwnPush) ??
+    all[0] ??
+    null
+  );
 }
 
 export type PrCreateAction = Extract<GateAction, { kind: "pr_create" }>;
+export type SwitchAction = Extract<GateAction, { kind: "switch" }>;
 
 /**
  * 命令里的 `gh pr create`（没有为 null）。classifyGateCommand 只返回一个动作：前面有别的要审的动作时
  * （`git push origin HEAD && gh pr create`、`gh pr create && gh pr merge --auto`），开 PR 这一步也要单独审（BTL-273）。
  */
 export function gatePrCreate(command: string): PrCreateAction | null {
-  let dir: string | null = null;
-  for (const tokens of splitSegments(command)) {
-    let i = 0;
-    while (i < tokens.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[i])) i++;
-    if (tokens[i] === "cd") {
-      if (tokens[i + 1]) dir = joinDir(dir, tokens[i + 1]);
-      continue;
-    }
-    const action = classifySegment(tokens, dir);
-    if (action?.kind === "pr_create") return action;
-  }
-  return null;
+  return gateActions(command).find((a) => a.kind === "pr_create") ?? null;
 }
 
 /**
@@ -384,19 +501,11 @@ export function classifyPrState(command: string): PrStateCommand[] {
 }
 
 /**
- * classifyShip 用的一段词：去掉重定向（`2>&1` 被 & 切开后剩下的 `2>`、`>/dev/null`、`> out.log`），
- * 把命令替换和子 shell 的开头剥掉（`PR=$(gh pr create …)`、`(cd /wt && git push)`），结尾的 `)` 也去掉。
+ * classifyShip 用的一段词：把命令替换和子 shell 的开头剥掉（`PR=$(gh pr create …)`、`(cd /wt && git push)`），结尾的 `)` 也去掉。
  */
 function shipTokens(tokens: string[]): string[] {
   const out: string[] = [];
-  for (let i = 0; i < tokens.length; i++) {
-    let t = tokens[i];
-    const redirect = /^\d*(?:>>?|<)(.*)$/.exec(t);
-    if (redirect) {
-      // 只写了符号（`>` `2>`）：下一个词是目标，一起去掉；`>&` 被切开了，后面没有词。
-      if (redirect[1] === "" && i + 1 < tokens.length) i++;
-      continue;
-    }
+  for (let t of tokens) {
     if (out.length === 0) {
       const sub = /^(?:[A-Za-z_][A-Za-z0-9_]*=)?(?:\$\(|`|\()+(.*)$/.exec(t);
       if (sub) {

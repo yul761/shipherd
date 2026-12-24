@@ -188,10 +188,10 @@ When several tickets change the same repo, the merge coordinator keeps their mer
 
 **What it reviews.** Only two kinds of command, run by a session that Shipherd opened (an epic coordinator or any ticket session, whichever epic it belongs to):
 
-- A merge into a target branch: `gh pr merge` (including `--auto`; the target is the PR's base branch), `git merge` on the target branch, and `git push` to the target branch. For a push with an explicit `src:dst` refspec, the branch checked is `src` (`HEAD` means the current branch). A bare `git push origin main` pushes the local `main`, whichever branch you are on, so it counts as pushing the target branch itself and is not reviewed. Pushing your own branch is not reviewed either. Directories in `cd` and `git -C` may be written as Windows paths (`"C:\Users\me\repo"`), Git Bash paths (`/c/Users/me/repo`) or with `~`.
+- A merge into a target branch: `gh pr merge` (including `--auto`; the target is the PR's base branch), the same merge through `gh api` (`PUT repos/…/pulls/N/merge`, or the GraphQL mutations `mergePullRequest` and `enablePullRequestAutoMerge`), `git merge` on the target branch, `git pull <remote> <branch>` there when `<branch>` is a ticket's branch, and `git push` to the target branch. What counts is the branch the folder is on when the merge runs, so switching to the target branch first is covered, in the same command (`git checkout main && git merge x`) or in an earlier one. For a push with an explicit `src:dst` refspec, the branch checked is `src` (`HEAD` means the current branch). A bare `git push origin main` pushes the local `main`, whichever branch you are on, so it counts as pushing the target branch itself and is not reviewed. Pushing your own branch is not reviewed either. Directories in `cd` and `git -C` may be written as Windows paths (`"C:\Users\me\repo"`), Git Bash paths (`/c/Users/me/repo`) or with `~`.
 - A branch switch (`git checkout`, `git switch`) in a shared folder, that is, a repo folder in "branch" work mode that another ticket with an open session is using. Switching inside your own worktree is not reviewed.
 
-Writing code, committing, testing and pushing your own branch never reach the coordinator. A command it can't recognize is let through.
+Writing code, committing, testing, pushing your own branch, reading a PR with `gh api`, and merging the target branch into your own branch are not held up. A command it can't recognize is let through.
 
 **Only in sessions Shipherd opens.** The review is a `PreToolUse` hook for the Bash tool in the `--settings` file Shipherd writes for each session, with `PostToolUse` and `PostToolUseFailure` hooks that tell Shipherd when the command has ended. Your global `settings.json` is not changed, so a `claude` you start yourself is not affected. The hooks run the `shipherd-hook` program that **Install / repair** copies to `~/.shipherd/bin`. When that copy differs from the one in the app (after an upgrade), Shipherd replaces it at startup; if it can't, merges are not checked and the log says why.
 
@@ -212,6 +212,16 @@ Writing code, committing, testing and pushing your own branch never reach the co
 **Requirements.** git 2.38 or newer (for `git merge-tree --write-tree`). `gh` is optional and used only for PR merges.
 
 **What it doesn't do.** It only judges conflicts that git can see. Whether the merged code compiles or behaves correctly, such as one side renaming a field the other still uses, is left to CI. It doesn't rebase or resolve conflicts for you, and it ignores git you run in your own terminal.
+
+**Known limits.** The check reads the command a session is about to run. It is there to catch mistakes, not to be a security boundary, and these ways to merge get past it:
+
+- Commands inside something else: a script, a shell or git alias, `sh -c "…"`, `( … )`, `{ …; }`, `if … then …`, or behind `env`, `command`, `sudo`, `time`, `xargs` or a full path such as `/usr/bin/git`.
+- The GitHub API without `gh api` (`curl`, an SDK), a request whose method is a shell variable, a GraphQL query read from a file (`--input`, `query=@file`), and other endpoints that move a branch (`repos/…/merges`, `repos/…/git/refs/…`).
+- A local merge whose source isn't written as the ticket's branch name: a commit id, `HEAD`, `-`, `FETCH_HEAD`, a shell variable, or a remote other than `origin` and `upstream` in `git merge`. Shipherd can't tell which ticket it belongs to, so the workflow isn't checked. With several branches in one `git merge` or `git pull`, only the first is checked.
+- Other ways to move the target branch: `git rebase`, `git reset`, `git cherry-pick`, `git branch -f`, `git update-ref`, `git fetch . x:main`.
+- A `git pull` in a folder written as a shell variable (`cd "$DIR"`), a folder set with `pushd`, `--git-dir`, `--work-tree` or `GIT_DIR`, and a switch back with `git checkout -` in the same command as the merge.
+
+To make sure nobody merges without you, protect the branch on GitHub.
 
 ## Models and limits
 
