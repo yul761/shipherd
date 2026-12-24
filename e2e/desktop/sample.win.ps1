@@ -30,7 +30,9 @@ while ($true) {
   # 证明认得出测试起的 Electron（不只是「没看到违规」）。
   if ($n % 5 -eq 0) {
     foreach ($p in @(Get-Process -Name electron -ErrorAction SilentlyContinue)) {
-      if ($p.Path -and $p.Path.StartsWith($Marker, [System.StringComparison]::OrdinalIgnoreCase) -and -not $found.ContainsKey($p.Id)) {
+      # 进程可能在两次读 Path 之间退出：只读一次，存下来再判断（和上面查前台窗口一样）。
+      $exe = $p.Path
+      if ($exe -and $exe.StartsWith($Marker, [System.StringComparison]::OrdinalIgnoreCase) -and -not $found.ContainsKey($p.Id)) {
         $found[$p.Id] = $true
         [Console]::Out.WriteLine("S $($p.Id)")
       }
