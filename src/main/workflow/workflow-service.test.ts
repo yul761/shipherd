@@ -45,6 +45,7 @@ function setup(o: { tickets?: Ticket[] } = {}) {
   let coord: string | null = "coord-4";
   let current: string | null = "coord-4";
   const changes = { n: 0 };
+  const lookups: string[] = [];
   const unread = new Set<string>();
   const otherNames: string[] = [];
   /** 有一个 remote 没查出来，但另一个查到了名字的仓库。 */
@@ -56,7 +57,7 @@ function setup(o: { tickets?: Ticket[] } = {}) {
       featureName: (id) => (id === 4 ? "4.3.0" : null),
       productsOf: (slug) => (slug === "o/a" ? [{ id: 9, name: "Shipherd" }] : []),
       productName: (id) => (id === 9 ? "Shipherd" : null),
-      slugOf: (p) => (unread.has(p) || partial.has(p) ? null : p === "/r/a" ? "o/a" : p === "/r/b" ? "o/b" : null),
+      slugOf: (p) => (lookups.push(p), unread.has(p) || partial.has(p) ? null : p === "/r/a" ? "o/a" : p === "/r/b" ? "o/b" : null),
       slugKnown: (p) => !unread.has(p) && !partial.has(p),
       originKnown: (p) => !unread.has(p) && !partial.has(p),
       slugNames: (p) => (unread.has(p) ? [] : partial.has(p) ? ["up/a"] : p === "/r/a" ? ["o/a", ...otherNames] : p === "/r/b" ? ["o/b"] : []),
@@ -89,7 +90,7 @@ function setup(o: { tickets?: Ticket[] } = {}) {
       missingEvidence: () => dod.missing,
     });
   return {
-    changes, dod, db, repo, tickets, prs, events, sent, queued, sessions, bot, counts, mk,
+    lookups, changes, dod, db, repo, tickets, prs, events, sent, queued, sessions, bot, counts, mk,
     svc: mk(),
     tick: (ms: number) => (now += ms),
     now: () => now,
@@ -1036,6 +1037,61 @@ describe("WorkflowService: a bot that can't be asked is skipped (BTL-324)", () =
     expect(t.svc.view("X-1").current).toBe("address_comments");
   });
 
+  it("a late review on one PR reopens the step even when it was posted before the other PR's comments were marked handled", async () => {
+    // skew：本机的钟比 GitHub 慢时，标的时间比意见早，也不能误撤
+    for (const late of [true, false]) {
+      const t = await atBot({ ok: false, error: "HTTP 422" });
+      t.bot.result = { ok: true, via: "api" };
+      t.prs.push(pr({ id: 2, ticketKey: "X-1", repoId: 1, ci: "passing", checkedAt: t.now() }));
+      await t.svc.evaluate("X-1");
+      const ahead = t.now() + (late ? 5 : 120_000);
+      t.events.push({ ...review(ahead, 20), prId: 2 }, { ...inline(ahead, 21, 20), prId: 2 });
+      await readAfter(t, 10);
+      const posted = t.now() + 5;
+      t.tick(1000);
+      expect(t.svc.markStep("X-1", "address_comments", null)).toMatchObject({ ok: true });
+      await readAfter(t, 10);
+      expect(t.svc.view("X-1").current).toBe("human_review");
+      if (!late) continue;
+      // PR 1 的意见在标之前就发了，Shipherd 现在才读到
+      t.events.push(review(posted), inline(posted));
+      await readAfter(t, 10);
+      expect(t.svc.view("X-1").current).toBe("address_comments");
+      t.svc.markStep("X-1", "address_comments", null);
+      await readAfter(t, 10);
+      expect(t.svc.view("X-1").current).toBe("human_review");
+    }
+  });
+
+  it("the session's skip covers only the requests it was told to make: a later PR is asked for again, and can be skipped again", async () => {
+    const t = await atBot(OFF);
+    t.svc.markStep("X-1", "bot_review", "no Copilot in o/a");
+    await t.svc.evaluate("X-1");
+    expect(t.svc.view("X-1").current).toBe("human_review");
+    t.tick(1000);
+    t.prs.push(pr({ id: 2, ticketKey: "X-1", repoId: 1, ci: "passing", checkedAt: t.now() }));
+    await t.svc.evaluate("X-1");
+    expect(t.bot.calls).toBe(2);
+    expect(t.svc.view("X-1").current).toBe("bot_review");
+    t.tick(1000);
+    expect(t.svc.markStep("X-1", "bot_review", "none in o/b either")).toMatchObject({ ok: true });
+    expect(t.svc.view("X-1").current).toBe("human_review");
+    expect(step(t, "bot_review").skipped).toContain("none in o/b either");
+  });
+
+  it("comments the bot left before the request that failed still have to be handled", async () => {
+    const t = setup();
+    t.svc.markStep("X-1", "self_review", null);
+    t.prs.push(pr({ id: 1, ticketKey: "X-1", repoId: 1, ci: "passing", checkedAt: t.now() }));
+    t.events.push(review(1000), inline(1000));
+    t.bot.result = { ok: false, error: "HTTP 422" };
+    await t.svc.evaluate("X-1");
+    expect(t.svc.view("X-1").current).toBe("address_comments");
+    t.svc.markStep("X-1", "address_comments", null);
+    await t.svc.evaluate("X-1");
+    expect(t.svc.view("X-1").current).toBe("human_review");
+  });
+
   it("the strict preset gets past the bot steps too, up to the user's merge", async () => {
     const t = await atBot({ ok: false, error: "HTTP 422" }, presetWorkflow("strict"));
     expect(t.svc.view("X-1").current).toBe("merge");
@@ -1193,6 +1249,19 @@ describe("WorkflowService: when the repo or a layer can't be read (BTL-324)", ()
     }
   });
 
+  it("answers the PR gate after one failed lookup, however many repos can't be read: each may take seconds and the gate allows late answers", () => {
+    for (const layered of [false, true]) {
+      const t = setup({ tickets: [ticket("X-1", [repoRow(1, "X-1", "/r/a", "feature/X-1"), repoRow(2, "X-1", "/r/b", "feature/X-1")])] });
+      if (layered) t.svc.setLayer({ kind: "repo", slug: "o/a" }, draftFlow);
+      t.unread.add("/r/a").add("/r/b");
+      for (const ask of [() => t.svc.prCreate({ ticketKey: "X-1", draft: false }), () => t.svc.prOpenMode({ ticketKey: "X-1" })]) {
+        t.lookups.length = 0;
+        expect(ask()).not.toBeNull();
+        expect(t.lookups.length).toBe(ask.toString().includes("prOpenMode") && !layered ? 2 : 1);
+      }
+    }
+  });
+
   it("a broken layer that a deeper one replaces doesn't matter", () => {
     const t = setup();
     t.svc.setLayer({ kind: "global" }, draftFlow);
@@ -1280,6 +1349,17 @@ describe("WorkflowService: acceptance-criteria evidence (BTL-318)", () => {
     await t.svc.evaluate("X-1");
     expect(notice(t)).toContain("[7]");
     expect(t.sent).toHaveLength(2);
+  });
+
+  it("an old ticket still missing the same evidence is not told again each time CI reruns (BTL-324)", async () => {
+    const t = oldTicket("self_review");
+    t.dod.missing = lacking;
+    for (const ci of ["passing", "pending", "passing", "pending", "passing"] as const) {
+      t.prs[0].ci = ci;
+      await t.svc.evaluate("X-1");
+    }
+    expect(t.sent).toHaveLength(1);
+    expect(notice(t)).toContain("[7]");
   });
 
   it("an old ticket quiet at an earlier step is told about missing evidence once its PR's CI is green (BTL-324)", async () => {

@@ -13,7 +13,8 @@ export function defaultGit(path: string, exec: typeof execFileSync = execFileSyn
     // 同步起 git 挡着主线程（Windows 上一次几十毫秒，杀毒、内存紧张时更久）：计时，慢的进 perf-slow（BTL-299）。
     return perfOp("git.sync", () =>
       exec(gitBinary(), [...GIT_SAFE_ARGS, "-C", path, "remote", "get-url", remote], {
-        timeout: 3000,
+        // 合并 / 开 PR 的闸门 4 秒没答复就放行（GATE_DEADLINE_MS），这里等太久会让该拦的漏过去（BTL-324）。
+        timeout: 2000,
         encoding: "utf8",
         stdio: ["ignore", "pipe", "ignore"],
       }),
