@@ -350,7 +350,6 @@ textarea { font: inherit; color: inherit; background: var(--bg); border: 1px sol
 label.inline { display: inline-flex; gap: 6px; align-items: center; }
 .probe { display: flex; flex-direction: column; gap: 4px; }
 
-
 .memory-panel { display: flex; flex-direction: column; gap: 10px; }
 .memory-section { display: flex; flex-direction: column; gap: 4px; }
 .memory-item .text { flex: 1; }
@@ -416,7 +415,6 @@ button.danger { border-color: var(--danger); color: var(--danger); }
 .policy-table { width: 100%; border-collapse: collapse; margin: 4px 0 10px; }
 .policy-table th, .policy-table td { text-align: left; padding: 3px 6px; border-bottom: 1px solid var(--border); vertical-align: top; }
 .policy-table th { font-size: 11px; color: var(--muted); font-weight: 600; }
-.policy-table td.policy-key code { font-size: 11px; }
 .policy-table input { width: 7em; }
 .policy-group { margin: 10px 0 2px; font-size: 12px; }
 
@@ -424,25 +422,8 @@ button.danger { border-color: var(--danger); color: var(--danger); }
 
 /* 设置页的 tab。 */
 .settings-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); margin-bottom: 12px; }
-/* 设置 › 高级：默认收起的分组。 */
-.adv-groups > .muted { margin-bottom: 8px; }
-.adv-group { border-bottom: 1px solid var(--border); }
-.adv-group-head { display: flex; gap: 8px; align-items: baseline; width: 100%; padding: 10px 4px; border: none; border-radius: 0; background: transparent; color: var(--text); font-size: 14px; font-weight: 600; text-align: left; }
-.adv-group-head:hover { background: var(--panel); }
-.adv-group-caret { color: var(--muted); width: 1em; }
-.adv-group-body { padding: 0 4px 16px 24px; }
-/* 设置 › 功能：每个 3.0 功能一行。 */
-.feature-list { display: flex; flex-direction: column; }
+/* 侧栏的 feature 行。 */
 .feature-row { padding: 10px 0; border-bottom: 1px solid var(--border); }
-.feature-row > p { margin: 4px 0 0 24px; }
-.feature-row > button.link { margin: 4px 0 0 24px; color: var(--accent); font-size: 12px; }
-.feature-head { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
-.feature-title { font-weight: 600; }
-.feature-head > span.feature-title { padding-left: 24px; }
-.feature-new { padding: 0 6px; border-radius: 8px; background: var(--panel); color: var(--muted); font-size: 11px; }
-.feature-partial { color: var(--muted); font-size: 12px; }
-.feature-actions { display: inline-flex; gap: 6px; margin-left: auto; }
-.feature-elsewhere { color: var(--danger); font-size: 12px; }
 /* 首页空状态（FirstRunHome）：三种开工方式和主流程。 */
 .first-run { max-width: 760px; }
 .first-run h1 { margin: 0 0 8px; font-size: 22px; }
@@ -461,12 +442,9 @@ button.danger { border-color: var(--danger); color: var(--danger); }
 .first-run-node.you .first-run-box { border-color: var(--accent); color: var(--accent); font-weight: 600; }
 .first-run-note { color: var(--muted); font-size: 11px; font-weight: normal; }
 .first-run-defaults { font-size: 13px; }
-.first-run-defaults button.link { color: var(--accent); }
 .wizard-stuck button.link { color: var(--accent); }
 .session-limit { display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .session-limit[data-testid="session-switched"] { flex-wrap: nowrap; white-space: nowrap; flex: none; font-size: 12px; }
-.perf-tips { margin: 4px 0 0; padding-left: 18px; color: var(--muted); font-size: 12.5px; }
-.perf-tips li { margin: 3px 0; }
 .segmented { display: inline-flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
 .segmented button { border: none; border-radius: 0; background: transparent; padding: 2px 10px; }
 .segmented button.active { background: var(--accent); color: var(--bg); }
@@ -488,17 +466,11 @@ button.danger { border-color: var(--danger); color: var(--danger); }
 .message.status-queued .badge { color: var(--muted); }
 .message.status-delivered .badge, .message.status-replied .badge { color: var(--ok); }
 
-/* 对外动作（契约 4.8，ws-b）。 */
-.external-action { margin: 4px 0; }
-
-/* 打断与通知（ws-j） */
+/* 权限档案、替你做的选择（ws-j） */
 ul.plain { list-style: none; padding-left: 0; margin: 4px 0; }
 ul.plain > li { margin: 6px 0; overflow-wrap: anywhere; }
 .profile-repo { margin: 8px 0 12px; }
-.interrupt-settings .field-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 4px 0; }
 .auto-choices .pre-wrap { white-space: pre-wrap; }
-.notify-log td { padding: 2px 8px 2px 0; vertical-align: top; overflow-wrap: anywhere; }
-.notify-log tr.notify-quiet, .notify-log tr.notify-filtered { color: var(--muted); }
 
 /* 谁该动的标签、圆点和进度条（UI 重做 §5.1）。 */
 .turn-tag { display: inline-block; font-size: 11px; padding: 1px 6px; border-radius: 4px; white-space: nowrap; }
@@ -623,7 +595,6 @@ ul.plain > li { margin: 6px 0; overflow-wrap: anywhere; }
 /* 发送反馈（BTL-254） */
 .modal.feedback-dialog.wide { width: min(760px, calc(100vw - 48px)); }
 .feedback-preview { max-height: 50vh; overflow: auto; margin: 0; padding: 8px; font-size: 11px; white-space: pre-wrap; word-break: break-all; border: 1px solid var(--border); border-radius: 6px; user-select: text; }
-
 
 /* 工作流程（BTL-273） */
 .workflow-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 0; }

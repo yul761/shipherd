@@ -1,10 +1,11 @@
 // 首页「轮到你」：标题和一句概况、要你动手的卡片、新建和两个入口、全部工作的表、
-// 折起来的「进行中」和「更多」（运行情况、栈、待 review）。状态都来自第 1 层的 turn:board，这里只排版。
+// 折起来的「进行中」「替你做的选择」和「更多」（运行情况、栈、待 review）。状态都来自第 1 层的 turn:board，这里只排版。
 import { useState, type ReactNode } from "react";
 import type { NowView } from "../../../shared/types";
 import type { Route } from "../App";
 import { capCards, cardKey, homeLede, homeTitle, runningRows, youCards, type NameCtx } from "../home-view";
 import { S } from "../strings";
+import { AutoChoices } from "./AutoChoices";
 import { HomeMore, GroupToggle, SetupSkipped } from "./HomeMore";
 import { useNow } from "./TicketActivity";
 import { RunRow } from "./ScopeParts";
@@ -89,6 +90,7 @@ export function HomeBody(p: HomeBodyProps) {
       </div>
       <WorkTable board={b} features={p.features} tickets={p.tickets} onGo={p.onGo} onOpenTicket={p.onOpenTicket} />
       {b && <Running board={b} now={p.now} onOpenTicket={p.onOpenTicket} />}
+      <AutoChoices />
       <More {...p} />
     </div>
   );

@@ -1,4 +1,3 @@
-import { isBgKind, type BackgroundAction } from "../../shared/background";
 import { isModelName } from "../../shared/model-routing";
 import { CONTEXT_LIMIT, REASON_LIMIT, TASK_LIMIT } from "../../shared/control";
 import { CONV_LIST_MAX, CONV_QUERY_MAX, type ConvListOpts } from "../../shared/conversation";
@@ -7,9 +6,7 @@ import type {
   AddRepoInput, CiItemRef, CreateFeatureInput, CreateTicketInput, InboxScope, MessageScope, OpenShipherdSessionRequest, OpenFeatureSessionRequest, OpenFixSessionRequest, UpdateRepoInput, UpdateTicketInput, WorkMode,
 } from "../../shared/types";
 import type { PrStagesScope } from "../../shared/pr-stages";
-import type { PolicyScope } from "../../shared/policy-scope";
-import { parseLoopOverrides, type LoopPolicyOverrides, type LoopScope } from "../../shared/loop-policy";
-import { COMMENT_CATEGORIES, type CommentAction, type CommentCategory, type FlakyAction } from "../../shared/loop";
+import { COMMENT_CATEGORIES, type CommentAction, type CommentCategory } from "../../shared/loop";
 import type { StackLayerMode, StacksFilter } from "../../shared/stacks";
 import { DESCRIPTION_MAX, isFeedbackKind, TITLE_MAX } from "../../shared/feedback";
 import type { FeedbackOpenRequest } from "../feedback/feedback-service";
@@ -348,26 +345,6 @@ const posInt = (v: unknown, what: string): number => {
   return v;
 };
 
-/** 策略的一层：global / product / repo。 */
-export function repoSlugArg(v: unknown): string {
-  if (typeof v !== "string" || !v || v.length > 512) throw new Error("invalid repo slug");
-  return v;
-}
-
-export function policyScopeArg(v: unknown): PolicyScope {
-  const o = objArg(v, "policy scope", ["kind", "productId", "slug"]);
-  if (o.kind === "global" && o.productId === undefined && o.slug === undefined) return { kind: "global" };
-  if (o.kind === "product" && o.slug === undefined) return { kind: "product", productId: posInt(o.productId, "policy scope") };
-  if (o.kind === "repo" && o.productId === undefined) return { kind: "repo", slug: repoSlugArg(o.slug) };
-  throw new Error("invalid policy scope");
-}
-
-/** 评论与 CI 策略改一层（工作流 I）：覆盖整个换掉，值按键校验。 */
-export function loopSetArg(v: unknown): { scope: LoopScope; overrides: LoopPolicyOverrides } {
-  const o = objArg(v, "loop policy change", ["scope", "overrides"]);
-  return { scope: policyScopeArg(o.scope), overrides: parseLoopOverrides(o.overrides) };
-}
-
 export function commentActionArg(v: unknown): CommentAction {
   const o = objArg(v, "comment action", ["op", "id", "category"]);
   const id = posInt(o.id, "comment action");
@@ -380,25 +357,11 @@ export function commentActionArg(v: unknown): CommentAction {
   throw new Error("invalid comment action");
 }
 
-export function flakyActionArg(v: unknown): FlakyAction {
-  const o = objArg(v, "flaky action", ["op", "repoSlug", "kind", "name"]);
-  if (o.op !== "add" && o.op !== "remove") throw new Error("invalid flaky action");
-  if (o.kind !== "check" && o.kind !== "test") throw new Error("invalid flaky action");
-  if (typeof o.name !== "string" || !o.name.trim() || o.name.length > 200) throw new Error("invalid flaky action");
-  return { op: o.op, repoSlug: repoSlugArg(o.repoSlug), kind: o.kind, name: o.name.trim() };
-}
-
 /** sessions:switchModel 的 model：省略（换下一个）或一个模型名。 */
 export function switchModelArg(v: unknown): string | undefined {
   if (v === undefined || v === null) return undefined;
   if (!isModelName(v)) throw new Error("invalid model");
   return v;
-}
-
-export function backgroundActionArg(v: unknown): BackgroundAction {
-  const o = objArg(v, "background action", ["op", "kind"]);
-  if ((o.op === "pauseKind" || o.op === "resumeKind") && isBgKind(o.kind)) return { op: o.op, kind: o.kind };
-  throw new Error("invalid background action");
 }
 
 // ---- 栈（工作流 K）
@@ -420,22 +383,6 @@ export function stackLayerModeArg(v: unknown): { layerId: number; mode: StackLay
   const o = objArg(v, "stack layer mode", ["layerId", "mode"]);
   if (o.mode !== "draft" && o.mode !== "branch") throw new Error("invalid stack layer mode");
   return { layerId: posInt(o.layerId, "stack layer"), mode: o.mode };
-}
-
-/** 栈策略改一层：值在服务里按键校验（不合法的返回 ok:false 和是哪个键）。 */
-export function stackPolicySetArg(v: unknown): { scope: PolicyScope; overrides: Record<string, unknown> } {
-  const o = objArg(v, "stack policy change", ["scope", "overrides"]);
-  if (typeof o.overrides !== "object" || o.overrides === null || Array.isArray(o.overrides)) throw new Error("invalid stack policy overrides");
-  return { scope: policyScopeArg(o.scope), overrides: o.overrides as Record<string, unknown> };
-}
-
-// ---- 就绪和风险
-
-/** 改一层就绪 / 风险策略：键和值在 PrPolicies.setLayer 里再校验。 */
-export function prPolicySetArg(v: unknown): { scope: PolicyScope; overrides: Record<string, unknown> } {
-  const o = objArg(v, "pr policy change", ["scope", "overrides"]);
-  if (!o.overrides || typeof o.overrides !== "object" || Array.isArray(o.overrides)) throw new Error("invalid pr policy change");
-  return { scope: policyScopeArg(o.scope), overrides: o.overrides as Record<string, unknown> };
 }
 
 const plainObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);

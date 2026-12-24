@@ -441,13 +441,6 @@ export type FeatureHandoffOutcome =
   | { featureId: number; status: "skipped"; reason: "rate_limited" | "nothing_to_summarize" }
   | { featureId: number; status: "failed"; reason: string; message: string };
 
-/** 探测到的 MCP server 和工具（设置页“检测”按钮）。suggested 是名字像查询的工具，默认勾选。 */
-export interface McpProbe {
-  servers: { name: string; status: string }[];
-  tools: string[];
-  suggested: string[];
-}
-
 /** 一个调度任务最近一次运行的结果（jobs 表）。手动运行的按钮用它显示结果。 */
 export interface JobStateView {
   lastRunAt: number | null;

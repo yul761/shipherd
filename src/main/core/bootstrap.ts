@@ -1,5 +1,4 @@
 import { capModel, nextUnderDefault } from "../../shared/default-model";
-import type { PolicyScope } from "../../shared/policy-scope";
 import { execFile } from "node:child_process";
 import type { CoreHost } from "./host";
 import type { RendererHub } from "./renderer-hub";
@@ -52,12 +51,9 @@ import type { AutostartState, MergeEvent, NowNotice, NowTarget, NowView } from "
 import { AvailabilityRepo } from "../db/availability-repo";
 import type { Session, TicketCloseSource, TicketRepo, WatchedPr } from "../../shared/types";
 import { effectiveStatus, ticketFinished } from "../../shared/types";
-import { StackPolicyError } from "../../shared/stacks";
 import { runHeadless } from "../claude/headless";
-import { probeMcpTools } from "../claude/mcp-probe";
 import { projectMcpApprovalSettings, projectMcpConfigs } from "../claude/project-mcp";
 import { MAILBOX_EVENT, mailboxHookCommand } from "../../shared/mailbox";
-import { headlessEnv } from "../claude/spawn";
 import { openDatabase, peekSetting, schemaVersion } from "../db/database";
 import { HandoffsRepo } from "../db/handoffs-repo";
 import { JobsRepo } from "../db/jobs-repo";
@@ -155,10 +151,7 @@ import { WebhookStore } from "../notify/webhook-store";
 import { PermissionProfileService } from "../permissions/profile-service";
 import { registerIpc } from "../ipc/register";
 import { prWatchListHandler } from "../ipc/prwatch-handlers";
-import { readFeaturePolicy } from "../settings/feature-policy";
 import type { EditableSettingKey } from "../../shared/settings";
-import type { LoopPolicyOverrides, LoopScope } from "../../shared/loop-policy";
-import type { StackPolicySetResult } from "../../shared/stacks";
 import { ensureDirs, refreshTailPath, resolvePaths } from "../paths";
 import { finishLegacyHome } from "../migrate/legacy-finish";
 import { migrateLegacyHome } from "../migrate/legacy-home";
@@ -255,7 +248,6 @@ import { closePreview, closeTicket, prRefreshOptions, reopenTicket, retryClose, 
 import { prClose } from "../stacks/gh-stack";
 import { classifyCommentsByModel } from "../loop/comment-model";
 import { LoopPolicies } from "../loop/policies";
-import { effectDays, LoopStats } from "../loop/stats";
 import { CiTriageRepo } from "../db/ci-triage-repo";
 import { CommentItemsRepo } from "../db/comment-items-repo";
 import { commentOnPr, replyToReviewComment, rerunFailed, resolveReviewThread, reviewThreads, runInfo } from "../tickets/gh-loop";
@@ -1303,7 +1295,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     choices: new AutoChoicesRepo(db), defaults: new ChoiceDefaultsRepo(db), setting: (k) => settings.get(k), now: Date.now,
     notify,
   });
-  const interruptsFacade = new InterruptsFacade({ profiles, choices, webhook: webhookStore, notifier, log: notificationLog });
+  const interruptsFacade = new InterruptsFacade({ profiles, choices });
   const dailyDeps: DailyJobDeps = {
     runner,
     features: featureRunner,
@@ -1341,22 +1333,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     void stackService.tick().catch((e: unknown) => logger("stacks: tick failed", e));
     void stackService.dailyJob().catch((e: unknown) => logger("stacks: daily job failed", e));
     return scheduler.check(trigger);
-  };
-
-  const detectTrackerTools = async () => {
-    await healthReady;
-    const { path, pathValue } = health.claude();
-    if (!path) throw new Error(M().claudeMissingCheck);
-    // MCP 可以按项目配置：有 ticket 时在第一个 ticket 的目录里探测。
-    const first = tickets.list().find((t) => t.repos.length > 0)?.repos[0];
-    const cwd = first ? ticketService.workDir(first) : homedir();
-    return probeMcpTools({
-      claudePath: path,
-      cwd,
-      env: headlessEnv(process.env, { pathValue, runId: randomUUID() }),
-      signal: headlessAbort.signal,
-      mcpConfigs: settings.get("headlessProjectMcp") === "1" ? projectMcp(cwd) : [],
-    });
   };
 
   /** 已经读齐的 transcript 开头（见 scanClaudeProjects）。 */
@@ -1898,7 +1874,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
   const loopPolicyFor = (slug: string | null) => loopPolicies.forSlug(slug);
   const ciTriageRepo = new CiTriageRepo(db);
   const commentItems = new CommentItemsRepo(db);
-  const loopStats = new LoopStats({ comments: commentItems, triage: ciTriageRepo });
   const prGhDir = (pr: { repoId: number | null }): string => {
     const r = pr.repoId === null ? null : tickets.getRepo(pr.repoId);
     return r ? ticketService.ghWorkDir(r) : homedir();
@@ -2793,23 +2768,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
       notify();
     }
   };
-  // 两族策略的读写入口：设置 › 自动化的开关、register 的 loop / stacks 用同一份。
-  const loopPolicyIo = {
-    policyView: (scope: LoopScope) => loopPolicies.view(scope),
-    policySet: (scope: LoopScope, overrides: LoopPolicyOverrides) => loopPolicies.setLayer(scope, overrides),
-  };
-  const stackPolicyIo = {
-    policyView: (scope: PolicyScope) => stackPolicy.view(scope),
-    policySet: (scope: PolicyScope, overrides: Record<string, unknown>): StackPolicySetResult => {
-      try {
-        stackPolicy.setLayer(scope, overrides);
-        return { ok: true };
-      } catch (e) {
-        if (e instanceof StackPolicyError) return { ok: false, key: e.key, message: e.code };
-        throw e;
-      }
-    },
-  };
   const keepAwakeSwitch = keepAwake;
   // 「发送反馈」（BTL-254）：链接只开 github.com/yul761/shipherd；诊断脱敏后先给用户看，确认了再存进下载目录。
   const feedback = new FeedbackService({
@@ -3035,15 +2993,8 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     inbox: inboxService,
     interrupts: interruptsFacade,
     loop: {
-      ...loopPolicyIo,
       comments: (key) => commentLoop.list(key),
       act: (a) => commentLoop.act(a),
-      flaky: () => ciTriageRepo.flakyEntries(Date.now() - loopPolicies.forSlug(null)["ci.autoListDays"] * 86_400_000),
-      flakyAct: (a) => (a.op === "add" ? ciTriageRepo.list(a.repoSlug, a.kind, a.name, "manual", Date.now()) : ciTriageRepo.unlist(a.repoSlug, a.kind, a.name)),
-      effect: (days) => {
-        const until = Date.now();
-        return loopStats.summary({ since: until - effectDays(days) * 86_400_000, until });
-      },
     },
     stacks: {
       view: (filter) => stackService.view(filter),
@@ -3051,26 +3002,14 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
       setLayerMode: (id, mode) => stackService.setLayerMode(id, mode),
       restore: (id) => stackService.restore(id),
       remove: (id) => stackService.remove(id),
-      ...stackPolicyIo,
-      policyLayers: () => stackPolicy.layers(),
     },
     review: {
       ticket: (key) => assessment.ticketView(key),
-      policyView: (scope) => prPolicies.view(scope),
-      policySet: (scope, overrides) => prPolicies.setLayer(scope, overrides),
       queue: () => assessment.queue(),
-      policyLayers: async () => {
-        await registerRepos();
-        return { products: productsRepo.products(), repos: productsRepo.repos() };
-      },
     },
     availability,
     // 点了知道了：那张卡片里也去掉。
     switcher: { switch: (id, model) => switcher.switch(id, model), views: () => switcher.views(), dismiss: (id) => { switcher.dismiss(id); limits.resolved(id); } },
-    background: {
-      status: () => bgScheduler.status(),
-      act: (a) => bgScheduler.setKindPaused(a.kind, a.op === "pauseKind"),
-    },
     ciResend: async (item) => {
       const r = await ciDelivery.resend(item);
       ciStuckChanged();
@@ -3106,8 +3045,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     // 进视图缓存（BTL-275）：每种 notify 都作废它（view-scopes.ts），只省掉同一批变化之间重复的 now:view。
     nowView: currentNow,
     dailyBrief: (day) => dailyBriefs!.view(day),
-    detectTrackerTools,
-    featurePolicy: () => readFeaturePolicy(db, (id) => productsRepo.product(id)?.name ?? null),
     workflow: workflowHandlers({
       service: workflow,
       products: () => productsRepo.products().map((p) => ({ id: p.id, name: p.name })),

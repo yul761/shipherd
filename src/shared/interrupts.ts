@@ -91,28 +91,19 @@ export interface WebhookState {
   encryptionAvailable: boolean;
 }
 
+/** 「权限档案」和「替你做的选择」两处界面要的数据。 */
 export interface InterruptsState {
   profiles: ProfileRule[];
   autoChoices: AutoChoice[];
   unreviewed: number;
-  defaults: ChoiceDefault[];
-  webhook: WebhookState;
-  log: NotificationLogEntry[];
 }
 
-/** 设置页「打断与通知」上的操作（IPC interrupts:act）。 */
+/** 这两处界面上的操作（IPC interrupts:act）。 */
 export type InterruptsAction =
   | { op: "profile_decide"; slug: string; confirm: string[]; dismiss: string[] }
   | { op: "profile_remove"; slug: string; rule: string }
-  | { op: "choices_review"; ids: number[] | null }
-  | { op: "default_save"; id: number | null; pattern: string; answer: string; enabled: boolean }
-  | { op: "default_delete"; id: number }
-  | { op: "webhook_save"; url: string }
-  | { op: "webhook_clear" }
-  | { op: "notify_test" };
+  | { op: "choices_review"; ids: number[] | null };
 
 export interface InterruptsActResult {
   state: InterruptsState;
-  /** notify_test 的结果。 */
-  test?: { ok: boolean; error: string | null };
 }

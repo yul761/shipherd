@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
 import { basename, dirname, join, parse, resolve } from "node:path";
 import { S, type UiStrings } from "../src/renderer/src/strings";
-import type { AdvancedGroupId, SettingsTabId } from "../src/shared/settings-layout";
+import type { SettingsTabId } from "../src/shared/settings-layout";
 import { e2eExecutable } from "./desktop/electron-app";
 import { noteLaunched } from "./desktop/launched";
 
@@ -612,40 +612,9 @@ export async function newTicket(page: Page, key: string, repo: string, other: st
   await expect(page.getByRole("heading", { name: key, exact: true })).toBeVisible();
 }
 
-/** 侧栏进设置 → 高级 → 展开分组 group（已展开就不点）。 */
-export async function openSettingsGroup(page: Page, group: AdvancedGroupId): Promise<void> {
-  await page.locator(".sidebar").getByRole("button", { name: S.settings, exact: true }).click();
-  await page.getByTestId("settings-tab-advanced").click();
-  const head = page.getByTestId(`adv-group-${group}`);
-  if ((await head.getAttribute("aria-expanded")) !== "true") await head.click();
-  await expect(page.getByTestId(`adv-body-${group}`)).toBeVisible();
-}
-
 /** 侧栏进设置 → 某个 tab。 */
 export async function openSettingsTab(page: Page, tab: SettingsTabId): Promise<void> {
   await page.locator(".sidebar").getByRole("button", { name: S.settings, exact: true }).click();
   await page.getByTestId(`settings-tab-${tab}`).click();
   await expect(page.getByTestId(`settings-tab-${tab}`)).toHaveAttribute("aria-selected", "true");
-}
-
-/**
- * 设置 →「评论与 CI」（工作流 I）：在全局这一层把 values 里的键设上（布尔、枚举是下拉框，其余是输入框），保存；
- * external 里的对外动作开关一并打开。
- */
-export async function setLoopPolicy(page: Page, values: Record<string, string>, external: readonly string[] = []): Promise<void> {
-  await openSettingsGroup(page, "loop");
-  const editor = page.getByTestId("loop-policy-editor");
-  await expect(editor.getByTestId("loop-row-comments.reply")).toBeVisible();
-  for (const [key, v] of Object.entries(values)) {
-    const input = editor.getByTestId(`loop-input-${key}`);
-    if ((await input.evaluate((el) => el.tagName)) === "SELECT") await input.selectOption(v);
-    else await input.fill(v);
-  }
-  await editor.getByTestId("loop-save").click();
-  await expect(editor.getByTestId("loop-message")).toHaveText(S.lp.saved);
-  for (const kind of external) {
-    const box = page.getByTestId(`loop-external-${kind}`);
-    await box.check();
-    await expect(box).toBeChecked();
-  }
 }

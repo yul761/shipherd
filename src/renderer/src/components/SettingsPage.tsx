@@ -1,21 +1,18 @@
 import { useEffect, useRef, useState } from "react";
-import { isSettingsTab, sectionTarget, visibleSettingsTabs, type AdvancedGroupId, type SettingsSection, type SettingsTabId } from "../../../shared/settings-layout";
+import { isSettingsTab, sectionTab, visibleSettingsTabs, type SettingsSection, type SettingsTabId } from "../../../shared/settings-layout";
 import type { HealthReport } from "../../../shared/types";
 import { api, mobileUi } from "../api";
 import { savedTab, saveTab } from "../local-prefs";
 import { S } from "../strings";
-import { AdvancedSettings } from "./AdvancedSettings";
 import { BasicSettings } from "./BasicSettings";
-import { FeatureSettings } from "./FeatureSettings";
 import { HealthSettings } from "./HealthSettings";
-import { AboutSettings } from "./AboutSettings";
 import { MobileSettings } from "./MobileSettings";
 import { WorkflowSettings } from "./WorkflowParts";
 import { reportError } from "../errors";
 
 /** 没有 section 时回到上次看的 tab；记录不对就是「基本」。 */
 function initialTab(section: SettingsSection | undefined): SettingsTabId {
-  if (section) return shownTab(sectionTarget(section).tab);
+  if (section) return shownTab(sectionTab(section));
   const saved = savedTab("settings");
   return isSettingsTab(saved) ? shownTab(saved) : "basic";
 }
@@ -25,15 +22,15 @@ function shownTab(t: SettingsTabId): SettingsTabId {
   return visibleSettingsTabs(mobileUi()).includes(t) ? t : "basic";
 }
 
-/** 设置页（UI 重做 spec §5.3）：基本 / 功能 / 高级 / 健康检查 / 关于（BTL-253）。 */
+/** 设置页（BTL-317）：基本 / 工作流程 / 健康检查，手机开着时加「手机」。 */
 export function SettingsPage({ onRerunWizard, section, nonce, onOpenShipherd }: { onRerunWizard: () => void; section?: SettingsSection; nonce?: number; onOpenShipherd?: (sessionId: string) => void }) {
   const [tab, setTab] = useState<SettingsTabId>(() => initialTab(section));
-  const [openGroup, setOpenGroup] = useState<AdvancedGroupId | null>(() => sectionTarget(section).group);
+  /** 菜单「检查更新…」：基本页滚到版本和更新那一节。 */
+  const [aboutKey, setAboutKey] = useState<number | undefined>(() => (section === "about" ? (nonce ?? 0) : undefined));
   useEffect(() => {
     if (!section) return;
-    const t = sectionTarget(section);
-    setTab(shownTab(t.tab));
-    setOpenGroup(t.group);
+    setTab(shownTab(sectionTab(section)));
+    setAboutKey(section === "about" ? (nonce ?? 0) : undefined);
   }, [section, nonce]);
   const [report, setReport] = useState<HealthReport | null>(null);
   const [busy, setBusy] = useState(false);
@@ -67,16 +64,9 @@ export function SettingsPage({ onRerunWizard, section, nonce, onOpenShipherd }: 
   }, []);
 
   function choose(t: SettingsTabId) {
-    if (t === tab) return; // 再点当前 tab 不动：链接打开的那一组别被收起
     setTab(t);
-    setOpenGroup(null);
+    setAboutKey(undefined);
     saveTab("settings", t);
-  }
-  /** 功能页「N 个仓库另有设置」：到高级，展开那一组。 */
-  function openAdvanced(group: AdvancedGroupId) {
-    setTab("advanced");
-    setOpenGroup(group);
-    saveTab("settings", "advanced");
   }
 
   return (
@@ -89,10 +79,8 @@ export function SettingsPage({ onRerunWizard, section, nonce, onOpenShipherd }: 
         ))}
       </div>
       {tab === "basic" &&
-        (report ? <BasicSettings report={report} onHealth={applyHealth} onRerunWizard={onRerunWizard} /> : <p className="empty">{error ?? S.loading}</p>)}
-      {tab === "features" && <FeatureSettings onOpenAdvanced={openAdvanced} />}
+        (report ? <BasicSettings report={report} onHealth={applyHealth} onRerunWizard={onRerunWizard} aboutKey={aboutKey} /> : <p className="empty">{error ?? S.loading}</p>)}
       {tab === "workflow" && <WorkflowSettings onAskClaude={() => void askClaude(onOpenShipherd)} />}
-      {tab === "advanced" && <AdvancedSettings openGroup={openGroup} />}
       {tab === "health" && (
         <HealthSettings
           report={report}
@@ -105,7 +93,6 @@ export function SettingsPage({ onRerunWizard, section, nonce, onOpenShipherd }: 
         />
       )}
       {tab === "mobile" && <MobileSettings />}
-      {tab === "about" && <AboutSettings />}
     </div>
   );
 }

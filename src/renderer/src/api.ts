@@ -14,25 +14,20 @@ import type { StateScope } from "../../shared/state-scope";
 import { IPC, type IpcResult } from "../../shared/ipc";
 import type { PrStagesScope, PrStagesTicket } from "../../shared/pr-stages";
 import type { AvailabilityView } from "../../shared/availability";
-import type { PolicyScope } from "../../shared/policy-scope";
-import type { LoopPolicyOverrides, LoopPolicyView, LoopScope } from "../../shared/loop-policy";
-import type { PrPolicyOverrides, PrPolicyView, PrScope } from "../../shared/pr-policy";
 import type { ReviewQueueItem, TicketAssessmentView } from "../../shared/assess";
-import type { CommentAction, CommentItemView, FlakyAction, FlakyEntry, LoopEffect, PrCommentsView } from "../../shared/loop";
+import type { CommentAction, CommentItemView, PrCommentsView } from "../../shared/loop";
 import type { MemoryView, WhyEntry } from "../../shared/memory";
 import type { SessionLimitView, SwitchModelResult } from "../../shared/model-routing";
-import type { BackgroundAction, BackgroundStatusView } from "../../shared/background";
 import type { InterruptsAction, InterruptsActResult, InterruptsState, ProfileScan } from "../../shared/interrupts";
-import type { StackActionResult, StackLayerMode, StackPolicyLayer, StackPolicyOverrides, StackPolicySetResult, StackPolicyView, StacksFilter, StacksView } from "../../shared/stacks";
+import type { StackActionResult, StackLayerMode, StacksFilter, StacksView } from "../../shared/stacks";
 import type { EditableSettingKey, EditableSettings } from "../../shared/settings";
 import type { DiagSnapshot } from "../../shared/diag";
 import type { MobileBridgeView, PairStartResult, SetRelayResult } from "../../shared/mobile-bridge";
 import type { LongTaskTotals } from "./diag";
-import type { FeaturePolicyState, PolicyFamily } from "../../shared/feature-rows";
 import type {
-  AutostartState, CiItemRef, CreateTicketInput, HandoffOutcome, HandoffRecord, HealthReport, McpProbe, OpenSessionRequest,
+  AutostartState, CiItemRef, CreateTicketInput, HandoffOutcome, HandoffRecord, HealthReport, OpenSessionRequest,
   OpenSessionResult, Ticket, TicketRepo, TicketStatus, TicketView, UnclaimedSession, UpdateTicketInput, AddRepoInput, UpdateRepoInput,
-  JobStateView, CreateFeatureInput, Feature, FeatureRepo, FeatureHandoffOutcome, FeatureView, OpenFeatureSessionRequest, OpenFixSessionRequest, ScanResult,
+  CreateFeatureInput, Feature, FeatureRepo, FeatureHandoffOutcome, FeatureView, OpenFeatureSessionRequest, OpenFixSessionRequest, ScanResult,
   OpenShipherdSessionRequest, ShipherdView, MessageScope, MessageView, DeliverNowResult, MergeEvent, NowView, UsageSummary, WatchedPr, RefreshSessionResult, InboxScope, InboxView, InboxItemView,
 } from "../../shared/types";
 import { termPort } from "./term-port";
@@ -162,8 +157,6 @@ export const api = {
   prOpen: (url: string) => call<{ ok: true } | { ok: false; reason: "bad_url" }>(IPC.prOpen, url),
   /** 终端里点的链接（BTL-257）：主进程只放行 http / https，交给系统浏览器。 */
   linkOpen: (url: string) => call<{ ok: true } | { ok: false; reason: "bad_url" }>(IPC.linkOpen, url),
-  loopPolicyGet: (scope: LoopScope) => call<LoopPolicyView>(IPC.loopPolicyGet, scope),
-  loopPolicySet: (scope: LoopScope, overrides: LoopPolicyOverrides) => call<void>(IPC.loopPolicySet, { scope, overrides }),
   loopComments: (ticketKey: string) => call<PrCommentsView[]>(IPC.loopCommentsList, ticketKey),
   loopCommentsAct: (a: CommentAction) => call<CommentItemView | null>(IPC.loopCommentsAct, a),
   stacks: (filter: StacksFilter) => call<StacksView>(IPC.stacksList, filter),
@@ -171,26 +164,13 @@ export const api = {
   stacksLayerMode: (layerId: number, mode: StackLayerMode) => call<StackActionResult>(IPC.stacksLayerMode, { layerId, mode }),
   stacksRestore: (stackId: number) => call<StackActionResult>(IPC.stacksRestore, stackId),
   stacksRemove: (stackId: number) => call<StackActionResult>(IPC.stacksRemove, stackId),
-  stacksPolicyGet: (scope: PolicyScope) => call<StackPolicyView>(IPC.stacksPolicyGet, scope),
-  stacksPolicySet: (scope: PolicyScope, overrides: StackPolicyOverrides) => call<StackPolicySetResult>(IPC.stacksPolicySet, { scope, overrides }),
-  stacksPolicyLayers: () => call<StackPolicyLayer[]>(IPC.stacksPolicyLayers),
-  loopFlaky: () => call<FlakyEntry[]>(IPC.loopFlakyList),
-  loopFlakyAct: (a: FlakyAction) => call<boolean>(IPC.loopFlakyAct, a),
-  /** 给「评论与 CI」设置页：最近 days 天（1–365，默认 30）评论闭环和 CI 分类做了什么。 */
-  loopEffect: (days?: number) => call<LoopEffect>(IPC.loopEffect, days ?? 30),
   interruptsState: () => call<InterruptsState>(IPC.interruptsState),
   interruptsAct: (a: InterruptsAction) => call<InterruptsActResult>(IPC.interruptsAct, a),
   profilesGet: () => call<ProfileScan>(IPC.profilesGet),
   profilesScan: (explain = false) => call<ProfileScan>(IPC.profilesScan, { explain }),
   prAssessment: (ticketKey: string) => call<TicketAssessmentView>(IPC.prAssessment, ticketKey),
-  prPolicyGet: (scope: PrScope) => call<PrPolicyView>(IPC.prPolicyGet, scope),
-  prPolicySet: (scope: PrScope, overrides: PrPolicyOverrides) => call<void>(IPC.prPolicySet, { scope, overrides }),
-  policyLayers: () => call<{ products: { id: number; name: string }[]; repos: { slug: string }[] }>(IPC.policyLayers),
   reviewQueue: () => call<ReviewQueueItem[]>(IPC.reviewQueue),
   availability: () => call<AvailabilityView>(IPC.availabilityGet),
-  /** 后台调度（工作流 L）。 */
-  backgroundStatus: () => call<BackgroundStatusView>(IPC.backgroundStatus),
-  backgroundAct: (a: BackgroundAction) => call<void>(IPC.backgroundAct, a),
   switchModel: (sessionId: string, model?: string) => call<SwitchModelResult>(IPC.sessionsSwitchModel, sessionId, model ?? null),
   dismissSessionLimit: (sessionId: string) => call<void>(IPC.sessionsDismissLimit, sessionId),
   sessionLimits: () => call<SessionLimitView[]>(IPC.sessionsLimits),
@@ -212,15 +192,9 @@ export const api = {
   handoffs: (ticketKey: string) => call<HandoffRecord[]>(IPC.handoffsList, ticketKey),
   runHandoff: (ticketKey: string) => call<HandoffOutcome>(IPC.handoffsRun, ticketKey),
   runFeatureSummary: (featureId: number) => call<FeatureHandoffOutcome>(IPC.featuresSummaryRun, featureId),
-  runNightly: () => call<JobStateView | null>(IPC.jobsRunNightly),
   settings: () => call<EditableSettings>(IPC.settingsGet),
   setSetting: (key: EditableSettingKey, value: string) => call<void>(IPC.settingsSet, key, value),
   resetSetting: (key: EditableSettingKey) => call<void>(IPC.settingsReset, key),
-  detectTrackerTools: () => call<McpProbe>(IPC.settingsDetectTrackerTools),
-  /** 设置 › 功能：全局策略值和仓库、产品层的覆盖（一次读完）。 */
-  featurePolicy: () => call<FeaturePolicyState>(IPC.settingsFeaturePolicy),
-  /** 改全局那一层的一个功能开关，同层其他覆盖保留。 */
-  policyPatch: (p: { family: PolicyFamily; key: string; value: boolean }) => call<void>(IPC.settingsPolicyPatch, p),
   memoryView: (ticketKey: string) => call<MemoryView>(IPC.memoryView, ticketKey),
   autostart: () => call<AutostartState>(IPC.appAutostartGet),
   language: () => call<Lang>(IPC.appLanguage),

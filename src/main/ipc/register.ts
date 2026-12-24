@@ -1,20 +1,16 @@
 import type { TicketGlance } from "../../shared/ticket-glance";
 import type { DailyBriefView } from "../../shared/daily-brief";
 import type { TurnBoard, TurnFilter, TurnSendReason } from "../../shared/turn";
-import type { PolicyScope } from "../../shared/policy-scope";
-import type { BackgroundAction, BackgroundStatusView } from "../../shared/background";
-import type { LoopPolicyOverrides, LoopPolicyView, LoopScope } from "../../shared/loop-policy";
-import type { PrPolicyView, PrScope } from "../../shared/pr-policy";
 import type { ReviewQueueItem, TicketAssessmentView } from "../../shared/assess";
-import type { CommentAction, CommentItemView, FlakyAction, FlakyEntry, LoopEffect, PrCommentsView } from "../../shared/loop";
+import type { CommentAction, CommentItemView, PrCommentsView } from "../../shared/loop";
 import type { MemoryHistoryPoint } from "../../shared/mem-usage";
-import type { StackActionResult, StackLayerMode, StackPolicyLayer, StackPolicySetResult, StackPolicyView, StacksFilter, StacksView } from "../../shared/stacks";
+import type { StackActionResult, StackLayerMode, StacksFilter, StacksView } from "../../shared/stacks";
 import { IPC } from "../../shared/ipc";
 import {
-  type AutostartState, type CiItemRef, type InboxView, type JobStateView, type McpProbe, type MergeEvent, type DeliverNowResult, type MessageScope, type MessageView, type NowView, type OpenSessionRequest, type RefreshSessionResult, type TicketStatus, type ManualTicketStatus, type WatchedPr, type TicketView, type FeatureView,
+  type AutostartState, type CiItemRef, type InboxView, type MergeEvent, type DeliverNowResult, type MessageScope, type MessageView, type NowView, type OpenSessionRequest, type RefreshSessionResult, type TicketStatus, type ManualTicketStatus, type WatchedPr, type TicketView, type FeatureView,
 } from "../../shared/types";
 import type { MemoryService } from "../memory/memory-service";
-import { JOB_NIGHTLY, type JobsRepo } from "../db/jobs-repo";
+import { type JobsRepo } from "../db/jobs-repo";
 import type { HandoffsRepo } from "../db/handoffs-repo";
 import type { MergeGateRepo } from "../db/merge-gate-repo";
 import type { SettingsRepo } from "../db/settings-repo";
@@ -47,11 +43,9 @@ import { convHandlers } from "./conv-handlers";
 import type { workflowHandlers } from "../workflow/workflow-ipc";
 import type { DevSender } from "../conversation/dev-send";
 import { settingsHandlers } from "./settings-handlers";
-import { featurePolicyHandlers, featurePolicyLayers } from "./feature-policy-handlers";
-import type { FeaturePolicyState } from "../../shared/feature-rows";
 import { interruptsActionArg, type InterruptsFacade } from "../interrupts/facade";
 import type { InterruptsActResult, InterruptsState, ProfileScan } from "../../shared/interrupts";
-import { addRepoArg, closeRetryArg, closeTicketArg, backgroundActionArg, commentActionArg, flakyActionArg, loopSetArg, switchModelArg, boolArg, ciItemArg, turnFilterArg, turnSendArg, createFeatureArg, createTicketArg, dirArg, featureIdArg, featureNameArg, inboxAnswerArg, inboxBehalfArg, inboxIdArg, inboxScopeArg, messageScopeArg, prStagesScopeArg, prUrlArg, openShipherdArg, openFeatureArg, openFixArg, repoIdArg, sessionIdArg, sessionIdsArg, ticketKeyArg, updateRepoArg, updateTicketArg, policyScopeArg, versionArg, relayUrlArg, stacksFilterArg, stackIdArg, stackLayerModeArg, stackPolicySetArg, prPolicySetArg, reportsPageArg, feedbackOpenArg, linkUrlArg, messageIdArg, flowIdArg, flowActArg } from "./validate";
+import { addRepoArg, closeRetryArg, closeTicketArg, commentActionArg, switchModelArg, boolArg, ciItemArg, turnFilterArg, turnSendArg, createFeatureArg, createTicketArg, dirArg, featureIdArg, featureNameArg, inboxAnswerArg, inboxBehalfArg, inboxIdArg, inboxScopeArg, messageScopeArg, prStagesScopeArg, prUrlArg, openShipherdArg, openFeatureArg, openFixArg, repoIdArg, sessionIdArg, sessionIdsArg, ticketKeyArg, updateRepoArg, updateTicketArg, versionArg, relayUrlArg, stacksFilterArg, stackIdArg, stackLayerModeArg, reportsPageArg, feedbackOpenArg, linkUrlArg, messageIdArg, flowIdArg, flowActArg } from "./validate";
 import { M } from "../strings";
 import type { ClaudeAvailability } from "../claude/availability";
 import type { AvailabilityView } from "../../shared/availability";
@@ -89,41 +83,28 @@ export interface IpcDeps {
   prOpen: (url: string) => Promise<PrOpenResult>;
   /** 终端里点的链接（BTL-257）：在系统浏览器里打开，只放行 http / https（openExternalLink）。 */
   linkOpen: (url: string) => LinkOpenResult;
-  /** 评论闭环和 CI 分类（工作流 I）：策略、评论项、flaky 名单、效果。 */
+  /** 评论闭环（工作流 I）：ticket 页的评论项。 */
   loop: {
-    policyView(scope: LoopScope): LoopPolicyView;
-    policySet(scope: LoopScope, overrides: LoopPolicyOverrides): void;
     comments(ticketKey: string): PrCommentsView[];
     act(a: CommentAction): Promise<CommentItemView | null>;
-    flaky(): FlakyEntry[];
-    flakyAct(a: FlakyAction): boolean;
-    effect(days: unknown): LoopEffect;
   };
   /** 打断与通知（工作流 J）。 */
   interrupts: Pick<InterruptsFacade, "state" | "act" | "profiles" | "scan">;
-  /** 栈式 PR（工作流 K）：首页「更多」里的栈、手动操作和三层策略。 */
+  /** 栈式 PR（工作流 K）：首页「更多」里的栈和手动操作。 */
   stacks: {
     view(filter: StacksFilter): Promise<StacksView>;
     rebaseNow(stackId: number): Promise<StackActionResult>;
     setLayerMode(layerId: number, mode: StackLayerMode): Promise<StackActionResult>;
     restore(stackId: number): Promise<StackActionResult>;
     remove(stackId: number): StackActionResult;
-    policyView(scope: PolicyScope): StackPolicyView;
-    policySet(scope: PolicyScope, overrides: Record<string, unknown>): StackPolicySetResult;
-    policyLayers(): StackPolicyLayer[];
   };
   /** 就绪和风险（工作流 G）。 */
   review: {
     ticket(ticketKey: string): TicketAssessmentView;
-    policyView(scope: PrScope): PrPolicyView;
-    policySet(scope: PrScope, overrides: Record<string, unknown>): void;
     queue(): ReviewQueueItem[];
-    policyLayers(): Promise<{ products: { id: number; name: string }[]; repos: { slug: string }[] }>;
   };
   /** Claude 可用状态。 */
   availability: Pick<ClaudeAvailability, "view">;
-  /** 后台调度（工作流 L）。 */
-  background: { status(): BackgroundStatusView; act(a: BackgroundAction): void };
   /** session 撞限后换模型（SessionModelSwitcher）。 */
   switcher: { switch(sessionId: string, model?: string): Promise<SwitchResult>; dismiss(sessionId: string): void; views(): SessionLimitView[] };
   /** 性能诊断（BTL-242）。 */
@@ -206,9 +187,6 @@ export interface IpcDeps {
     /** 关闭框里列的开着的 PR：能关的、关不了的和原因。 */
     preview(key: string): Promise<ClosePreview | null>;
   };
-  detectTrackerTools: () => Promise<McpProbe>;
-  /** 设置 › 功能：三张策略表各读一次（UI 重做第 6 层）。 */
-  featurePolicy: () => FeaturePolicyState;
   /** 工作流程（BTL-273）：设置页的分层、ticket 和 epic 的流程条。 */
   workflow?: ReturnType<typeof workflowHandlers>;
   /** 渲染进程请求的入口（BTL-310：核心进程里是渲染进程 port 的路由表）。 */
@@ -503,12 +481,6 @@ export function registerIpc(d: IpcDeps): void {
   handle(IPC.prStages, (raw: unknown): PrStagesTicket[] => d.prStages.view(prStagesScopeArg(raw)));
   handle(IPC.prOpen, (raw: unknown): Promise<PrOpenResult> => d.prOpen(prUrlArg(raw)));
   handle(IPC.linkOpen, (raw: unknown): LinkOpenResult => d.linkOpen(linkUrlArg(raw)));
-  handle(IPC.loopPolicyGet, (raw: unknown): LoopPolicyView => d.loop.policyView(policyScopeArg(raw)));
-  handle(IPC.loopPolicySet, (raw: unknown): void => {
-    const { scope, overrides } = loopSetArg(raw);
-    d.loop.policySet(scope, overrides);
-    d.notify();
-  });
   handle(IPC.loopCommentsList, (raw: unknown): PrCommentsView[] => d.loop.comments(ticketKeyArg(raw)));
   handle(IPC.loopCommentsAct, async (raw: unknown): Promise<CommentItemView | null> => {
     const r = await d.loop.act(commentActionArg(raw));
@@ -537,21 +509,6 @@ export function registerIpc(d: IpcDeps): void {
     d.notify();
     return r;
   });
-  handle(IPC.stacksPolicyGet, (raw: unknown): StackPolicyView => d.stacks.policyView(policyScopeArg(raw)));
-  handle(IPC.stacksPolicySet, (raw: unknown): StackPolicySetResult => {
-    const { scope, overrides } = stackPolicySetArg(raw);
-    const r = d.stacks.policySet(scope, overrides);
-    if (r.ok) d.notify();
-    return r;
-  });
-  handle(IPC.stacksPolicyLayers, (): StackPolicyLayer[] => d.stacks.policyLayers());
-  handle(IPC.loopFlakyList, (): FlakyEntry[] => d.loop.flaky());
-  handle(IPC.loopFlakyAct, (raw: unknown): boolean => {
-    const r = d.loop.flakyAct(flakyActionArg(raw));
-    d.notify();
-    return r;
-  });
-  handle(IPC.loopEffect, (raw: unknown): LoopEffect => d.loop.effect(raw));
   handle(IPC.interruptsState, (): InterruptsState => d.interrupts.state());
   handle(IPC.interruptsAct, async (raw: unknown): Promise<InterruptsActResult> => {
     const r = await d.interrupts.act(interruptsActionArg(raw));
@@ -561,20 +518,8 @@ export function registerIpc(d: IpcDeps): void {
   handle(IPC.profilesGet, (): ProfileScan => d.interrupts.profiles());
   handle(IPC.profilesScan, (raw: unknown): Promise<ProfileScan> => d.interrupts.scan(!!(raw && typeof raw === "object" && (raw as { explain?: unknown }).explain === true)));
   handle(IPC.prAssessment, (raw: unknown): TicketAssessmentView => d.review.ticket(ticketKeyArg(raw)));
-  handle(IPC.prPolicyGet, (raw: unknown): PrPolicyView => d.review.policyView(policyScopeArg(raw)));
-  handle(IPC.prPolicySet, (raw: unknown): void => {
-    const { scope, overrides } = prPolicySetArg(raw);
-    d.review.policySet(scope, overrides);
-    d.notify();
-  });
-  handle(IPC.policyLayers, () => d.review.policyLayers());
   handle(IPC.reviewQueue, (): ReviewQueueItem[] => d.review.queue());
   handle(IPC.availabilityGet, (): AvailabilityView => d.availability.view());
-  handle(IPC.backgroundStatus, (): BackgroundStatusView => d.background.status());
-  handle(IPC.backgroundAct, (raw: unknown): void => {
-    d.background.act(backgroundActionArg(raw));
-    d.notify();
-  });
   handle(IPC.sessionsSwitchModel, async (id: unknown, model: unknown): Promise<SwitchResult> => {
     const r = await d.switcher.switch(sessionIdArg(id), switchModelArg(model));
     d.notify();
@@ -613,28 +558,12 @@ export function registerIpc(d: IpcDeps): void {
     d.notify();
     return outcome;
   });
-  handle(IPC.jobsRunNightly, async (): Promise<JobStateView | null> => {
-    if (d.aborted()) return null;
-    await d.scheduler.runNightlyNow();
-    d.notify();
-    return d.jobs.get(JOB_NIGHTLY);
-  });
-
   const settingsIpc = settingsHandlers({
     ...d,
   });
   handle(IPC.settingsGet, settingsIpc.get);
   handle(IPC.settingsSet, settingsIpc.set);
   handle(IPC.settingsReset, settingsIpc.reset);
-  handle(IPC.settingsDetectTrackerTools, () => d.detectTrackerTools());
-  // 设置 › 功能：只改全局那一层的一个功能开关，同层其他覆盖原样保留。
-  const featureIpc = featurePolicyHandlers({
-    read: () => d.featurePolicy(),
-    ...featurePolicyLayers(d),
-    notify: () => d.notify(),
-  });
-  handle(IPC.settingsFeaturePolicy, (): FeaturePolicyState => featureIpc.get());
-  handle(IPC.settingsPolicyPatch, (raw: unknown): void => featureIpc.patch(raw));
 
   // 手机桥的审计单独一栏（BTL-302 审查 3）：一天能有上千行，混在一起会把开 PR、webhook 挤出前 200 行。
 

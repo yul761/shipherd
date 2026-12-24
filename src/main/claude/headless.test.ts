@@ -2,7 +2,6 @@ import { spawn } from "node:child_process";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { tempDir, waitForFile, waitUntilDead, writeFakeClaude } from "../test-utils";
-import { PROBE_ARGS } from "./mcp-probe";
 import { forkedFrom, runStart } from "../../shared/run-cost";
 import { headlessArgs, isRateLimited, killTree, needsUserMcp, parseClaudeJson, runHeadless, SETTING_SOURCES_ARGS, unsafeCmdArg } from "./headless";
 
@@ -45,7 +44,6 @@ describe("headlessArgs", () => {
     const i = args.indexOf("--setting-sources");
     expect(args.slice(i, i + 2)).toEqual(["--setting-sources", "user"]);
     expect(i).toBeLessThan(args.indexOf("--allowedTools"));
-    expect(PROBE_ARGS.slice(PROBE_ARGS.indexOf("--setting-sources"), PROBE_ARGS.indexOf("--setting-sources") + 2)).toEqual(["--setting-sources", "user"]);
   });
 
   it("turns off user and plugin hooks: the main process drops headless hook envelopes anyway (BTL-291)", () => {
@@ -87,12 +85,6 @@ describe("headlessArgs", () => {
     expect(args.slice(-2)).toEqual(["--allowedTools", "Read"]);
     expect(forkedFrom(args)).toBe("s-9");
     expect(runStart(args)).toBe("forked");
-  });
-
-  it("probes MCP tools with hooks off but with the user's MCP servers (that is what it lists)", () => {
-    expect(PROBE_ARGS).toContain("--settings");
-    expect(PROBE_ARGS[PROBE_ARGS.indexOf("--settings") + 1]).toBe('{"disableAllHooks":true}');
-    expect(PROBE_ARGS).not.toContain("--strict-mcp-config");
   });
 
   it("passes --model to headless args", () => {

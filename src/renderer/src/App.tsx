@@ -37,7 +37,7 @@ export type Route =
   | { page: "shipherd"; focusSession?: string | null }
   | { page: "unclaimed" }
   | { page: "archived" }
-  /** section：要看的那个 tab 或高级里的分组（首页的提醒跳来时用 health）。 */
+  /** section：要看的那个 tab 或那一节（菜单的检查更新用 about，首页的提醒用 health）。 */
   | { page: "settings"; section?: SettingsSection; /** 每次从菜单打开都换一个：已经在设置页别的 tab 上也切过去。 */ nonce?: number }
 
 export function App() {
@@ -172,7 +172,7 @@ export function App() {
   const onNewTicket = useCallback(() => setShowNew(true), []);
   const onNewFeature = useCallback(() => setShowNewFeature(true), []);
   const onResumeSetup = useCallback(() => dispatchOnboarding({ type: "rerun" }), []);
-  const firstRun = useMemo(() => <FirstRunHome {...firstRunProps({ onNewTicket, onNewFeature, onGo: go })} />, [onNewTicket, onNewFeature, go]);
+  const firstRun = useMemo(() => <FirstRunHome {...firstRunProps({ onNewTicket, onNewFeature })} />, [onNewTicket, onNewFeature]);
 
   return (
     <LiveStoreContext.Provider value={live}>

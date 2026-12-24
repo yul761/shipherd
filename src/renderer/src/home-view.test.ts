@@ -314,14 +314,11 @@ describe("ticketNowText (All work ticket rows)", () => {
 });
 
 describe("firstRunProps (home with no work at all)", () => {
-  it("the two create buttons open their dialogs; the settings link lands on Settings › Features", () => {
-    const d = { onNewTicket: vi.fn(), onNewFeature: vi.fn(), onGo: vi.fn() };
+  it("the two create buttons open their dialogs", () => {
+    const d = { onNewTicket: vi.fn(), onNewFeature: vi.fn() };
     const p = firstRunProps(d);
     p.onNewTicket(); p.onNewFeature();
     expect([d.onNewTicket, d.onNewFeature].map((f) => f.mock.calls.length)).toEqual([1, 1]);
-    expect(d.onGo).not.toHaveBeenCalled();
-    p.onOpenSettings();
-    expect(d.onGo).toHaveBeenCalledWith({ page: "settings", section: "features" });
   });
 });
 

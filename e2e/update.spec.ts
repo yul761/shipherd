@@ -46,7 +46,7 @@ test.describe("update notice", () => {
 
     // 出了更高的版本：手动检查马上查到，提示条又出来。
     s.setGh(withRelease(release("v99.1.0")));
-    await openSettingsTab(second.page, "about");
+    await openSettingsTab(second.page, "basic");
     await second.page.getByTestId("update-check-now").click();
     await expect(second.page.getByTestId("update-check-result")).toHaveText(S.update.resultAvailable("99.1.0"));
     await expect(second.page.getByTestId("update-banner")).toContainText(S.update.available("99.1.0"));
@@ -60,7 +60,7 @@ test.describe("update notice", () => {
     const s = makeSandbox({ gh: withRelease(undefined) });
     const { page } = await launch(s);
     await completeWizard(page, s);
-    await openSettingsTab(page, "about");
+    await openSettingsTab(page, "basic");
     const current = (await page.getByTestId("about-version").textContent())!.trim();
 
     // 还没发布过 release（假 gh 回 HTTP 404）：说原因，不弹东西，没有提示条。
@@ -85,7 +85,7 @@ test.describe("update notice", () => {
     await expect(sw).toBeChecked();
     await sw.click();
     await expect(sw).not.toBeChecked();
-    await openSettingsTab(page, "about");
+    await openSettingsTab(page, "basic");
     await expect(page.getByTestId("settings-about")).toContainText(S.update.autoOff);
     expect(unsupportedGhCalls(s)).toEqual([]);
   });

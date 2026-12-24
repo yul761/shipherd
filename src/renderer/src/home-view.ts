@@ -250,7 +250,7 @@ export function homeOpenedSignal(): { observe: (page: string) => boolean } {
   };
 }
 
-/** 一件工作都没有时首页整页放 FirstRunHome（第 6 层的组件）：三个新建按钮开对话框，设置链接去「设置 › 功能」。 */
-export function firstRunProps(d: { onNewTicket: () => void; onNewFeature: () => void; onGo: (r: Route) => void }): FirstRunHomeProps {
-  return { onNewTicket: d.onNewTicket, onNewFeature: d.onNewFeature, onOpenSettings: () => d.onGo({ page: "settings", section: "features" }) };
+/** 一件工作都没有时首页整页放 FirstRunHome（第 6 层的组件）：两个新建按钮开对话框。 */
+export function firstRunProps(d: { onNewTicket: () => void; onNewFeature: () => void }): FirstRunHomeProps {
+  return { onNewTicket: d.onNewTicket, onNewFeature: d.onNewFeature };
 }

@@ -103,17 +103,12 @@ const ZH = {
   termHostLater: "稍后",
   legacyButlerRunning: { title: "旧版 Butler 还开着", detail: "Shipherd 是 Butler 改名后的新版本，两个不能同时运行。请先退出 Butler（托盘或菜单栏图标 → 退出），再打开 Shipherd。" },
   lockHeldUnknown: { title: "Shipherd 已经在运行", detail: "如果开着的是旧版 Butler（Shipherd 改名前的名字），请先退出它，再打开 Shipherd。" },
-  claudeMissingCheck: "找不到 claude 命令，请先到 设置 → 健康检查 里确认 claude 路径",
   claudeMissing: "找不到 claude 命令",
   autostartUnsupported: "只有安装好的 Shipherd 才能设置开机自启",
   duration: (ms: number) => formatDuration(ms),
   cancelled: "已取消",
   timedOutAfter: (d: string) => `超过 ${d} 没有完成`,
   cmdUnsafe: "参数含引号和 cmd 元字符，在 Windows 的 .cmd 下无法安全传递",
-  cmdUnsafeShort: "参数在 Windows 的 .cmd 下无法安全传递",
-  probeTimeout: "等待 claude 启动超时，没有收到 init 消息",
-  probeTooLarge: "claude 的输出过大且没有 init 消息",
-  probeNoInit: "claude 没有输出 init 消息就退出了",
   // ticket / feature / 仓库
   gitFailed: (why: string) => `git 操作失败：${why}`,
   ticketBusy: "这个 ticket 正在修改，稍等一下",
@@ -224,7 +219,7 @@ const ZH = {
   ctlNoMemory: (availableGb: string, needGb: string, reserveGb: string, measured: boolean, pending: number) =>
     `内存不够再开一个 session：现在可用 ${availableGb}${pending > 0 ? `（已经扣掉刚开、还在启动的 ${pending} 个）` : ""}，` +
     `再开一个预计要 ${needGb}${measured ? "（按开着的 session 实测的平均）" : ""}，开完还要留 ${reserveGb} 给系统。` +
-    "先等一些 session 做完，或者用 end_session 关掉已经做完的；也可以请用户关掉别的程序，或者在设置里调低保留的内存。",
+    "先等一些 session 做完，或者用 end_session 关掉已经做完的；也可以请用户关掉别的程序。",
   ctlMemoryPressure: "系统的内存压力已经是「严重」，现在不再开新 session。先等一些 session 做完，或者用 end_session 关掉已经做完的；也可以请用户关掉别的程序。",
   /** send_message 说休眠的为什么这次没叫醒（总控复核 3）。 */
   wakeHoldReason: {
@@ -235,7 +230,7 @@ const ZH = {
   } as Record<"memory" | "max_running" | "pressure" | "pressure_recent", string>,
   wakeHoldOther: "Shipherd 在退出，或者用户正在打开它",
   wakeHeldPressure: "系统可用内存低于休眠的压力线，现在不为普通消息唤醒或恢复 session（用户的话、ask_user 的回答、总控直接的指示照样叫醒）；消息留在信箱里，内存缓过来或者用户点开时再送。",
-  ctlMaxRunning: (n: number) => `Shipherd 已经开着 ${n} 个终端，到了设置里同时开着的上限。先等其中一些结束，或者请用户在设置里调高或关掉这个上限。`,
+  ctlMaxRunning: (n: number) => `Shipherd 已经开着 ${n} 个终端，到了同时开着的上限。先等其中一些结束，或者用 end_session 关掉已经做完的。`,
   ctlTaskNote: "任务会在新 session 的输入框就绪后提交；如果它先弹出信任文件夹之类的确认，要等用户在 Shipherd 里处理。",
   ctlCoordinator: "总控",
   ctlFeatureGone: "找不到这个 epic（可能已经归档）",
@@ -299,13 +294,13 @@ const ZH = {
   commentWhoCopilot: "Copilot",
   commentWhoHuman: "人",
   commentWholePr: "整个 PR",
-  ciTriageRerunOff: (reason: string) => `Shipherd 看着像环境问题（${reason}），但自动重跑没开（设置 → 高级 → 对外动作 → 重跑 CI），所以照常交给你。确认是环境问题的话也可以自己重跑。`,
+  ciTriageRerunOff: (reason: string) => `Shipherd 看着像环境问题（${reason}），但自动重跑没开，所以照常交给你。确认是环境问题的话也可以自己重跑。`,
   ciTriageRerunFailed: (reason: string) => `Shipherd 看着像环境问题（${reason}），但触发重跑失败了，所以照常交给你。`,
   ciTriageRerunLost: (reruns: number) => `Shipherd 重跑了 ${reruns} 次，一直没等到结果，所以照常交给你。`,
   ciTriageSameTwice: (reason: string, flaky: boolean) => `Shipherd 先当成${flaky ? " flaky" : "环境问题"}（${reason}）重跑过，但又是同样的失败，所以按代码问题交给你。`,
   ciTriageSameAsBefore: (reason: string, flaky: boolean) => `Shipherd 看着像${flaky ? " flaky" : "环境问题"}（${reason}），但上一次 CI 就是同样的失败，所以按代码问题交给你。`,
-  ciTriageNoRerun: (reason: string, flaky: boolean) => `Shipherd 看着像${flaky ? " flaky" : "环境问题"}（${reason}），但自动重跑次数设成了 0（设置 → 高级 → 评论与 CI），所以照常交给你。`,
-  ciTriagePossiblyFlaky: (reason: string, reruns: number) => `可能是 flaky：Shipherd 已经重跑了 ${reruns} 次（${reason}），还是失败。请看看是不是代码的问题；确实是 flaky 的话可以在 设置 → 高级 → 评论与 CI 里列入 flaky 名单。`,
+  ciTriageNoRerun: (reason: string, flaky: boolean) => `Shipherd 看着像${flaky ? " flaky" : "环境问题"}（${reason}），但自动重跑次数是 0，所以照常交给你。`,
+  ciTriagePossiblyFlaky: (reason: string, reruns: number) => `可能是 flaky：Shipherd 已经重跑了 ${reruns} 次（${reason}），还是失败。请看看是不是代码的问题。`,
   ciPassedNotice: (where: string, sha7: string) => `Shipherd：${where} 的 CI 全部通过（${sha7}）。可以继续下一步。`,
   ciFailedNotice: (where: string, sha7: string, failed: Array<{ name: string; log?: string }>) =>
     `Shipherd：${where} 的 CI 失败（${sha7}）。失败的检查：${failed.map((f) => f.name).join("、")}。\n\n${ciLogBlocks(failed)}\n\n请修复后再 push。push 以后结束这一轮，Shipherd 会再告诉你结果。`,
@@ -417,7 +412,7 @@ const ZH = {
     return [
       `有 ${errs.length} 个 PR 没关掉，逐个原因见 prErrors。`,
       n("failed") > 0 && `${n("failed")} 个是 gh 关失败了：看 error，问题解决了可以自己 gh pr close 再关。`,
-      n("skipped") > 0 && `${n("skipped")} 个没关是因为对外动作开关关着：要关就请用户打开开关，或者请用户自己关。`,
+      n("skipped") > 0 && `${n("skipped")} 个没关是因为对外动作开关关着：要关就请用户自己关。`,
       n("unverified") > 0 && `${n("unverified")} 个关之前核对 PR 失败了（gh 出错、超时或版本太老），还不知道是不是这个 ticket 自己的：不要自己 gh pr close。` +
         "看 error 解决了以后，再调一次 close_ticket（close_prs，pr_urls 点名它们）会重新核对再关；也可以请用户在 ticket 页点「关掉剩下的 PR」。",
       n("shared") > 0 && `${n("shared")} 个也挂在别的 ticket（${shared.join("、")}）上（那个 ticket 关了也算，它重新打开时还要用这个 PR）：不要替它们关，问那个 ticket 的 session 或用户。`,
@@ -534,7 +529,7 @@ const ZH = {
     },
     notifyDetails: (refs: string) => `（${refs}）`,
     notifyTest: "Shipherd 测试通知",
-    notifyOff: "推送通知的开关关着（设置 → 高级 → 对外动作）",
+    notifyOff: "推送通知的开关关着",
     notifySummary: (event: string, n: number) => `推送通知：${event} × ${n}`,
   },
   // BTL-269：信箱里的消息为什么还没送到、什么时候能送到。
@@ -693,17 +688,12 @@ const EN: MainStrings = {
   termHostLater: "Later",
   legacyButlerRunning: { title: "The old Butler is still running", detail: "Shipherd is the renamed Butler, and the two cannot run at the same time. Quit Butler (its tray or menu bar icon → Quit), then open Shipherd again." },
   lockHeldUnknown: { title: "Shipherd is already running", detail: "If what is running is the old Butler (Shipherd's former name), quit it first, then open Shipherd again." },
-  claudeMissingCheck: "The claude command was not found. Check the claude path under Settings → Health check first",
   claudeMissing: "The claude command was not found",
   autostartUnsupported: "Only an installed Shipherd can start at login",
   duration: (ms: number) => enDuration(ms),
   cancelled: "Cancelled",
   timedOutAfter: (d: string) => `Did not finish within ${d}`,
   cmdUnsafe: "The arguments contain quotes and cmd metacharacters, which can't be passed safely through a Windows .cmd",
-  cmdUnsafeShort: "The arguments can't be passed safely through a Windows .cmd",
-  probeTimeout: "Timed out waiting for claude to start (no init message)",
-  probeTooLarge: "claude printed too much output without an init message",
-  probeNoInit: "claude exited without printing an init message",
   gitFailed: (why: string) => `git failed: ${why}`,
   ticketBusy: "This ticket is being changed. Wait a moment",
   repoGitBusy: (repo: string, holder: string | null) =>
@@ -806,7 +796,7 @@ const EN: MainStrings = {
   ctlNoMemory: (availableGb: string, needGb: string, reserveGb: string, measured: boolean, pending: number) =>
     `Not enough memory for another session: ${availableGb} is available now${pending > 0 ? ` (after the ${pending} just opened and still starting)` : ""}, ` +
     `another one needs about ${needGb}${measured ? " (the measured average of the open sessions)" : ""}, and ${reserveGb} must stay free for the system. ` +
-    "Wait for some sessions to finish, or close finished ones with end_session; you can also ask the user to quit other apps or lower the memory to keep free in Settings.",
+    "Wait for some sessions to finish, or close finished ones with end_session; you can also ask the user to quit other apps.",
   ctlMemoryPressure: "The system's memory pressure is critical, so no new session is opened now. Wait for some sessions to finish, or close finished ones with end_session; you can also ask the user to quit other apps.",
   wakeHoldReason: {
     memory: "not enough memory to open another session",
@@ -816,7 +806,7 @@ const EN: MainStrings = {
   } as Record<"memory" | "max_running" | "pressure" | "pressure_recent", string>,
   wakeHoldOther: "Shipherd is quitting or the user is opening it",
   wakeHeldPressure: "Free system memory is below the hibernation pressure line, so no session is woken or resumed for ordinary messages now (user messages, ask_user answers and direct coordinator instructions still wake it); the messages stay in the mailbox until memory recovers or the user opens the session.",
-  ctlMaxRunning: (n: number) => `Shipherd already has ${n} terminals open, the cap set in Settings. Wait for some of them to end, or ask the user to raise or turn off the cap in Settings.`,
+  ctlMaxRunning: (n: number) => `Shipherd already has ${n} terminals open, the cap on terminals open at once. Wait for some of them to end, or close finished ones with end_session.`,
   ctlTaskNote: "The task is submitted once the new session's prompt is ready. If it first shows a confirmation such as trusting the folder, the user has to answer it in Shipherd.",
   ctlCoordinator: "coordinator",
   ctlFeatureGone: "That epic was not found (it may be archived)",
@@ -876,13 +866,13 @@ const EN: MainStrings = {
   commentWhoCopilot: "Copilot",
   commentWhoHuman: "person",
   commentWholePr: "whole PR",
-  ciTriageRerunOff: (reason: string) => `Shipherd thinks this is an environment problem (${reason}), but automatic reruns are off (Settings → Advanced → Outward actions → Rerun CI), so it is passed on as usual. If it really is the environment you can rerun it yourself.`,
+  ciTriageRerunOff: (reason: string) => `Shipherd thinks this is an environment problem (${reason}), but automatic reruns are off, so it is passed on as usual. If it really is the environment you can rerun it yourself.`,
   ciTriageRerunFailed: (reason: string) => `Shipherd thinks this is an environment problem (${reason}), but triggering the rerun failed, so it is passed on as usual.`,
   ciTriageRerunLost: (reruns: number) => `Shipherd reran this ${reruns} time(s) but never saw a result, so it is passed on as usual.`,
   ciTriageSameTwice: (reason: string, flaky: boolean) => `Shipherd first treated this as ${flaky ? "flaky" : "an environment problem"} (${reason}) and reran it, but it failed the same way again, so it is passed on as a code problem.`,
   ciTriageSameAsBefore: (reason: string, flaky: boolean) => `Shipherd took this for ${flaky ? "a flaky failure" : "an environment problem"} (${reason}), but the previous CI run failed the same way, so it is passed on as a code problem.`,
-  ciTriageNoRerun: (reason: string, flaky: boolean) => `Shipherd took this for ${flaky ? "a flaky failure" : "an environment problem"} (${reason}), but automatic reruns are set to 0 (Settings → Advanced → Comments & CI), so it is passed on as usual.`,
-  ciTriagePossiblyFlaky: (reason: string, reruns: number) => `Possibly flaky: Shipherd has rerun this ${reruns} time(s) (${reason}) and it still fails. Check whether it is a code problem; if it really is flaky you can add it to the flaky list in Settings → Advanced → Comments & CI.`,
+  ciTriageNoRerun: (reason: string, flaky: boolean) => `Shipherd took this for ${flaky ? "a flaky failure" : "an environment problem"} (${reason}), but automatic reruns are set to 0, so it is passed on as usual.`,
+  ciTriagePossiblyFlaky: (reason: string, reruns: number) => `Possibly flaky: Shipherd has rerun this ${reruns} time(s) (${reason}) and it still fails. Check whether it is a code problem.`,
   ciPassedNotice: (where: string, sha7: string) => `Shipherd: CI passed on ${where} (${sha7}). You can move on to the next step.`,
   ciFailedNotice: (where: string, sha7: string, failed: Array<{ name: string; log?: string }>) =>
     `Shipherd: CI failed on ${where} (${sha7}). Failed checks: ${failed.map((f) => f.name).join(", ")}.\n\n${ciLogBlocks(failed)}\n\nFix it, then push. End this turn after pushing and Shipherd will tell you the result.`,
@@ -975,7 +965,7 @@ const EN: MainStrings = {
     return [
       `${errs.length} PR(s) were not closed; see prErrors for each reason.`,
       n("failed") > 0 && ` ${n("failed")}: gh failed to close it; read the error, and once it is fixed you can run gh pr close yourself.`,
-      n("skipped") > 0 && ` ${n("skipped")}: the outward action switch is off; ask the user to turn it on, or to close it themselves.`,
+      n("skipped") > 0 && ` ${n("skipped")}: the outward action switch is off; ask the user to close it themselves.`,
       n("unverified") > 0 && ` ${n("unverified")}: checking the PR before closing it failed (gh error, timeout or a gh that is too old), so it is not known to be this ticket's own; don't run gh pr close yourself.` +
         " Once the error is fixed, call close_ticket again with close_prs and these in pr_urls; it checks them again before closing. Or ask the user to click \"Close remaining PRs\" on the ticket page.",
       n("shared") > 0 && ` ${n("shared")}: also linked to another ticket (${shared.join(", ")}), even a closed one, which needs the PR if it is reopened; don't close it for them, ask that ticket's session or the user.`,
@@ -1089,7 +1079,7 @@ const EN: MainStrings = {
     },
     notifyDetails: (refs: string) => ` (${refs})`,
     notifyTest: "Shipherd test notification",
-    notifyOff: "Push notifications are off (Settings → Advanced → Outward actions)",
+    notifyOff: "Push notifications are off",
     notifySummary: (event: string, n: number) => `Push notification: ${event} × ${n}`,
   },
   // BTL-269: why a queued message has not gone in yet, and when it will.

@@ -1,8 +1,4 @@
-import {
-  parseStackOverrides, STACK_MERGE_METHODS, STACK_OVERVIEWS, STACK_POLICY_DEFAULTS, StackPolicyError, stackIntRange,
-  type StackLayerView, type StackNoticeInfo, type StackPolicyKey, type StackPolicyKeyView, type StackPolicyOverrides, type StackPolicyValue,
-  type StackPolicyView, type StackRunView, type StackView,
-} from "../../shared/stacks";
+import type { StackLayerView, StackNoticeInfo, StackRunView, StackView } from "../../shared/stacks";
 import { resetClock } from "./availability-view";
 import type { UiStrings } from "./strings";
 
@@ -55,60 +51,3 @@ export function layerActions(s: StackView, l: StackLayerView): ("toDraft" | "toB
 }
 
 export const isBottom = (s: StackView, l: StackLayerView): boolean => s.layers.find((x) => x.state !== "merged")?.id === l.id;
-
-// ---- 设置页「栈」的策略编辑器 ----
-
-export type StackDraft = Partial<Record<StackPolicyKey, string>>;
-
-export type StackKeyKind = { kind: "bool" } | { kind: "enum"; options: readonly string[] } | { kind: "int"; min: number; max: number } | { kind: "text" };
-
-export function stackKeyKind(key: StackPolicyKey): StackKeyKind {
-  if (key === "mergeMethod") return { kind: "enum", options: STACK_MERGE_METHODS };
-  if (key === "overview") return { kind: "enum", options: STACK_OVERVIEWS };
-  const range = stackIntRange(key);
-  if (range) return { kind: "int", min: range[0], max: range[1] };
-  return typeof STACK_POLICY_DEFAULTS[key] === "boolean" ? { kind: "bool" } : { kind: "text" };
-}
-
-export const stackInputValue = (v: StackPolicyValue | null): string => (v === null ? "" : String(v));
-
-/** 输入框里的字 → 值；"" = 继承。不合法时给出错误码。 */
-export function parseStackInput(key: StackPolicyKey, raw: string): { ok: true; value: StackPolicyValue | null } | { ok: false; code: StackPolicyError["code"] } {
-  const t = raw.trim();
-  if (t === "") return { ok: true, value: null };
-  const k = stackKeyKind(key);
-  const v: unknown = k.kind === "int" ? Number(t) : k.kind === "bool" ? (t === "true" ? true : t === "false" ? false : t) : t;
-  try {
-    return { ok: true, value: parseStackOverrides({ [key]: v })[key] as StackPolicyValue };
-  } catch (e) {
-    if (e instanceof StackPolicyError) return { ok: false, code: e.code };
-    throw e;
-  }
-}
-
-/** 这一层原来的覆盖加上草稿，得出要保存的整层；有不合法的值时给出第一个坏键。 */
-export function stackOverridesFromDraft(view: StackPolicyView, draft: StackDraft):
-  { ok: true; overrides: StackPolicyOverrides; changed: boolean } | { ok: false; key: StackPolicyKey; code: StackPolicyError["code"] } {
-  const out: Record<string, StackPolicyValue> = {};
-  let changed = false;
-  for (const k of view.keys) {
-    const raw = draft[k.key];
-    if (raw === undefined) {
-      if (k.override !== null) out[k.key] = k.override;
-      continue;
-    }
-    const r = parseStackInput(k.key, raw);
-    if (!r.ok) return { ok: false, key: k.key, code: r.code };
-    if (r.value !== k.override) changed = true;
-    if (r.value !== null) out[k.key] = r.value;
-  }
-  return { ok: true, overrides: out as StackPolicyOverrides, changed };
-}
-
-/** 显示一个生效的值。 */
-export function stackShown(k: Pick<StackPolicyKeyView, "key" | "effective">, S: UiStrings): string {
-  const v = k.effective;
-  if (typeof v === "boolean") return S.lp.bool(v);
-  if (typeof v === "string") return S.sk.option[v] ?? v;
-  return String(v);
-}

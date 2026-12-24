@@ -1,11 +1,10 @@
 import { turnFilterArg, turnSendArg } from "./validate";
 import { describe, expect, it } from "vitest";
-import { backgroundActionArg } from "./validate";
 import { convListOptsArg, convQueryArg, convRootArg } from "./validate";
 import { devMessageArg, messageIdArg, reportsPageArg } from "./validate";
 import { TASK_LIMIT } from "../../shared/control";
 import { CONV_LIST_MAX, CONV_QUERY_MAX } from "../../shared/conversation";
-import { commentActionArg, flakyActionArg, loopSetArg, policyScopeArg, boolArg, addRepoArg, CLOSE_RETRY_MAX, closeRetryArg, closeTicketArg, createFeatureArg, createTicketArg, dirArg, featureIdArg, inboxAnswerArg, inboxBehalfArg, inboxIdArg, inboxScopeArg, messageScopeArg, prStagesScopeArg, prUrlArg, linkUrlArg, openShipherdArg, openFeatureArg, openFixArg, clipboardTextArg, factIdArg, repoIdArg, sessionIdArg, switchModelArg, sessionIdsArg, ticketKeyArg, updateRepoArg, updateTicketArg, versionArg, flowActArg, flowIdArg } from "./validate";
+import { commentActionArg, boolArg, addRepoArg, CLOSE_RETRY_MAX, closeRetryArg, closeTicketArg, createFeatureArg, createTicketArg, dirArg, featureIdArg, inboxAnswerArg, inboxBehalfArg, inboxIdArg, inboxScopeArg, messageScopeArg, prStagesScopeArg, prUrlArg, linkUrlArg, openShipherdArg, openFeatureArg, openFixArg, clipboardTextArg, factIdArg, repoIdArg, sessionIdArg, switchModelArg, sessionIdsArg, ticketKeyArg, updateRepoArg, updateTicketArg, versionArg, flowActArg, flowIdArg } from "./validate";
 import { EXTERNAL_LINK_MAX } from "../util/external-link";
 
 describe("memory IPC arguments", () => {
@@ -162,15 +161,6 @@ describe("inbox IPC arguments (BTL-190 2+3)", () => {
   });
 });
 
-describe("policy scope arguments", () => {
-  it("accepts the three policy layers and checks override values", () => {
-    expect(policyScopeArg({ kind: "global" })).toEqual({ kind: "global" });
-    expect(policyScopeArg({ kind: "product", productId: 2 })).toEqual({ kind: "product", productId: 2 });
-    expect(policyScopeArg({ kind: "repo", slug: "o/web" })).toEqual({ kind: "repo", slug: "o/web" });
-    for (const bad of [null, {}, { kind: "global", slug: "x" }, { kind: "product", productId: 0 }, { kind: "repo" }, { kind: "x" }]) expect(() => policyScopeArg(bad)).toThrow();
-  });
-});
-
 describe("switchModelArg", () => {
   it("takes nothing or a model name", () => {
     expect(switchModelArg(undefined)).toBeUndefined();
@@ -179,36 +169,12 @@ describe("switchModelArg", () => {
   });
 });
 
-describe("background IPC args (workstream L)", () => {
-  it("rejects kinds that are not registered", () => {
-    // 登记表现在是空的：删掉的种类也不认。
-    expect(() => backgroundActionArg({ op: "pauseKind", kind: "intake" })).toThrow();
-    expect(() => backgroundActionArg({ op: "pauseKind", kind: "nope" })).toThrow();
-    expect(() => backgroundActionArg({ op: "drop", kind: "intake" })).toThrow();
-  });
-});
-
-describe("comment and CI loop arguments", () => {
-  it("validates a loop policy change", () => {
-    expect(loopSetArg({ scope: { kind: "repo", slug: "o/r" }, overrides: { "ci.maxReruns": 1, "comments.reply": true } }))
-      .toEqual({ scope: { kind: "repo", slug: "o/r" }, overrides: { "ci.maxReruns": 1, "comments.reply": true } });
-    expect(() => loopSetArg({ scope: { kind: "global" }, overrides: { "ci.maxReruns": 9 } })).toThrow();
-    expect(() => loopSetArg({ scope: { kind: "global" }, overrides: { nope: true } })).toThrow();
-    expect(() => loopSetArg({ scope: { kind: "global" }, overrides: { "ci.envPatterns": ["/(/"] } })).toThrow();
-  });
-
+describe("comment loop arguments", () => {
   it("validates a comment action", () => {
     expect(commentActionArg({ op: "send", id: 3 })).toEqual({ op: "send", id: 3 });
     expect(commentActionArg({ op: "categorize", id: 3, category: "ignore" })).toEqual({ op: "categorize", id: 3, category: "ignore" });
     for (const bad of [{ op: "send", id: 0 }, { op: "categorize", id: 3, category: "x" }, { op: "dismiss", id: 3, category: "fix" }, { op: "zap", id: 3 }, { op: "send", id: 3, extra: 1 }]) {
       expect(() => commentActionArg(bad)).toThrow();
-    }
-  });
-
-  it("validates a flaky list change", () => {
-    expect(flakyActionArg({ op: "add", repoSlug: "o/r", kind: "test", name: " a.spec " })).toEqual({ op: "add", repoSlug: "o/r", kind: "test", name: "a.spec" });
-    for (const bad of [{ op: "add", repoSlug: "o/r", kind: "job", name: "a" }, { op: "add", repoSlug: "", kind: "test", name: "a" }, { op: "add", repoSlug: "o/r", kind: "test", name: " " }]) {
-      expect(() => flakyActionArg(bad)).toThrow();
     }
   });
 });

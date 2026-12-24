@@ -57,7 +57,7 @@ describe("App wiring: every way into a ticket page checks the ticket is still th
   const props = [...app.matchAll(/\bon(OpenTicket|Go)(?:=\{|:\s*)([^}\n,]*(?:\([^)]*\)[^}\n,]*)?)/g)].map((m) => `on${m[1]} ${m[2].trim()}`);
   it("finds the page props it checks", () => {
     expect(props.filter((p) => p.startsWith("onOpenTicket")).length).toBeGreaterThanOrEqual(2);
-    expect(props.filter((p) => p.startsWith("onGo")).length).toBeGreaterThanOrEqual(3);
+    expect(props.filter((p) => p.startsWith("onGo")).length).toBeGreaterThanOrEqual(2);
   });
   it("no onOpenTicket or onGo goes straight to setRoute", () => {
     expect(props.filter((p) => p.includes("setRoute"))).toEqual([]);

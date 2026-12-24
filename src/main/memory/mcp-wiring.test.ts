@@ -49,8 +49,8 @@ describe("the ticket memory MCP only reaches interactive sessions (P4-R6)", () =
     expect(indexSource.match(/\bwriteTicketMcpConfig\(/g)).toHaveLength(1);
     expect(block("const memoryMcpConfig =", "\n  };")).toContain("writeTicketMcpConfig(");
 
-    // headless 的两条路径只用 projectMcp（计划 3 的 project-* / local-* 文件）。
-    for (const start of ["const runner = new HandoffRunner({", "return probeMcpTools({"]) {
+    // headless 的路径只用 projectMcp（计划 3 的 project-* / local-* 文件）。
+    for (const start of ["const runner = new HandoffRunner({"]) {
       const b = block(start);
       expect(b, start).not.toMatch(/memoryMcpConfig|mcpConfig:|writeTicketMcpConfig|TICKET_MCP_SUBDIR/);
       expect(b, start).toMatch(/\bprojectMcp\b/);

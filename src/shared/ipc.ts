@@ -106,9 +106,6 @@ export const IPC = {
   linkOpen: "link:open",
   /** Claude 可用状态（限流、模型不可用）。 */
   availabilityGet: "availability:get",
-  /** 后台调度的现状（空闲、时段、每种任务）；手动停 / 恢复一种任务。 */
-  backgroundStatus: "background:status",
-  backgroundAct: "background:act",
   /** 重发一条递不出去的 CI 结论（工作流 W）：马上再试一次，返回结果（sent 或没递的原因）。 */
   ciResend: "ci:resend",
   /** 「待你决定」和汇报（BTL-190 第 2+3 点）：一个 feature 或者全部的未决条目和最近的汇报。 */
@@ -119,32 +116,19 @@ export const IPC = {
   inboxBehalf: "inbox:behalf",
   handoffsList: "handoffs:list",
   handoffsRun: "handoffs:run",
-  jobsRunNightly: "jobs:runNightly",
   settingsGet: "settings:get",
   settingsSet: "settings:set",
   settingsReset: "settings:reset",
-  settingsDetectTrackerTools: "settings:detectTrackerTools",
-  settingsFeaturePolicy: "settings:featurePolicy",
-  settingsPolicyPatch: "settings:policyPatch",
   /** 评论闭环和 CI 分类（工作流 I）。 */
-  loopPolicyGet: "loop:policy:get",
-  loopPolicySet: "loop:policy:set",
   loopCommentsList: "loop:comments:list",
   loopCommentsAct: "loop:comments:act",
-  loopFlakyList: "loop:flaky:list",
-  loopFlakyAct: "loop:flaky:act",
-  loopEffect: "loop:effect",
-  /** 打断与通知（工作流 J）：权限档案、自动选择、默认答案、外部通知。 */
+  /** 权限档案和「替你做的选择」（工作流 J）。 */
   interruptsState: "interrupts:state",
   interruptsAct: "interrupts:act",
   profilesGet: "profiles:get",
   profilesScan: "profiles:scan",
   /** 就绪和风险（工作流 G）。 */
   prAssessment: "review:assessment",
-  prPolicyGet: "review:policy:get",
-  prPolicySet: "review:policy:set",
-  /** 设置页的仓库和产品两层能选哪些。 */
-  policyLayers: "policy:layers",
   reviewQueue: "review:queue",
   /** 栈式 PR（工作流 K）。 */
   stacksList: "stacks:list",
@@ -152,9 +136,6 @@ export const IPC = {
   stacksLayerMode: "stacks:layerMode",
   stacksRestore: "stacks:restore",
   stacksRemove: "stacks:remove",
-  stacksPolicyGet: "stacks:policyGet",
-  stacksPolicySet: "stacks:policySet",
-  stacksPolicyLayers: "stacks:policyLayers",
   /** 信箱（BTL-245）：Shipherd 总控的或一个 feature 的消息（MessageScope），状态已排队 / 已送达 / 已回复。 */
   messagesList: "messages:list",
   memoryView: "memory:view",
@@ -209,18 +190,18 @@ export const INVOKE_CHANNELS: readonly string[] = [
   IPC.mergeEvents, IPC.prWatchList, IPC.prStages, IPC.prOpen, IPC.linkOpen,
 
 
-  IPC.availabilityGet, IPC.ciResend, IPC.backgroundStatus, IPC.backgroundAct, IPC.sessionsSwitchModel, IPC.sessionsDismissLimit, IPC.sessionsLimits, IPC.nowView, IPC.turnBoard, IPC.turnSendToAgent, IPC.turnHomeOpened, IPC.viewsRefresh, IPC.inboxList, IPC.inboxAnswer, IPC.inboxBehalf,
-  IPC.handoffsList, IPC.handoffsRun, IPC.jobsRunNightly,
-  IPC.settingsGet, IPC.settingsSet, IPC.settingsReset, IPC.settingsDetectTrackerTools, IPC.settingsFeaturePolicy, IPC.settingsPolicyPatch,
-  IPC.loopPolicyGet, IPC.loopPolicySet, IPC.loopCommentsList, IPC.loopCommentsAct, IPC.loopFlakyList, IPC.loopFlakyAct, IPC.loopEffect,
+  IPC.availabilityGet, IPC.ciResend, IPC.sessionsSwitchModel, IPC.sessionsDismissLimit, IPC.sessionsLimits, IPC.nowView, IPC.turnBoard, IPC.turnSendToAgent, IPC.turnHomeOpened, IPC.viewsRefresh, IPC.inboxList, IPC.inboxAnswer, IPC.inboxBehalf,
+  IPC.handoffsList, IPC.handoffsRun,
+  IPC.settingsGet, IPC.settingsSet, IPC.settingsReset,
+  IPC.loopCommentsList, IPC.loopCommentsAct,
   IPC.interruptsState, IPC.interruptsAct, IPC.profilesGet, IPC.profilesScan,
-  IPC.stacksList, IPC.stacksRebase, IPC.stacksLayerMode, IPC.stacksRestore, IPC.stacksRemove, IPC.stacksPolicyGet, IPC.stacksPolicySet, IPC.stacksPolicyLayers,
-  IPC.prAssessment, IPC.prPolicyGet, IPC.prPolicySet, IPC.policyLayers, IPC.reviewQueue,
+  IPC.stacksList, IPC.stacksRebase, IPC.stacksLayerMode, IPC.stacksRestore, IPC.stacksRemove,
+  IPC.prAssessment, IPC.reviewQueue,
 
   IPC.memoryView, IPC.memoryWhy, IPC.memUsageHistory, IPC.convList, IPC.convSearch,
   IPC.convSend, IPC.inboxReports,
   IPC.appAutostartGet, IPC.appAutostartSet, IPC.appLanguage, IPC.clipboardRead, IPC.clipboardWrite,
- 
+
   IPC.updateState, IPC.updateCheck, IPC.updateSkip, IPC.updateDismiss, IPC.updateOpenRelease,
   IPC.diagSnapshot, IPC.diagExport,
   IPC.feedbackOpen, IPC.feedbackDiagPreview, IPC.feedbackDiagSave,
