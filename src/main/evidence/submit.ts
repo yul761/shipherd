@@ -69,8 +69,9 @@ export async function submitEvidence(d: SubmitEvidenceDeps, sessionId: string, r
   let message = m.recorded(head.slice(0, 7), rows.length);
   if (items.length && place.ticketKey) {
     const view = d.status(place.ticketKey);
-    message += `\n${view.met === view.total ? m.dodAll(view.total) : m.dodMissing(view.met, view.total, missingLines(view))}`;
+    message += `\n${view.met === view.total ? m.dodAll(view.total) : m.dodMissing(view.met, view.total, missingLines(view, Infinity))}`;
     const prHead = d.prHead?.(place.ticketKey, target);
+    if (d.prHead && base.prId !== null && !prHead) message += `\n${m.prUnread}`;
     if (prHead && prHead !== head) message += `\n${m.prBehind(prHead.slice(0, 7), head.slice(0, 7))}`;
   }
   return { ok: true, message };

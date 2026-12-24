@@ -65,7 +65,7 @@ const ZH = {
   reReview: (round: number, max: number) => `改完 push 以后，Shipherd 会再请一次 review（再请的第 ${round} 轮，最多 ${max} 轮）。觉得不用再请了，就调 workflow_step_done（step: re_review）。`,
   reReviewAsked: (bot: ReviewBot, round: number, max: number) => `Shipherd 又请了一次 ${BOT[bot]} review（再请的第 ${round}/${max} 轮），等结果。`,
   missingEvidence: (key: string, met: number, total: number, list: string): string =>
-    `[Shipherd] ${key} 的验收条件 ${met}/${total} 有证据，现在还不算 ready，不会交给用户验收。还缺：\n${list}\n逐条做完后用 submit_evidence 交证据并在 dod 里写上编号：界面类的交截图（ui），后端类的交检查命令的实际输出（checks）。证据要对应 PR 现在的提交，push 了新提交要重交。`,
+    `[Shipherd] ${key} 的验收条件 ${met}/${total} 有证据，现在还不算 ready，不会交给用户验收。逐条做完后用 submit_evidence 交证据并在 dod 里写上编号：界面类的交截图（ui），后端类的交检查命令的实际输出（checks）。证据要对应 PR 现在的提交，push 了新提交要重交。还缺：\n${list}`,
   mergeWait: (by: MergeBy): string =>
     by === "coordinator" ? "前面的步骤都做完了，等总控来合。CI 绿了 Shipherd 会告诉总控，你不用另外 report，也别自己合，停下就行。" : "前面的步骤都做完了，等用户自己合；你别合，停下就行。",
   /** 给 epic 总控（BTL-282）。 */
@@ -194,7 +194,7 @@ const EN: WorkflowStrings = {
   reReview: (round, max) => `After you push your fixes, Shipherd asks for another review (extra round ${round}, at most ${max}). If no more review is needed, call workflow_step_done (step: re_review).`,
   reReviewAsked: (bot, round, max) => `Shipherd asked ${BOT[bot]} for another review (extra round ${round}/${max}). Wait for it.`,
   missingEvidence: (key, met, total, list) =>
-    `[Shipherd] ${key}: ${met}/${total} acceptance criteria have evidence, so it is not ready and will not go to the user yet. Still missing:\n${list}\nSubmit evidence with submit_evidence and give the numbers in dod: a screenshot (ui) for interface items, the actual output of a check (checks) for backend items. Evidence must match the pull request's current commit; submit it again after a new push.`,
+    `[Shipherd] ${key}: ${met}/${total} acceptance criteria have evidence, so it is not ready and will not go to the user yet. Submit evidence with submit_evidence and give the numbers in dod: a screenshot (ui) for interface items, the actual output of a check (checks) for backend items. Evidence must match the pull request's current commit; submit it again after a new push. Still missing:\n${list}`,
   mergeWait: (by) =>
     by === "coordinator"
       ? "Everything before the merge is done. The coordinator merges: Shipherd tells them once CI is green, so you don't need to report it. Don't merge yourself, just stop."

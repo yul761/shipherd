@@ -34,7 +34,8 @@ export type Turn =
 export const TURN_PRIORITY: Record<TurnOwner, number> = { you: 0, agent: 1, external: 2, idle: 3, done: 4 };
 
 /** 「等你验收」卡片上的对照表（BTL-318）：每条验收条件和证据齐不齐。 */
-export interface TurnDodItem { id: number; text: string; met: boolean }
+/** noPr：证据所在的仓库还没有 PR 的（slug）；没有就不带。 */
+export interface TurnDodItem { id: number; text: string; met: boolean; noPr?: string[] }
 
 export interface TurnItem {
   /** 别人请你 review 的 PR 不属于任何 ticket，这里为 null。 */

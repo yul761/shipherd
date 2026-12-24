@@ -322,7 +322,7 @@ export class TurnService {
       pusher && row.deliveredAt !== null && row.deliveredKey === deliveryKey(row) && (row.deliveredTo === null || this.headId(row.deliveredTo) === pusher.sessionId)
         ? row.deliveredAt
         : null;
-    const dod = part("dod", () => this.d.dod?.(ticketKey).items.map((i) => ({ id: i.id, text: i.text, met: i.met })) ?? []);
+    const dod = part("dod", () => this.d.dod?.(ticketKey).items.map((i) => ({ id: i.id, text: i.text, met: i.met, ...(i.noPr.length > 0 && { noPr: i.noPr }) })) ?? []);
     return {
       w, row, pusher, dod,
       input: {

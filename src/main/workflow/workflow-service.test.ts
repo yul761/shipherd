@@ -950,7 +950,7 @@ describe("WorkflowService: a bot that can't be asked is skipped (BTL-324)", () =
 
   it("missing evidence is reported once the bot step is skipped", async () => {
     const t = await atBot({ ok: false, error: "HTTP 422" });
-    t.dod.missing = { items: [{ id: 7, text: "table", updatedAt: 1, met: false, stale: false, evidence: [] }], met: 0, total: 1 };
+    t.dod.missing = { items: [{ id: 7, text: "table", updatedAt: 1, met: false, stale: false, evidence: [], noPr: [] }], met: 0, total: 1 };
     await t.svc.evaluate("X-1");
     expect(t.queued.get("workflow:X-1")?.body).toContain("[7] table");
   });
@@ -1383,7 +1383,7 @@ describe("WorkflowService: acceptance-criteria evidence (BTL-318)", () => {
     }
   });
 
-  const lacking: DodView = { items: [{ id: 7, text: "screenshot of the table", updatedAt: 1, met: false, stale: false, evidence: [] }], met: 0, total: 1 };
+  const lacking: DodView = { items: [{ id: 7, text: "screenshot of the table", updatedAt: 1, met: false, stale: false, evidence: [], noPr: [] }], met: 0, total: 1 };
 
   it("tells the session which criteria lack evidence instead of waiting for the user, and again once resolved and broken", async () => {
     const t = setup();

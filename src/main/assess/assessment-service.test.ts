@@ -72,6 +72,16 @@ describe("AssessmentService", () => {
     expect(s.assess.readiness(s.pr.id)!.ready).toBe(true);
     expect(s.events).toHaveLength(1);
   });
+  it("reading one PR re-judges the ticket's other open PRs when acceptance criteria exist (BTL-323)", async () => {
+    let met = 1;
+    const s = setup({ dod: () => ({ met, total: 1 }) });
+    const b = s.prs.link({ ticketKey: "T-1", url: "https://github.com/o/app/pull/5", slug: "o/app", repoId: null, number: 5, headBranch: "feat/y", state: "open", source: "branch", linkedAt: 2 }).pr;
+    await s.service.observe([s.pr], s.status);
+    expect(s.assess.readiness(s.pr.id)!.ready).toBe(true);
+    met = 0;
+    await s.service.observe([s.prs.get(b.id)!], s.status);
+    expect(s.assess.readiness(s.pr.id)!.missing.map((m) => m.key)).toEqual(["dod"]);
+  });
   it("view carries the evidence submitted for the PR", () => {
     const s = setup();
     s.evidence.add({
