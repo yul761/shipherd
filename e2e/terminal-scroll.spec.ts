@@ -63,9 +63,9 @@ test("the coordinator terminal still scrolls after its output outgrows the repla
   await scrollUp();
   await expect.poll(wheels).toBe(1);
 
-  // 「全部 ticket」里点这一行（行本身可点）去 ticket 页，再回来：页签记着「全部 ticket」，切回「总控」时终端重建。
-  await openTab(page, S.lay.tabTickets);
-  await page.locator(".feature-page .ticket-table tbody tr").filter({ hasText: "DMS-1" }).click();
+  // 「概况」的「全部 ticket」里点这一行（行本身可点）去 ticket 页，再回来：页签记着「概况」，切回「总控」时终端重建。
+  await openTab(page, S.lay.tabOverview);
+  await page.locator(".feature-page .scope-all .ticket-table tbody tr").filter({ hasText: "DMS-1" }).click();
   await expect(page.getByRole("heading", { name: "DMS-1", exact: true })).toBeVisible();
   await page.locator(".feature-link").getByRole("button", { name: "checkout", exact: true }).click();
   await openTab(page, S.lay.tabControl);

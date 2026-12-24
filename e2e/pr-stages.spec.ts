@@ -60,7 +60,7 @@ test("a skill call in a session moves the design step to active; the timeline st
   await expect(page.locator(".pr-stages")).toHaveCount(0);
 });
 
-test("a ticket row in the feature's all-tickets tab opens its ticket (mouse and keyboard)", async ({ makeSandbox, launch }) => {
+test("a ticket row in the feature overview's all-tickets table opens its ticket (mouse and keyboard)", async ({ makeSandbox, launch }) => {
   const s = makeSandbox();
   const shop = join(s.dir, "shop");
   const { page } = await launch(s);
@@ -71,12 +71,12 @@ test("a ticket row in the feature's all-tickets tab opens its ticket (mouse and 
   await create(page, await newButton(page, "newFeature"), S.featureName, "pay", shop);
   await newTicket(page, "EP-1", "frontend", "backend");
 
-  // feature 页的「全部 ticket」：点这一行的哪一格都去 ticket 页。
+  // feature 页「概况」里的「全部 ticket」：点这一行的哪一格都去 ticket 页。
   const openFromFeature = async (activate: (row: Locator) => Promise<void>) => {
     await page.locator(".sidebar .ticket.feature").click();
     await expect(page.getByRole("heading", { name: "pay", exact: true })).toBeVisible();
-    await openTab(page, S.lay.tabTickets);
-    const table = page.locator(".feature-page .ticket-table");
+    await openTab(page, S.lay.tabOverview);
+    const table = page.locator(".feature-page .scope-all .ticket-table");
     await activate(table.locator("tbody tr").filter({ hasText: "EP-1" }));
     await expect(page.getByRole("heading", { name: "EP-1", exact: true })).toBeVisible();
   };
@@ -161,8 +161,8 @@ test("three PRs: two sequential on the branch and one on another branch linked b
   // 4. feature 页「全部 ticket」：这个 ticket 一行，三个 PR 都列着。
   await page.locator(".feature-link").getByRole("button", { name: "app", exact: true }).click();
   await expect(page.getByRole("heading", { name: "app", exact: true })).toBeVisible();
-  await openTab(page, S.lay.tabTickets);
-  const rows = page.locator(".feature-page .ticket-table tbody tr");
+  await openTab(page, S.lay.tabOverview);
+  const rows = page.locator(".feature-page .scope-all .ticket-table tbody tr");
   await expect(rows).toHaveCount(1);
   const row = rows.filter({ hasText: "DMS-1" });
   await expect(row.locator("td").last()).toHaveText("#1 #2 #3");

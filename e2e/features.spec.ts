@@ -30,7 +30,7 @@ async function createCheckoutFeature(page: Page, s: Sandbox): Promise<void> {
 
 /** feature 页「全部 ticket」里的一行（按 ticket 号认）。 */
 const ticketRow = (page: Page, key: string) =>
-  page.locator(".feature-page .ticket-table tbody tr").filter({ has: page.locator(".key", { hasText: new RegExp(`^${escapeRe(key)}$`) }) });
+  page.locator(".feature-page .scope-all .ticket-table tbody tr").filter({ has: page.locator(".key", { hasText: new RegExp(`^${escapeRe(key)}$`) }) });
 
 /** 在当前 feature 页的「总控」页签新开一个总控。 */
 async function newCoordinator(page: Page, T: UiStrings = S): Promise<void> {
@@ -167,9 +167,8 @@ test("a feature over a parent directory: tickets' worktrees in its workspace, a 
   await expect(blockRows.nth(1).locator(".ticket-table")).toBeHidden();
   await blockRows.nth(1).locator("summary").click();
   await expect(blockRows.nth(1).locator(".ticket-table button.key")).toHaveText(["DMS-3"]);
-  // 「全部 ticket」也按 feature 分组。
-  await openTab(page, S.lay.tabTickets);
-  await expect(page.locator(".feature-page .ticket-table .group-row")).toHaveText([S.lay.groupHeader("Cart", 0, 1), S.lay.groupHeader("Payment", 0, 1), S.lay.groupHeader(S.lay.notInAFeature, 0, 1)]);
+  // 同一页下面的「全部 ticket」也按 feature 分组。
+  await expect(page.locator(".feature-page .scope-all .ticket-table .group-row")).toHaveText([S.lay.groupHeader("Cart", 0, 1), S.lay.groupHeader("Payment", 0, 1), S.lay.groupHeader(S.lay.notInAFeature, 0, 1)]);
   await openTab(page, S.lay.tabControl);
   // 子 session 是 DMS-1 的普通 session：在它的 worktree 里，挂 ticket 记忆和 feature 记忆，没有 shipherd-sessions。
   await expect.poll(fakeLog).toContain(`interactive new ${started.sessionId} mcp=shipherd-memory,shipherd-workspace,shipherd-feature,shipherd-sessions cwd=${feWorktree} adddirs= guide=`);
@@ -338,25 +337,24 @@ test("feature summary: the coordinator's /handoff, child tickets' handoffs and t
   const dms2Session = sessionIn(beWorktree)!;
   expect(dms2Session).toBeTruthy();
 
-  // 「AI 总结」里还没有汇总；「全部 ticket」里 DMS-1 已有 PR（只有一个 PR，标签不带仓库名），DMS-2 还没有（PR 一列是 —）。
+  // 「概况」里：「状态」一节还没有汇总；「全部 ticket」里 DMS-1 已有 PR（只有一个 PR，标签不带仓库名），DMS-2 还没有（PR 一列是 —）。
   await featurePage();
   const progress = page.locator(".feature-page .feature-progress");
   const row = (key: string) => ticketRow(page, key);
   const prCell = (key: string) => row(key).locator("td").last();
-  await openTab(page, S.lay.tabSummary);
+  await openTab(page, S.lay.tabOverview);
   await expect(progress.getByText(S.featureSummaryNone, { exact: true })).toBeVisible();
-  await openTab(page, S.lay.tabTickets);
-  await expect(progress).toHaveCount(0);
   await expect(prCell("DMS-1")).toHaveText("#12");
   await expect(prCell("DMS-2")).toHaveText("—");
-  // 停在哪个 tab 记着：离开再回来还是 ticket 表。再点一下当前 tab 不会收起；「新建 ticket」一直在 tab 条上。
+  // 停在哪个 tab 记着：离开再回来还是「总控」。再点一下当前 tab 不会收起；「新建 ticket」一直在 tab 条上。
+  await openTab(page, S.lay.tabControl);
+  await expect(progress).toHaveCount(0);
   await page.locator(".sidebar .feature-tickets .ticket").filter({ hasText: "DMS-1" }).click();
   await featurePage();
-  await expect(pageTab(page, S.lay.tabTickets)).toHaveAttribute("aria-selected", "true");
-  await expect(row("DMS-1")).toBeVisible();
-  await pageTab(page, S.lay.tabTickets).click();
+  await expect(pageTab(page, S.lay.tabControl)).toHaveAttribute("aria-selected", "true");
+  await pageTab(page, S.lay.tabControl).click();
   await expect(page.locator(".feature-page .page-tabs-panel")).toHaveCount(1);
-  await expect(row("DMS-1")).toBeVisible();
+  await expect(page.locator(".feature-page .control-split")).toBeVisible();
   await expect(page.locator(".feature-page .page-tabs-bar").getByRole("button", { name: `+ ${S.newTicket}`, exact: true })).toBeVisible();
 
   // 3. 总控里 /handoff：输出 shipherd-feature-handoff，存成 feature 汇总。
@@ -365,7 +363,7 @@ test("feature summary: the coordinator's /handoff, child tickets' handoffs and t
   const coordinatorId = sessionIn(workspace)!;
   expect(coordinatorId).toBeTruthy();
   await typeLine(page, "/handoff");
-  await openTab(page, S.lay.tabSummary);
+  await openTab(page, S.lay.tabOverview);
   const summary = progress.locator(".feature-summary");
   await expect(summary.locator("p").first()).toHaveText("结账页前端（DMS-1）已提 PR 等合并；后端下单接口（DMS-2）还在写，两边还没联调。");
   await expect(summary.locator(".blocker")).toHaveText([S.labelled(S.featureBlocked, "DMS-2 等支付网关的测试账号")]);
@@ -377,7 +375,6 @@ test("feature summary: the coordinator's /handoff, child tickets' handoffs and t
 
   // 4. /handoff 之后后台给有活动的 DMS-2 跑了 handoff（fork 它的 session）：PR 已合并。DMS-1 没有新活动，不跑。
   //    每个 ticket 的 PR 都在一个仓库里，标签不带仓库名（只有一个 ticket 跨仓库开了 PR 才带）；DMS-2 合了，谁该动是「做完了」。
-  await openTab(page, S.lay.tabTickets);
   await expect(prCell("DMS-2")).toHaveText("#7");
   await expect(prCell("DMS-1")).toHaveText("#12");
   await expect(row("DMS-2").locator(".who")).toHaveText(S.hm.whoDone);
@@ -388,7 +385,6 @@ test("feature summary: the coordinator's /handoff, child tickets' handoffs and t
   expect(headlessLines().filter((l) => l.includes(`cwd=${feWorktree}`))).toEqual([]);
 
   // 5. “立即更新”：子 ticket 都没有新活动，直接 fork 总控生成汇总；来源变成“手动更新”。
-  await openTab(page, S.lay.tabSummary);
   await progress.getByRole("button", { name: S.runFeatureSummary, exact: true }).click();
   await expect(progress.getByText(S.featureSummaryStored, { exact: true })).toBeVisible();
   await expect(summary.locator("p").first()).toHaveText("后端下单接口（DMS-2）已合并；前端结账页（DMS-1）的 PR 已 approve，合并后就能联调。");
@@ -398,18 +394,18 @@ test("feature summary: the coordinator's /handoff, child tickets' handoffs and t
   expect(headlessLines()).toHaveLength(2);
   expect(headlessLines()[1]).toContain(`--resume ${coordinatorId} --fork-session`);
 
-  // 「AI 总结」tab 上标着卡住的条数，不用打开也看得到。离开再回来还停在它上面；「总控」里终端至少占窗口一半高。
-  const summaryTab = pageTab(page, S.lay.tabSummary);
-  await expect(summaryTab.locator(".blocker")).toHaveText(S.featureBlockedCount(1));
+  // 「状态」小标题上标着卡住的条数。离开再回来还停在「概况」；「总控」里终端至少占窗口一半高、不出窗口。
+  await expect(page.locator(".feature-page .scope-summary h3 .blocker")).toHaveText(S.featureBlockedCount(1));
   await ticketPage("DMS-1");
   await featurePage();
-  await expect(summaryTab).toHaveAttribute("aria-selected", "true");
+  await expect(pageTab(page, S.lay.tabOverview)).toHaveAttribute("aria-selected", "true");
   await expect(summary.locator("p").first()).toBeVisible();
   if (shots) {
     mkdirSync(shots, { recursive: true });
     await page.screenshot({ path: join(shots, "feature-page-zh.png") });
   }
   await openTab(page, S.lay.tabControl);
+  await shortWindow(app, page);
   await expectTerminalsKeepHalf(page);
 
   // 6. 切到英文（同 language.spec：不设 SHIPHERD_LANG 重启，在设置里选 English，窗口重新加载）后再更新一次。
@@ -422,7 +418,7 @@ test("feature summary: the coordinator's /handoff, child tickets' handoffs and t
   await expect(en.locator(".sidebar button.nav").filter({ hasText: new RegExp(`^${E.settings}$`) })).toBeVisible();
   await en.locator(".sidebar .ticket.feature").click();
   const enProgress = en.locator(".feature-page .feature-progress");
-  await openTab(en, E.lay.tabSummary);
+  await openTab(en, E.lay.tabOverview);
   await enProgress.getByRole("button", { name: E.runFeatureSummary, exact: true }).click();
   await expect(enProgress.getByText(E.featureSummaryStored, { exact: true })).toBeVisible();
   await expect(enProgress.locator(".feature-summary p").first()).toContainText("The backend order API (DMS-2) is merged");
@@ -430,7 +426,6 @@ test("feature summary: the coordinator's /handoff, child tickets' handoffs and t
   await expect(enProgress.locator(".summary-meta .muted").first()).toContainText(E.featureSummaryTrigger.manual);
   if (shots) await en.screenshot({ path: join(shots, "feature-page-en.png") });
   // 「全部 ticket」的英文：DMS-2 的 PR 标签、谁该动和那句话。
-  await openTab(en, E.lay.tabTickets);
   const enRow = ticketRow(en, "DMS-2");
   await expect(enRow.locator("td").last()).toHaveText("#7");
   await expect(enRow.locator(".who")).toHaveText(E.hm.whoDone);
@@ -528,6 +523,14 @@ const STUCK_CHECK_MS = 1000;
 const resizeWindow = (app: ElectronApplication, width: number, height: number) =>
   app.evaluate(({ BrowserWindow }, size) => BrowserWindow.getAllWindows()[0].setSize(size.width, size.height), { width, height });
 
+/**
+ * CI 的 mac 上默认窗口只有 1024 宽、内容高 653（屏幕小，窗口被压过）；固定得再矮一些，本地也能复现终端被顶出窗口（BTL-317）。
+ */
+async function shortWindow(app: ElectronApplication, page: Page): Promise<void> {
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1024, 620));
+  await expect.poll(() => page.evaluate(() => window.innerHeight)).toBe(620);
+}
+
 /** 终端区至少占窗口一半高，而且整个在窗口里。 */
 async function expectTerminalsKeepHalf(page: Page): Promise<void> {
   const m = await page.evaluate(() => {
@@ -598,7 +601,7 @@ test("live status and stuck handling on the feature page", async ({ makeSandbox,
   const coordinatorId = sessionIn(workspace)!;
   expect(coordinatorId).toBeTruthy();
   await typeLine(page, "/handoff");
-  await openTab(page, S.lay.tabSummary);
+  await openTab(page, S.lay.tabOverview);
   await expect(page.locator(".feature-summary p").first()).toBeVisible();
 
   // 2. DMS-1 的 session 开始跑一个命令，这一轮不结束。
@@ -614,7 +617,7 @@ test("live status and stuck handling on the feature page", async ({ makeSandbox,
 
   // 3. 「进行中」里 DMS-1 是 agent 在干活；没有运行中 session 的 DMS-2 不在里面。
   await featurePage();
-  await openTab(page, S.lay.tabRunning);
+  await openTab(page, S.lay.tabOverview);
   const running = page.locator(".feature-page .home-run").filter({ has: page.locator(".key", { hasText: /^DMS-1$/ }) });
   await expect(running.locator(".turn-tag")).toHaveText(S.hm.whoAgent);
   await expect(page.locator(".feature-page .home-run").filter({ has: page.locator(".key", { hasText: /^DMS-2$/ }) })).toHaveCount(0);
@@ -631,7 +634,6 @@ test("live status and stuck handling on the feature page", async ({ makeSandbox,
   await expect(pageTab(page, S.lay.tabOverview)).toHaveClass(/\battention\b/);
   await shot(page, "live-status-zh.png", "light");
   await shot(page, "live-status-zh-dark.png", "dark");
-  await openTab(page, S.lay.tabTickets);
   await expect(row("DMS-1").locator(".who")).toHaveText(S.lay.whoYou);
   await expect(row("DMS-1").locator(".who")).toHaveClass(/\bturn-stuck\b/);
   if (shots) await row("DMS-1").screenshot({ path: join(shots, "live-status-row.png") });
@@ -646,6 +648,7 @@ test("live status and stuck handling on the feature page", async ({ makeSandbox,
 
   // 5. 「总控」里终端区至少占窗口一半高，窗口缩到最小也一样；终端能输入，也有回复。
   await openTab(page, S.lay.tabControl);
+  await shortWindow(app, page);
   await expectTerminalsKeepHalf(page);
   await resizeWindow(app, 900, 600);
   await expect.poll(() => page.evaluate(() => window.innerHeight)).toBeLessThanOrEqual(600);
@@ -744,7 +747,7 @@ test("live status and stuck handling on the feature page", async ({ makeSandbox,
 
   // 14. 修复 session 比总控新，但 feature 汇总还是 fork 总控：它不会被选成总控。
   await featurePage();
-  await openTab(page, S.lay.tabSummary);
+  await openTab(page, S.lay.tabOverview);
   const progress = page.locator(".feature-page .feature-progress");
   await progress.getByRole("button", { name: S.runFeatureSummary, exact: true }).click();
   await expect(progress.getByText(S.featureSummaryStored, { exact: true })).toBeVisible();
@@ -804,9 +807,8 @@ test("live status: a background command stays on the row after its turn ends", a
   // 后台命令还在跑：「进行中」里 DMS-1 是 agent 在干活，「全部 ticket」里不是轮到你。
   await page.locator(".sidebar .ticket.feature").click();
   const run = page.locator(".feature-page .home-run").filter({ has: page.locator(".key", { hasText: /^DMS-1$/ }) });
-  await openTab(page, S.lay.tabRunning);
+  await openTab(page, S.lay.tabOverview);
   await expect(run.locator(".turn-tag")).toHaveText(S.hm.whoAgent);
-  await openTab(page, S.lay.tabTickets);
   await expect(ticketRow(page, "DMS-1").locator(".who")).toHaveText(S.hm.whoAgent);
 
   // 完成通知之后：停下来等你回话，「进行中」里没有它了，「全部 ticket」里轮到你。
@@ -814,9 +816,8 @@ test("live status: a background command stays on the row after its turn ends", a
   await openTicketTab(page, "terminal");
   await typeLine(page, "/fake-bg-done");
   await page.locator(".sidebar .ticket.feature").click();
-  await expect(pageTab(page, S.lay.tabTickets)).toHaveAttribute("aria-selected", "true");
+  await expect(pageTab(page, S.lay.tabOverview)).toHaveAttribute("aria-selected", "true");
   await expect(ticketRow(page, "DMS-1").locator(".who")).toHaveText(S.lay.whoYou);
-  await openTab(page, S.lay.tabRunning);
   await expect(run).toHaveCount(0);
 });
 
@@ -855,7 +856,7 @@ test("ending a waiting session with × clears the mark on the ticket and its fea
   // feature 页：DMS-1 不再轮到你，「概况」页签也不标。
   await featureRow.locator(".ticket").click();
   await expect(page.getByRole("heading", { name: "checkout", exact: true })).toBeVisible();
-  await openTab(page, S.lay.tabTickets);
+  await openTab(page, S.lay.tabOverview);
   await expect(ticketRow(page, "DMS-1").locator(".who")).not.toHaveText(S.lay.whoYou);
   await expect(pageTab(page, S.lay.tabOverview)).not.toHaveClass(/\battention\b/);
   expect(dbRows(s, "SELECT COUNT(*) AS n FROM sessions WHERE waiting_for_input = 1")).toEqual([{ n: 0 }]);

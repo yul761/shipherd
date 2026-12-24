@@ -2,7 +2,7 @@ import type { Turn } from "../../shared/turn";
 
 export const TICKET_TABS = ["overview", "conversation", "terminal", "pr", "log"] as const;
 export type TicketTab = (typeof TICKET_TABS)[number];
-export const SCOPE_TABS = ["overview", "running", "tickets", "control", "summary"] as const;
+export const SCOPE_TABS = ["overview", "control"] as const;
 export type ScopeTab = (typeof SCOPE_TABS)[number];
 
 /**
