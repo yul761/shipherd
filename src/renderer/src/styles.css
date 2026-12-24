@@ -620,6 +620,12 @@ ul.plain > li { margin: 6px 0; overflow-wrap: anywhere; }
 .workflow-step.done { color: var(--pill-merged); background: var(--pill-merged-bg); }
 .workflow-step.skipped { font-style: italic; }
 .workflow-step.current { color: var(--accent); background: transparent; outline: 1px solid var(--accent); font-weight: 600; }
+.workflow-review { width: 100%; font-size: 12px; user-select: text; }
+.workflow-review .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.workflow-review p { margin: 4px 0; }
+.workflow-review ul { margin: 4px 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
+.workflow-review-state.must_fix, .workflow-review-state.needs_user { color: var(--danger); }
+.workflow-review-state.passed { color: var(--pill-merged); }
 .workflow-tickets { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 14px; width: 100%; font-size: 12px; }
 .workflow-layer { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 6px; }
 .workflow-editor { display: flex; flex-direction: column; gap: 8px; }

@@ -128,6 +128,12 @@ describe("TurnService.board", () => {
     expect(b.items.map((i) => i.turn)).toEqual([{ owner: "you", kind: "unattended", why: "ci_undelivered", canSend: true, sessionId: "s1" }]);
   });
 
+  it("an independent review waiting for the user is on the ticket, since it finished (BTL-325)", () => {
+    const review = { id: 9, repoId: 1, state: "needs_user", at: 55 } as never;
+    const s = new TurnService(failingPr({ notices: () => [{ kind: "independent_review", ticketKey: "BTL-1", review, target: { page: "ticket", key: "BTL-1", sessionId: null }, title: null }] }));
+    expect(s.board({ ticketKey: "BTL-1" }).items.find((i) => i.turn.kind === "shipherd")).toMatchObject({ ticketKey: "BTL-1", since: 55, turn: { notice: { kind: "independent_review" } } });
+  });
+
   it("an upper stack layer kept as a draft waits on the layer below, not on you", () => {
     const stackBelow = vi.fn(() => "feature/a");
     const s = new TurnService(failingPr({ prs: () => [watched({ ci: "passing" })], prRow: () => row({ ci: "passing", isDraft: true }), stackBelow }));

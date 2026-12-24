@@ -4,7 +4,9 @@ import {
   type FeatureWorkflowView, type TicketWorkflowView, type Workflow, type WorkflowLayerView, type WorkflowScope, type WorkflowScopeKind,
   type WorkflowSettingsView, type WorkflowStep, type WorkflowStepId,
 } from "../../../shared/workflow";
+import type { IndependentReviewView, ReviewDecision } from "../../../shared/independent-review";
 import { api } from "../api";
+import { reviewReason } from "../availability-view";
 import { reportError } from "../errors";
 import { S } from "../strings";
 import { addableSteps, insertStep, layerTitle, moveStep, removeStep, scopeFor, setStepOption } from "../workflow-edit";
@@ -46,7 +48,55 @@ export function TicketWorkflowStrip({ view }: { view: TicketWorkflowView | null 
       <WorkflowSteps steps={view.steps} />
       <span className="muted">{view.current ? `${t.current}${t.steps[view.current]}` : t.allDone}{where ? ` · ${t.from(where)}` : ""}</span>
       {skipped.map((s) => <span key={s.id} className="muted" data-testid="workflow-skipped">{t.skippedStep(t.steps[s.id], s.skipped!)}</span>)}
+      {view.reviews.map((r) => <ReviewResult key={r.repoId} ticketKey={view.ticketKey} review={r} named={view.reviews.length > 1} />)}
     </section>
+  );
+}
+
+/** 独立审查的结果（BTL-325），一个仓库一块：审的哪个提交、结论、几条；要你定的给按钮。 */
+function ReviewResult({ ticketKey, review: r, named }: { ticketKey: string; review: IndependentReviewView; named: boolean }) {
+  const t = S.review;
+  const [error, setError] = useState<string | null>(null);
+  const decide = (d: ReviewDecision): void => {
+    setError(null);
+    void api.reviewDecide(ticketKey, r.id!, d).then((x) => x.ok || setError(x.message), reportError);
+  };
+  const failed = r.reason !== null;
+  // 还没有结果的（正在审、等着审）不写条数；没审成的写原因。
+  const facts = [
+    r.sha ? t.commit(r.sha.slice(0, 7)) : null,
+    r.id !== null && !failed && r.state !== "running" ? t.counts(r.must, r.should) : null,
+    r.round > 0 ? t.round(r.round, r.maxRounds) : null,
+    failed ? reviewReason(r, S) : null,
+    r.decision === "allow" ? t.allowed : null,
+    r.outdated ? t.outdated : null,
+  ].filter((x) => x !== null);
+  const allow = r.id !== null && (r.state === "must_fix" || r.state === "needs_user");
+  const again = r.id !== null && (r.state === "needs_user" || r.state === "skipped");
+  return (
+    <div className="workflow-review" data-testid="independent-review" data-state={r.state}>
+      <div className="row">
+        <strong>{t.title}{named ? ` · ${r.repo}` : ""}</strong>
+        <span className={`workflow-review-state ${r.state}`}>{t.state[r.state]}</span>
+        <span className="muted">{facts.join(" · ")}</span>
+        {allow && <button data-testid="independent-review-allow" onClick={() => decide("allow")}>{t.allow}</button>}
+        {again && <button data-testid="independent-review-again" onClick={() => decide("again")}>{t.again}</button>}
+      </div>
+      {r.summary && <p>{r.summary}</p>}
+      {r.findings.length > 0 && (
+        <details open={r.state === "needs_user"}>
+          <summary>{t.showFindings}</summary>
+          <ul>
+            {r.findings.map((f, i) => (
+              <li key={i}>
+                <strong>{f.severity === "must" ? t.must : t.should}</strong> <code>{f.file}{f.line === null ? "" : `:${f.line}`}</code> {f.what} {f.fix && <span className="muted">{t.fix(f.fix)}</span>}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+      {error && <p className="error">{error}</p>}
+    </div>
   );
 }
 

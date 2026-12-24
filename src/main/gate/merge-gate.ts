@@ -123,7 +123,7 @@ export interface MergeGateDeps {
 /** 工作流程对闸门的回答：返回拦下的原因，放行返回 null。 */
 export interface WorkflowGate {
   /** 开 PR。 */
-  prCreate(i: { ticketKey: string; draft: boolean; sessionId: string | null }): string | null;
+  prCreate(i: { ticketKey: string; draft: boolean; sessionId: string | null }): string | null | Promise<string | null>;
   /** 合并这个 ticket 的分支：谁合（sessionId）、流程里合并前的步骤做完没有。 */
   merge(i: { ticketKey: string; sessionId: string | null; prUrl: string | null }): string | null;
 }
@@ -542,7 +542,7 @@ export class MergeGate {
     if (a.repo !== null) repo = await this.prCreateRepo(a.repo, repo);
     // 这个分支所属的 ticket（仓库、分支认不出时按发命令的 session 的）：分支认得出、却不属于任何 ticket 时不查流程。
     const ticketKey = repo !== null && branch !== null ? (this.ticketOf(repo, branch) ?? null) : req.ticket;
-    const reason = ticketKey === null ? null : wf.prCreate({ ticketKey, draft: a.draft, sessionId: req.session });
+    const reason = ticketKey === null ? null : await wf.prCreate({ ticketKey, draft: a.draft, sessionId: req.session });
     if (reason !== null && !this.late(clock)) return deny(reason);
     return ALLOW;
   }

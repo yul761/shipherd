@@ -2,6 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { NOTE_LIMIT, NOTES_LIMIT, presetWorkflow, type Workflow, type FeatureWorkflowView, type TicketWorkflowView, type WorkflowSettingsView as View } from "../../../shared/workflow";
+import type { IndependentReviewView } from "../../../shared/independent-review";
 import { S, setUiLang } from "../strings";
 import { FeatureWorkflowStrip, TicketWorkflowStrip, WorkflowEditor, WorkflowSettingsView } from "./WorkflowParts";
 
@@ -27,6 +28,7 @@ const ticketView = (p: Partial<TicketWorkflowView> = {}): TicketWorkflowView => 
     { id: "merge", state: "todo", doneAt: null, detail: null },
   ] as TicketWorkflowView["steps"],
   current: "open_pr",
+  reviews: [],
   ...p,
 });
 
@@ -58,6 +60,55 @@ describe("workflow strips (BTL-273)", () => {
       expect(html).toContain(S.workflow.skippedStep(S.workflow.steps.bot_review, "HTTP 422"));
       expect(html).toContain(S.workflow.skippedWhy("nothing to handle"));
     }
+  });
+
+  describe("independent review (BTL-325)", () => {
+    const review = (p: Partial<IndependentReviewView> = {}): IndependentReviewView => ({
+      repoId: 1, repo: "app", state: "must_fix", id: 9, sha: "abcdef1234567", outdated: false, round: 1, maxRounds: 3, must: 1, should: 2, summary: "Checked the slice.",
+      findings: [{ file: "src/a.ts", line: 12, severity: "must", what: "off by one", fix: "use start" }, { file: "src/b.ts", line: null, severity: "should", what: "no test", fix: "add one" }],
+      model: "opus", reason: null, detail: null, decision: null, at: 1, ...p,
+    });
+    const draw = (...reviews: IndependentReviewView[]) => renderToStaticMarkup(createElement(TicketWorkflowStrip, { view: ticketView({ reviews }) }));
+
+    it("shows the commit, the verdict, both counts and the findings, in both languages", () => {
+      for (const lang of ["zh", "en"] as const) {
+        setUiLang(lang);
+        const html = draw(review());
+        expect(html).toContain('data-testid="independent-review" data-state="must_fix"');
+        expect(html).toContain("abcdef1");
+        expect(html).toContain(S.review.state.must_fix);
+        expect(html).toContain(S.review.counts(1, 2));
+        expect(html).toContain("off by one");
+        expect(html).toContain("src/a.ts:12");
+        // 等 session 修：不用你点；觉得审得不对，可以直接放行。
+        expect(html).toContain("independent-review-allow");
+        expect(html).not.toContain("independent-review-again");
+      }
+    });
+
+    it("says why a review was skipped and lets the user run it again", () => {
+      const html = draw(review({ state: "skipped", reason: "limit", detail: "resets 5pm", must: 0, should: 0, findings: [], summary: "" }));
+      expect(html).toContain(S.review.reason.limit);
+      expect(html).toContain("resets 5pm");
+      expect(html).toContain("independent-review-again");
+      expect(html).not.toContain(S.review.counts(0, 0));
+    });
+
+    it("over the limit it offers both choices", () => {
+      const html = draw(review({ state: "needs_user", round: 3 }));
+      expect(html).toContain("independent-review-allow");
+      expect(html).toContain("independent-review-again");
+    });
+
+    it("says when there are newer commits, and when the user let it through", () => {
+      expect(draw(review({ state: "passed", outdated: true, must: 0 }))).toContain(S.review.outdated);
+      expect(draw(review({ state: "passed", decision: "allow" }))).toContain(S.review.allowed);
+    });
+
+    it("names the repository only when there is more than one", () => {
+      expect(draw(review({ repo: "app-one" }))).not.toContain("app-one");
+      expect(draw(review({ repo: "app-one" }), review({ repo: "app-two", repoId: 2 }))).toContain("app-two");
+    });
   });
 
   it("draws nothing without a workflow, and says all done at the end", () => {

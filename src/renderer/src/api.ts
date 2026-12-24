@@ -8,6 +8,7 @@ import type { ActivityEvent } from "../../shared/activity";
 import type { Lang } from "../../shared/i18n";
 import type { AppMenuAction, UpdateCheckResult, UpdateView } from "../../shared/update";
 import type { FeedbackKind } from "../../shared/feedback";
+import type { ReviewDecision } from "../../shared/independent-review";
 import type { FeatureWorkflowView, TicketWorkflowView, Workflow, WorkflowScope, WorkflowSetResult, WorkflowSettingsView } from "../../shared/workflow";
 import { createStateBus } from "./state-bus";
 import type { StateScope } from "../../shared/state-scope";
@@ -249,5 +250,7 @@ export const api = {
   dodEdit: (key: string, edit: DodEdit) => call<void>(IPC.dodEdit, key, edit),
   dodImage: (name: string) => call<string | null>(IPC.dodImage, name),
   workflowTicket: (key: string) => call<TicketWorkflowView | null>(IPC.workflowTicket, key),
+  /** 独立审查（BTL-325）：放行，或者再审一轮。 */
+  reviewDecide: (key: string, id: number, decision: ReviewDecision) => call<{ ok: true } | { ok: false; message: string }>(IPC.workflowReviewDecide, key, id, decision),
   workflowFeature: (id: number) => call<FeatureWorkflowView | null>(IPC.workflowFeature, id),
 };

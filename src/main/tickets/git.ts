@@ -21,7 +21,8 @@ export function gitEnv(base: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return env;
 }
 
-export function git(cwd: string, args: string[]): Promise<string> {
+/** timeoutMs：到点杀掉、当失败；0 不限。 */
+export function git(cwd: string, args: string[], timeoutMs = 0): Promise<string> {
   return new Promise((done, fail) => {
     let bin: string;
     try {
@@ -30,7 +31,7 @@ export function git(cwd: string, args: string[]): Promise<string> {
       fail(new GitError((e as Error).message, ""));
       return;
     }
-    execFile(bin, [...GIT_SAFE_ARGS, ...args], { cwd, env: gitEnv(process.env), windowsHide: true, maxBuffer: 10 * 1024 * 1024 }, (err, stdout, stderr) => {
+    execFile(bin, [...GIT_SAFE_ARGS, ...args], { cwd, env: gitEnv(process.env), windowsHide: true, maxBuffer: 10 * 1024 * 1024, timeout: timeoutMs }, (err, stdout, stderr) => {
       if (err) fail(new GitError(`git ${args.join(" ")} failed: ${String(stderr).trim() || err.message}`, String(stderr)));
       else done(String(stdout).trim());
     });

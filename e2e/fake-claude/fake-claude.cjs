@@ -219,6 +219,17 @@ function headless() {
       return;
     }
     const reply = (tag, out) => process.stdout.write(`${JSON.stringify({ type: "result", subtype: "success", is_error: false, session_id: `${tag}-${Date.now()}`, result: JSON.stringify(out), structured_output: out, permission_denials: [], total_cost_usd: 0 })}\n`);
+    // 独立审查（BTL-325）：FAKE_CLAUDE_REVIEW_FILE 指向的文件存在时回它的内容（每次重读；{ "error": "…" } 是审不成），否则没有意见。
+    if (props.independent_review) {
+      const file = process.env.FAKE_CLAUDE_REVIEW_FILE;
+      const out = file && fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : { summary: "Nothing to fix.", findings: [] };
+      log(`independent review ${JSON.stringify(input)}`);
+      if (out.error) {
+        process.stderr.write(`${out.error}\n`);
+        process.exitCode = 1;
+      } else reply("review", { independent_review: out });
+      return;
+    }
     // 信息流转的抽要点（conv_relay，BTL-272）：items 的每一项有 quote。默认一条都不抽；FAKE_CLAUDE_FLOW_FILE 指向的文件存在时原样回它（每次重读）。
     const flowItem = props.items && props.items.items && props.items.items.properties;
     if (flowItem && flowItem.quote) {

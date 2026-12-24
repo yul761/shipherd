@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  mergeByOf, parseScopeRef, parseWorkflow, pendingBefore, presetOf, presetWorkflow, progressOf, WORKFLOW_PRESETS,
+  defaultWorkflow, hasStep, localDefaultWorkflow, mergeByOf, parseScopeRef, parseWorkflow, pendingBefore, presetOf, presetWorkflow, progressOf, WORKFLOW_PRESETS,
   type WorkflowStepId,
 } from "./workflow";
 
@@ -30,6 +30,20 @@ describe("parseWorkflow", () => {
     expect(parseWorkflow({ steps: ["open_pr", "implement"] })).toEqual({ ok: false, problem: { code: "before_pr", step: "implement" } });
     expect(parseWorkflow({ steps: ["open_pr", "merge", "ci_green"] })).toEqual({ ok: false, problem: { code: "merge_last" } });
     expect(parseWorkflow({ steps: ["open_pr", "re_review"] })).toEqual({ ok: false, problem: { code: "re_review_needs_bot" } });
+  });
+
+  it("the default has an independent review between the self review and the PR; presets and the local default don't (BTL-325)", () => {
+    expect(defaultWorkflow().steps.map((x) => x.id)).toEqual([
+      "implement", "self_review", "independent_review", "open_pr", "ci_green", "bot_review", "address_comments", "human_review",
+    ]);
+    expect(parseWorkflow(defaultWorkflow()).ok).toBe(true);
+    expect(localDefaultWorkflow().steps.map((x) => x.id)).toEqual(["implement", "self_review"]);
+    for (const p of WORKFLOW_PRESETS) expect(hasStep(presetWorkflow(p), "independent_review" as WorkflowStepId)).toBe(false);
+  });
+
+  it("the independent review belongs before the PR", () => {
+    expect(parseWorkflow({ steps: ["implement", "independent_review", "open_pr"] }).ok).toBe(true);
+    expect(parseWorkflow({ steps: ["implement", "open_pr", "independent_review"] })).toEqual({ ok: false, problem: { code: "before_pr", step: "independent_review" } });
   });
 
   it("rejects options on the wrong step and out-of-range rounds", () => {

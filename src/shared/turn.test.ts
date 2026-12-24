@@ -68,6 +68,8 @@ describe("noticeNeedsYou", () => {
     // 信息流转（BTL-272）：等确认的要你动手；已替你同步的只是提示。
     expect(noticeNeedsYou({ kind: "flow_proposal", actionId: 1, label: "x", source: "s", text: "t", at: 1 })).toBe(true);
     expect(noticeNeedsYou({ kind: "flow_synced", actionId: 1, label: "x", source: "s", at: 1 })).toBe(false);
+    // 独立审查超过上限、没审成（BTL-325）：要你定。
+    expect(noticeNeedsYou({ kind: "independent_review" } as unknown as NowNotice)).toBe(true);
   });
 });
 

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { ControlResult } from "../../shared/control";
 import type { Feature, Session, Ticket } from "../../shared/types";
+import { IndependentReviewsRepo } from "../db/independent-reviews-repo";
 import { WorkflowRepo } from "../db/workflow-repo";
 import { setLang } from "../i18n";
 import { memDb } from "../test-utils";
@@ -24,6 +25,7 @@ function setup() {
     ["dev-b", { id: "dev-b", ticketKey: "B-1" } as Session],
   ]);
   const service = new WorkflowService({
+    reviews: { repo: new IndependentReviewsRepo(memDb()), head: async () => ({ sha: "h1", dirty: false, changed: false }), sha: async () => "h1", busy: () => false, run: async () => ({ kind: "aborted" }) },
     repo,
     tickets: { get: (k) => tickets.find((t) => t.key === k) ?? null, list: () => tickets },
     featureName: (id) => features.find((f) => f.id === id)?.name ?? null,

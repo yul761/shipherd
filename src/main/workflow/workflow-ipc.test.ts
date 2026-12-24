@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Feature, Ticket } from "../../shared/types";
+import { IndependentReviewsRepo } from "../db/independent-reviews-repo";
 import { WorkflowRepo } from "../db/workflow-repo";
 import { memDb } from "../test-utils";
 import { workflowHandlers } from "./workflow-ipc";
@@ -15,6 +16,7 @@ function setup() {
   const features = [{ id: 4, name: "4.3.0", archivedAt: null } as Feature];
   const slug = (p: string) => (p === "/r/a" ? "O/A" : "o/b");
   const service = new WorkflowService({
+    reviews: { repo: new IndependentReviewsRepo(memDb()), head: async () => ({ sha: "h1", dirty: false, changed: false }), sha: async () => "h1", busy: () => false, run: async () => ({ kind: "aborted" }) },
     repo: new WorkflowRepo(memDb()),
     tickets: { get: (k) => tickets.find((t) => t.key === k) ?? null, list: () => tickets },
     featureName: (id) => features.find((f) => f.id === id)?.name ?? null,
@@ -51,12 +53,23 @@ describe("workflow IPC (BTL-273)", () => {
 
   it("gives the epic strip and the ticket strip", () => {
     const t = setup();
-    expect(t.h.feature(4)).toMatchObject({ own: null, tickets: [{ key: "A-1", current: "implement", done: 0, total: 7 }] });
+    expect(t.h.feature(4)).toMatchObject({ own: null, tickets: [{ key: "A-1", current: "implement", done: 0, total: 8 }] });
     t.h.set({ kind: "feature", featureId: 4 }, { steps: ["implement", "self_review", "open_pr"] });
     expect(t.h.feature(4)).toMatchObject({ own: { steps: [{ id: "implement" }, { id: "self_review" }, { id: "open_pr" }] }, tickets: [{ key: "A-1", current: "implement", done: 0, total: 3 }] });
     expect(t.h.ticket("A-1")).toMatchObject({ current: "implement", source: { scope: { kind: "feature", featureId: 4 } } });
     expect(t.h.ticket("B-1")).toMatchObject({ source: { scope: { kind: "default" } } });
     expect(t.h.ticket("NOPE")).toBeNull();
     expect(t.h.feature("4")).toBeNull();
+  });
+
+  it("takes the user's decision on a review and refuses anything malformed or stale (BTL-325)", () => {
+    const t = setup();
+    for (const [key, id, decision] of [[1, 2, "allow"], ["A-1", "2", "allow"], ["A-1", 1.5, "again"], ["A-1", 2, "merge"], ["NOPE", 2, "allow"], ["A-1", 2, "allow"]]) {
+      expect(t.h.reviewDecide(key, id, decision)).toEqual({ ok: false, message: expect.any(String) });
+    }
+    const calls: unknown[] = [];
+    const h = workflowHandlers({ service: { ...t.service, decideReview: (...a: unknown[]) => (calls.push(a), { ok: true }) } as never, products: () => [], features: { list: () => [] }, tickets: { list: () => [], get: () => null }, slugOf: () => null });
+    expect(h.reviewDecide("A-1", 2, "again")).toEqual({ ok: true });
+    expect(calls).toEqual([["A-1", 2, "again"]]);
   });
 });

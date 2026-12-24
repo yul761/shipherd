@@ -1,14 +1,16 @@
+import type { IndependentReviewView } from "./independent-review";
 /**
  * 可配的工作流程（BTL-273）：一个 ticket 从写完到合并要走的有序步骤。纯数据和纯函数，主进程、渲染进程、MCP server 共用。
  *
  * - 步骤从固定词表里选，每步可以带一段自由文字的要求（note）和少量选项。
  * - 分层：全局（用户个人）→ 产品 → 仓库 → epic → 单个 ticket，下层整份覆盖上层（不逐步合并）。
- * - 没有任何一层设过流程：走默认流程（BTL-320）：写代码、自审、开 PR、CI、bot review、处理意见，做到 PR 能给用户看为止。
+ * - 没有任何一层设过流程：走默认流程（BTL-320）：写代码、自审、独立审查（BTL-325）、开 PR、CI、bot review、处理意见，做到 PR 能给用户看为止。
  */
 
 export const WORKFLOW_STEPS = [
   "implement",
   "self_review",
+  "independent_review",
   "open_pr",
   "ci_green",
   "bot_review",
@@ -117,6 +119,7 @@ export const defaultWorkflow = (): Workflow => ({
   steps: [
     { id: "implement" },
     { id: "self_review" },
+    { id: "independent_review" },
     { id: "open_pr" },
     { id: "ci_green" },
     { id: "bot_review", bot: "copilot" },
@@ -132,7 +135,7 @@ export const localDefaultWorkflow = (): Workflow => ({ steps: [{ id: "implement"
 /** 要 PR 已经开了才谈得上的步骤：必须排在 open_pr 后面。 */
 const AFTER_PR: readonly WorkflowStepId[] = ["ci_green", "bot_review", "address_comments", "re_review", "human_review", "merge"];
 /** 只能在开 PR 之前做的步骤。 */
-const BEFORE_PR: readonly WorkflowStepId[] = ["implement"];
+const BEFORE_PR: readonly WorkflowStepId[] = ["implement", "independent_review"];
 
 export type WorkflowProblem =
   | { code: "empty" }
@@ -283,6 +286,8 @@ export interface TicketWorkflowView {
   steps: WorkflowStepProgress[];
   /** 当前这一步；都做完了为 null。 */
   current: WorkflowStepId | null;
+  /** 独立审查（BTL-325）：每个有改动的仓库一份；流程里没有这一步、还没走到时为空。 */
+  reviews: IndependentReviewView[];
 }
 
 /** 一步算做完：什么时候、记的一句；skipped 是跳过的原因（没有就是真做完了）。 */

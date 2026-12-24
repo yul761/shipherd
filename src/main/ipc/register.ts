@@ -380,6 +380,10 @@ export function registerIpc(d: IpcDeps): void {
   });
   handle(IPC.workflowTicket, (key: unknown) => d.workflow?.ticket(key) ?? null);
   handle(IPC.workflowFeature, (id: unknown) => d.workflow?.feature(id) ?? null);
+  handle(IPC.workflowReviewDecide, (key: unknown, id: unknown, decision: unknown) => {
+    if (!d.workflow) throw new Error("workflow is not ready");
+    return d.workflow.reviewDecide(key, id, decision);
+  });
   handle(IPC.shipherdView, () => d.sessionService.shipherdView());
   handle(IPC.dailyBrief, (day: unknown) => d.dailyBrief(typeof day === "string" && /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : undefined));
   handle(IPC.messagesList, (raw: unknown): MessageView[] => d.messages(messageScopeArg(raw)));

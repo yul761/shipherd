@@ -153,6 +153,7 @@ export function noticeNeedsYou(n: NowNotice): boolean {
     case "approval":
     case "ci_undelivered":
     case "comments_waiting":
+    case "independent_review":
       return true;
     case "model_switched": return n.coordinator;
     // no_push_remote：要你配 branch.<b>.pushRemote（BTL-278）。held_below 不算：拦它的那层自己有一条 markers

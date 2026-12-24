@@ -1,3 +1,4 @@
+import type { ReviewFailReason, ReviewState } from "../../shared/independent-review";
 import { TERM_HOST_LOST_EXIT, TERM_OPEN_FAILED_EXIT } from "../../shared/term-port";
 import type { SettingsTabId } from "../../shared/settings-layout";
 import type { BridgeLink, BridgeProblem } from "../../shared/mobile-bridge";
@@ -284,6 +285,9 @@ export const EN: UiStrings = {
       ci_undelivered: "The CI result wasn't delivered",
       commentsReview: (count: number, outside: number) => `${n(count, "comment")} to look at${outside > 0 ? `, ${outside} from outside the repository` : ""}`,
       commentsUndelivered: (count: number) => `${n(count, "comment")} not delivered`,
+      reviewOverLimit: "The independent review used up its rounds",
+      reviewFailed: "The independent review couldn't run",
+      reviewSkipped: "The independent review was skipped",
       stackConflict: "A stack conflict wasn't handed to a session",
       stackStuck: "The stack rebase is stuck",
       stackConfirm: "A stack rebase needs your OK",
@@ -1218,8 +1222,32 @@ export const EN: UiStrings = {
     why: { stopped: "Session stopped a while ago", quiet: "Session open but quiet", no_session: "In progress with no open session" },
     sinceAt: (at: string) => `last activity ${at}`,
   },
+  /** Independent review (BTL-325). */
+  review: {
+    title: "Independent review",
+    state: { running: "Reviewing", due: "Waiting to start", dirty: "Uncommitted changes; reviewed once committed", passed: "Passed", must_fix: "Has must-fix items; the session is on it", skipped: "Couldn't run, skipped", needs_user: "Waiting for you" } as Record<ReviewState, string>,
+    commit: (sha: string) => `Commit ${sha}`,
+    round: (n: number, max: number) => `Round ${n}/${max}`,
+    counts: (must: number, should: number) => `${must} must-fix, ${should} suggested`,
+    outdated: "Newer commits weren't reviewed",
+    allowed: "You let it through",
+    must: "Must fix",
+    should: "Suggested",
+    showFindings: "See what it found",
+    fix: (how: string) => `Fix: ${how}`,
+    allow: "Let it through",
+    again: "Review again",
+    reason: {
+      limit: "Claude hit its usage limit", memory: "not enough memory to start the reviewer", timeout: "the review took too long", no_claude: "claude wasn't found", git: "the branch's changes couldn't be read", bad_output: "the reviewer's answer couldn't be read", error: "the reviewer failed",
+    } as Record<ReviewFailReason, string>,
+    withDetail: (why: string, detail: string) => `${why} (${detail})`,
+    noticeNewCommit: (key: string, rounds: number) => `${key}: there is a new commit after ${rounds} independent reviews, and it hasn't been reviewed. Let it through to open the PR, or review once more.`,
+    noticeOverLimit: (key: string, rounds: number, must: number) => `${key}: after ${rounds} independent reviews there ${must === 1 ? "is" : "are"} still ${must} must-fix item${must === 1 ? "" : "s"}. Let it through to open the PR, or review once more.`,
+    noticeFailed: (key: string, why: string) => `${key}: the independent review couldn't run: ${why}. Let it through to move on, or review again.`,
+    noticeSkipped: (key: string, why: string) => `${key}: the independent review couldn't run and was skipped: ${why}.`,
+  },
   workflow: {
-    intro: "Set how tickets get done. As each step finishes, Shipherd tells the session what's next, and stops a PR or merge that comes out of order. Lower layers override higher ones. If none is set, the default workflow applies: write code, self review, open the PR, CI passes, bot review, address comments, then it waits for you. Merge it yourself, or tell the coordinator it can be merged.",
+    intro: "Set how tickets get done. As each step finishes, Shipherd tells the session what's next, and stops a PR or merge that comes out of order. Lower layers override higher ones. If none is set, the default workflow applies: write code, self review, independent review, open the PR, CI passes, bot review, address comments, then it waits for you. Merge it yourself, or tell the coordinator it can be merged.",
     askClaude: "Set it up with Claude",
     askClaudeHint: "Opens the global control: say in a sentence how you want to work and it sets it up",
     prefill: "Help me set up the ticket workflow: ",
@@ -1239,7 +1267,7 @@ export const EN: UiStrings = {
     presetName: { fast: "Fast", strict: "Strict" } as Record<WorkflowPresetId, string>,
     custom: "Custom",
     steps: {
-      implement: "Write the code", self_review: "Self-review", open_pr: "Open the PR", ci_green: "CI passes",
+      implement: "Write the code", self_review: "Self-review", independent_review: "Independent review", open_pr: "Open the PR", ci_green: "CI passes",
       bot_review: "Bot review", address_comments: "Address comments", re_review: "Review again", human_review: "Human review", merge: "Merge",
     } as Record<WorkflowStepId, string>,
     addStep: "Add a step:",

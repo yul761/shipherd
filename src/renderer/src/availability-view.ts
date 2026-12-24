@@ -1,4 +1,5 @@
 import type { AvailabilityView, LimitHit } from "../../shared/availability";
+import type { IndependentReviewView } from "../../shared/independent-review";
 import type { NowNotice, NowTarget } from "../../shared/types";
 import type { FlowLeftovers } from "../../shared/infoflow";
 import { retryRequest } from "./close-ticket-outcome";
@@ -24,12 +25,18 @@ export function limitLine(l: LimitHit, S: UiStrings, now: number): string {
   return l.resetsAt === null ? S.limitNoReset(kind) : S.limitUntil(kind, resetClock(l.resetsAt, now));
 }
 
-export type NoticeAction = "correct" | "health" | "open" | "resend" | "comments" | "stacks" | "undo" | "dismiss" | "flowApply" | "flowReject" | "flowRetry" | "flowAccept";
+export type NoticeAction = "correct" | "health" | "open" | "resend" | "comments" | "stacks" | "undo" | "dismiss" | "flowApply" | "flowReject" | "flowRetry" | "flowAccept" | "reviewAllow" | "reviewAgain" | "reviewAck";
 
 /** CI 结论为什么没递出去，一句人话（工作流 W）。认不得的原样带上。 */
 export function ciReasonText(reason: string, S: UiStrings): string {
   const known: Record<string, string> = S.ciReason;
   return Object.prototype.hasOwnProperty.call(known, reason) ? known[reason] : S.ciReasonOther(reason);
+}
+
+/** 为什么没审成：哪一类，有细节就带上。 */
+export function reviewReason(r: Pick<IndependentReviewView, "reason" | "detail">, S: UiStrings): string {
+  const why = S.review.reason[r.reason ?? "error"];
+  return r.detail ? S.review.withDetail(why, r.detail) : why;
 }
 
 /** 「现在」页一条提醒的文字和按钮。 */
@@ -53,6 +60,13 @@ export function noticeText(n: NowNotice, S: UiStrings, now: number): { text: str
       const pr = S.lp.noticePr(w.ticketKey, w.number);
       const text = w.reason === "review" ? S.lp.noticeReview(pr, w.count, w.outside ?? 0) : S.lp.noticeUndelivered(pr, w.count, Math.max(1, Math.floor((now - w.since) / 60_000)));
       return { text, actions: ["comments"] };
+    }
+    // 独立审查（BTL-325）：没审成跳过了的说一声；要你定的给放行、再审一轮。
+    case "independent_review": {
+      const r = n.review;
+      if (r.state === "skipped") return { text: S.review.noticeSkipped(n.ticketKey, reviewReason(r, S)), actions: ["reviewAgain", "reviewAck", "open"] };
+      const text = r.reason !== null ? S.review.noticeFailed(n.ticketKey, reviewReason(r, S)) : r.outdated || r.must === 0 ? S.review.noticeNewCommit(n.ticketKey, r.round) : S.review.noticeOverLimit(n.ticketKey, r.round, r.must);
+      return { text, actions: ["reviewAllow", "reviewAgain", "open"] };
     }
     case "stack": return { text: stackNoticeText(n.stack, S), actions: n.target ? ["stacks", "open"] : ["stacks"] };
     // 总控替你答了（BTL-269 A2）：显示答案；可以改、打开那个 session、知道了。

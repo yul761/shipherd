@@ -7,7 +7,10 @@ import type { TicketPr } from "../db/ticket-prs-repo";
 import { WorkflowRepo } from "../db/workflow-repo";
 import { setLang } from "../i18n";
 import { memDb } from "../test-utils";
+import { IndependentReviewsRepo } from "../db/independent-reviews-repo";
 import type { BotReviewResult } from "./bot-review";
+import type { HeadState } from "./review-rules";
+import type { ReviewOutcome } from "./reviewer";
 import { BOT_REVIEW_WAIT_MS, NO_CI_GRACE_MS, splitBotRounds, WorkflowService } from "./workflow-service";
 
 afterEach(() => setLang("zh"));
@@ -50,9 +53,30 @@ function setup(o: { tickets?: Ticket[] } = {}) {
   const otherNames: string[] = [];
   /** 有一个 remote 没查出来，但另一个查到了名字的仓库。 */
   const partial = new Set<string>();
+  const reviewsRepo = new IndependentReviewsRepo(db);
+  /** 独立审查的假审查者（BTL-325）：默认这个 ticket 没有改动，不用审。auto 关着时由测试调 finish。 */
+  const review = {
+    head: { sha: "h1", dirty: false, changed: false } as HeadState,
+    heads: new Map<number, HeadState>(),
+    busy: false,
+    calls: [] as { key: string; repoId: number; sha: string }[],
+    outcome: { kind: "done", result: { summary: "ok", findings: [], model: "opus" } } as ReviewOutcome,
+    gate: null as Promise<void> | null,
+  };
   const mk = () =>
     new WorkflowService({
       repo,
+      reviews: {
+        repo: reviewsRepo,
+        head: async (_t, r) => review.heads.get(r.id) ?? review.head,
+        sha: async (_t, r) => (review.heads.get(r.id) ?? review.head).sha,
+        busy: () => review.busy,
+        run: async (tk, r, sha) => {
+          review.calls.push({ key: tk.key, repoId: r.id, sha });
+          if (review.gate) await review.gate;
+          return review.outcome;
+        },
+      },
       tickets: { get: (k) => tickets.find((t) => t.key === k) ?? null, list: () => tickets },
       featureName: (id) => (id === 4 ? "4.3.0" : null),
       productsOf: (slug) => (slug === "o/a" ? [{ id: 9, name: "Shipherd" }] : []),
@@ -90,7 +114,7 @@ function setup(o: { tickets?: Ticket[] } = {}) {
       missingEvidence: () => dod.missing,
     });
   return {
-    lookups, changes, dod, db, repo, tickets, prs, events, sent, queued, sessions, bot, counts, mk,
+    lookups, changes, dod, db, repo, review, reviewsRepo, tickets, prs, events, sent, queued, sessions, bot, counts, mk,
     svc: mk(),
     tick: (ms: number) => (now += ms),
     now: () => now,
@@ -114,11 +138,11 @@ describe("WorkflowService: layers", () => {
     const t = setup();
     expect(t.svc.effective("X-1")).toMatchObject({ scope: { kind: "default" }, label: "" });
     const v = t.svc.view("X-1");
-    expect(v.steps.map((x) => x.id)).toEqual(["implement", "self_review", "open_pr", "ci_green", "bot_review", "address_comments", "human_review"]);
+    expect(v.steps.map((x) => x.id)).toEqual(["implement", "self_review", "independent_review", "open_pr", "ci_green", "bot_review", "address_comments", "human_review"]);
     expect(v.source).toEqual({ scope: { kind: "default" }, label: "" });
     expect(v.current).toBe("implement");
     await t.svc.evaluate("X-1");
-    expect(t.queued.get("workflow:X-1")?.body).toContain("第 1/7 步「写代码」");
+    expect(t.queued.get("workflow:X-1")?.body).toContain("第 1/8 步「写代码」");
     expect(t.svc.guideLines("X-1")[0]).toContain("默认流程");
     const guide = t.svc.guideLines("X-1").join("\n");
     expect(guide).toContain("等用户或总控来合");
@@ -602,17 +626,17 @@ describe("WorkflowService: review fixes (BTL-273)", () => {
   const coordMerge = { id: "merge", mergeBy: "coordinator" };
   const queuedNotice = (t: ReturnType<typeof setup>) => [...t.queued.entries()].filter(([ref]) => ref.includes("X-1"));
 
-  it("the stack's own PR opening uses the hook's judgment: blocked before the self-review, draft when the workflow wants one (review 11)", () => {
+  it("the stack's own PR opening uses the hook's judgment: blocked before the self-review, draft when the workflow wants one (review 11)", async () => {
     const t = setup();
     t.svc.setLayer({ kind: "global" }, { steps: ["implement", "self_review", { id: "open_pr", draft: true }, "merge"] });
-    expect(t.svc.prOpenMode({ ticketKey: "X-1" })).toEqual({ mode: "blocked", reason: expect.stringContaining("「自我 review」") });
+    expect(await t.svc.prOpenMode({ ticketKey: "X-1" })).toEqual({ mode: "blocked", reason: expect.stringContaining("「自我 review」") });
     t.svc.markStep("X-1", "self_review", null);
-    expect(t.svc.prOpenMode({ ticketKey: "X-1" })).toEqual({ mode: "draft" });
+    expect(await t.svc.prOpenMode({ ticketKey: "X-1" })).toEqual({ mode: "draft" });
     t.svc.setLayer({ kind: "global" }, { steps: ["implement", "open_pr", "merge"] });
-    expect(t.svc.prOpenMode({ ticketKey: "X-1" })).toEqual({ mode: "open" });
+    expect(await t.svc.prOpenMode({ ticketKey: "X-1" })).toEqual({ mode: "open" });
     // 清掉以后是默认流程：自审标过了，照常开
     t.svc.setLayer({ kind: "global" }, null);
-    expect(t.svc.prOpenMode({ ticketKey: "X-1" })).toEqual({ mode: "open" });
+    expect(await t.svc.prOpenMode({ ticketKey: "X-1" })).toEqual({ mode: "open" });
   });
 
   it("a finished ticket gets no more reminders: a queued one is withdrawn, and evaluateAll / layer changes skip it", async () => {
@@ -1200,18 +1224,18 @@ describe("WorkflowService: the default workflow on upgrade and without a GitHub 
 describe("WorkflowService: when the repo or a layer can't be read (BTL-324)", () => {
   const draftFlow = { steps: ["implement", "self_review", { id: "open_pr", draft: true }, "ci_green"] };
 
-  it("a repo that can't be identified right now follows the full default workflow, not the one without a remote", () => {
+  it("a repo that can't be identified right now follows the full default workflow, not the one without a remote", async () => {
     const t = setup();
     t.unread.add("/r/a");
-    expect(t.svc.view("X-1").steps).toHaveLength(7);
+    expect(t.svc.view("X-1").steps).toHaveLength(8);
     expect(t.svc.prCreate({ ticketKey: "X-1", draft: false })).toContain("「自我 review」");
-    expect(t.svc.prOpenMode({ ticketKey: "X-1" })).toMatchObject({ mode: "blocked" });
+    expect(await t.svc.prOpenMode({ ticketKey: "X-1" })).toMatchObject({ mode: "blocked" });
     t.svc.markStep("X-1", "self_review", null);
     // 没有任何仓库、产品层：不会漏掉什么，自审过了就能开
-    expect(t.svc.prOpenMode({ ticketKey: "X-1" })).toEqual({ mode: "open" });
+    expect(await t.svc.prOpenMode({ ticketKey: "X-1" })).toEqual({ mode: "open" });
   });
 
-  it("holds the PR while a repo or product workflow may be hidden, then applies it", () => {
+  it("holds the PR while a repo or product workflow may be hidden, then applies it", async () => {
     for (const scope of [{ kind: "repo", slug: "o/a" }, { kind: "product", productId: 9 }] as const) {
       const t = setup();
       t.svc.markStep("X-1", "self_review", null);
@@ -1219,9 +1243,9 @@ describe("WorkflowService: when the repo or a layer can't be read (BTL-324)", ()
       t.svc.setLayer(scope, draftFlow);
       t.unread.add("/r/a");
       expect(t.svc.prCreate({ ticketKey: "X-1", draft: false }), scope.kind).toContain("/r/a");
-      expect(t.svc.prOpenMode({ ticketKey: "X-1" })).toMatchObject({ mode: "blocked" });
+      expect(await t.svc.prOpenMode({ ticketKey: "X-1" })).toMatchObject({ mode: "blocked" });
       t.unread.clear();
-      expect(t.svc.prOpenMode({ ticketKey: "X-1" })).toEqual({ mode: "draft" });
+      expect(await t.svc.prOpenMode({ ticketKey: "X-1" })).toEqual({ mode: "draft" });
     }
   });
 
@@ -1235,7 +1259,7 @@ describe("WorkflowService: when the repo or a layer can't be read (BTL-324)", ()
     expect(t.queued.get("workflow:X-1")?.body).toContain("1/2");
   });
 
-  it("a layer whose content can't be read holds the PR instead of falling back to the layer above", () => {
+  it("a layer whose content can't be read holds the PR instead of falling back to the layer above", async () => {
     const scopes = [{ kind: "global" }, { kind: "product", productId: 9 }, { kind: "repo", slug: "o/a" }, { kind: "feature", featureId: 4 }, { kind: "ticket", ticketKey: "X-1" }] as const;
     for (const scope of scopes) {
       const t = setup();
@@ -1245,19 +1269,21 @@ describe("WorkflowService: when the repo or a layer can't be read (BTL-324)", ()
       expect(t.svc.prCreate({ ticketKey: "X-1", draft: true }), scope.kind).toContain("读不出");
       // 重新设一份就好了
       t.svc.setLayer(scope, draftFlow);
-      expect(t.svc.prOpenMode({ ticketKey: "X-1" }), scope.kind).toEqual({ mode: "draft" });
+      expect(await t.svc.prOpenMode({ ticketKey: "X-1" }), scope.kind).toEqual({ mode: "draft" });
     }
   });
 
-  it("answers the PR gate after one failed lookup, however many repos can't be read: each may take seconds and the gate allows late answers", () => {
+  it("answers the PR gate after one failed lookup, however many repos can't be read: each may take seconds and the gate allows late answers", async () => {
     for (const layered of [false, true]) {
       const t = setup({ tickets: [ticket("X-1", [repoRow(1, "X-1", "/r/a", "feature/X-1"), repoRow(2, "X-1", "/r/b", "feature/X-1")])] });
       if (layered) t.svc.setLayer({ kind: "repo", slug: "o/a" }, draftFlow);
+      // 设流程会在后台判断一次，先等它跑完，别算进下面的次数。
+      await t.svc.evaluate("X-1");
       t.unread.add("/r/a").add("/r/b");
       for (const ask of [() => t.svc.prCreate({ ticketKey: "X-1", draft: false }), () => t.svc.prOpenMode({ ticketKey: "X-1" })]) {
         t.lookups.length = 0;
-        expect(ask()).not.toBeNull();
-        expect(t.lookups.length).toBe(ask.toString().includes("prOpenMode") && !layered ? 2 : 1);
+        expect(await ask()).not.toBeNull();
+        expect(t.lookups.length).toBe(1);
       }
     }
   });
@@ -1278,7 +1304,7 @@ describe("WorkflowService: when the repo or a layer can't be read (BTL-324)", ()
       if (off) t.unread.add("/r/a");
       else t.unread.clear();
       await t.svc.evaluate("X-1");
-      expect(t.queued.get("workflow:X-1")?.body).toContain("1/7");
+      expect(t.queued.get("workflow:X-1")?.body).toContain("1/8");
     }
     expect(t.sent).toHaveLength(sent);
 
@@ -1300,6 +1326,7 @@ describe("WorkflowService: when the repo or a layer can't be read (BTL-324)", ()
     await t.svc.evaluate("X-1");
     expect(t.sent).toHaveLength(1);
     t.svc.markStep("X-1", "self_review", null);
+    await t.svc.evaluate("X-1");
     expect(t.svc.prCreate({ ticketKey: "X-1", draft: false })).toBeNull();
     t.svc.setLayer({ kind: "repo", slug: "o/a" }, draftFlow);
     expect(t.svc.prCreate({ ticketKey: "X-1", draft: false })).toContain("/r/a");

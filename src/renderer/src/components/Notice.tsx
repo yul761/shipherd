@@ -18,6 +18,7 @@ export function Notice({ notice: n, now, onOpen, onGo }: { notice: NowNotice; no
   // 权限确认（第 1 层补的 approval）的按钮叫「去看看」，落到那个 session 的终端。
   const label: Record<NoticeAction, string> = { correct: S.noticeBehalfCorrect, health: S.noticeHealth, open: n.kind === "approval" ? S.hm.act.look : S.noticeOpen, resend: S.noticeResend, comments: S.lp.noticeOpen, stacks: S.sk.noticeOpen, undo: S.noticeUndo, dismiss: S.noticeDismiss,
     flowApply: S.infoflow.apply, flowReject: S.infoflow.reject, flowRetry: S.infoflow.retry, flowAccept: S.infoflow.accept,
+    reviewAllow: S.review.allow, reviewAgain: S.review.again, reviewAck: S.noticeDismiss,
   };
   // 重发的结果（CI 结果未能送达）：送到了提醒会在下一次刷新时消失，没送到写上为什么。
   const [result, setResult] = useState<string | null>(null);
@@ -44,6 +45,12 @@ export function Notice({ notice: n, now, onOpen, onGo }: { notice: NowNotice; no
     if ((n.kind === "limit_blocked" || n.kind === "model_switched") && a !== "health") {
       if (a === "open") onOpen(n.target);
       else for (const id of n.kind === "limit_blocked" ? n.sessionIds : [n.sessionId]) void api.dismissSessionLimit(id).catch(reportError);
+      return;
+    }
+    if (n.kind === "independent_review") {
+      if (a === "open" || n.review.id === null) return onOpen(n.target);
+      setResult(null);
+      void api.reviewDecide(n.ticketKey, n.review.id, a === "reviewAgain" ? "again" : "allow").then((r) => r.ok || setResult(r.message), reportError);
       return;
     }
     if (a === "health") onGo({ page: "settings", section: "health" });

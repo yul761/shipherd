@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { IndependentReviewView } from "../../shared/independent-review";
 import type { NowNotice } from "../../shared/types";
 import { S, STRINGS } from "./strings";
 import { availabilityRows, ciReasonText, limitLine, noticeText, openCommentsNotice, resetClock } from "./availability-view";
@@ -173,5 +174,26 @@ describe("info flow notices (BTL-272)", () => {
     expect(noticeText({ ...c, dropped: 4 }, STRINGS.zh, now).text).toContain("已经有 4 轮等太久、不再处理了");
     expect(noticeText({ ...c, dropped: 4 }, STRINGS.en, now).text).toContain("4 rounds waited too long and were dropped");
     expect(noticeText({ ...c, dropped: 1 }, STRINGS.en, now).text).toContain("1 round waited too long and was dropped");
+  });
+});
+
+describe("independent review notices (BTL-325)", () => {
+  const review: IndependentReviewView = { repoId: 1, repo: "a", state: "needs_user", id: 9, sha: "abcdef1234", outdated: false, round: 3, maxRounds: 3, must: 2, should: 1, summary: "", findings: [], model: null, reason: null, detail: null, decision: null, at: 5 };
+  const base = { kind: "independent_review", ticketKey: "BTL-9", title: null, target: { page: "ticket", key: "BTL-9", sessionId: null } } as const;
+
+  it("over the limit: says how many rounds and must-fix items, and offers to let it through or go again", () => {
+    for (const L of [STRINGS.zh, STRINGS.en]) {
+      expect(noticeText({ ...base, review }, L, 0)).toEqual({ text: L.review.noticeOverLimit("BTL-9", 3, 2), actions: ["reviewAllow", "reviewAgain", "open"] });
+      // 审满以后又有新提交：上一份的「必须修」可能已经改了，不拿它说事。
+      expect(noticeText({ ...base, review: { ...review, outdated: true } }, L, 0)?.text).toBe(L.review.noticeNewCommit("BTL-9", 3));
+    }
+  });
+
+  it("could not run: gives the reason; a skipped one only needs an OK", () => {
+    const failed = { ...review, round: 0, must: 0, reason: "timeout" } as IndependentReviewView;
+    for (const L of [STRINGS.zh, STRINGS.en]) {
+      expect(noticeText({ ...base, review: failed }, L, 0)).toEqual({ text: L.review.noticeFailed("BTL-9", L.review.reason.timeout), actions: ["reviewAllow", "reviewAgain", "open"] });
+      expect(noticeText({ ...base, review: { ...failed, state: "skipped" } }, L, 0)).toEqual({ text: L.review.noticeSkipped("BTL-9", L.review.reason.timeout), actions: ["reviewAgain", "reviewAck", "open"] });
+    }
   });
 });

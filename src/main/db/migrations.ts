@@ -2017,4 +2017,28 @@ export const MIGRATIONS: string[] = [
   "CREATE INDEX pr_evidence_ticket ON pr_evidence (ticket_key)",
   // BTL-324：评论是仓库外的人写的（或者查不到身份），不自动送进 session。升级前的条目是 0，照旧。
   addColumns("pr_comment_items", ["outsider INTEGER NOT NULL DEFAULT 0"]),
+  // 80（BTL-325）：独立审查。一行是对一个 ticket 的一个仓库、一个提交（head_sha，读不出来为 ''）的一次审查；
+  // 同一个 ticket 的同一个仓库同时只有一份在跑。
+  `
+  CREATE TABLE independent_reviews (
+    id INTEGER PRIMARY KEY,
+    ticket_key TEXT NOT NULL,
+    repo_id INTEGER NOT NULL,
+    head_sha TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('running','done','failed')),
+    must_count INTEGER NOT NULL DEFAULT 0,
+    should_count INTEGER NOT NULL DEFAULT 0,
+    summary TEXT NOT NULL DEFAULT '',
+    findings TEXT NOT NULL DEFAULT '[]',
+    model TEXT,
+    reason TEXT,
+    detail TEXT,
+    started_at INTEGER NOT NULL,
+    finished_at INTEGER,
+    decision TEXT CHECK (decision IN ('allow','again')),
+    decided_at INTEGER
+  );
+  CREATE INDEX independent_reviews_ticket ON independent_reviews (ticket_key, repo_id);
+  CREATE UNIQUE INDEX independent_reviews_running ON independent_reviews (ticket_key, repo_id) WHERE status = 'running';
+  `,
 ];

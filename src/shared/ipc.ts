@@ -175,6 +175,8 @@ export const IPC = {
   workflowSet: "workflow:set",
   workflowTicket: "workflow:ticket",
   workflowFeature: "workflow:feature",
+  /** 独立审查（BTL-325）：用户放行或者再审一轮。 */
+  workflowReviewDecide: "workflow:reviewDecide",
   // 手机桥（BTL-302）：设置页的状态（读）、开关、中转地址、配对（返回二维码内容）、取消配对、解除配对。状态变化经 stateChanged 推。
   mobileView: "mobile:view",
   mobileSetEnabled: "mobile:setEnabled",
@@ -214,7 +216,7 @@ export const INVOKE_CHANNELS: readonly string[] = [
   IPC.feedbackOpen, IPC.feedbackDiagPreview, IPC.feedbackDiagSave,
   IPC.messagesDeliverNow,
   IPC.infoflowAct,
-  IPC.workflowState, IPC.workflowSet, IPC.workflowTicket, IPC.workflowFeature,
+  IPC.workflowState, IPC.workflowSet, IPC.workflowTicket, IPC.workflowFeature, IPC.workflowReviewDecide,
   IPC.mobileView, IPC.mobileSetEnabled, IPC.mobileSetRelay, IPC.mobilePair, IPC.mobileCancelPair, IPC.mobileUnpair,
 ];
 /** 渲染进程 → 主进程，单向高频（键盘输入、尺寸变化）。 */

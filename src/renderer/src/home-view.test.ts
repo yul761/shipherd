@@ -268,6 +268,8 @@ describe("cardKey", () => {
       item(answer({ askId: null, sessionId: "s2" })), item(answer({ askId: null, sessionId: "s3" })),
       item({ owner: "you", kind: "shipherd", notice: { kind: "flow_proposal", actionId: 1 } as never }, { ticketKey: null }),
       item({ owner: "you", kind: "shipherd", notice: { kind: "flow_proposal", actionId: 2 } as never }, { ticketKey: null }),
+      item({ owner: "you", kind: "shipherd", notice: { kind: "independent_review", ticketKey: "T-1", review: { id: 1, repoId: 1 } } as never }),
+      item({ owner: "you", kind: "shipherd", notice: { kind: "independent_review", ticketKey: "T-1", review: { id: 2, repoId: 2 } } as never }),
       item(stuck("s4")), item(stuck("s5")),
       item(merge, { pr }), item(merge, { pr: { ...pr, number: 13 } }),
     ].map(cardKey);

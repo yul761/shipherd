@@ -1,3 +1,4 @@
+import type { ReviewFailReason, ReviewState } from "../../shared/independent-review";
 import { TERM_HOST_LOST_EXIT, TERM_OPEN_FAILED_EXIT } from "../../shared/term-port";
 import type { SettingsTabId } from "../../shared/settings-layout";
 import type { BridgeLink, BridgeProblem } from "../../shared/mobile-bridge";
@@ -290,6 +291,9 @@ const ZH = {
       ci_undelivered: "CI 结论没送到 session",
       commentsReview: (n: number, outside: number) => `有 ${n} 条评论等你看${outside > 0 ? `，其中 ${outside} 条来自仓库外的人` : ""}`,
       commentsUndelivered: (n: number) => `有 ${n} 条评论没送到 session`,
+      reviewOverLimit: "独立审查审满了轮数，等你定",
+      reviewFailed: "独立审查没审成，等你定",
+      reviewSkipped: "独立审查没审成，跳过了",
       stackConflict: "栈里有冲突没交给 session",
       stackStuck: "栈的 rebase 卡住了",
       stackConfirm: "栈的 rebase 等你确认",
@@ -1243,8 +1247,32 @@ const ZH = {
     why: { stopped: "session 停了很久没人接", quiet: "session 开着，很久没动静", no_session: "进行中，但没有开着的 session" },
     sinceAt: (at: string) => `最后动静 ${at}`,
   },
+  /** 独立审查（BTL-325）。 */
+  review: {
+    title: "独立审查",
+    state: { running: "正在审", due: "等着审", dirty: "有没提交的改动，提交后再审", passed: "过了", must_fix: "有必须修的，等 session 改", skipped: "没审成，跳过了", needs_user: "等你定" } as Record<ReviewState, string>,
+    commit: (sha: string) => `提交 ${sha}`,
+    round: (n: number, max: number) => `第 ${n}/${max} 轮`,
+    counts: (must: number, should: number) => `必须修 ${must} 条，建议 ${should} 条`,
+    outdated: "后面又有新提交，没再审",
+    allowed: "你放行的",
+    must: "必须修",
+    should: "建议",
+    showFindings: "看看审出了什么",
+    fix: (how: string) => `怎么改：${how}`,
+    allow: "放行",
+    again: "再审一轮",
+    reason: {
+      limit: "Claude 额度用完了", memory: "内存不够，开不了审查者", timeout: "审得太久，超时了", no_claude: "找不到 claude", git: "读不出这个分支的改动", bad_output: "审查者的回答读不懂", error: "审查者出错了",
+    } as Record<ReviewFailReason, string>,
+    withDetail: (why: string, detail: string) => `${why}（${detail}）`,
+    noticeNewCommit: (key: string, rounds: number) => `${key} 独立审查审了 ${rounds} 轮，之后又有新提交，还没审。放行就能开 PR，也可以再审一轮。`,
+    noticeOverLimit: (key: string, rounds: number, must: number) => `${key} 独立审查审了 ${rounds} 轮，还有 ${must} 条必须修的。放行就能开 PR，也可以再审一轮。`,
+    noticeFailed: (key: string, why: string) => `${key} 的独立审查没审成：${why}。放行就能往下走，也可以再审一轮。`,
+    noticeSkipped: (key: string, why: string) => `${key} 的独立审查没审成，先跳过了：${why}。`,
+  },
   workflow: {
-    intro: "给 ticket 定一套做法。每做完一步，Shipherd 会提醒 session 下一步；开 PR、合并的顺序不对会被拦住。下面的层覆盖上面的层，都没设就按默认流程：写代码、自我 review、开 PR、CI 过、bot review、改完评论，然后等你看；你自己合，或者告诉总控可以合了，由总控合。",
+    intro: "给 ticket 定一套做法。每做完一步，Shipherd 会提醒 session 下一步；开 PR、合并的顺序不对会被拦住。下面的层覆盖上面的层，都没设就按默认流程：写代码、自我 review、独立审查、开 PR、CI 过、bot review、改完评论，然后等你看；你自己合，或者告诉总控可以合了，由总控合。",
     askClaude: "用 Claude 设置",
     askClaudeHint: "打开全局总控，用一句话说你想怎么做，它会帮你设好",
     prefill: "帮我设一下 ticket 的工作流程：",
@@ -1264,7 +1292,7 @@ const ZH = {
     presetName: { fast: "快速", strict: "严格" } as Record<WorkflowPresetId, string>,
     custom: "自定义",
     steps: {
-      implement: "写代码", self_review: "自我 review", open_pr: "开 PR", ci_green: "CI 通过",
+      implement: "写代码", self_review: "自我 review", independent_review: "独立审查", open_pr: "开 PR", ci_green: "CI 通过",
       bot_review: "bot review", address_comments: "处理意见", re_review: "再请 review", human_review: "人工 review", merge: "合并",
     } as Record<WorkflowStepId, string>,
     addStep: "加一步：",

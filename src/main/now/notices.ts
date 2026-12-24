@@ -1,5 +1,6 @@
 import type { AvailabilityView } from "../../shared/availability";
 import type { CiUndelivered, NowNotice } from "../../shared/types";
+import type { IndependentReviewView } from "../../shared/independent-review";
 import type { CommentsWaiting } from "../../shared/loop";
 import type { StackNoticeInfo } from "../../shared/stacks";
 
@@ -24,6 +25,11 @@ export function commentNotices(list: CommentsWaiting[], title: (ticketKey: strin
   return list.map((w) => ({ kind: "comments_waiting" as const, waiting: w, title: title(w.ticketKey), target: { page: "ticket" as const, key: w.ticketKey, sessionId: null } }));
 }
 
+/** 独立审查等你定的、没审成跳过了的（BTL-325）：点开去 ticket。 */
+export function reviewNotices(list: (IndependentReviewView & { ticketKey: string })[], title: (ticketKey: string) => string | null): NowNotice[] {
+  return list.map(({ ticketKey, ...review }) => ({ kind: "independent_review" as const, ticketKey, review, title: title(ticketKey), target: { page: "ticket" as const, key: ticketKey, sessionId: null } }));
+}
+
 /** 栈的提醒（工作流 K）：有 ticket 的层带上「打开 ticket」。 */
 export function stackNotices(list: StackNoticeInfo[]): NowNotice[] {
   return list.map((n) => ({ kind: "stack" as const, stack: n, target: n.ticketKey ? { page: "ticket" as const, key: n.ticketKey, sessionId: null } : null }));
@@ -42,8 +48,10 @@ export interface NoticeSources {
   behalf: NowNotice[];
   /** 信息流转（BTL-272）：要你点头的、已同步的、没处理完的、到了每天上限的。 */
   infoflow: NowNotice[];
+  /** 独立审查（BTL-325）：超过上限、没审成的。 */
+  review: NowNotice[];
 }
-const NOTICE_ORDER: readonly (keyof NoticeSources)[] = ["built", "ci", "comments", "stack", "behalf", "infoflow"];
+const NOTICE_ORDER: readonly (keyof NoticeSources)[] = ["built", "ci", "comments", "stack", "review", "behalf", "infoflow"];
 export function collectNotices(s: NoticeSources): NowNotice[] {
   return NOTICE_ORDER.flatMap((k) => s[k]);
 }
