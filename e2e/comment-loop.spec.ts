@@ -53,7 +53,7 @@ test("a Copilot comment reaches the session, and after the push it is replied to
   // watcher 每 15 秒一轮：先从分支找到 PR，下一轮读它、拉评论、送进 session。
   await expect.poll(() => terminalText(page), { timeout: 90_000 }).toContain("Prefer a const here.");
   expect(await terminalText(page)).toContain("src/a.ts:3");
-  await openTicketTab(page, "pr");
+  await openTicketTab(page, "overview");
   await expect(page.getByTestId("comment-row").getByTestId("comment-state")).toContainText(S.lp.state.delivered);
 
   // session「push 了」：新的 head，评论位置过时。下一轮核对：已处理，回复并 resolve。

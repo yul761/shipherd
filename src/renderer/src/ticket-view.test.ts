@@ -26,7 +26,7 @@ describe("mainActions", () => {
   });
   it("unattended reads canSend from the turn", () => {
     const u = (canSend: boolean, why: "ci_failing" | "agent_stopped" = "ci_failing"): Turn => ({ owner: "you", kind: "unattended", why, canSend, sessionId: null });
-    expect(mainActions(u(true), { hasPr: true, canFix: false }, S).map((a) => [a.id, a.primary, a.goTab])).toEqual([["send", true, undefined], ["pr_details", false, "pr"]]);
+    expect(mainActions(u(true), { hasPr: true, canFix: false }, S).map((a) => [a.id, a.primary, a.goTab])).toEqual([["send", true, undefined], ["pr_details", false, undefined]]);
     expect(ids(u(false))).toEqual(["pr_details"]);
     expect(mainActions(u(false, "agent_stopped"), { hasPr: true, canFix: false }, S)).toEqual([{ id: "look", label: "去看看", primary: true, goTab: "terminal" }]);
   });
@@ -141,17 +141,17 @@ describe("terminalLanding", () => {
 describe("ticketLanding", () => {
   const sessions = [sess("s1", { termId: "t1" }), sess("s2")];
   it("lands by the card's own turn: a PR waiting to be merged stays on the overview, even if the ticket's session is stuck", () => {
-    expect(ticketLanding({ owner: "you", kind: "merge", risk: null }, sessions, ["t1"])).toEqual({ tab: "overview", terminal: null, conversation: null });
+    expect(ticketLanding({ owner: "you", kind: "merge", risk: null }, sessions, ["t1"])).toEqual({ tab: "overview", terminal: null, conversation: null, pr: false });
   });
   it("a failing-CI card lands on PR details; a stopped agent on the terminal of its own session", () => {
-    expect(ticketLanding({ owner: "you", kind: "unattended", why: "ci_failing", canSend: true, sessionId: "s1" }, sessions, ["t1"])).toEqual({ tab: "pr", terminal: null, conversation: null });
-    expect(ticketLanding({ owner: "you", kind: "unattended", why: "agent_stopped", canSend: false, sessionId: "s1" }, sessions, ["t1"])).toEqual({ tab: "terminal", terminal: { activate: "t1" }, conversation: null });
-    expect(ticketLanding({ owner: "you", kind: "unattended", why: "agent_stopped", canSend: false, sessionId: "s2" }, sessions, ["t1"])).toEqual({ tab: "terminal", terminal: { open: "s2" }, conversation: null });
+    expect(ticketLanding({ owner: "you", kind: "unattended", why: "ci_failing", canSend: true, sessionId: "s1" }, sessions, ["t1"])).toEqual({ tab: "overview", terminal: null, conversation: null, pr: true });
+    expect(ticketLanding({ owner: "you", kind: "unattended", why: "agent_stopped", canSend: false, sessionId: "s1" }, sessions, ["t1"])).toEqual({ tab: "terminal", terminal: { activate: "t1" }, conversation: null, pr: false });
+    expect(ticketLanding({ owner: "you", kind: "unattended", why: "agent_stopped", canSend: false, sessionId: "s2" }, sessions, ["t1"])).toEqual({ tab: "terminal", terminal: { open: "s2" }, conversation: null, pr: false });
   });
   it("a stuck or answer card lands on the conversation of its own session and leaves the terminals alone", () => {
-    expect(ticketLanding({ owner: "you", kind: "stuck", source: "silent", detail: null, sessionId: "s2" }, sessions, ["t1"])).toEqual({ tab: "conversation", terminal: null, conversation: "s2" });
-    expect(ticketLanding({ owner: "you", kind: "answer", question: "q", options: [], askId: null, sessionId: "s2" }, sessions, ["t1"])).toEqual({ tab: "conversation", terminal: null, conversation: "s2" });
-    expect(ticketLanding({ owner: "you", kind: "answer", question: "q", options: [], askId: null, sessionId: "s1" }, sessions, ["t1"])).toEqual({ tab: "conversation", terminal: null, conversation: "s1" });
+    expect(ticketLanding({ owner: "you", kind: "stuck", source: "silent", detail: null, sessionId: "s2" }, sessions, ["t1"])).toEqual({ tab: "conversation", terminal: null, conversation: "s2", pr: false });
+    expect(ticketLanding({ owner: "you", kind: "answer", question: "q", options: [], askId: null, sessionId: "s2" }, sessions, ["t1"])).toEqual({ tab: "conversation", terminal: null, conversation: "s2", pr: false });
+    expect(ticketLanding({ owner: "you", kind: "answer", question: "q", options: [], askId: null, sessionId: "s1" }, sessions, ["t1"])).toEqual({ tab: "conversation", terminal: null, conversation: "s1", pr: false });
   });
 });
 

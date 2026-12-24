@@ -200,8 +200,9 @@ button.link { border: none; background: transparent; padding: 0; color: inherit;
 /* ticket「终端」页签：仓库条、session 条贴边（自带边距和分隔线），下面终端占满；内容超出时整个页签滚动，各条不被压扁。 */
 .page-tabs-panel.tab-panel-terminal { display: flex; flex-direction: column; padding: 0; }
 .tab-panel-terminal > * { flex-shrink: 0; }
-/* ticket「PR 详情」页签：阶段、CI · review · 风险 · 就绪、未处理的评论上下排。 */
+/* ticket 概况页的 PR 一节：阶段、CI · review · 风险 · 就绪、未处理的评论上下排。 */
 .ticket-pr section + section { margin-top: 12px; }
+.ticket-pr-summary { font-weight: normal; }
 .terminal-wrap { flex: 1; min-width: 0; flex-direction: column; background: #000; overflow: clip; }
 /* Chromium 默认会把 ，。（ 等标点量窄，实际却占满一格，后面的字和拼音框就错位；space-all 让它们按整格量。 */
 .terminal { flex: 1; min-height: 0; padding: 4px; text-spacing-trim: space-all; }
@@ -335,9 +336,9 @@ button.link { border: none; background: transparent; padding: 0; color: inherit;
 .day-list { margin: 4px 0 10px; padding-left: 20px; }
 textarea { font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; width: 100%; resize: vertical; }
 .mono { font-family: Menlo, Consolas, "Cascadia Mono", monospace; font-size: 12px; }
-/* ticket「记录」页签：交接记录、记忆两个小节并排，窄了改成上下。 */
-.ticket-log { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
-@media (max-width: 900px) { .ticket-log { grid-template-columns: 1fr; } }
+/* ticket 概况页自上而下摆；最下面的「记录」里状态记录、记忆也上下排。 */
+.ticket-overview { display: flex; flex-direction: column; gap: 14px; }
+.ticket-log { display: flex; flex-direction: column; gap: 12px; }
 .handoff-entry { padding: 8px 0; border-top: 1px solid var(--border); }
 .raw { white-space: pre-wrap; font-size: 12px; background: var(--panel); padding: 8px; border-radius: 6px; }
 .settings-section { margin-top: 24px; display: flex; flex-direction: column; gap: 12px; max-width: 760px; }
@@ -388,7 +389,7 @@ p.inbox-reports { margin: 2px 0; }
 .messages-box { margin-top: 12px; }
 .messages-box > summary { cursor: pointer; color: var(--muted); }
 
-/* PR 阶段（ticket 页「PR 详情」的「阶段」小节）：边框和底色用 --ok / --accent / --danger，字用 --stage-*（浅色更深，styles-contrast.test.ts 查对比度）。 */
+/* PR 阶段（ticket 概况页 PR 一节的「阶段」小节）：边框和底色用 --ok / --accent / --danger，字用 --stage-*（浅色更深，styles-contrast.test.ts 查对比度）。 */
 .pr-stages { display: flex; flex-direction: column; gap: 10px; }
 .pr-steps { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .pr-repo-name { font-weight: 600; margin-right: 4px; }

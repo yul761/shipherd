@@ -29,7 +29,7 @@ const stages = (rows: PrStagesView[]): PrStagesTicket => ({ ticketKey: "BTL-1", 
 const props = (o: Partial<TicketHomeProps> = {}): TicketHomeProps => ({
   ticket, row: mkRow(), canFix: false, notice: null, answered: {}, busy: false,
   glance: { rootSessionId: "s", lastSaid: { text: "测试都过了", at: 1 }, context: { tokens: 148000, threshold: 150000 } },
-  stages: stages([stageRow]), onGoTab: noop, onOpenPr: noop, onSend: noop, onFix: noop, onAsk: noop,
+  stages: stages([stageRow]), onGoTab: noop, onOpenPr: noop, onSend: noop, onFix: noop, onAsk: noop, onShowPr: noop,
   status: { latest: null, running: false, message: null, onRun: noop }, ...o,
 });
 const handoff = (o: Partial<HandoffRecord> = {}): HandoffRecord => ({
@@ -70,16 +70,16 @@ describe("TicketHome", () => {
     expect(h).toContain("feat/btl-1");
     expect(h).toContain("148k / 150k");
     expect(h).toContain("快要换新了（对话不会丢）");
-    expect(h).toContain("6 个阶段走完 5 个");
+    // PR 走到哪归下面的 PR 一节，这里不再说。
+    expect(h).not.toContain("6 个阶段走完 5 个");
     expect(h).toContain("看完整对话");
   });
-  it("PR stages and context tokens sit in a 「细节」 fold that starts collapsed; the branch stays visible (BTL-244)", () => {
+  it("context tokens sit in a 「细节」 fold that starts collapsed; the branch stays visible (BTL-244)", () => {
     const h = html();
     expect(h).toContain(S.lay.homeDetails);
     expect(h).toContain('aria-expanded="false"');
     expect(h).toContain("feat/btl-1");
     expect(h).not.toContain("148k / 150k");
-    expect(h).not.toContain("6 个阶段走完 5 个");
     setCollapsed("ticket-home-details:BTL-1", false, true);
     expect(html()).toContain("148k / 150k");
     // 别的 ticket 还是收起的。
@@ -98,9 +98,9 @@ describe("TicketHome", () => {
     expect(S.lay.homeStatus).toBe("状态");
     expect(S.runHandoff).toBe("更新状态");
   });
-  it("no PR: says so without opening the fold and offers no PR button", () => {
+  it("no PR: offers no PR button and leaves 「还没开 PR」 to the PR section", () => {
     const h = html({ stages: stages([]), row: mkRow(), glance: null });
-    expect(h).toContain("还没开 PR");
+    expect(h).not.toContain("还没开 PR");
     expect(h).not.toContain(S.lay.homeDetails);
     expect(h).not.toContain("打开 PR");
   });

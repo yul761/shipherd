@@ -1,4 +1,5 @@
-// ticket 页的「概况」页签（UI 重做第 3 层，spec §5.3）：一句状态、主按钮、agent 最后说的那句话、「状态」（最新一份 handoff，BTL-244）、一小块基本信息。
+// ticket 概况页的上半部分（UI 重做第 3 层，spec §5.3）：一句状态、主按钮、agent 最后说的那句话、「状态」（最新一份 handoff，BTL-244）、一小块基本信息。
+// PR 走到哪归下面的 PR 一节（TicketPr），这里不说。
 // TicketHome 只吃数据；TicketHomeTab 是取数薄壳。
 import { TicketWorkflow } from "./WorkflowParts";
 import { useState, type ReactNode } from "react";
@@ -10,12 +11,13 @@ import { api } from "../api";
 import { reportError } from "../errors";
 import { outcomeMessage } from "../handoff-view";
 import { cardActions, type CardAction } from "../home-view";
+import { showPr } from "../pr-focus";
 import { usePrStages } from "../pr-stages-view";
 import type { TicketRow } from "../scope-view";
 import { ticketRows } from "../scope-view";
 import { S, type UiStrings } from "../strings";
 import { landingTab, type TicketTab } from "../ticket-tabs";
-import { clipSaid, contextLine, mainActions, prStageLine, prUrlOf, type MainAction } from "../ticket-view";
+import { clipSaid, contextLine, mainActions, prUrlOf, type MainAction } from "../ticket-view";
 import { turnSentence } from "../turn-text";
 import { GroupToggle } from "./HomeMore";
 import { RepoDialog } from "./RepoDialog";
@@ -46,6 +48,8 @@ export interface TicketHomeProps {
   /** 「状态」一节（最新一份 handoff 和「更新状态」）。 */
   status: TicketStatusProps;
   onGoTab: (t: TicketTab) => void;
+  /** 「看 PR 详情」：滚到下面的 PR 一节。 */
+  onShowPr: () => void;
   onOpenPr: (url: string) => void;
   onSend: () => void;
   onFix: () => void;
@@ -80,7 +84,7 @@ export async function runTicketAsk(
   }, s);
 }
 
-export function TicketHome({ ticket, row, glance, stages, canFix, notice, answered, busy, status, onGoTab, onOpenPr, onSend, onFix, onAsk, onStartSession, onAddRepo }: TicketHomeProps) {
+export function TicketHome({ ticket, row, glance, stages, canFix, notice, answered, busy, status, onGoTab, onShowPr, onOpenPr, onSend, onFix, onAsk, onStartSession, onAddRepo }: TicketHomeProps) {
   if (row === null) return <div className="ticket-home ticket-home-skeleton" aria-busy="true"><p className="muted">…</p></div>;
   const url = prUrlOf(row.item.pr, stages);
   const actions = mainActions(row.turn, { hasPr: url !== null, canFix }, S);
@@ -89,15 +93,12 @@ export function TicketHome({ ticket, row, glance, stages, canFix, notice, answer
       if (url !== null) onOpenPr(url);
     } else if (a.id === "send") onSend();
     else if (a.id === "fix") onFix();
+    else if (a.id === "pr_details") onShowPr();
     else if (a.goTab) onGoTab(a.goTab);
   };
   const prTag = row.item.pr === null ? "" : `#${row.item.pr.number} `;
   const branches = [...new Set(ticket.repos.map((r) => r.branch))].join(", ");
   const ctx = glance === null ? null : contextLine(glance.context, S);
-  // 还没开 PR 时直接说（和分支、PR 号一样不收起）；有 PR 时阶段进度收进「细节」（BTL-244）。
-  const prLine = stages === null ? null : prStageLine(stages, S);
-  const noPr = prLine === S.lay.noPrYet;
-  const stageLine = noPr ? null : prLine;
   // 一个 session 都没开过（隐藏的也算开过）：「最后一句」没有意义，换成开始的入口（BTL-249）。
   const neverStarted = ticket.sessions.length === 0 && (ticket.hiddenSessions ?? []).length === 0;
   const noRepo = ticket.repos.length === 0;
@@ -151,17 +152,15 @@ export function TicketHome({ ticket, row, glance, stages, canFix, notice, answer
       <TicketStatus {...status} />
       <section className="ticket-home-info">
         <h3>{S.lay.thisTicket}</h3>
-        {(branches !== "" || noPr) && (
+        {branches !== "" && (
           <dl className="kv">
-            {branches !== "" && <><dt>{S.lay.kvBranch}</dt><dd>{branches}</dd></>}
-            {noPr && <><dt>{S.lay.kvPr}</dt><dd>{S.lay.noPrYet}</dd></>}
+            <dt>{S.lay.kvBranch}</dt><dd>{branches}</dd>
           </dl>
         )}
-        {(stageLine !== null || ctx !== null) && (
+        {ctx !== null && (
           <DetailsFold ticketKey={ticket.key}>
             <dl className="kv">
-              {stageLine !== null && <><dt>{S.lay.kvPr}</dt><dd>{stageLine}</dd></>}
-              {ctx !== null && <><dt>{S.lay.kvContext}</dt><dd>{ctx.text}{ctx.nearRefresh && <span className="muted"> · {S.lay.ctxNear}</span>}</dd></>}
+              <dt>{S.lay.kvContext}</dt><dd>{ctx.text}{ctx.nearRefresh && <span className="muted"> · {S.lay.ctxNear}</span>}</dd>
             </dl>
           </DetailsFold>
         )}
@@ -170,7 +169,7 @@ export function TicketHome({ ticket, row, glance, stages, canFix, notice, answer
   );
 }
 
-/** 「细节」：PR 阶段和上下文 token，默认收起，按 ticket 记住开合（BTL-244）。 */
+/** 「细节」：上下文 token，默认收起，按 ticket 记住开合（BTL-244）。 */
 function DetailsFold({ ticketKey, children }: { ticketKey: string; children: ReactNode }) {
   const [collapsed, toggle] = useCollapsed(`ticket-home-details:${ticketKey}`, true);
   return (
@@ -223,7 +222,7 @@ export function TicketHomeTab({ ticket, onGoTab, onFix, answered, onAnswered, bu
     {addingRepo && <RepoDialog ticketKey={key} hasSessions={false} onClose={() => setAddingRepo(false)} />}
     <TicketWorkflow ticketKey={key} />
     <TicketHome
-      ticket={ticket} row={row} glance={glance} stages={stages} canFix={canFix} notice={notice} answered={answered} busy={busy} onGoTab={onGoTab}
+      ticket={ticket} row={row} glance={glance} stages={stages} canFix={canFix} notice={notice} answered={answered} busy={busy} onGoTab={onGoTab} onShowPr={() => showPr(key)}
       onStartSession={onStartSession} onAddRepo={() => setAddingRepo(true)}
       status={{ latest, running, message: statusMessage, onRun: runStatus }}
       onOpenPr={(url) => api.prOpen(url).catch(reportError)}

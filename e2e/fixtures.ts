@@ -502,24 +502,33 @@ export async function openTab(page: Page, name: string): Promise<void> {
   await expect(tab).toHaveAttribute("aria-selected", "true");
 }
 
-/** ticket 页的页签（UI 重做第 3 层）：id 对应的中文名；ticket 页默认停在「概况」，终端只在「终端」页签里。 */
+/** ticket 页的页签：id 对应的中文名；ticket 页默认停在「概况」，终端只在「终端」页签里。 */
 const TICKET_TAB_LABEL = {
-  overview: S.lay.tabOverview, conversation: S.lay.tabConversation, terminal: S.lay.tabTerminal, pr: S.lay.tabPr, log: S.lay.tabLog,
+  overview: S.lay.tabOverview, conversation: S.lay.tabConversation, terminal: S.lay.tabTerminal,
 } as const;
 export async function openTicketTab(page: Page, tab: keyof typeof TICKET_TAB_LABEL): Promise<void> {
   await expect(page.locator(".ticket-page:not(.feature-page)")).toBeVisible();
   await openTab(page, TICKET_TAB_LABEL[tab]);
 }
 
-/** 打开 ticket 页的「PR 详情」并展开默认收起的「阶段」（BTL-244）。开合按 ticket 记着，已经展开就不动。 */
+/** 打开 ticket 概况页并展开 PR 一节里默认收起的「阶段」（BTL-244）。开合按 ticket 记着，已经展开就不动。 */
 export async function openPrStages(page: Page): Promise<void> {
-  await openTicketTab(page, "pr");
+  await openTicketTab(page, "overview");
   await expandPrStages(page);
 }
 
-/** 展开「PR 详情」里的「阶段」（已经展开就不动）。 */
+/** 展开 PR 一节里的「阶段」（已经展开就不动）。 */
 export async function expandPrStages(page: Page): Promise<void> {
-  const toggle = page.locator(".ticket-pr-stages .section-toggle");
+  await openFold(page.locator(".ticket-pr-stages .section-toggle"));
+}
+
+/** 打开 ticket 概况页最下面默认收起的「记录」（更早的状态、记忆）。 */
+export async function openRecords(page: Page): Promise<void> {
+  await openTicketTab(page, "overview");
+  await openFold(page.locator(".ticket-records > h3 .section-toggle"));
+}
+
+async function openFold(toggle: Locator): Promise<void> {
   if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
   await expect(toggle).toHaveAttribute("aria-expanded", "true");
 }

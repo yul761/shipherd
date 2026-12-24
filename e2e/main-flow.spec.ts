@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { CSP_VIOLATION_LOG_PREFIX, isCspViolationMessage } from "../src/main/csp-log";
 import { S } from "../src/renderer/src/strings";
-import { completeWizard, expect, terminalText, test, newButton, openHome, openTicketTab } from "./fixtures";
+import { completeWizard, expect, terminalText, test, newButton, openHome, openRecords, openTicketTab } from "./fixtures";
 
 /**
  * 设计文档 11 节的主流程（计划 5 任务 9）：真实的主进程、preload、React 界面、node-pty、shipherd-hook（经 shell 执行）、
@@ -43,7 +43,7 @@ test("new ticket → session → hook → handoff → memory → Now page → ba
     await expect(page.locator(".sidebar .ticket .cnt")).toHaveText("1");
 
     // 4. 更新状态（就是 handoff；假 claude 的 -p 模式，不挂记忆）：handoff 入库，ticket 变成“已完成”。
-    //    「更新状态」在概况的「状态」一节里（BTL-244）；状态记录、记忆在「记录」页签里，两个小节一起显示。
+    //    「更新状态」在概况的「状态」一节里（BTL-244）；最下面的「记录」里是更早的状态和记忆。
     // title 是「名字\nsession id」；名字会从「新对话」换成第一句话，只认 id。
     const sessionId = (await page.locator(".sessions-bar .session.active").getAttribute("title"))!.split("\n")[1];
     const screen = await terminalText(page);
@@ -51,8 +51,9 @@ test("new ticket → session → hook → handoff → memory → Now page → ba
     await page.getByTestId("ticket-status").getByRole("button", { name: S.runHandoff, exact: true }).click();
     // 概况里的「状态」换成新的一份。
     await expect(page.getByTestId("ticket-status").locator(".handoff-entry")).toBeVisible();
-    await openTicketTab(page, "log");
-    await expect(page.locator(".ticket-log-handoffs .handoff-entry")).toBeVisible();
+    await openRecords(page);
+    // 只有一份状态：它已经在「状态」里，「记录」不再列一遍。
+    await expect(page.locator(".handoff-entry")).toHaveCount(1);
     // 侧栏不再按状态分组（UI 重做第 2 层）：ticket 还在树里。
     await expect(page.locator(".sidebar .ticket .key")).toHaveText(["E2E-1"]);
 
@@ -77,7 +78,7 @@ test("new ticket → session → hook → handoff → memory → Now page → ba
     await openHome(page);
     await page.getByTestId("all-work-row-ticket-E2E-1").locator(".row-name").click();
     await expect(page.getByRole("heading", { name: "E2E-1", exact: true })).toBeVisible();
-    // 页签记着上次停在「记录」：回到「终端」。
+    // 页签记着上次停在「概况」：回到「终端」。
     await openTicketTab(page, "terminal");
     await expect(page.locator(".terminal-wrap")).toHaveCount(1);
     await expect(page.locator(".sessions-bar .session.active")).toHaveAttribute("title", new RegExp(`\n${sessionId}$`));

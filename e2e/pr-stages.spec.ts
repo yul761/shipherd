@@ -7,7 +7,7 @@ import { completeWizard, create, expect, FAKE_GH_ORIGIN, ghCalls, ghReadPr, make
 
 /**
  * PR 进度（设计文档 2026-11-15 第 1 部分）：假 claude 里输入 /fake-skill，走真实的路径：
- * 假 claude → matcher 为 Skill 的 PostToolUse hook → shipherd-hook → HookInbox → stageEventFromHook → PrStagesService → ticket 页「PR 详情」页签的阶段。
+ * 假 claude → matcher 为 Skill 的 PostToolUse hook → shipherd-hook → HookInbox → stageEventFromHook → PrStagesService → ticket 概况页 PR 一节的阶段。
  */
 test("a skill call in a session moves the design step to active; the timeline stays collapsed and the page keeps its tab", async ({ makeSandbox, launch }) => {
   const s = makeSandbox();
@@ -20,8 +20,10 @@ test("a skill call in a session moves the design step to active; the timeline st
   await page.getByRole("button", { name: S.create, exact: true }).click();
   await expect(page.getByRole("heading", { name: "E2E-1", exact: true })).toBeVisible();
 
-  // 阶段在「PR 详情」页签（ticket 页默认停在「概况」）。
-  await expect(pageTab(page, S.lay.tabPr)).toHaveAttribute("aria-selected", "false");
+  // 阶段在概况页的 PR 一节，默认收起，小标题旁说还没开 PR。
+  await expect(pageTab(page, S.lay.tabOverview)).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator(".ticket-pr-summary")).toHaveText(S.lay.noPrYet);
+  await expect(page.locator(".pr-stages")).toHaveCount(0);
   await openPrStages(page);
   const design = page.locator(".pr-stages .pr-cell").filter({ hasText: S.prStage.design });
   await expect(design).toHaveClass(/pr-todo/);
@@ -38,7 +40,7 @@ test("a skill call in a session moves the design step to active; the timeline st
   await openPrStages(page);
   await expect(design).toHaveClass(/pr-active/);
 
-  // 时间线：收起后消失；刷新页面后仍然是收起的，页面也还停在「PR 详情」。
+  // 时间线：收起后消失；刷新页面后仍然是收起的，「阶段」还是展开的。
   const timeline = page.locator(".pr-timeline");
   await expect(timeline).toBeVisible();
   await page.getByRole("button", { name: S.prTimelineHide, exact: true }).click();
@@ -46,17 +48,17 @@ test("a skill call in a session moves the design step to active; the timeline st
   await page.reload();
   await page.locator(".sidebar .ticket .key").getByText("E2E-1", { exact: true }).click();
   await expect(page.getByRole("heading", { name: "E2E-1", exact: true })).toBeVisible();
-  await expect(pageTab(page, S.lay.tabPr)).toHaveAttribute("aria-selected", "true");
+  await expect(pageTab(page, S.lay.tabOverview)).toHaveAttribute("aria-selected", "true");
   await expect(page.getByRole("button", { name: S.prTimelineShow, exact: true })).toBeVisible();
   await expect(page.locator(".pr-timeline")).toHaveCount(0);
 
-  // 切到「概况」：阶段不显示；刷新后还停在「概况」（页签不会收起，只会换）。
-  await openTicketTab(page, "overview");
+  // 切到「终端」：阶段不显示；刷新后还停在「终端」（页签不会收起，只会换）。
+  await openTicketTab(page, "terminal");
   await expect(page.locator(".pr-stages")).toHaveCount(0);
   await page.reload();
   await page.locator(".sidebar .ticket .key").getByText("E2E-1", { exact: true }).click();
   await expect(page.getByRole("heading", { name: "E2E-1", exact: true })).toBeVisible();
-  await expect(pageTab(page, S.lay.tabOverview)).toHaveAttribute("aria-selected", "true");
+  await expect(pageTab(page, S.lay.tabTerminal)).toHaveAttribute("aria-selected", "true");
   await expect(page.locator(".pr-stages")).toHaveCount(0);
 });
 
@@ -144,7 +146,7 @@ test("three PRs: two sequential on the branch and one on another branch linked b
   await page.keyboard.press("Enter");
   await expect.poll(() => terminalText(page)).toContain("next_steps");
 
-  // 3. ticket 页「PR 详情」：三行，新的在前。watcher 每 15 秒一轮，分支上找到的 PR 下一轮才读。
+  // 3. ticket 概况页的 PR 一节：三行，新的在前。watcher 每 15 秒一轮，分支上找到的 PR 下一轮才读。
   await openPrStages(page);
   const links = page.locator(".pr-stages .pr-repo .pr-link");
   await expect(links).toHaveText(["#3", "#2", "#1"], { timeout: 60_000 });
@@ -172,7 +174,7 @@ test("three PRs: two sequential on the branch and one on another branch linked b
 
 /**
  * 一次性补链接（计划 2026-11-16）：归档了的老 ticket，下次启动时从 gh pr list 找回它分支上 2025 年合并的 #9（开、合并时间都取自 pr list 那一项）。
- * 归档的 ticket 打不开 ticket 页（feature 页也不再有带归档行的 PR 进度表）：从「已归档」恢复它，在「PR 详情」里看。
+ * 归档的 ticket 打不开 ticket 页（feature 页也不再有带归档行的 PR 进度表）：从「已归档」恢复它，在概况页的 PR 一节里看。
  * 合并完成；设计、自我 review 未知（那时 hook 还没在记 skill）。
  */
 test("backfill of an old merged ticket", async ({ makeSandbox, launch }) => {

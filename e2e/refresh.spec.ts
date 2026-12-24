@@ -2,7 +2,7 @@ import type { Page } from "@playwright/test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { S } from "../src/renderer/src/strings";
-import { completeWizard, expect, newButton, openSettingsTab, openTicketTab, type Sandbox, terminalText, test } from "./fixtures";
+import { completeWizard, expect, newButton, openSettingsTab, openRecords, openTicketTab, type Sandbox, terminalText, test } from "./fixtures";
 
 /**
  * 上下文换新（计划 16 任务 7）：假 claude 的每条回复都带 usage（上下文是 FAKE_CLAUDE_CONTEXT_TOKENS，/clear 之后从头算），
@@ -91,9 +91,9 @@ async function setThreshold(page: Page, tokens: string): Promise<void> {
   await expect(page.locator(".field").filter({ hasText: S.refreshThreshold }).locator("input")).toHaveValue(tokens);
 }
 
-/** 换新完成之后：ticket 页「记录」页签的交接记录里多了一条 /handoff 的，记忆里有这份交接。 */
+/** 换新完成之后：概况的「状态」里是一条 /handoff 的交接记录，「记录」里，记忆里有这份交接。 */
 async function expectHandoffStored(page: Page): Promise<void> {
-  await openTicketTab(page, "log");
+  await openRecords(page);
   const entry = page.locator(".handoff-entry");
   await expect(entry).toHaveCount(1);
   await expect(entry.locator(".muted").first()).toHaveText(S.handoffTrigger.command);
