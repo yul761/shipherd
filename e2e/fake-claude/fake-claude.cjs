@@ -40,6 +40,8 @@
 //     FAKE_CLAUDE_SCRIPT 指向一个剧本（JSON，只给演示录制用，BTL-251）时：banner 换掉就绪行和 mcp 行；收到的输入里含某条规则的 when，
 //       就回它的 reply（没有 reply 就不回、这一轮不结束），再按 then 里每一步的 after（毫秒，从收到起算）把 line 当成输入；
 //       这些输入不写进 transcript 的用户消息、不跑 UserPromptSubmit，这一步结束这一轮时回的话换成它的 say；
+//     FAKE_CLAUDE_HANG_ON 设了时：收到的输入里含这段文字就停在这一轮中间（写了用户消息、跑了 UserPromptSubmit，不回复、没有 Stop，日志记 hang）：
+//       像模型还在想的时候被杀掉（BTL-329）；
 //     输入 /fake-recall 时把 transcript 里用户说过的话列出来（日志 fake-recall <JSON>）：--resume 以后看得出原来的对话还在；
 //     其余输入回“收到：<输入>”并结束这一轮；每条输入都在运行记录里记一行 prompt <JSON 字符串>；
 //   -p：从 stdin 读 prompt，按 --json-schema 回预设的 handoff、刷新结果、feature 汇总或卡住判断；stream-json 的 MCP 探测只回 init。
@@ -541,6 +543,10 @@ function interactive() {
       append({ type: "user", message: { role: "user", content: line } });
     }
     if (!step) runHooks("UserPromptSubmit", { session_id: sessionId, cwd, prompt: line, transcript_path: transcript });
+    if (process.env.FAKE_CLAUDE_HANG_ON && line.includes(process.env.FAKE_CLAUDE_HANG_ON)) {
+      log("hang");
+      return;
+    }
     if (rule) {
       if (rule.reply !== undefined) {
         append({ type: "assistant", uuid: `a-${Date.now()}`, message: { id: messageId(), role: "assistant", stop_reason: "end_turn", usage: usage(), content: [{ type: "text", text: rule.reply }] } });

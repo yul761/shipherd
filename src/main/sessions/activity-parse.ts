@@ -42,6 +42,8 @@ export interface TranscriptState {
   background: Map<string, BackgroundTask>;
   /** 当前轮次是否还没结束。 */
   turnOpen: boolean;
+  /** 最近一条让这一轮开着的记录（用户消息、没说完的 assistant 记录）的时间；还没有过为 null。 */
+  turnOpenAt: number | null;
   /** 最后一条带文字的 assistant 回复（总控结束 session 前看它是不是在问用户）；还没有时为 null。 */
   lastReply: string | null;
   /** lastReply 所在那条 assistant 记录的 message.id（“需要你”按它只判断一次）；没有 id 时为 null。 */
@@ -67,7 +69,7 @@ export interface TranscriptState {
 }
 
 export function newTranscriptState(): TranscriptState {
-  return { running: new Map(), background: new Map(), turnOpen: false, lastReply: null, lastReplyId: null, lastReplyAt: null, events: [], apiError: false, apiLimit: null, apiErrorAt: null, apiErrorText: null, lastModel: null };
+  return { running: new Map(), background: new Map(), turnOpen: false, turnOpenAt: null, lastReply: null, lastReplyId: null, lastReplyAt: null, events: [], apiError: false, apiLimit: null, apiErrorAt: null, apiErrorText: null, lastModel: null };
 }
 
 function pushEvent(s: TranscriptState, e: TranscriptEvent): void {
@@ -79,6 +81,7 @@ function pushEvent(s: TranscriptState, e: TranscriptEvent): void {
 function setTurn(s: TranscriptState, open: boolean, at: number, hookless = false): void {
   if (s.turnOpen !== open) pushEvent(s, open ? { type: "turn-start", at } : { type: "turn-end", at, ...(hookless && { hookless: true as const }) });
   s.turnOpen = open;
+  if (open) s.turnOpenAt = at;
 }
 
 function clearApiError(s: TranscriptState): void {

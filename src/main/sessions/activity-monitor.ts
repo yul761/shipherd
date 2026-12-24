@@ -94,7 +94,7 @@ export interface ActivityDeps {
   sessions: { head(id: string): Session | null };
   tickets: { get(key: string): Ticket | null };
   features: { get(id: number): Feature | null };
-  /** openedAt：终端打开（新开或恢复）的时间，比它早开始的后台任务一定已经结束了。 */
+  /** openedAt：终端打开（新开或恢复）的时间，比它早的后台任务和没说完的那一轮一定已经结束了。 */
   pty: {
     openIds(): string[];
     snapshot(termId: string): Promise<PtySnapshot>;
@@ -492,7 +492,7 @@ export class ActivityMonitor {
     this.reportModel(t, full, now);
     const hookless = t.hooklessEndAt;
     const probe = this.probe(t, now);
-    const state = await this.liveBackground(t, full, now, probe);
+    const state = await this.liveBackground(t, this.liveTurn(t, full), now, probe);
     const { eligible, ...found } = deriveActivity(state, this.d.pty.permissionShowing(termId), this.d.pty.startupDialogShowing(termId));
     const derived = this.holdPrompt(t, found, size, now);
     if (hookless !== null && !full.turnOpen && t.promptAt === null && !this.stopped) this.d.onTurnEnd?.(head.id, hookless);
@@ -653,6 +653,15 @@ export class ActivityMonitor {
     if (!t.file || this.stopped || this.tracked.get(t.id) !== t) return { state: newTranscriptState(), size: 0 };
     t.tail ??= new TranscriptTail(t.file, undefined, this.hub);
     return t.tail.read();
+  }
+
+  /**
+   * 这一轮最后的动静比这个终端打开还早：跑它的 claude 进程已经没了（一轮中间被 ×、Shipherd 退出、崩溃），transcript 里不会再有它的结尾，
+   * --resume 起来的 claude 停在输入框上。不当它结束，活动就一直是「在想」，消息一直送不进去（BTL-329）。不改 TranscriptTail 里的那份。
+   */
+  private liveTurn(t: Tracked, s: TranscriptState): TranscriptState {
+    if (!s.turnOpen || s.turnOpenAt === null || s.turnOpenAt >= this.d.pty.openedAt(t.termId)) return s;
+    return { ...s, turnOpen: false, running: new Map() };
   }
 
   /**

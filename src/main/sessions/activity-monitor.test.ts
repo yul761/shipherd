@@ -329,6 +329,53 @@ describe("ActivityMonitor activity", () => {
     expect(await h.monitor.output("nope")).toBe("");
   });
 
+  describe("a turn cut off with its claude process (BTL-329)", () => {
+    const user = (text: string, timestamp = AT) => ({ type: "user", timestamp, message: { role: "user", content: text } });
+    const LATER = new Date(AT_MS + 60_000).toISOString();
+
+    it.each([
+      ["a prompt with no reply", [user("go")]],
+      ["a half-finished reply", [user("go"), thinking()]],
+      ["a running tool", [user("go"), toolUse("t1", "Bash", { command: "pnpm test" })]],
+      ["a question to the user", [user("go"), toolUse("t1", "AskUserQuestion")]],
+    ])("is over once the session is reopened: %s", async (_name, entries) => {
+      const h = harness();
+      h.setOpenedAt(AT_MS + 1000);
+      h.openSession("s1");
+      h.transcript("s1", ...entries);
+      await h.monitor.tick(AT_MS + 2000);
+      expect(h.monitor.get("s1")).toMatchObject({ kind: "waiting", detail: null, startedAt: null });
+      // 那一轮没说完：最后一条回复不能当作说完了的话。
+      expect(h.monitor.turnClosed("s1")).toBe(false);
+    });
+
+    it("is still running when it began in the terminal that is open now", async () => {
+      const h = harness();
+      h.setOpenedAt(AT_MS - 1000);
+      h.openSession("s1");
+      h.transcript("s1", user("go"));
+      await h.monitor.tick(AT_MS + 2000);
+      expect(h.monitor.get("s1")).toMatchObject({ kind: "thinking" });
+      h.transcript("s1", toolUse("t1", "Bash", { command: "pnpm test" }));
+      await h.monitor.tick(AT_MS + 3000);
+      expect(h.monitor.get("s1")).toMatchObject({ kind: "test" });
+    });
+
+    it("does not hide the next turn, whether the user or claude starts it", async () => {
+      for (const [entry, kind] of [[user("again", LATER), "thinking"], [{ ...toolUse("t2", "Bash", { command: "git push" }), timestamp: LATER }, "push"]] as const) {
+        const h = harness();
+        h.setOpenedAt(AT_MS + 1000);
+        h.openSession("s1");
+        h.transcript("s1", user("go"), thinking());
+        await h.monitor.tick(AT_MS + 2000);
+        expect(h.monitor.get("s1")).toMatchObject({ kind: "waiting" });
+        h.transcript("s1", entry);
+        await h.monitor.tick(AT_MS + 61_000);
+        expect(h.monitor.get("s1")).toMatchObject({ kind });
+      }
+    });
+  });
+
   it("does not take a background task's file for the foreground command's output", async () => {
     const h = harness();
     mkdirSync(join(h.dir, "tasks"));
