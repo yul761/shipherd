@@ -12,7 +12,7 @@ const fresh = () => {
 };
 const seen = (over: Partial<Parameters<CommentItemsRepo["seen"]>[0]> = {}) => ({
   prId: 1, key: "101", kind: "inline" as const, threadId: "T1", databaseId: 101, author: "copilot", who: "copilot" as const, path: "a.ts", line: 3,
-  body: "Use const", url: "u", commentedAt: 5, seenSha: "aaa", ...over,
+  outsider: false, body: "Use const", url: "u", commentedAt: 5, seenSha: "aaa", ...over,
 });
 
 describe("CommentItemsRepo", () => {

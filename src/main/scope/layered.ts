@@ -89,7 +89,7 @@ export class LayeredResolver<T extends object> {
   }
 
   /** 仓库所在的产品按名字升序：名字靠后的覆盖靠前的。 */
-  private productsFor(slug: string): { id: number; name: string }[] {
+  productsFor(slug: string): { id: number; name: string }[] {
     return [...this.d.productsOf(slug)].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : a.id - b.id));
   }
 

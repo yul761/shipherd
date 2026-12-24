@@ -38,14 +38,17 @@ export function TicketComments({ ticketKey }: { ticketKey: string }) {
 function CommentRow({ c, act }: { c: CommentItemView; act: (a: CommentAction) => void }) {
   const label = { send: S.lp.send, dismiss: S.lp.dismiss, reply: S.lp.reply };
   const reason = c.reason === null ? null : (S.lp.reason[c.reason] ?? c.reason);
+  // 仓库外的人写的，点「送进 session」之前要看得到会送进去的全部内容，不只第一行。
+  const text = c.outsider ? c.body.trim() : commentSnippet(c.body);
   return (
     <tr data-testid="comment-row" data-state={c.state}>
       <td>
         <span className="pill">{S.lp.who[c.who]}</span> <code>{commentWhere(c, S.lp.wholePr)}</code>
         <br />
-        {c.url ? <a href={c.url} onClick={(e) => (e.preventDefault(), void api.prOpen(c.url!).catch(reportError))}>{commentSnippet(c.body)}</a> : commentSnippet(c.body)}
+        {c.url ? <a href={c.url} className={c.outsider ? "comment-full" : undefined} onClick={(e) => (e.preventDefault(), void api.prOpen(c.url!).catch(reportError))}>{text}</a> : <span className={c.outsider ? "comment-full" : undefined}>{text}</span>}
       </td>
       <td>
+        {c.outsider && <><strong>{S.lp.outsider}</strong><br /></>}
         {c.category === null ? <span className="muted">{S.lp.uncategorized}</span> : S.lp.category[c.category]}
         {c.source && <span className="muted"> · {S.lp.source[c.source]}</span>}
         {reason && <><br /><span className="muted">{reason}</span></>}

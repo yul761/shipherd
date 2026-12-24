@@ -2015,4 +2015,6 @@ export const MIGRATIONS: string[] = [
   addColumns("pr_evidence", ["dod_id INTEGER", "image TEXT"]),
   // 验收对照按 ticket 读证据，turn 页每次重算都读（BTL-318）。
   "CREATE INDEX pr_evidence_ticket ON pr_evidence (ticket_key)",
+  // BTL-324：评论是仓库外的人写的（或者查不到身份），不自动送进 session。升级前的条目是 0，照旧。
+  addColumns("pr_comment_items", ["outsider INTEGER NOT NULL DEFAULT 0"]),
 ];

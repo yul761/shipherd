@@ -202,7 +202,7 @@ test("merge coordinator: a conflicting merge waits for the holder, is told when 
 });
 
 /**
- * BTL-322：什么都不设的默认流程。PR 走到等用户看（CI 绿、bot review 和意见都过了），epic 总控收不到任何催合并的消息；
+ * BTL-322：什么都不设的默认流程。PR 走到等用户看（CI 绿；请不动 bot，session 写明原因跳过，BTL-324），epic 总控收不到任何催合并的消息；
  * ticket session 跑 gh pr merge 被拦、提示等用户或总控来合；epic 总控跑 gh pr merge 和本地合并都放行。
  */
 test("default workflow: nobody is told to merge, a ticket session is stopped, the epic coordinator can merge", async ({ makeSandbox, launch }) => {
@@ -231,8 +231,8 @@ test("default workflow: nobody is told to merge, a ticket session is stopped, th
   writeFileSync(join(one.worktree_path, "README.md"), "DMS-1 was here\n");
   git(one.worktree_path, "commit", "-q", "-am", "DMS-1 edits the readme");
 
-  // 2. session 标的和 bot 的步骤直接记成做完；开了 PR、CI 绿：流程停在「人工 review」。
-  for (const step of ["implement", "self_review", "bot_review", "address_comments"]) {
+  // 2. session 标过写代码和自审；开了 PR、CI 绿：走到 bot review，对外动作没开，交给 session 去请。
+  for (const step of ["implement", "self_review"]) {
     d.prepare("INSERT OR IGNORE INTO workflow_progress (ticket_key, step, done_at, detail, source) VALUES ('DMS-1', ?, ?, NULL, 'session')").run(step, Date.now());
   }
   const url = "https://github.com/acme/app/pull/71";
@@ -246,20 +246,35 @@ test("default workflow: nobody is told to merge, a ticket session is stopped, th
       },
     },
   });
+  // 开 ticket session：它收到流程提醒、停下来，Shipherd 就马上重查这个 ticket 的 PR。只等轮询的话，轮询可能在假 PR 写好之前先查过一次，
+  // 没开 session 的分支半小时后才再查。
+  await openTicketTab(page, "terminal");
+  await page.getByRole("button", { name: `+ ${S.newSession}`, exact: true }).click();
+  await expect.poll(() => terminalText(page)).toContain("fake claude ready");
   await expect.poll(() => (d.prepare("SELECT ci FROM ticket_prs WHERE number = 71").get() as { ci: string } | undefined)?.ci, { timeout: 60_000 }).toBe("passing");
   await openTicketTab(page, "overview");
-  await expect(page.getByTestId("ticket-workflow").locator('[data-state="current"]')).toHaveAttribute("data-step", "human_review");
+  const strip = page.getByTestId("ticket-workflow");
+  await expect(strip.locator('[data-state="current"]')).toHaveAttribute("data-step", "bot_review");
+  await expect.poll(() => (d.prepare("SELECT status FROM workflow_bot_requests WHERE ticket_key = 'DMS-1'").get() as { status: string } | undefined)?.status).toBe("asked_session");
+  // session 收到「自己去请」的提醒，请不动，用 workflow_step_done 写明原因跳过：流程停在「人工 review」，条上写着原因。
+  await expect.poll(() => prompts().some((p) => p.includes(WF().botSkipHint)), { timeout: 30_000 }).toBe(true);
+  await openTicketTab(page, "terminal");
+  await typeLine(page, `/fake-mcp workflow_step_done ${JSON.stringify({ step: "bot_review", note: "no Copilot on this repo" })}`);
+  await openTicketTab(page, "overview");
+  await expect(strip.locator('[data-state="current"]')).toHaveAttribute("data-step", "human_review", { timeout: 20_000 });
+  await expect(strip.locator('[data-step="bot_review"]')).toHaveAttribute("data-state", "skipped");
+  await expect(strip.getByTestId("workflow-skipped")).toContainText("no Copilot on this repo");
   // 再过几轮轮询（e2e 里 2 秒一轮）：谁都没收到催合并的消息。
   await page.waitForTimeout(6000);
-  expect(prompts()).toEqual([]);
+  expect(prompts().filter((p) => p.includes("可以合"))).toEqual([]);
   expect((d.prepare("SELECT body FROM session_messages").all() as { body: string }[]).filter((m) => m.body.includes("可以合"))).toEqual([]);
+  const coordinator = d.prepare("SELECT id FROM sessions WHERE coordinator = 1").get() as { id: string };
+  expect(d.prepare("SELECT body FROM session_messages WHERE to_session = ?").all(coordinator.id)).toEqual([]);
   d.close();
 
   // 3. ticket session 合：gh pr merge 被拦，提示等用户或总控，不提设流程。
   const ghMerge = "gh pr merge 71 -R acme/app --squash";
   await openTicketTab(page, "terminal");
-  await page.getByRole("button", { name: `+ ${S.newSession}`, exact: true }).click();
-  await expect.poll(() => terminalText(page)).toContain("fake claude ready");
   await typeLine(page, `/fake-run ${ghMerge}`);
   await expect.poll(() => denies().length).toBe(1);
   expect(denies()[0]).toContain(WF().mergeDefaultWait);

@@ -44,6 +44,22 @@ describe("workflow strips (BTL-273)", () => {
     expect(html).toContain("按epic · 4.3.0");
   });
 
+  it("shows a skipped step as skipped, with the reason, in both languages (BTL-324)", () => {
+    const steps: TicketWorkflowView["steps"] = [
+      { id: "bot_review", state: "done", doneAt: 1, detail: null, skipped: "HTTP 422" },
+      { id: "address_comments", state: "done", doneAt: 1, detail: null, skipped: "nothing to handle" },
+      { id: "human_review", state: "current", doneAt: null, detail: null },
+    ];
+    for (const lang of ["zh", "en"] as const) {
+      setUiLang(lang);
+      const html = renderToStaticMarkup(createElement(TicketWorkflowStrip, { view: ticketView({ steps, current: "human_review" }) }));
+      expect(html).toContain('data-step="bot_review" data-state="skipped"');
+      expect(html).not.toContain("✓");
+      expect(html).toContain(S.workflow.skippedStep(S.workflow.steps.bot_review, "HTTP 422"));
+      expect(html).toContain(S.workflow.skippedWhy("nothing to handle"));
+    }
+  });
+
   it("draws nothing without a workflow, and says all done at the end", () => {
     expect(renderToStaticMarkup(createElement(TicketWorkflowStrip, { view: null }))).toBe("");
     expect(renderToStaticMarkup(createElement(TicketWorkflowStrip, { view: ticketView({ workflow: null, source: null, steps: [], current: null }) }))).toBe("");

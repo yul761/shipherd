@@ -23,6 +23,7 @@ export interface SeenComment {
   databaseId: number | null;
   author: string;
   who: CommentWho;
+  outsider: boolean;
   path: string | null;
   line: number | null;
   body: string;
@@ -54,7 +55,7 @@ const n = (v: unknown): number | null => (v === null || v === undefined ? null :
 function toItem(r: Row): CommentItem {
   return {
     id: Number(r.id), prId: Number(r.pr_id), key: String(r.comment_key), kind: r.kind as CommentKind, threadId: s(r.thread_id), databaseId: n(r.database_id),
-    author: String(r.author), who: r.who as CommentWho, path: s(r.path), line: n(r.line), body: String(r.body), url: s(r.url), commentedAt: n(r.commented_at),
+    author: String(r.author), who: r.who as CommentWho, outsider: Number(r.outsider) === 1, path: s(r.path), line: n(r.line), body: String(r.body), url: s(r.url), commentedAt: n(r.commented_at),
     seenSha: s(r.seen_sha), firstSeen: Number(r.first_seen), category: (r.category as CommentCategory | null) ?? null, source: (r.source as CommentSource | null) ?? null,
     reason: s(r.reason), state: r.state as CommentState, queuedAt: n(r.queued_at), deliveredAt: n(r.delivered_at), deliveredSha: s(r.delivered_sha),
     deliveredSession: s(r.delivered_session), unchanged: Number(r.unchanged ?? 0), checkedSha: s(r.checked_sha), addressedAt: n(r.addressed_at),
@@ -66,7 +67,7 @@ function toItem(r: Row): CommentItem {
 /** 界面上用的字段（去掉内部的 sha、计数）。 */
 export function commentView(i: CommentItem): CommentItemView {
   return {
-    id: i.id, prId: i.prId, key: i.key, kind: i.kind, author: i.author, who: i.who, path: i.path, line: i.line, body: i.body, url: i.url, category: i.category,
+    id: i.id, prId: i.prId, key: i.key, kind: i.kind, author: i.author, who: i.who, outsider: i.outsider, path: i.path, line: i.line, body: i.body, url: i.url, category: i.category,
     source: i.source, reason: i.reason, state: i.state, firstSeen: i.firstSeen, deliveredAt: i.deliveredAt, deliveredSession: i.deliveredSession,
     addressedAt: i.addressedAt, verified: i.verified, repliedAt: i.repliedAt, resolvedAt: i.resolvedAt, replyError: i.replyError,
   };
@@ -75,21 +76,22 @@ export function commentView(i: CommentItem): CommentItemView {
 export class CommentItemsRepo {
   constructor(private readonly db: Db) {}
 
-  /** 新看到的评论建一行（状态 pending）；已有的只更新正文、链接、thread id（作者可能改了评论）。返回这一行和是不是新建的。 */
+  /** 新看到的评论建一行（状态 pending）；已有的只更新正文、链接、thread id（作者可能改了评论）；还没分类的补上 outsider（升级前读到的没有），别的状态不动。返回这一行和是不是新建的。 */
   seen(c: SeenComment, now: number): { item: CommentItem; created: boolean } {
     const body = c.body.slice(0, COMMENT_BODY_MAX);
     const r = this.db
       .prepare(
-        `INSERT OR IGNORE INTO pr_comment_items (pr_id, comment_key, kind, thread_id, database_id, author, who, path, line, body, url, commented_at, seen_sha, first_seen, state, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`,
+        `INSERT OR IGNORE INTO pr_comment_items (pr_id, comment_key, kind, thread_id, database_id, author, who, outsider, path, line, body, url, commented_at, seen_sha, first_seen, state, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`,
       )
-      .run(c.prId, c.key, c.kind, c.threadId, c.databaseId, c.author, c.who, c.path, c.line, body, c.url, c.commentedAt, c.seenSha, now, now);
+      .run(c.prId, c.key, c.kind, c.threadId, c.databaseId, c.author, c.who, c.outsider ? 1 : 0, c.path, c.line, body, c.url, c.commentedAt, c.seenSha, now, now);
     const created = Number(r.changes) > 0;
     if (!created) {
       this.db
         .prepare(`UPDATE pr_comment_items SET body = ?, url = COALESCE(?, url), thread_id = COALESCE(?, thread_id), updated_at = ? WHERE pr_id = ? AND comment_key = ? AND body <> ?`)
         .run(body, c.url, c.threadId, now, c.prId, c.key, body);
     }
+    if (!created && c.outsider) this.db.prepare(`UPDATE pr_comment_items SET outsider = 1 WHERE pr_id = ? AND comment_key = ? AND state = 'pending'`).run(c.prId, c.key);
     return { item: this.byKey(c.prId, c.key) as CommentItem, created };
   }
 

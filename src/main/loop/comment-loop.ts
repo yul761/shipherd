@@ -5,14 +5,14 @@ import type { Recipient } from "../prwatch/ci-delivery";
 import { MAILBOX_BODY_LIMIT, type Mailbox } from "../mailbox/mailbox";
 import type { SessionMessage } from "../db/session-messages-repo";
 import type { PrStatus } from "../tickets/gh";
-import type { GhWrite, ReviewThread } from "../tickets/gh-loop";
+import type { GhWrite, ReviewThread, ReviewThreads } from "../tickets/gh-loop";
 import { sanitizeTask } from "../../shared/control";
 import type { CommentAction, CommentCategory, CommentItemView, CommentsWaiting, CommentVerified, PrCommentsView } from "../../shared/loop";
 import type { AttributionMode, LoopPolicy } from "../../shared/loop-policy";
-import { M } from "../strings";
-import { candidates, classifyCommentByRule, type Candidate } from "./comment-rules";
+import { M, type CommentTag } from "../strings";
+import { answeredByAuthor, candidates, classifyCommentByRule, type Candidate } from "./comment-rules";
 import { COMMENT_MODEL_BATCH, type CommentModelItem, type CommentVerdicts } from "./comment-model";
-import { commentView } from "../db/comment-items-repo";
+import { COMMENT_BODY_MAX, commentView } from "../db/comment-items-repo";
 
 /**
  * 评论闭环（工作流 I，设计补充第 2 节）：PrWatcher 读完一个开着的 PR 调 observe；拉 review thread、分类、按归属策略排队，
@@ -40,7 +40,7 @@ export interface CommentLoopDeps {
   /** PR 行在哪个目录跑 gh（用户在界面上点「再回复一次」时用；observe 时用 PrWatcher 给的）。 */
   cwdOf(pr: TicketPr): string | null;
   gh: {
-    reviewThreads(cwd: string, number: number, timeoutMs: number, repo?: string | null): Promise<ReviewThread[] | null>;
+    reviewThreads(cwd: string, number: number, timeoutMs: number, repo?: string | null): Promise<ReviewThreads | null>;
     compareFiles(cwd: string, base: string, head: string, timeoutMs: number, repo?: string | null): Promise<{ filename: string; patch: string }[] | null>;
     replyToReviewComment(cwd: string, number: number, commentId: number, body: string, timeoutMs: number, repo?: string | null): Promise<GhWrite>;
     commentOnPr(cwd: string, number: number, body: string, timeoutMs: number, repo?: string | null): Promise<GhWrite>;
@@ -92,10 +92,21 @@ export function replyText(lang: "en" | "zh", sha: string, quote: string | null):
   return lang === "zh" ? `${q}已在 ${sha} 中修改。\n\n<sub>（Shipherd 自动回复）</sub>` : `${q}Addressed in ${sha}.\n\n<sub>(automated reply from Shipherd)</sub>`;
 }
 
+/** 提问、要拿主意的：session 可能只在终端里回答，不一定有 push，不能等 push 来了结（BTL-324）。 */
+const mayEndWithoutPush = (i: CommentItem): boolean => i.category === "question" || i.category === "human";
+
 type Where = { cwd: string; slug: string | null };
 
-/** 「发给 agent」一键送出的：等你看的和该送还没送的。 */
+/** 「发给 agent」一键送出的：等你看的和该送还没送的。仓库外的人写的不算，要你在那一条上点（BTL-324）。 */
 const SENDABLE: readonly CommentItem["state"][] = ["review", "pending"];
+const bulkSendable = (i: CommentItem): boolean => SENDABLE.includes(i.state) && !i.outsider;
+
+/** 送进 session 时标在作者后面的：在提问、要拿主意、没分出来；要改的和 push 两次没改到的不标。 */
+const tagOf = (i: CommentItem): CommentTag | null => {
+  if (i.category === "question") return "question";
+  if (i.category !== "human" || i.reason === "unchanged_twice") return null;
+  return i.reason === "model_failed" || i.reason === "no_model" ? "unclear" : "decision";
+};
 
 /** 几个 ticket 链接同一个 PR 时，评论项记在 id 最小的那一行上。 */
 const primaryRow = (rows: TicketPr[]): TicketPr => rows.reduce((a, b) => (b.id < a.id ? b : a));
@@ -139,15 +150,16 @@ export class CommentLoop {
     const policy = this.d.policy(where.slug);
     for (const r of rows) this.whereOf.set(r.id, where);
     const sig = [pr.headSha, pr.reviews.map((r) => `${r.id}:${r.state}`).sort().join(","), pr.comments.map((c) => c.id).sort().join(",")].join("|");
-    const waiting = [primaryRow(rows)].some((r) => this.d.items.byPr(r.id).some((i) => i.state === "pending" || (i.state === "delivered" && i.deliveredSha !== pr.headSha && i.checkedSha !== pr.headSha)));
+    const waiting = [primaryRow(rows)].some((r) => this.d.items.byPr(r.id).some((i) => i.state === "pending" || (i.state === "delivered" && i.kind === "inline" && mayEndWithoutPush(i)) || (i.state === "delivered" && i.deliveredSha !== pr.headSha && i.checkedSha !== pr.headSha)));
     if (this.lastSig.get(url) === sig && !waiting) return;
-    const threads = await this.d.gh.reviewThreads(where.cwd, pr.number, COMMENT_GH_TIMEOUT_MS, where.slug);
-    if (!threads) {
+    const read = await this.d.gh.reviewThreads(where.cwd, pr.number, COMMENT_GH_TIMEOUT_MS, where.slug);
+    if (!read) {
       this.d.log(`comment loop: reading the review threads of ${url} failed`);
       return;
     }
+    const { threads, authors } = read;
     this.lastSig.set(url, sig);
-    const cands = candidates({ author: pr.author, reviews: pr.reviews, comments: pr.comments }, threads);
+    const cands = candidates({ author: pr.author, reviews: pr.reviews, comments: pr.comments, authors }, threads);
     // 几个 ticket 链接同一个 PR：评论只记在 id 最小的那一行上（只分类、回复、resolve 一次），送给能送到的那个 session。
     const primary = primaryRow(rows);
     let changed = false;
@@ -171,18 +183,30 @@ export class CommentLoop {
       const existing = this.d.items.byKey(row.id, c.key);
       if (rule?.skip) {
         // 在别处 resolve 了：还没处理完的项收起来。
-        if (existing && rule.reason === "resolved" && ["pending", "review", "queued"].includes(existing.state)) {
+        if (existing && rule.reason === "resolved" && ["pending", "review", "queued", "delivered"].includes(existing.state)) {
           this.d.items.update(existing.id, { state: "closed" }, now);
           changed = true;
         }
         continue;
       }
       if (!existing && this.modeOf(c.who, policy) === "off") continue;
+      // 你点了送、还没送到，仓库外的作者又改了正文：你看过的不是这一版，退回给你。
+      if (existing?.state === "queued" && existing.outsider && existing.body !== c.body.slice(0, COMMENT_BODY_MAX)) {
+        this.d.items.update(existing.id, { state: "review", queuedAt: null }, now);
+        changed = true;
+      }
       const { item, created } = this.d.items.seen({
-        prId: row.id, key: c.key, kind: c.kind, threadId: c.threadId, databaseId: c.databaseId, author: c.author, who: c.who, path: c.path, line: c.line,
+        prId: row.id, key: c.key, kind: c.kind, threadId: c.threadId, databaseId: c.databaseId, author: c.author, who: c.who, outsider: c.outsider, path: c.path, line: c.line,
         body: c.body, url: c.url, commentedAt: c.commentedAt, seenSha: pr.headSha,
       }, now);
-      if (created) changed = true;
+      // 正文改了也要刷新界面：不然你点「送进 session」时看到的还是旧的那一版。
+      if (created || existing?.body !== item.body) changed = true;
+      // 你已经在 GitHub 上答了：送进去的提问就此了结；还在排队的不再送（你看过以后自己点「送进 session」的除外；仓库外的人写的排着队，一定是你点的）。
+      if (answeredByAuthor(c) && ((item.state === "delivered" && mayEndWithoutPush(item)) || (item.state === "queued" && item.reason !== "answered" && !item.outsider))) {
+        this.d.items.update(item.id, { state: item.state === "delivered" ? "closed" : "ignored", reason: "answered", queuedAt: null }, now);
+        changed = true;
+        continue;
+      }
       if (item.state !== "pending") continue;
       if (rule) {
         this.route(item, rule.category, "rule", rule.reason, policy, now);
@@ -220,11 +244,15 @@ export class CommentLoop {
     return changed;
   }
 
-  /** 分好类以后去哪：ignore 收起来，fix（和设成 session 的 question）按归属策略 auto 排队、review 等你看，human 一律等你看。 */
+  /**
+   * 分好类以后去哪：ignore 收起来，fix（和设成 session 的 question）按归属策略 auto 排队、review 等你看。
+   * human（要拿主意的、没分出来的）：人写的照样按归属策略送，由 session 看着办、该用户定的用 ask_user 问（BTL-324）；Copilot 的等你看。
+   * 仓库外的人写的一律等你看。
+   */
   private route(item: CommentItem, category: CommentCategory, source: "rule" | "model", reason: string, policy: LoopPolicy, now: number): void {
     const auto = this.modeOf(item.who, policy) === "auto";
-    const sendable = category === "fix" || (category === "question" && policy["comments.questions"] === "session");
-    const state = category === "ignore" ? "ignored" : sendable && auto ? "queued" : "review";
+    const sendable = category === "fix" || (category === "question" && policy["comments.questions"] === "session") || (category === "human" && item.who === "human");
+    const state = category === "ignore" ? "ignored" : sendable && auto && !item.outsider ? "queued" : "review";
     this.d.items.update(item.id, { category, source, reason, state, queuedAt: state === "queued" ? now : null }, now);
   }
 
@@ -273,6 +301,8 @@ export class CommentLoop {
         continue;
       }
       this.d.items.update(item.id, { state: "addressed", verified, addressedAt: now, addressedSha: pr.headSha, checkedSha: pr.headSha }, now);
+      // 人的提问、要拿主意的：只是后来有了新提交，不等于回答了，不自动回「已修改」（BTL-324）；要回可以在界面上点。
+      if (verified === "commit" && item.who === "human" && item.category !== "fix") continue;
       await this.reply(this.d.items.get(item.id)!, row, pr.headSha, policy, where);
     }
     return changed;
@@ -380,7 +410,9 @@ export class CommentLoop {
         where: i.path ? `${i.path}${i.line !== null ? `:${i.line}` : ""}` : m.commentWholePr,
         who: i.who === "copilot" ? m.commentWhoCopilot : m.commentWhoHuman,
         body: cut(i.body.trim(), COMMENT_DELIVERY_BODY_CHARS),
-        question: i.category === "question",
+        // 截短了就给原文的链接（review 正文没有自己的链接，给 PR 的）。
+        full: i.body.trim().length > COMMENT_DELIVERY_BODY_CHARS ? (i.url ?? row.url) : null,
+        tag: tagOf(i),
       }));
       const counts = { copilot: list.filter((i) => i.who === "copilot").length, human: list.filter((i) => i.who !== "copilot").length };
       return sanitizeTask(m.commentDelivery(m.ciWherePr(row.number), lines, counts) + (note ? `\n\n${note}` : ""));
@@ -414,12 +446,12 @@ export class CommentLoop {
     this.d.changed();
   }
 
-  /** 工作流 K：这个 PR（按记评论项的那一行）还有送进 session、还没核对的评论。K 等它变成 false 再 autosquash。 */
+  /** 工作流 K：这个 PR（按记评论项的那一行）还有送进 session、还没核对的评论。K 等它变成 false 再 autosquash。提问、要拿主意的不算：不一定有 push。 */
   awaitingCheck(prId: number): boolean {
     const row = this.d.prs.get(prId);
     if (!row) return false;
     const primary = primaryRow(this.d.prs.byUrl(row.url).concat(row));
-    return this.d.items.byPr(primary.id).some((i) => i.state === "delivered");
+    return this.d.items.byPr(primary.id).some((i) => i.state === "delivered" && !mayEndWithoutPush(i));
   }
 
   /** 「送进 session」：把一条改成 queued（act 的 send 和 sendAll 共用）。状态不在 from 里不改，返回 false。 */
@@ -449,10 +481,10 @@ export class CommentLoop {
     return best;
   }
 
-  /** 有没有可以一键送出的评论：state 是 review 或 pending。 */
+  /** 有没有可以一键送出的评论：state 是 review 或 pending，不是仓库外的人写的。 */
   sendable(prId: number): boolean {
     const id = this.primaryId(prId);
-    return id !== null && this.d.items.byPr(id).some((i) => SENDABLE.includes(i.state));
+    return id !== null && this.d.items.byPr(id).some(bulkSendable);
   }
 
   /** 首页「发给 agent」：review / pending 的条目都按 send 的规则改成 queued，再 flush 一次；返回排上的条数。 */
@@ -461,7 +493,7 @@ export class CommentLoop {
     if (id === null) return 0;
     const now = this.d.now();
     let n = 0;
-    for (const i of this.d.items.byPr(id)) if (this.queueForSend(i, SENDABLE, now)) n++;
+    for (const i of this.d.items.byPr(id)) if (bulkSendable(i) && this.queueForSend(i, SENDABLE, now)) n++;
     if (n === 0) return 0;
     this.d.changed();
     await this.flush();
@@ -492,7 +524,7 @@ export class CommentLoop {
         this.d.items.update(item.id, { category: a.category, source: "user", reason: null, state: a.category === "ignore" ? "ignored" : "review", queuedAt: null }, now);
         break;
       case "dismiss":
-        if (["delivered", "addressed", "closed"].includes(item.state)) return null;
+        if (["addressed", "closed"].includes(item.state)) return null;
         this.d.items.update(item.id, { state: "dismissed", queuedAt: null }, now);
         break;
       case "reply": {
@@ -524,7 +556,7 @@ export class CommentLoop {
       for (const [prId, list] of by) {
         const row = this.d.prs.get(prId);
         if (!row || row.state !== "open") continue;
-        out.push({ reason, ticketKey: row.ticketKey, prId, number: row.number, count: list.length, since: Math.min(...list.map(since)) });
+        out.push({ reason, ticketKey: row.ticketKey, prId, number: row.number, count: list.length, outside: reason === "review" ? list.filter((i) => i.outsider).length : 0, since: Math.min(...list.map(since)) });
       }
     };
     group(this.d.items.withState(["review"]), "review", (i) => i.updatedAt);

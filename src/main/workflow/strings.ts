@@ -1,5 +1,5 @@
 import type { Lang } from "../../shared/i18n";
-import type { MergeBy, ReviewBot, WorkflowProblem, WorkflowStepId } from "../../shared/workflow";
+import type { MergeBy, ReviewBot, WorkflowProblem, WorkflowScope, WorkflowStepId } from "../../shared/workflow";
 import { currentLang } from "../i18n";
 
 /** 工作流程（BTL-273）给 session、总控、闸门的文案。单独一张表：不和别的 ticket 抢 strings.ts。 */
@@ -28,6 +28,9 @@ const EN_STEPS: Record<WorkflowStepId, string> = {
   merge: "merge",
 };
 
+const ZH_LAYER: Record<WorkflowScope["kind"], string> = { global: "全局", product: "产品", repo: "仓库", feature: "epic", ticket: "ticket" };
+const EN_LAYER: Record<WorkflowScope["kind"], string> = { global: "global", product: "product", repo: "repo", feature: "epic", ticket: "ticket" };
+
 const BOT = { copilot: "Copilot", codex: "Codex" } as const;
 
 /** 告诉总控可以合的一个 PR（BTL-282）：ci 是 none 时是没有 CI 的仓库过了等待期。 */
@@ -53,6 +56,11 @@ const ZH = {
   botAskSessionOff: (bot: ReviewBot, cmds: string[]) =>
     `Shipherd 替你请 bot review 的开关没开（设置 → 工作流程 → 请 Copilot / Codex review），请你跑一下这条命令请 ${BOT[bot]} review（结果 Shipherd 会转给你）：\n${cmds.join("\n")}`,
   botFailed: (bot: ReviewBot, error: string, cmds: string[]) => `Shipherd 请 ${BOT[bot]} review 没成功（${error}）。请你自己跑一下：\n${cmds.join("\n")}`,
+  botSkipHint: "命令跑不成、这个仓库请不动它，就调 workflow_step_done（step: bot_review，note 写明原因）跳过这一步。",
+  // 跳过的原因（BTL-324）：显示在进度里
+  skipFailed: (bot: ReviewBot, error: string) => `请 ${BOT[bot]} review 没成功${error ? `：${error}` : ""}`,
+  skipNoAnswer: (bot: ReviewBot, minutes: number) => `请了 ${BOT[bot]} review，${minutes} 分钟没有回`,
+  skipNoComments: "没有 bot review，没有意见要处理",
   botWaiting: (bot: ReviewBot) => `等 ${BOT[bot]} 的 review 回来。`,
   reReview: (round: number, max: number) => `改完 push 以后，Shipherd 会再请一次 review（再请的第 ${round} 轮，最多 ${max} 轮）。觉得不用再请了，就调 workflow_step_done（step: re_review）。`,
   reReviewAsked: (bot: ReviewBot, round: number, max: number) => `Shipherd 又请了一次 ${BOT[bot]} review（再请的第 ${round}/${max} 轮），等结果。`,
@@ -68,6 +76,8 @@ const ZH = {
   // 闸门
   prPending: (ids: WorkflowStepId[]) => `先别开 PR：工作流程里开 PR 之前还有${ZH.list(ids)}没做完。做完再开。`,
   prDraft: "这个工作流程要先开 draft：加上 --draft 再开。",
+  prRepoUnread: (path: string) => `先别开 PR：Shipherd 这次没读出 ${path} 是哪个 GitHub 仓库（git 超时，或者目录暂时打不开），可能漏掉给它设的工作流程。过一会儿再试；还是不行就告诉用户检查这个目录。`,
+  prLayerBroken: (kind: WorkflowScope["kind"], label: string) => `先别开 PR：${ZH_LAYER[kind]}${label ? ` ${label} ` : ""}这一层设过工作流程，但内容读不出来，不知道开 PR 前要做什么。告诉用户把这一层重新设一份，或者清掉。`,
   mergeByUser: "别合并：这个 ticket 的工作流程定了由用户自己合。停下等用户。",
   mergeNotCoordinator: "别合并：这个 ticket 的工作流程由总控来合。做完了就停下，等总控。",
   mergeDefaultWait: "别合并：默认流程下合并归总控或用户。做完了就停下，等用户或总控来合。",
@@ -78,6 +88,10 @@ const ZH = {
   stepDone: (step: WorkflowStepId, next: WorkflowStepId | null) => (next ? `记下了：「${ZH_STEPS[step]}」做完了。下一步是「${ZH_STEPS[next]}」。` : `记下了：「${ZH_STEPS[step]}」做完了，流程走完了。`),
   stepNotInWorkflow: (step: WorkflowStepId) => `这个 ticket 的工作流程里没有「${ZH_STEPS[step]}」这一步。`,
   stepAuto: (step: WorkflowStepId) => `「${ZH_STEPS[step]}」不用你标：Shipherd 会按实际情况（PR、CI、review、合并）自己判断。`,
+  stepSkipped: (step: WorkflowStepId, next: WorkflowStepId | null) => `记下了：「${ZH_STEPS[step]}」跳过。${next ? `下一步是「${ZH_STEPS[next]}」。` : "流程走完了。"}bot 之后真的 review 了，意见照样会转给你。`,
+  stepSkippedAlready: (step: WorkflowStepId) => `「${ZH_STEPS[step]}」不用标：bot review 跳过了，现在没有意见要处理。bot 之后真的 review 了，Shipherd 会再提醒你。`,
+  skipNeedsReason: "跳过 bot review 要在 note 里写明为什么请不动。",
+  skipNotNow: "现在不能跳过「bot review」：只有 Shipherd 让你自己去请、又请不动时才能跳。Shipherd 请过的，等它回；太久没回 Shipherd 会自己跳过。",
   stepTooEarly: (step: WorkflowStepId, before: WorkflowStepId) => `现在还不能标「${ZH_STEPS[step]}」：前面的「${ZH_STEPS[before]}」还没做完。`,
   stepNoteTooLong: (max: number) => `说明太长了（最多 ${max} 字），请写短一点再标。`,
   problem: (p: WorkflowProblem): string => {
@@ -111,7 +125,7 @@ const ZH = {
   guideNote: (note: string) => `：${note}`,
   guideNotes: (notes: string) => `补充说明：${notes}`,
   guideCurrent: (step: WorkflowStepId | null) => (step ? `现在是「${ZH_STEPS[step]}」。` : "流程已经走完了。"),
-  guideTool: "写代码、自我 review、处理意见、再请 review 这几步做完后调 workflow_step_done（step 写步骤名）；别的步骤 Shipherd 自己会判断。",
+  guideTool: "写代码、自我 review、处理意见、再请 review 这几步做完后调 workflow_step_done（step 写步骤名）；别的步骤 Shipherd 自己会判断。Shipherd 让你请 bot review、你又请不动时，也用它标 bot_review，note 写原因。",
   noMergeStep: "没有合并这一步：由用户自己合，session 和总控都别合。",
   noMergeStepDefault: "合并不归你：做完了就停下，等用户或总控来合。",
   // 总控工具
@@ -132,7 +146,7 @@ const ZH = {
     self_review: "自我 review（用了 review 类 skill 自动算，或 session 标）",
     open_pr: "开 PR（可以 draft: true）",
     ci_green: "CI 通过",
-    bot_review: "请 bot review 并等结果（bot: copilot / codex）",
+    bot_review: "请 bot review 并等结果（bot: copilot / codex）；请不动会跳过并写明原因，总控合的流程不跳",
     address_comments: "处理意见（session 标；第一轮没有意见自动算）",
     re_review: "改完再请 review（maxRounds 1–5，默认 2；没新意见就停）",
     human_review: "人工 review 批准",
@@ -172,6 +186,10 @@ const EN: WorkflowStrings = {
   botAskSessionOff: (bot, cmds) =>
     `Shipherd asking a bot to review is off (Settings → Workflow → Ask Copilot / Codex to review). Please run this to ask ${BOT[bot]} for a review (Shipherd forwards the result):\n${cmds.join("\n")}`,
   botFailed: (bot, error, cmds) => `Shipherd couldn't ask ${BOT[bot]} for a review (${error}). Please run this yourself:\n${cmds.join("\n")}`,
+  botSkipHint: "If the command fails and this repo can't get that review, call workflow_step_done (step: bot_review, with the reason in note) to skip this step.",
+  skipFailed: (bot, error) => `Asking ${BOT[bot]} for a review failed${error ? `: ${error}` : ""}`,
+  skipNoAnswer: (bot, minutes) => `Asked ${BOT[bot]} for a review; no answer after ${minutes} minutes`,
+  skipNoComments: "No bot review, so there are no comments to address",
   botWaiting: (bot) => `Waiting for the ${BOT[bot]} review.`,
   reReview: (round, max) => `After you push your fixes, Shipherd asks for another review (extra round ${round}, at most ${max}). If no more review is needed, call workflow_step_done (step: re_review).`,
   reReviewAsked: (bot, round, max) => `Shipherd asked ${BOT[bot]} for another review (extra round ${round}/${max}). Wait for it.`,
@@ -187,6 +205,8 @@ const EN: WorkflowStrings = {
   },
   prPending: (ids) => `Don't open the PR yet: the workflow still has ${EN.list(ids)} to do first.`,
   prDraft: "This workflow opens a draft first: add --draft.",
+  prRepoUnread: (path) => `Don't open the PR yet: Shipherd couldn't read which GitHub repo ${path} is (git timed out, or the folder can't be opened right now), so a workflow set for it may be missed. Try again in a moment; if that doesn't help, tell the user to check that folder.`,
+  prLayerBroken: (kind, label) => `Don't open the PR yet: a workflow is set at the ${EN_LAYER[kind]} level${label ? ` (${label})` : ""}, but its content can't be read, so it isn't clear what has to come before the PR. Tell the user to set it again, or clear it.`,
   mergeByUser: "Don't merge: this ticket's workflow leaves the merge to the user. Stop and wait.",
   mergeNotCoordinator: "Don't merge: in this ticket's workflow the coordinator merges. Stop when you're done and wait.",
   mergeDefaultWait: "Don't merge: under the default workflow only the coordinator or the user merges. Stop when you're done and wait for the user or the coordinator to merge.",
@@ -196,6 +216,10 @@ const EN: WorkflowStrings = {
   stepDone: (step, next) => (next ? `Noted: "${EN_STEPS[step]}" is done. Next is "${EN_STEPS[next]}".` : `Noted: "${EN_STEPS[step]}" is done, and the workflow is complete.`),
   stepNotInWorkflow: (step) => `This ticket's workflow has no "${EN_STEPS[step]}" step.`,
   stepAuto: (step) => `You don't mark "${EN_STEPS[step]}": Shipherd tells from the facts (PR, CI, reviews, merge).`,
+  stepSkipped: (step, next) => `Noted: "${EN_STEPS[step]}" is skipped. ${next ? `Next is "${EN_STEPS[next]}".` : "The workflow is complete."} If the bot does review later, you still get its comments.`,
+  stepSkippedAlready: (step) => `No need to mark "${EN_STEPS[step]}": the bot review was skipped, so there are no comments to handle. If the bot does review later, Shipherd reminds you.`,
+  skipNeedsReason: "To skip the bot review, say in note why it can't be asked.",
+  skipNotNow: `You can't skip "bot review" now: only when Shipherd told you to ask for it and that doesn't work. If Shipherd asked, wait for the bot; Shipherd skips the step itself when no answer comes for long enough.`,
   stepTooEarly: (step, before) => `You can't mark "${EN_STEPS[step]}" yet: "${EN_STEPS[before]}" before it isn't done.`,
   stepNoteTooLong: (max) => `The note is too long (${max} characters at most). Shorten it and mark again.`,
   problem: (p) => {
@@ -229,7 +253,7 @@ const EN: WorkflowStrings = {
   guideNote: (note) => `: ${note}`,
   guideNotes: (notes) => `Notes: ${notes}`,
   guideCurrent: (step) => (step ? `The current step is "${EN_STEPS[step]}".` : "The workflow is complete."),
-  guideTool: "After implement, self-review, address comments or review again, call workflow_step_done (step is the step name); Shipherd tells the other steps from the facts.",
+  guideTool: "After implement, self-review, address comments or review again, call workflow_step_done (step is the step name); Shipherd tells the other steps from the facts. If Shipherd told you to ask for a bot review and you can't get one, mark bot_review the same way, with the reason in note.",
   noMergeStep: "There's no merge step: the user merges. Neither the session nor the coordinator merges.",
   noMergeStepDefault: "Merging isn't your job: stop when you're done and wait for the user or the coordinator to merge.",
   ctlOff: "Workflows aren't available (this Shipherd is too old).",
@@ -249,7 +273,7 @@ const EN: WorkflowStrings = {
     self_review: "self-review (counts when a review skill runs, or the session marks it)",
     open_pr: "open the PR (draft: true allowed)",
     ci_green: "CI passes",
-    bot_review: "ask a bot for a review and wait (bot: copilot / codex)",
+    bot_review: "ask a bot for a review and wait (bot: copilot / codex); skipped with a reason if it can't be asked, except when the coordinator merges",
     address_comments: "address the comments (the session marks it; skipped when round one has none)",
     re_review: "ask again after the fixes (maxRounds 1–5, default 2; stops when there are no new comments)",
     human_review: "a person approves",

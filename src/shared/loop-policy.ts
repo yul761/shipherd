@@ -1,6 +1,6 @@
 /**
  * 评论闭环和 CI 分类（工作流 I）的策略：扁平的点分键，都用默认值（BTL-317）。
- * PR 评论转给 session 和 CI 分类常开，没有总开关（BTL-320）；回复、resolve、重跑 CI 这些对外的事另有自己的开关。
+ * PR 评论转给 session 和 CI 分类常开，没有总开关（BTL-320），人写的（含提问）也自动转（BTL-324）；回复、resolve、重跑 CI 这些对外的事另有自己的开关。
  */
 
 export type LoopPolicyGroup = "comments" | "ci";
@@ -21,8 +21,8 @@ export type AttributionMode = (typeof ATTRIBUTION_MODES)[number];
 
 export const LOOP_POLICY_KEYS = [
   e("comments.copilot", "comments", ATTRIBUTION_MODES, "auto"),
-  e("comments.human", "comments", ATTRIBUTION_MODES, "review"),
-  e("comments.questions", "comments", ["user", "session"], "user"),
+  e("comments.human", "comments", ATTRIBUTION_MODES, "auto"),
+  e("comments.questions", "comments", ["user", "session"], "session"),
   b("comments.useModel", "comments", true),
   l("comments.ignorePatterns", "comments"),
   i("comments.maxPerDelivery", "comments", 10, 1, 50),

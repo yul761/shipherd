@@ -60,7 +60,8 @@ describe("turnSentence", () => {
     expect(say(shipherd({ kind: "approval", target: T, title: null }))).toBe("在终端里等你确认权限");
     expect(say(shipherd({ kind: "approval", target: T, title: null, startup: true }))).toBe("在终端里等你回答启动询问（信任文件夹或新的 MCP server）");
     const waiting = (reason: "review" | "undelivered") => shipherd({ kind: "comments_waiting", waiting: { reason, ticketKey: "BTL-1", prId: 1, number: 3, count: 2, since: 0 }, target: T, title: null });
-    expect(say(waiting("review"))).toBe("有 2 条评论等你分类");
+    expect(say(waiting("review"))).toBe("有 2 条评论等你看");
+    expect(say(shipherd({ kind: "comments_waiting", waiting: { reason: "review", ticketKey: "BTL-1", prId: 1, number: 3, count: 2, outside: 1, since: 0 }, target: T, title: null }))).toBe("有 2 条评论等你看，其中 1 条来自仓库外的人");
     expect(say(waiting("undelivered"))).toBe("有 2 条评论没送到 session");
     const stack = (reason: "conflict" | "stuck" | "confirm") => shipherd({ kind: "stack", stack: { reason, stackId: 1, stackName: "s", branch: "b" }, target: null });
     expect(say(stack("conflict"))).toBe("栈里有冲突没交给 session");
@@ -72,7 +73,7 @@ describe("turnSentence", () => {
     expect(say(shipherd({ kind: "stack", stack: { ...base, reason: "held_below", branches: ["c", "d"], by: "b" }, target: null }))).toBe("栈里有一层带着冲突标记，没推出去");
     expect(say(shipherd({ kind: "flow_capped", used: 1, cap: 1, resumesAt: null, dropped: 0 }))).toBe("Shipherd 要你点一下");
     setUiLang("en");
-    expect(say(waiting("review"))).toBe("2 comments to triage");
+    expect(say(waiting("review"))).toBe("2 comments to look at");
     expect(say(shipherd({ kind: "approval", target: T, title: null }))).toBe("Waiting for you to confirm a permission prompt");
   });
 });

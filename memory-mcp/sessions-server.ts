@@ -286,12 +286,13 @@ export const WORKFLOW_STEP_TOOL = {
   name: "workflow_step_done",
   description:
     "这个 ticket 设了工作流程时，做完一步就调它：写代码（implement）、自审（self_review）、处理评论（address_comments）、不用再请 review（re_review）。" +
-    "别的步骤（开 PR、CI、bot review、合并）Shipherd 按实际情况自己判断，不用标。返回下一步是什么。",
+    "别的步骤（开 PR、CI、bot review、合并）Shipherd 按实际情况自己判断，不用标。" +
+    "例外：Shipherd 让你自己请 bot review、又请不动时，标 bot_review 跳过它，note 必须写明原因。返回下一步是什么。",
   inputSchema: {
     type: "object",
     properties: {
-      step: { type: "string", enum: ["implement", "self_review", "address_comments", "re_review"], description: "做完的步骤" },
-      note: { type: "string", description: `可选：一句说明，最多 ${WORKFLOW_STEP_NOTE_LIMIT} 字` },
+      step: { type: "string", enum: ["implement", "self_review", "bot_review", "address_comments", "re_review"], description: "做完的步骤；bot_review 只用来跳过" },
+      note: { type: "string", description: `一句说明，最多 ${WORKFLOW_STEP_NOTE_LIMIT} 字；跳过 bot_review 时必填，别的可选` },
     },
     required: ["step"],
     additionalProperties: false,
@@ -302,12 +303,13 @@ export const WORKFLOW_STEP_TOOL_EN = {
   ...WORKFLOW_STEP_TOOL,
   description:
     "When this ticket has a workflow, call this after finishing a step: implement, self_review, address_comments, or re_review (no more review needed). " +
-    "Shipherd tells the other steps (opening the PR, CI, bot review, merge) from the facts, so don't mark them. Returns the next step.",
+    "Shipherd tells the other steps (opening the PR, CI, bot review, merge) from the facts, so don't mark them. " +
+    "Exception: if Shipherd told you to ask for a bot review and you can't get one, mark bot_review to skip it, with the reason in note (required). Returns the next step.",
   inputSchema: {
     ...WORKFLOW_STEP_TOOL.inputSchema,
     properties: {
-      step: { ...WORKFLOW_STEP_TOOL.inputSchema.properties.step, description: "the step you finished" },
-      note: { type: "string", description: `optional: one sentence, at most ${WORKFLOW_STEP_NOTE_LIMIT} characters` },
+      step: { ...WORKFLOW_STEP_TOOL.inputSchema.properties.step, description: "the step you finished; bot_review only to skip it" },
+      note: { type: "string", description: `one sentence, at most ${WORKFLOW_STEP_NOTE_LIMIT} characters; required when skipping bot_review, otherwise optional` },
     },
   },
 } as const;
@@ -1432,7 +1434,7 @@ const TEXT = {
     badBrainRemember: `brain_remember 需要 text（不能为空，最多 ${BRAIN_REMEMBER_MAX} 字，超了不截断）和 scope（${BRAIN_SCOPE_FORMS_ZH.replace("、all", "")}）；kind 是 ${BRAIN_REMEMBER_KINDS.join("、")} 之一`,
     brainUnavailable: (why: string) => `大脑暂不可用（${why === "missing" ? "账本还没建" : why === "version" ? "账本是别的 Shipherd 版本的" : "账本读不了"}），这不是空结果，过一会儿再试`,
     brainNoEntry: "没有这一条，或者它不在你能看的范围里",
-    badWorkflowArgs: (t: string) => `${t} 的参数不对：scope 写 global、product:<名字>、repo:<owner/repo>、epic:<名字> 或 ticket:<号>；steps 是步骤数组或 null；step 是 implement、self_review、address_comments、re_review 之一；说明不能太长。`,
+    badWorkflowArgs: (t: string) => `${t} 的参数不对：scope 写 global、product:<名字>、repo:<owner/repo>、epic:<名字> 或 ticket:<号>；steps 是步骤数组或 null；step 是 implement、self_review、bot_review（只用来跳过）、address_comments、re_review 之一；说明不能太长。`,
     capacity: (c: SessionCapacity) =>
       c.canStart === null
         ? "现在还能再开的 session：读不到内存，不限。"
@@ -1483,7 +1485,7 @@ const TEXT = {
     badBrainRemember: `brain_remember needs text (not empty, at most ${BRAIN_REMEMBER_MAX} characters, not cut short) and scope (${BRAIN_SCOPE_FORMS_EN.replace(", all", "")}); kind is one of ${BRAIN_REMEMBER_KINDS.join(", ")}`,
     brainUnavailable: (why: string) => `The brain is unavailable right now (${why === "missing" ? "the ledger has not been created yet" : why === "version" ? "the ledger is from another Shipherd version" : "the ledger could not be read"}); this is not an empty result. Try again later`,
     brainNoEntry: "No such entry, or it is outside what you can see",
-    badWorkflowArgs: (t: string) => `Bad arguments for ${t}: scope is global, product:<name>, repo:<owner/repo>, epic:<name> or ticket:<key>; steps is an array of steps or null; step is one of implement, self_review, address_comments, re_review; notes can't be too long.`,
+    badWorkflowArgs: (t: string) => `Bad arguments for ${t}: scope is global, product:<name>, repo:<owner/repo>, epic:<name> or ticket:<key>; steps is an array of steps or null; step is one of implement, self_review, bot_review (only to skip it), address_comments, re_review; notes can't be too long.`,
     capacity: (c: SessionCapacity) =>
       c.canStart === null
         ? "Sessions you can still start: memory could not be read, no limit."

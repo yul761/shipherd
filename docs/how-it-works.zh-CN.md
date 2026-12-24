@@ -125,7 +125,7 @@ Shipherd 开的每个 session 都有两个工具，`ask_user` 和 `report`，所
 
 ![「轮到你」页，每件等你的事一张卡片](media/your-turn.zh-CN.png)
 
-**轮到你** 页是侧栏的第一项，入口会显示有几件事等你。每件要你处理的事在最上面有一张卡片：等一个确认、一个未决的提问、一条请你决定的回复或真的卡住了的 session，可以合并的 PR、请你 review 的 PR、没人推进的 PR，以及需要你的 Shipherd 提醒（Claude 限额；30 分钟找不到收件 session 的 CI 结果；等你分类的评审评论；栈冲突）。卡片下面是 **+ 新建 ticket** 和 **+ 新建 epic**、**已归档** 和 **未认领 session** 的入口，以及全部工作的表格，每个 epic 和 ticket 一行。再往下是两个折叠列表：**进行中** 列出每个在跑的 session 在做什么、它的 PR 和 CI，以及已经做了多久（点一行打开它的终端）；**替你做的选择** 在 session 记过它自己做的选择时出现，有还没看过的就自己展开。最下面折叠的 **更多** 里有 **Shipherd 的其他提醒**（只告诉你一声的提醒）、内存卡片、**实况**、最近合并、用量一行、管理中的栈和等你 review 的 PR。**实况** 把正在干活的 session 画成 Shipherd 卡片四周的小终端卡片：每张卡片有 ticket 号、仓库、状态药丸和最近 3 次工具调用，session 写记忆时一个蓝色光点沿虚线流向 Shipherd，读记忆时一个绿色光点从 Shipherd 流回 session。在等你的卡片边框变黄并写着 **需要你**。最多画 8 张卡片，没人在干活时会这样写。页面和分组里的“在干活”数字只算真在干活的 session（思考中、跑工具、后台命令）；停下来但开着 PR 的 session 算空闲。动画遵循系统的“减少动态效果”设置；窗口在后台、或者 **实况** 滚出视野时动画暂停。用量一行显示最近 7 天的 token 用量：总量、缓存读取的占比，以及上下文达到 20 万 token 以上的轮次占比。它统计 Shipherd 开的 session、它们的子 agent，以及 Shipherd 在后台启动的 `claude` 运行（handoff、epic 汇总、卡住检测），数据读自你本机上 Claude Code 的 transcript。点这一行能看到按类别（**ticket session**、**总控**、**子 agent**、**后台任务**）和按模型的拆分。占比按相对价格加权，只用于比较；Shipherd 不会换算成钱。
+**轮到你** 页是侧栏的第一项，入口会显示有几件事等你。每件要你处理的事在最上面有一张卡片：等一个确认、一个未决的提问、一条请你决定的回复或真的卡住了的 session，可以合并的 PR、请你 review 的 PR、没人推进的 PR，以及需要你的 Shipherd 提醒（Claude 限额；30 分钟找不到收件 session 的 CI 结果；等你看的评审评论；栈冲突）。卡片下面是 **+ 新建 ticket** 和 **+ 新建 epic**、**已归档** 和 **未认领 session** 的入口，以及全部工作的表格，每个 epic 和 ticket 一行。再往下是两个折叠列表：**进行中** 列出每个在跑的 session 在做什么、它的 PR 和 CI，以及已经做了多久（点一行打开它的终端）；**替你做的选择** 在 session 记过它自己做的选择时出现，有还没看过的就自己展开。最下面折叠的 **更多** 里有 **Shipherd 的其他提醒**（只告诉你一声的提醒）、内存卡片、**实况**、最近合并、用量一行、管理中的栈和等你 review 的 PR。**实况** 把正在干活的 session 画成 Shipherd 卡片四周的小终端卡片：每张卡片有 ticket 号、仓库、状态药丸和最近 3 次工具调用，session 写记忆时一个蓝色光点沿虚线流向 Shipherd，读记忆时一个绿色光点从 Shipherd 流回 session。在等你的卡片边框变黄并写着 **需要你**。最多画 8 张卡片，没人在干活时会这样写。页面和分组里的“在干活”数字只算真在干活的 session（思考中、跑工具、后台命令）；停下来但开着 PR 的 session 算空闲。动画遵循系统的“减少动态效果”设置；窗口在后台、或者 **实况** 滚出视野时动画暂停。用量一行显示最近 7 天的 token 用量：总量、缓存读取的占比，以及上下文达到 20 万 token 以上的轮次占比。它统计 Shipherd 开的 session、它们的子 agent，以及 Shipherd 在后台启动的 `claude` 运行（handoff、epic 汇总、卡住检测），数据读自你本机上 Claude Code 的 transcript。点这一行能看到按类别（**ticket session**、**总控**、**子 agent**、**后台任务**）和按模型的拆分。占比按相对价格加权，只用于比较；Shipherd 不会换算成钱。
 
 ## PR 进度
 
@@ -141,8 +141,9 @@ Shipherd 开的每个 session 都有两个工具，`ask_user` 和 `report`，所
 
 工作流程可以按全局、仓库、epic 或单个 ticket 设。设了的层里最下面那层生效，整个替换上面的层；都没设就按默认流程：写代码、自我 review、开 PR、CI 通过、bot review、处理意见、人工 review。最后一步等你看：你自己合，或者告诉 epic 总控或全局总控可以合了。Shipherd 不会自己发起合并，也不催。ticket 页有一条 **工作流程**；epic 页有 **这个 epic 的流程**，显示每个 ticket 走到哪一步。
 
-- **Shipherd 告诉 session 下一步。** 每走完一步，它往 ticket session 的信箱里放一条消息，比如「第 3/6 步是……」。大部分步骤按实际发生的事来判断（PR、CI、review）。其余几步由 session 自己用 `workflow_step_done` 标：写代码、自我 review、处理意见、再请 review。前面由 Shipherd 判断的步骤（比如 CI、bot review）没做完时，不能标后面的。
-- **顺序不对会被拦住。** session 在前面的步骤还没做完时跑 `gh pr create`，hook 会拦下来，并说还差什么。合并（`gh pr merge`，或者合并、推送进目标分支）在前面的步骤没做完、流程规定由你来合、或者流程规定总控合而别人去合时，都会被拦下。默认流程下，只有全局总控和这个 epic 的现任总控能合，它们被要求只在你说可以合某个 PR 时才合；ticket session 去合会被拦下，并被告知等着。这里只看是谁在合：Shipherd 不检查你说过什么，也不检查前面的步骤做完没有。
+- **Shipherd 告诉 session 下一步。** 每走完一步，它往 ticket session 的信箱里放一条消息，比如「第 3/6 步是……」。大部分步骤按实际发生的事来判断（PR、CI、review）。其余几步由 session 自己用 `workflow_step_done` 标：写代码、自我 review、处理意见、再请 review。前面由 Shipherd 判断的步骤（比如 CI、bot review）没做完时，不能标后面的；改完意见 push 后 CI 正在重跑，不妨碍标 **处理意见**。
+- **请不动 bot 不会卡住 ticket。** 最后由你来合的流程（包括默认流程和 **严格**）里，Shipherd 没请成、交给 session 去请而它写明原因说请不动，或者 60 分钟还没有 review，**bot review** 就跳过。那条流程上会标出这一步跳过了，并写明原因。之后真的来了 review 照样算：意见转给 session，ticket 退回 **处理意见**。由总控来合的流程不跳过，免得没有你要的 review 就合了。
+- **顺序不对会被拦住。** session 在前面的步骤还没做完时跑 `gh pr create`，hook 会拦下来，并说还差什么。可能设过工作流程、这次却读不出来时也会拦，比如 git 没能及时说出一个目录是哪个 GitHub 仓库。合并（`gh pr merge`，或者合并、推送进目标分支）在前面的步骤没做完、流程规定由你来合、或者流程规定总控合而别人去合时，都会被拦下。默认流程下，只有全局总控和这个 epic 的现任总控能合，它们被要求只在你说可以合某个 PR 时才合；ticket session 去合会被拦下，并被告知等着。这里只看是谁在合：Shipherd 不检查你说过什么，也不检查前面的步骤做完没有。
 - **总控能看、能设工作流程**，用 `get_workflow`、`set_workflow` 和 `list_workflow_presets`。epic 总控只能改它自己的 epic 和其中的 ticket，并被要求先和你确认步骤。
 
 ### 告诉总控 PR 可以合了

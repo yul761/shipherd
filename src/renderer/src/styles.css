@@ -64,6 +64,7 @@ button:disabled { opacity: 0.5; cursor: default; }
 button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 input, select { background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px; }
 .muted { color: var(--muted); }
+.comment-full { display: block; max-height: 16em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .error, .board-error { color: var(--danger); }
 .ok { color: var(--ok); }
 .badge { color: var(--accent); margin: 0 4px; }
@@ -617,6 +618,7 @@ ul.plain > li { margin: 6px 0; overflow-wrap: anywhere; }
 .workflow-steps { display: flex; flex-wrap: wrap; gap: 4px; list-style: none; margin: 0; padding: 0; }
 .workflow-step { padding: 1px 8px; border-radius: 10px; font-size: 12px; background: rgba(128, 128, 128, 0.12); color: var(--muted); white-space: nowrap; }
 .workflow-step.done { color: var(--pill-merged); background: var(--pill-merged-bg); }
+.workflow-step.skipped { font-style: italic; }
 .workflow-step.current { color: var(--accent); background: transparent; outline: 1px solid var(--accent); font-weight: 600; }
 .workflow-tickets { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 14px; width: 100%; font-size: 12px; }
 .workflow-layer { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 6px; }

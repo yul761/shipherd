@@ -27,7 +27,7 @@ Shipherd 没有配置文件。所有设置都在 **设置** 页里改，存在 `
 - **说明。** 每一步可以写 **这一步的要求**（最多 2000 字），整个流程可以写 **整体说明**（最多 4000 字）。它们原样发给 session，所以太长的流程存不了。
 - **用 Claude 设置** 打开 **全局总控**，输入框里已经填好「帮我设一下 ticket 的工作流程：」；把话说完，它会用 `set_workflow` 设好。
 
-流程走到 **bot review** 时，**请 bot review**（`externalPrReviewRequest`，默认关，在 **设置 → 工作流程** 里，见[对外动作](#对外动作)）开着，Shipherd 就按这一步的 **请谁** 自己去请：请 Copilot review，或者在 PR 上评论 `@codex review`。否则提醒 session 自己去请。review 评论一律转给 session；回复要不要发到 GitHub，看 **回复 review 评论** 这个开关。
+流程走到 **bot review** 时，**请 bot review**（`externalPrReviewRequest`，默认关，在 **设置 → 工作流程** 里，见[对外动作](#对外动作)）开着，Shipherd 就按这一步的 **请谁** 自己去请：请 Copilot review，或者在 PR 上评论 `@codex review`。否则提醒 session 自己去请。请不动 bot 时这一步会[写明原因跳过](how-it-works.zh-CN.md#工作流程)，由总控来合的流程除外。review 评论一律转给 session；回复要不要发到 GitHub，看 **回复 review 评论** 这个开关。
 
 ## 健康检查
 
@@ -262,13 +262,19 @@ PR 监视每读一次开着的 PR，Shipherd 就读它的 review thread、review
 - **要改**：要求改代码；
 - **提问**：reviewer 在问问题；
 - **可忽略**：致谢、表态、位置已过时、你已经回复过、Copilot 的总览；
-- **需要人判断**。
+- **要拿主意**：设计或产品上的取舍、有分歧，或者分不出来的。
 
-先用规则：已经 resolve 的 thread、你自己的评论和其他机器人的评论跳过，带 ```` ```suggestion ```` 的算要改，上面那几种情况算可忽略。规则判断不了的交给模型；模型也给不出结果的算需要人判断。
+先用规则：已经 resolve 的 thread、你自己的评论和其他机器人的评论跳过，带 ```` ```suggestion ```` 的算要改，上面那几种情况算可忽略。规则判断不了的交给模型；模型也给不出结果的算要拿主意。
 
-Copilot 要改的评论送进这个 PR 分支所属的 session，也就是 CI 结论送去的那个 session。评论放进这个 session 的信箱，不会打断它：在干活就在下一次调用工具时读到，停着就直接输入进去。一次最多送 10 条，带文件、行号和原文。人的评论和提问在 ticket 概况 tab 的 **未处理的评论** 里等你看，**轮到你** 页会有一张卡片。该送进 session 却等了 30 分钟还没送出去的评论也会有卡片。
+仓库自己人写的评论，不管是要改、提问还是要拿主意，都自动送进 session；Copilot 的要改和提问也一样。送到的是这个 PR 分支所属的 session，也就是 CI 结论送去的那个 session。评论放进这个 session 的信箱，不会打断它：在干活就在下一次调用工具时读到，停着就直接输入进去。一次最多送 10 条，带文件、行号和原文。看代码能回答的，session 就改，或者在终端里写清答案；该你定的，它会来问你。送进去的话里写明了不要自己去 GitHub 上回复，所以要不要回那个人由你定。ticket 没有开着的 session 时，评论先留着，有了再送；等了 30 分钟还没送出去，**轮到你** 页会有一张卡片。
 
-push 之后，Shipherd 在新的 head 上核对送出去的每条评论：行内评论的 thread 在别处 resolve 了、位置过时或没了，或者这次的改动碰到了它那几行（前后 3 行以内），就算已处理；review 正文和 PR 评论有新提交就算已处理。push 两次还没改到的，交回给你。已处理的评论，Shipherd 用英文回复 "Addressed in <提交>."（标明是 Shipherd 的自动回复）并 resolve 这个 thread。这两件事要各自打开[对外动作](#对外动作)里的开关（`externalCommentReply`、`externalCommentResolve`），每次尝试都有记录。
+仓库自己人，指 GitHub 标为仓库所有者、组织成员或协作者的人（`authorAssociation` 是 `OWNER`、`MEMBER` 或 `COLLABORATOR`）。公开仓库的 PR 谁都能留言，要是都自动送，陌生人就能往你的 session 里下指令。所以其他人写的评论（包括以前贡献过代码的人），和 GitHub 没给出身份的，都等你看，并标明来自仓库外的人。只有在那一条上点 **送进 session** 才会送；**轮到你** 页的 **送给 agent** 不会带上它。
+
+除了你自己改过分类的，只有三种评论会在 ticket 概况 tab 的 **未处理的评论** 里等你看，并在 **轮到你** 页有卡片：仓库外的人写的、Copilot 的要拿主意的，和 push 两次都没改到的。
+
+送出去以后不需要 push 的评论，这样算了结：thread 被 resolve 了；提问和要拿主意的，你（PR 作者）在 thread 里回了；或者你点了 **忽略**。一个 thread 只送第一条评论，后面的回复不送。升级前就在等你看的评论不会自动补送，要你自己点送出。
+
+push 之后，Shipherd 在新的 head 上核对送出去的每条评论：行内评论的 thread 在别处 resolve 了、位置过时或没了，或者这次的改动碰到了它那几行（前后 3 行以内），就算已处理；review 正文和 PR 评论有新提交就算已处理。push 两次还没改到的，交回给你。已处理的评论，Shipherd 用英文回复 "Addressed in <提交>."（标明是 Shipherd 的自动回复）并 resolve 这个 thread；人的提问和要拿主意的，如果只是后来有了新提交，不算回答过，不回。这两件事要各自打开[对外动作](#对外动作)里的开关（`externalCommentReply`、`externalCommentResolve`），每次尝试都有记录。
 
 在 **未处理的评论** 里，可以把评论送进 session、改分类、忽略，或者再回复一次。
 

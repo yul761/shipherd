@@ -18,7 +18,7 @@ function setup() {
     repo: new WorkflowRepo(memDb()),
     tickets: { get: (k) => tickets.find((t) => t.key === k) ?? null, list: () => tickets },
     featureName: (id) => features.find((f) => f.id === id)?.name ?? null,
-    productsOf: () => [], productName: () => null, slugOf: slug, slugKnown: () => true, slugNames: (p) => [slug(p)],
+    productsOf: () => [], productName: () => null, slugOf: slug, slugKnown: () => true, originKnown: () => true, slugNames: (p) => [slug(p)],
     prs: { byTicket: () => [] }, stages: { forTicket: () => [] },
     mailbox: { send: () => {}, withdraw: () => false },
     recipient: () => null, coordinator: () => null, currentCoordinator: () => null, session: () => null,

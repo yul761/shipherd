@@ -6,7 +6,8 @@ describe("loop policy", () => {
     expect(LOOP_POLICY_DEFAULTS).not.toHaveProperty("comments.enabled");
     expect(LOOP_POLICY_DEFAULTS).not.toHaveProperty("ci.enabled");
     expect(LOOP_POLICY_DEFAULTS["comments.copilot"]).toBe("auto");
-    expect(LOOP_POLICY_DEFAULTS["comments.human"]).toBe("review");
+    expect(LOOP_POLICY_DEFAULTS["comments.human"]).toBe("auto");
+    expect(LOOP_POLICY_DEFAULTS["comments.questions"]).toBe("session");
     expect(LOOP_POLICY_DEFAULTS["ci.maxReruns"]).toBe(2);
     expect(LOOP_POLICY_DEFAULTS["ci.flakyTests"]).toEqual([]);
     expect(new Set(LOOP_POLICY_KEYS.map((k) => k.key)).size).toBe(LOOP_POLICY_KEYS.length);

@@ -260,6 +260,8 @@ export interface WorkflowStepProgress {
   detail: string | null;
   /** bot_review / re_review：已经请过几轮。 */
   rounds?: number;
+  /** 没做、跳过了的步骤（BTL-324：请不动 bot）：为什么跳过。state 是 done。 */
+  skipped?: string;
 }
 
 /** 一层流程（编辑器、get_workflow 用）。 */
@@ -283,8 +285,15 @@ export interface TicketWorkflowView {
   current: WorkflowStepId | null;
 }
 
+/** 一步算做完：什么时候、记的一句；skipped 是跳过的原因（没有就是真做完了）。 */
+export interface StepDoneAt {
+  at: number;
+  detail: string | null;
+  skipped?: string;
+}
+
 /** 按已完成的步骤算每一步的状态：第一个没完成的是当前步。 */
-export function progressOf(w: Workflow, done: ReadonlyMap<WorkflowStepId, { at: number; detail: string | null }>, rounds: Partial<Record<WorkflowStepId, number>> = {}): {
+export function progressOf(w: Workflow, done: ReadonlyMap<WorkflowStepId, StepDoneAt>, rounds: Partial<Record<WorkflowStepId, number>> = {}): {
   steps: WorkflowStepProgress[];
   current: WorkflowStepId | null;
 } {
@@ -299,6 +308,7 @@ export function progressOf(w: Workflow, done: ReadonlyMap<WorkflowStepId, { at: 
     } else state = "todo";
     const p: WorkflowStepProgress = { id: s.id, state, doneAt: d?.at ?? null, detail: d?.detail ?? null };
     if (rounds[s.id] !== undefined) p.rounds = rounds[s.id];
+    if (d?.skipped !== undefined) p.skipped = d.skipped;
     return p;
   });
   return { steps, current };

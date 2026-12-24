@@ -8,7 +8,7 @@ export type CommentWho = "copilot" | "human" | "bot" | "author";
 export type CommentSource = "rule" | "model" | "user";
 
 /**
- * pending：还没分类；review：等你看（人的评论、在提问、需要人判断）；queued：等着送进 session；delivered：送进去了，等 push；
+ * pending：还没分类；review：等你看（仓库外的人写的、Copilot 的要拿主意的、push 两次没改到的、你改过分类的）；queued：等着送进 session；delivered：送进去了，等 push；
  * addressed：push 之后位置变了（已处理）；ignored：可忽略；dismissed：你点了忽略；closed：thread 在别处 resolve 了，或者 PR 关了。
  */
 export const COMMENT_STATES = ["pending", "review", "queued", "delivered", "addressed", "ignored", "dismissed", "closed"] as const;
@@ -25,6 +25,8 @@ export interface CommentItemView {
   kind: CommentKind;
   author: string;
   who: CommentWho;
+  /** 仓库外的人写的，或者查不到作者和仓库的关系：不自动送进 session，你在这一条上点了才送（BTL-324）。 */
+  outsider: boolean;
   path: string | null;
   line: number | null;
   body: string;
@@ -58,13 +60,15 @@ export type CommentAction =
   | { op: "dismiss"; id: number }
   | { op: "reply"; id: number };
 
-/** 「现在」页：review = 等你看分类的评论；undelivered = 该送进 session 的评论超过 30 分钟还没送出去。 */
+/** 「现在」页：review = 等你看的评论；undelivered = 该送进 session 的评论超过 30 分钟还没送出去。 */
 export interface CommentsWaiting {
   reason: "review" | "undelivered";
   ticketKey: string;
   prId: number;
   number: number;
   count: number;
+  /** 其中仓库外的人写的（reason 是 review 时才数）。 */
+  outside?: number;
   since: number;
 }
 

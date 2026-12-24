@@ -148,6 +148,13 @@ describe("TurnService.board", () => {
     const b = s.board({ ticketKey: "BTL-1" });
     expect(b.items.some((i) => i.turn.kind === "shipherd")).toBe(false);
     expect(b.items.find((i) => i.pr?.number === 3)?.turn).toMatchObject({ kind: "unattended", why: "changes_requested", canSend: true });
+    // 其中有仓库外的人写的：「发给 agent」不带它们，提醒留着（BTL-324）
+    const outside = new TurnService(failingPr({
+      prs: () => [watched({ ci: "passing" })], prRow: () => row({ ci: "passing", reviewers: [human] }),
+      comments: { deliveredAt: () => null, sendable: () => true, sendAll: vi.fn(async () => 1) },
+      notices: () => [{ kind: "comments_waiting", waiting: { ...waiting, outside: 1 }, target: { page: "ticket", key: "BTL-1", sessionId: null }, title: null }],
+    }));
+    expect(outside.board({ ticketKey: "BTL-1" }).items.some((i) => i.turn.kind === "shipherd")).toBe(true);
     // PR 不在「没人在改」时（比如 agent 在改），提醒照旧挂着
     const busy = new TurnService(failingPr({
       prs: () => [watched({ ci: "passing" })], prRow: () => row({ ci: "passing", reviewers: [human] }), activity: (id) => (id === "s1" ? act("edit") : null),
