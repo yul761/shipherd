@@ -279,6 +279,16 @@ test("default workflow: nobody is told to merge, a ticket session is stopped, th
   await expect.poll(() => denies().length).toBe(1);
   expect(denies()[0]).toContain(WF().mergeDefaultWait);
   expect(mergeCalls()).toEqual([]);
+  // 换成 gh api、或者先切到 main 再合：一样被拦，提示也一样（BTL-326）。
+  const mainBefore = git(backend, "rev-parse", "main");
+  const switchAndMerge = `git -C ${backend} checkout -q main && git -C ${backend} merge -q ${one.branch}`;
+  for (const [i, c] of ["gh api -X PUT repos/acme/app/pulls/71/merge", switchAndMerge].entries()) {
+    await typeLine(page, `/fake-run ${c}`);
+    await expect.poll(() => denies().length).toBe(i + 2);
+    expect(denies()[i + 1]).toContain(WF().mergeDefaultWait);
+  }
+  expect(ghCalls(s).filter((x) => x.includes("PUT"))).toEqual([]);
+  expect(git(backend, "rev-parse", "main")).toBe(mainBefore);
 
   // 4. epic 总控合：gh pr merge 放行。
   await page.locator(".feature-link").getByRole("button", { name: "checkout", exact: true }).click();
@@ -289,10 +299,9 @@ test("default workflow: nobody is told to merge, a ticket session is stopped, th
   expect(mergeCalls()).toHaveLength(1);
 
   // 5. 本地合进 main 也放行，真的合进去了。
-  const merge = `git -C ${backend} merge -q ${one.branch}`;
-  await typeLine(page, `/fake-run ${merge}`);
-  await expect.poll(fakeLog).toContain(` gate allow ${merge}\n`);
-  expect(git(backend, "rev-parse", "main")).toBe(git(backend, "rev-parse", one.branch));
-  expect(denies()).toHaveLength(1);
+  await typeLine(page, `/fake-run ${switchAndMerge}`);
+  await expect.poll(fakeLog).toContain(` gate allow ${switchAndMerge}\n`);
+  await expect.poll(() => git(backend, "rev-parse", "main")).toBe(git(backend, "rev-parse", one.branch));
+  expect(denies()).toHaveLength(3);
   expect(unsupportedGhCalls(s)).toEqual([]);
 });

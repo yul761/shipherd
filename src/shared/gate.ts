@@ -11,13 +11,17 @@ export const GATE_VERSION = 1;
 export const GATE_WAIT_MS = 5000;
 /** 请求里任何字符串的长度上限。 */
 const STRING_LIMIT = 4096;
+/** 一条命令最多带多少个动作给闸门，多出来的不看。 */
+export const GATE_STEPS_MAX = 20;
 
 /**
  * prCreate：action 不是开 PR、但同一条命令里还有 `gh pr create` 时带上它，闸门先审开 PR（BTL-273；旧 hook 没有这个字段）。
+ * steps：命令里的动作不止一个时，按顺序带上全部（BTL-326；旧 hook 没有这个字段，当作只有 action）。`git checkout main && git merge x`
+ * 要看前面切到了哪，`git pull origin main && git merge x` 要看到后面那个合并。
  */
 export type GateRequest =
-  | { v: 1; phase: "pre"; action: GateAction; prCreate?: PrCreateAction; cwd: string; session: string | null; ticket: string | null }
-  | { v: 1; phase: "post"; action: GateAction; prCreate?: PrCreateAction; cwd: string; session: string | null; ticket: string | null };
+  | { v: 1; phase: "pre"; action: GateAction; prCreate?: PrCreateAction; steps?: GateAction[]; cwd: string; session: string | null; ticket: string | null }
+  | { v: 1; phase: "post"; action: GateAction; prCreate?: PrCreateAction; steps?: GateAction[]; cwd: string; session: string | null; ticket: string | null };
 
 export type GateResult = { v: 1; decision: "allow" } | { v: 1; decision: "deny"; reason: string };
 
@@ -37,14 +41,16 @@ function parseAction(raw: unknown): GateAction | null {
     case "pr_merge":
       // repo 是 4.2.2 加的：旧 hook 的请求里没有，当作 null。
       if (!okNullable(a.pr) || (a.repo !== undefined && !okNullable(a.repo))) return null;
-      return { kind: "pr_merge", dir, pr: a.pr, repo: a.repo ?? null };
+      if (a.nodeId !== undefined && !okNullable(a.nodeId)) return null;
+      return { kind: "pr_merge", dir, pr: a.pr, repo: a.repo ?? null, ...(a.nodeId !== undefined && { nodeId: a.nodeId }) };
     case "local_merge":
       return okStr(a.source) ? { kind: "local_merge", dir, source: a.source } : null;
     case "push":
       if (!okStr(a.target) || (a.source !== undefined && !okStr(a.source))) return null;
       return a.source === undefined ? { kind: "push", dir, target: a.target } : { kind: "push", dir, target: a.target, source: a.source };
     case "switch":
-      return okStr(a.branch) && typeof a.create === "boolean" ? { kind: "switch", dir, branch: a.branch, create: a.create } : null;
+      if (!okStr(a.branch) || typeof a.create !== "boolean" || (a.detach !== undefined && a.detach !== true)) return null;
+      return { kind: "switch", dir, branch: a.branch, create: a.create, ...(a.detach && { detach: true as const }) };
     case "pr_create":
       if (!okNullable(a.head) || typeof a.draft !== "boolean" || !okNullable(a.repo)) return null;
       return { kind: "pr_create", dir, head: a.head, draft: a.draft, repo: a.repo };
@@ -68,5 +74,12 @@ export function parseGateRequest(raw: unknown): GateRequest | null {
     if (!p || p.kind !== "pr_create") return null;
     prCreate = p;
   }
-  return { v: 1, phase: o.phase, action, ...(prCreate && { prCreate }), cwd: o.cwd, session: o.session, ticket: o.ticket };
+  let steps: GateAction[] | undefined;
+  if (o.steps !== undefined) {
+    if (!Array.isArray(o.steps) || o.steps.length > GATE_STEPS_MAX) return null;
+    const parsed = o.steps.map(parseAction).filter((x) => x !== null);
+    if (parsed.length !== o.steps.length) return null;
+    steps = parsed;
+  }
+  return { v: 1, phase: o.phase, action, ...(prCreate && { prCreate }), ...(steps && { steps }), cwd: o.cwd, session: o.session, ticket: o.ticket };
 }

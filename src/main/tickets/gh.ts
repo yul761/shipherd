@@ -135,6 +135,19 @@ export function prInfo(cwd: string, pr: string | null, timeoutMs: number): Promi
   });
 }
 
+/** GraphQL id（`PR_…`）是哪个 PR：返回它的链接。查不到、gh 用不了、超时都返回 null，从不抛错。只读。 */
+export function prUrlOfNode(cwd: string, id: string, timeoutMs: number): Promise<string | null> {
+  const bin = ghBinary();
+  if (bin === null) return Promise.resolve(null);
+  const query = "query($id:ID!){node(id:$id){... on PullRequest{url}}}";
+  return new Promise((done) => {
+    execFile(bin, ["api", "graphql", "-f", `query=${query}`, "-f", `id=${id}`, "--jq", ".data.node.url"], { cwd, timeout: timeoutMs, windowsHide: true }, (err, stdout) => {
+      const url = String(stdout).trim();
+      done(!err && /^https?:\/\//.test(url) ? url : null);
+    });
+  });
+}
+
 export type CiState = "pending" | "passing" | "failing" | "none" | "unknown";
 export interface CiCheck {
   name: string;

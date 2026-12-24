@@ -2,12 +2,12 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { posix, resolve, win32 } from "node:path";
 import type { GateRequest, GateResult } from "../../shared/gate";
-import type { GateAction } from "../../shared/gate-command";
+import { isOwnPush, prUrlRepo, type GateAction, type SwitchAction } from "../../shared/gate-command";
 import type { MergeEvent, TicketRepo } from "../../shared/types";
 import type { MergeGateRepo } from "../db/merge-gate-repo";
 import type { TicketsRepo } from "../db/tickets-repo";
 import { M } from "../strings";
-import type { prInfo } from "../tickets/gh";
+import type { prInfo, prUrlOfNode } from "../tickets/gh";
 import type * as Git from "../tickets/git";
 
 /** 占位最多保留多久（gh 查不了时的兜底，设计文档 2026-11-04）。HoldWatcher 用。 */
@@ -95,6 +95,8 @@ export interface MergeGateDeps {
   openTerminals(ticketKey: string): number;
   git: Pick<typeof Git, "mainRepoRoot" | "mergeConflicts" | "isAncestor" | "fetchQuiet" | "upstreamRef" | "currentBranch" | "branchExists" | "defaultBranch" | "mergeTreeSupported">;
   prInfo: typeof prInfo;
+  /** GraphQL id 对应的 PR 链接（`gh api graphql` 的 mergePullRequest 只写 id）；不给就都当查不到。 */
+  prUrlOfNode?: typeof prUrlOfNode;
   notify(e: MergeEvent): void;
   now(): number;
   log(msg: string, err?: unknown): void;
@@ -130,6 +132,16 @@ export interface WorkflowGate {
 
 /** 确定这条命令不用审核：在这里它本来就跑不起来（目录不存在、不在 git 仓库里），或者合的仓库没有 ticket。只记日志、放行。 */
 class NotChecked extends Error {}
+
+/** `gh api graphql` 的 mergePullRequest 认不出合的是哪个 PR：id 是 shell 变量、写在看不到的地方，或者 gh 查不到。 */
+class UnknownPr extends Error {}
+
+type MergeAction = Exclude<GateAction, { kind: "switch" | "pr_create" }>;
+/** 命令里的一个合并或推送，和同一条命令里在它之前、同一个目录里最后一次切的分支（没切过是 null）。 */
+interface MergeStep {
+  action: MergeAction;
+  after: SwitchAction | null;
+}
 
 /** git 说这里不是 git 仓库（不同版本、语言的措辞都有 "not a git repository"）。 */
 const notARepo = (e: unknown): boolean => /not a git repository/i.test(e instanceof Error ? e.message : String(e));
@@ -245,7 +257,7 @@ export class MergeGate {
 
   /** 出错重试认的是同一个 session 在同一个目录跑同一条命令。 */
   private retryKey(req: GateRequest): string {
-    return JSON.stringify([req.session ?? req.cwd, req.cwd, req.action]);
+    return JSON.stringify([req.session ?? req.cwd, req.cwd, req.steps ?? req.action]);
   }
 
   /** 共用目录被别的开着 session 的 ticket 占着时返回它，给“切换 branch”提示用。 */
@@ -275,29 +287,93 @@ export class MergeGate {
     return this.beforeAction(req, clock);
   }
 
+  /**
+   * 逐个看命令里的动作（BTL-326）：每个合并、推送都要过工作流程；切分支照旧查共用目录；冲突检查和占位只对第一个真的合并做。
+   * 流程先查（不用 git merge-tree）：老 git 不审冲突，流程照样要守。别的步骤没查成时，已经能确定要拦的也先拦。
+   */
   private async beforeAction(req: GateRequest, clock: Clock): Promise<GateResult> {
-    const a = req.action;
-    // 推一个分支到同名的远端分支（git push -u origin feature/x）：推的是它自己，不是合并进别的分支，和目录无关。
-    if (a.kind === "push" && a.source && a.source !== "HEAD" && a.source === a.target) return ALLOW;
-    if (a.kind === "pr_create") return this.checkPrCreate(req, a, clock);
-    // 写了仓库和 PR 号的 gh pr merge 不看目录。没写 PR 号的合的是 cwd 当前分支的 PR，还得按目录找。
-    if (a.kind === "pr_merge" && a.repo !== null && a.pr !== null) return this.checkPrIn(req, a, a.repo, clock);
-    // `cd "$WT"`、`git -C $(…)`：hook 看到的是没展开的写法，不知道命令真正在哪个目录跑。
+    if (req.action.kind === "pr_create") return this.checkPrCreate(req, req.action, clock);
+    const { merges, switches } = this.stepsOf(req);
+    const resolved = await Promise.allSettled(merges.map((s) => this.mergeAt(req, s)));
+    for (const r of resolved) {
+      const denied = r.status === "fulfilled" ? r.value && this.workflowMerge(req, r.value, clock) : r.reason instanceof UnknownPr ? this.workflowUnknownPr(req, clock) : null;
+      if (denied) return denied;
+    }
+    for (const a of switches) {
+      const r = await this.unlessNotChecked(req, () => this.switchAt(req, a, clock), ALLOW);
+      if (r.decision === "deny") return r;
+    }
+    const found: Merge[] = [];
+    for (const r of resolved) {
+      const m = await this.unlessNotChecked(req, () => (r.status === "fulfilled" ? r.value : Promise.reject(r.reason)), null);
+      if (m) found.push(m);
+    }
+    const first = found[0];
+    if (!first || !(await this.mergeTreeOk(first.repo))) return ALLOW;
+    return this.checkMerge(req, first, clock);
+  }
+
+  /** 命令里的切分支和合并、推送；每个合并带上它之前在同一个目录里切到的分支。 */
+  private stepsOf(req: GateRequest): { merges: MergeStep[]; switches: SwitchAction[] } {
+    const merges: MergeStep[] = [];
+    const switches: SwitchAction[] = [];
+    const dirOf = (a: GateAction) => commandDir(req.cwd, a.dir);
+    for (const a of req.steps ?? [req.action]) {
+      if (a.kind === "switch") switches.push(a);
+      // 推自己的分支（git push -u origin feature/x）：推的是它自己，不是合并进别的分支，和目录无关。
+      else if (a.kind !== "pr_create" && !isOwnPush(a)) merges.push({ action: a, after: [...switches].reverse().find((s) => samePath(dirOf(s), dirOf(a))) ?? null });
+    }
+    return { merges, switches };
+  }
+
+  /** 一条命令里不用审核的那一步（NotChecked）只记日志，别的步骤接着看。 */
+  private async unlessNotChecked<T>(req: GateRequest, f: () => T | Promise<T>, otherwise: T): Promise<T> {
+    try {
+      return await f();
+    } catch (e) {
+      if (!(e instanceof NotChecked)) throw e;
+      this.d.log(`merge gate: not checking ${req.action.kind}: ${e.message}`);
+      return otherwise;
+    }
+  }
+
+  private async switchAt(req: GateRequest, a: SwitchAction, clock: Clock): Promise<GateResult> {
     if (a.dir !== null && /[$`]/.test(a.dir)) {
       // 切 branch 只拦 branch 方式的 ticket（共用目录）；不是这种 ticket 的，在哪个目录切都不用查。
-      if (a.kind === "switch" && !(req.ticket && this.d.tickets.listRepos(req.ticket).some((r) => r.workMode === "branch"))) return ALLOW;
-      throw new Error(`the directory ${a.dir} in the command uses a shell variable or substitution`);
+      if (!(req.ticket && this.d.tickets.listRepos(req.ticket).some((r) => r.workMode === "branch"))) return ALLOW;
+      throw this.shellDir(a.dir);
     }
+    return this.checkSwitch(req, a, await this.repoAt(commandDir(req.cwd, a.dir), "the git command can't run there either"), clock);
+  }
+
+  /** 这一步要合并什么进哪里；不算合并进目标分支的返回 null。 */
+  private async mergeAt(req: GateRequest, { action: a, after }: MergeStep): Promise<Merge | null> {
+    if (a.kind === "pr_merge" && a.nodeId !== undefined) return this.prByNode(req, a, a.nodeId);
+    // 写了仓库和 PR 号的 gh pr merge 不看目录。没写 PR 号的合的是 cwd 当前分支的 PR，还得按目录找。
+    if (a.kind === "pr_merge" && a.repo !== null && a.pr !== null) return this.prIn(req, a, a.repo);
+    // `cd "$WT"`、`git -C $(…)`：hook 看到的是没展开的写法，不知道命令真正在哪个目录跑。
+    if (a.dir !== null && /[$`]/.test(a.dir)) throw this.shellDir(a.dir);
     const dir = commandDir(req.cwd, a.dir);
     const repo = await this.repoAt(dir, a.kind === "pr_merge" ? "gh can't tell which repository to merge into there either" : "the git command can't run there either");
-    if (a.kind === "switch") return this.checkSwitch(req, a, repo, clock);
-    const m = await this.mergeOf(a, dir, repo);
-    if (!m) return ALLOW;
-    // 工作流程先查（不用 git）：老 git 没有 merge-tree 不审冲突，流程照样要守。
-    const wf = this.workflowMerge(req, m, clock);
-    if (wf) return wf;
-    if (!(await this.mergeTreeOk(repo))) return ALLOW;
-    return this.checkMerge(req, m, clock);
+    return this.mergeOf(a, dir, repo, after);
+  }
+
+  private shellDir(dir: string): Error {
+    return new Error(`the directory ${dir} in the command uses a shell variable or substitution`);
+  }
+
+  /** mergePullRequest 只写了 PR 的 GraphQL id：先问 gh 它是哪个 PR，再和 `gh pr merge <链接>` 一样查。 */
+  private async prByNode(req: GateRequest, a: Extract<GateAction, { kind: "pr_merge" }>, nodeId: string | null): Promise<Merge | null> {
+    if (nodeId === null || /[$`]/.test(nodeId)) throw new UnknownPr("the pull request id in the command can't be read (a shell variable or substitution)");
+    const url = (await this.d.prUrlOfNode?.(req.cwd, nodeId, PR_TIMEOUT_MS)) ?? null;
+    const slug = url === null ? null : prUrlRepo(url);
+    if (url === null || slug === null) throw new UnknownPr(`gh couldn't find the pull request ${nodeId}`);
+    return this.prIn(req, { ...a, pr: url, repo: slug }, slug);
+  }
+
+  /** 认不出合的是哪个 PR 时，ticket session 按它自己的 ticket 查流程（和 gh pr create 认不出分支时一样）。总控没有 ticket：照“没查成”处理。 */
+  private workflowUnknownPr(req: GateRequest, clock: Clock): GateResult | null {
+    return req.ticket === null ? null : this.workflowDeny(req, req.ticket, null, "a pull request it can't identify", clock);
   }
 
   /** dir 所在仓库的主 checkout。dir 不存在、不在 git 仓库里时命令本来就跑不起来，不用审核（NotChecked）；别的错照样抛。 */
@@ -315,7 +391,7 @@ export class MergeGate {
    * `gh pr merge -R owner/repo` 或 PR 链接：gh 不看 cwd，仓库按 slug 找本机的主 checkout（feature 总控常在不是 git 仓库的 feature 目录里合）。
    * PR 也按这个仓库查：不能在 cwd 的仓库里查同号的 PR。
    */
-  private async checkPrIn(req: GateRequest, a: Extract<GateAction, { kind: "pr_merge" }>, slug: string, clock: Clock): Promise<GateResult> {
+  private async prIn(req: GateRequest, a: Extract<GateAction, { kind: "pr_merge" }>, slug: string): Promise<Merge> {
     // `-R "$REPO"`、`gh pr merge "$PR"`：和目录写成变量一样，不知道合的是哪个，先拦一次。
     if (/[$`]/.test(slug) || (a.pr !== null && /[$`]/.test(a.pr))) throw new Error(`the repository or PR in the command uses a shell variable or substitution`);
     const { repo, remote } = await this.slugRepo(req, a, slug);
@@ -323,11 +399,7 @@ export class MergeGate {
     const pr = await this.d.prInfo(repo, ref, PR_TIMEOUT_MS);
     // gh 读不到这个 PR（没登录、断网、超时、写错了号）：判不了，先拦一次，不静默放行。
     if (!pr) throw new Error(`gh couldn't read the PR ${ref} in ${repo}`);
-    const m: Merge = { repo, branch: pr.head, ref: pr.head, target: pr.base, kind: "pr", prUrl: pr.url, remote };
-    const wf = this.workflowMerge(req, m, clock);
-    if (wf) return wf;
-    if (!(await this.mergeTreeOk(repo))) return ALLOW;
-    return this.checkMerge(req, m, clock);
+    return { repo, branch: pr.head, ref: pr.head, target: pr.base, kind: "pr", prUrl: pr.url, remote };
   }
 
   /**
@@ -349,39 +421,62 @@ export class MergeGate {
 
   /** 命令执行完：本地合并、直接 push 的占位立刻定下来；PR 的占位交给 HoldWatcher。 */
   private async after(req: GateRequest): Promise<GateResult> {
-    const a = req.action;
-    if (a.kind === "switch" || a.kind === "pr_create") return ALLOW;
-    if (a.kind !== "pr_merge") {
-      const dir = commandDir(req.cwd, a.dir);
-      const repo = await this.repoAt(dir, "nothing ran there");
-      const branch = a.kind === "local_merge" ? a.source : this.pushSource(a, await this.d.git.currentBranch(dir));
-      const hold = this.d.repo.activeHold(repo, branch);
-      if (hold?.kind === "local") {
-        // push 改的是远端，成功后 origin/<target> 已经跟着更新；本地合并看本地的目标分支。
-        const into = a.kind === "push" ? await this.d.git.upstreamRef(repo, hold.target) : hold.target;
-        const merged = await this.d.git.isAncestor(repo, branch, into);
-        this.d.repo.releaseHold(hold.id, merged ? "merged" : "cancelled", this.d.now());
-      }
-    }
+    if (req.action.kind === "switch" || req.action.kind === "pr_create") return ALLOW;
+    for (const s of this.stepsOf(req).merges) await this.unlessNotChecked(req, () => this.release(req, s), undefined);
     this.d.checkSoon();
     return ALLOW;
   }
 
+  private async release(req: GateRequest, { action: a, after }: MergeStep): Promise<void> {
+    if (a.kind === "pr_merge") return;
+    const dir = commandDir(req.cwd, a.dir);
+    const repo = await this.repoAt(dir, "nothing ran there");
+    const { branch, ref } = this.sourceOf(repo, a.kind === "local_merge" ? a.source : this.pushSource(a, await this.branchAt(dir, repo, after)));
+    const hold = this.d.repo.activeHold(repo, branch);
+    if (hold?.kind !== "local") return;
+    // push 改的是远端，成功后 origin/<target> 已经跟着更新；本地合并看本地的目标分支。
+    const into = a.kind === "push" ? await this.d.git.upstreamRef(repo, hold.target) : hold.target;
+    const merged = await this.d.git.isAncestor(repo, ref, into);
+    this.d.repo.releaseHold(hold.id, merged ? "merged" : "cancelled", this.d.now());
+  }
+
+  /**
+   * 命令跑到这一步时 dir 停在哪个分支：同一条命令里先切过（`git checkout main && git merge x`）就是切到的那个，否则是现在的分支。
+   * 切到的名字不是分支也不是提交（`git checkout <文件>`）时没有切；只在远端有的分支，git checkout 会新建同名的。
+   */
+  private async branchAt(dir: string, repo: string, after: SwitchAction | null): Promise<string> {
+    if (after) {
+      const b = after.branch;
+      if (after.detach) return "HEAD";
+      // isAncestor(b, b)：b 是不是一个提交。origin/main、SHA 切过去是游离的，不会等于任何目标分支。
+      if (after.create || (await this.d.git.isAncestor(repo, b, b)) || (await this.d.git.upstreamRef(repo, b)) !== b) return b;
+    }
+    return this.d.git.currentBranch(dir);
+  }
+
+  /** `git merge origin/x`、`git pull origin x`、`refs/heads/x` 合的是 ticket 的分支 x 时按 x 认；ref 仍用命令里写的那个提交。 */
+  private sourceOf(repo: string, source: string): { branch: string; ref: string } {
+    const short = source.replace(/^(?:refs\/heads\/|(?:refs\/remotes\/)?(?:origin|upstream)\/)/, "");
+    return { branch: short !== source && this.ticketOf(repo, short) !== null ? short : source, ref: source };
+  }
+
   /** 这个动作要合并什么进哪里；不算合并进目标分支的（只推自己的 branch、把 main 合进自己的 branch）返回 null。 */
-  private async mergeOf(a: Exclude<GateAction, { kind: "switch" | "pr_create" }>, dir: string, repo: string): Promise<Merge | null> {
+  private async mergeOf(a: MergeAction, dir: string, repo: string, after: SwitchAction | null): Promise<Merge | null> {
     if (a.kind === "pr_merge") {
       if (a.pr !== null && /[$`]/.test(a.pr)) throw new Error(`the PR ${a.pr} in the command uses a shell variable or substitution`);
-      const pr = await this.d.prInfo(dir, a.pr, PR_TIMEOUT_MS);
-      if (!pr) throw new Error(`gh couldn't read the PR ${a.pr ?? "of the current branch"} in ${dir}`);
+      // 没写 PR 的合的是当前分支的 PR：同一条命令里先切过分支，就是切到的那个分支的。
+      const which = a.pr ?? (after ? await this.branchAt(dir, repo, after) : null);
+      const pr = await this.d.prInfo(dir, which, PR_TIMEOUT_MS);
+      if (!pr) throw new Error(`gh couldn't read the PR ${which ?? "of the current branch"} in ${dir}`);
       return { repo, branch: pr.head, ref: pr.head, target: pr.base, kind: "pr", prUrl: pr.url };
     }
-    const cur = await this.d.git.currentBranch(dir);
+    const cur = await this.branchAt(dir, repo, after);
     const target = a.kind === "local_merge" ? cur : a.target === "HEAD" ? cur : a.target;
-    const branch = a.kind === "local_merge" ? a.source : this.pushSource(a, cur);
+    const { branch, ref } = this.sourceOf(repo, a.kind === "local_merge" ? a.source : this.pushSource(a, cur));
     // 推目标分支自己（在 main 上 git push origin main）：合进它的那些合并已经审核过了，再审只会重复记录、把冲突算到 main 头上。
-    if (branch === target) return null;
+    if (branch === target || (a.kind === "local_merge" && branch === `origin/${target}`)) return null;
     if (!(await this.isMergeTarget(repo, target))) return null;
-    return { repo, branch, ref: branch, target, kind: "local", prUrl: null };
+    return { repo, branch, ref, target, kind: "local", prUrl: null };
   }
 
   /** push 推的是哪个分支：source（HEAD 是当前分支）。旧版 hook 没写 `src:` 时不带 source，那时按当前分支算。 */
@@ -508,13 +603,14 @@ export class MergeGate {
    * 流程定了由用户合）就拦下。超过期限就放行（hook 早已放行了）。
    */
   private workflowMerge(req: GateRequest, m: Merge, clock: Clock): GateResult | null {
-    const wf = this.d.workflow;
-    if (!wf) return null;
     const own = this.ticketOf(m.repo, m.branch);
-    if (own === null) return null;
-    const reason = wf.merge({ ticketKey: own, sessionId: req.session, prUrl: m.prUrl });
+    return own === null ? null : this.workflowDeny(req, own, m.prUrl, m.branch, clock);
+  }
+
+  private workflowDeny(req: GateRequest, ticketKey: string, prUrl: string | null, what: string, clock: Clock): GateResult | null {
+    const reason = this.d.workflow?.merge({ ticketKey, sessionId: req.session, prUrl }) ?? null;
     if (reason === null || this.late(clock)) return null;
-    this.d.log(`merge gate: the workflow of ${own} doesn't allow merging ${m.branch} now`);
+    this.d.log(`merge gate: the workflow of ${ticketKey} doesn't allow merging ${what} now`);
     return deny(reason);
   }
 

@@ -100,6 +100,15 @@ describe("runGate", () => {
     expect(parseGateRequest(req)?.prCreate).toEqual(req.prCreate);
   });
 
+  it("carries every step of a command that does more than one thing (BTL-326)", async () => {
+    const s = setup();
+    await runGate(s.input("git checkout main && git merge feat", "PostToolUse"), s.env, s.deps);
+    const req = JSON.parse(readFileSync(join(s.home, "gate", "requests", s.requests()[0]), "utf8"));
+    expect(req.action).toEqual({ kind: "local_merge", dir: null, source: "feat" });
+    expect(req.steps).toEqual([{ kind: "switch", dir: null, branch: "main", create: false }, req.action]);
+    expect(parseGateRequest(req)?.steps).toEqual(req.steps);
+  });
+
   it("treats PostToolUseFailure (the command failed) as post too", async () => {
     const s = setup();
     const t0 = s.now();

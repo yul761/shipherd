@@ -2,8 +2,8 @@ import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { classifyGateCommand, gatePrCreate } from "../src/shared/gate-command";
-import { GATE_VERSION, GATE_WAIT_MS, type GateRequest, type GateResult } from "../src/shared/gate";
+import { classifyGateCommand, gateActions, gatePrCreate } from "../src/shared/gate-command";
+import { GATE_STEPS_MAX, GATE_VERSION, GATE_WAIT_MS, type GateRequest, type GateResult } from "../src/shared/gate";
 import { homeFromEnv } from "../src/main/paths";
 import { envValue } from "../src/shared/legacy-env";
 import { renameWithRetrySync } from "../src/main/util/fs-retry";
@@ -67,7 +67,8 @@ export async function runGate(raw: string, env: NodeJS.ProcessEnv, deps: GateDep
     if (!alive || typeof alive.pid !== "number" || !deps.pidAlive(alive.pid)) return "";
 
     const prCreate = action.kind === "pr_create" ? null : gatePrCreate(command);
-    const request: GateRequest = { v: GATE_VERSION, phase, action, ...(prCreate && { prCreate }), cwd: p.cwd, session: envValue(env, "SESSION")?.trim() || null, ticket: envValue(env, "TICKET")?.trim() || null };
+    const steps = gateActions(command).slice(0, GATE_STEPS_MAX);
+    const request: GateRequest = { v: GATE_VERSION, phase, action, ...(prCreate && { prCreate }), ...(steps.length > 1 && { steps }), cwd: p.cwd, session: envValue(env, "SESSION")?.trim() || null, ticket: envValue(env, "TICKET")?.trim() || null };
     const id = deps.newId();
     const reqDir = join(gateDir, "requests");
     mkdirSync(reqDir, { recursive: true });
