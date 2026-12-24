@@ -257,7 +257,7 @@ import { WorkflowRepo } from "../db/workflow-repo";
 import { IndependentReviewsRepo } from "../db/independent-reviews-repo";
 import { execHeadlessJson } from "../handoff/headless-exec";
 import { TASK_MODELS } from "../../shared/model-routing";
-import { baseRefs, readHead, readSha, REVIEW_TIMEOUT_MS, reviewDiff, Reviewer } from "../workflow/reviewer";
+import { baseRefs, readHead, readSha, REVIEW_TIMEOUT_MS, reviewDiff, Reviewer, snapshotCommit } from "../workflow/reviewer";
 import { requestBotReview, requestBotReviewGuarded, reviewCommentCount } from "../workflow/bot-review";
 import { workflowControl } from "../workflow/workflow-control";
 import { workflowHandlers } from "../workflow/workflow-ipc";
@@ -1934,6 +1934,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
       return admitOrRefuse(admission, what);
     },
     diff: (i) => reviewDiff(i),
+    snapshot: (i) => snapshotCommit(i),
     // 干活的 session 的对话记录、Shipherd 自己的数据（记忆、信箱）不给审查者看。
     denyRead: () => [paths.claudeConfigDir, dirname(paths.db)],
     sleep: (ms) => delay(ms, undefined, { ref: false }),

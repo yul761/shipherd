@@ -12,6 +12,7 @@ import { LayeredResolver, type ScopeRef } from "../scope/layered";
 import { aiReviewerOf } from "../tickets/gh";
 import { botReviewCommands, type BotReviewResult } from "./bot-review";
 import { WF } from "./strings";
+import { MAILBOX_BODY_LIMIT } from "../mailbox/mailbox";
 import { fitFindings, IndependentReviews, reviewView, type RepoReview, type ReviewPort } from "./independent-review";
 import type { IndependentReviewView, ReviewDecision } from "../../shared/independent-review";
 import { missingLines, type DodView } from "../../shared/dod";
@@ -32,7 +33,7 @@ export const NO_CI_GRACE_MS = 10 * 60_000;
  */
 const ciOk = (p: TicketPr, now: number): boolean =>
   p.state === "merged" || p.ci === "passing" || (p.ci === "none" && p.checkedAt > 0 && now - Math.max(p.openedAt ?? p.linkedAt, p.statusChangedAt ?? 0) >= NO_CI_GRACE_MS);
-/** 审查意见一共最多给 session 这么多字（信箱一条消息最多 6500）；几个仓库平分。 */
+/** 审查意见大约给 session 这么多字，几个仓库平分；「必须修」太多时会超，超出信箱上限的分成几条送（noticeParts）。 */
 const FINDINGS_CHARS = 4_500;
 
 /** bot 的 review 比请求早一点也算这一轮的（请求的时间是 gh 返回的时间）。 */
@@ -51,7 +52,29 @@ const LIVE_ONLY: readonly WorkflowStepId[] = ["independent_review", "ci_green", 
 /** session 标步骤时的说明最多几个字（control 请求那边也按这个拒）。 */
 export const STEP_NOTE_MAX = 500;
 
-const NOTICE_REF = (key: string) => `workflow:${key}`;
+/** 一条提醒分成几条送时，第二条起 ref 后面带序号。 */
+const NOTICE_REF = (key: string, part = 0) => (part === 0 ? `workflow:${key}` : `workflow:${key}#${part + 1}`);
+/** 「接着上一条」那句开场白留的地方。 */
+const PART_HEAD_CHARS = 200;
+
+/** 信箱一条消息有上限，超出的会被直接截掉：太长的提醒按行分成几条，一个字都不丢。 */
+function noticeParts(body: string): string[] {
+  if (body.length <= MAILBOX_BODY_LIMIT) return [body];
+  const max = MAILBOX_BODY_LIMIT - PART_HEAD_CHARS;
+  const parts: string[] = [];
+  let cur = "";
+  for (const line of body.split("\n")) {
+    for (let rest = line, first = true; first || rest !== ""; first = false) {
+      const piece = rest.slice(0, max);
+      rest = rest.slice(max);
+      if (cur !== "" && cur.length + 1 + piece.length > max) {
+        parts.push(cur);
+        cur = piece;
+      } else cur = cur === "" ? piece : `${cur}\n${piece}`;
+    }
+  }
+  return [...parts, cur];
+}
 const MERGE_REF = (key: string) => `workflow-merge:${key}`;
 /** workflow_notices 里给总控的那一条用的键。 */
 const MERGE_NOTICE = (key: string) => `${key}#merge`;
@@ -876,13 +899,14 @@ export class WorkflowService {
     const body = [main, this.reviewExtra(t, w, current)].filter((x) => x !== null).join("\n") || null;
     const prev = this.d.repo.notice(t.key);
     // 内容变了：先撤回排着的旧提醒，再决定送不送、送给谁（找不到 session 也要先撤）。
-    if (prev && prev.notice !== body) this.d.mailbox.withdraw(NOTICE_REF(t.key));
+    if (prev && prev.notice !== body) this.withdrawParts(t.key, prev.notice);
     if (body === null) {
       if (prev) this.d.repo.setNotice(t.key, null, this.d.now());
     } else if (prev?.notice !== body) {
       const to = this.d.recipient(t.key);
       if (to !== null) {
-        this.d.mailbox.send({ kind: "shipherd", from: null, to, featureId: t.featureId, body, ref: NOTICE_REF(t.key) });
+        const parts = noticeParts(body);
+        parts.forEach((p, i) => this.d.mailbox.send({ kind: "shipherd", from: null, to, featureId: t.featureId, body: i === 0 ? p : `${WF().noticePart(t.key, i + 1, parts.length)}\n${p}`, ref: NOTICE_REF(t.key, i) }));
         this.d.repo.setNotice(t.key, body, this.d.now());
       } else if (prev) this.d.repo.setNotice(t.key, null, this.d.now());
     }
@@ -949,9 +973,15 @@ export class WorkflowService {
     return ready.sort((a, b) => a.id - b.id);
   }
 
+  /** 撤回一条提醒还排着的每一部分。 */
+  private withdrawParts(ticketKey: string, notice: string): void {
+    noticeParts(notice).forEach((_, i) => this.d.mailbox.withdraw(NOTICE_REF(ticketKey, i)));
+  }
+
   private withdrawSessionNotice(ticketKey: string): void {
-    if (this.d.repo.notice(ticketKey)) {
-      this.d.mailbox.withdraw(NOTICE_REF(ticketKey));
+    const prev = this.d.repo.notice(ticketKey);
+    if (prev) {
+      this.withdrawParts(ticketKey, prev.notice);
       this.d.repo.setNotice(ticketKey, null, this.d.now());
     }
   }

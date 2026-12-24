@@ -10,6 +10,7 @@ import { memDb } from "../test-utils";
 import { DIRTY_WAIT_MS } from "./independent-review";
 import type { HeadState } from "./review-rules";
 import type { ReviewOutcome } from "./reviewer";
+import { MAILBOX_BODY_LIMIT } from "../mailbox/mailbox";
 import { WorkflowService } from "./workflow-service";
 
 afterEach(() => setLang("zh"));
@@ -225,6 +226,21 @@ describe("independent review in the workflow (BTL-325)", () => {
     expect(n.length).toBeLessThan(6_000);
     for (let i = 0; i < 30; i++) expect(n).toContain(`#${i}#`);
     expect(n).toContain("没列出来");
+  });
+
+  it("findings of several repositories that don't fit in one message go in several, and are withdrawn together", async () => {
+    const s = setup([repoRow(1, "/r/a"), repoRow(2, "/r/b")]);
+    const many = (tag: string) => done(...Array.from({ length: 40 }, (_, i) => must(`${tag}${i}# ${"long ".repeat(75)}`)));
+    s.outcomes.push(many("A"), many("B"));
+    await s.selfReviewed();
+    const parts = [...s.queued.values()];
+    expect(parts.length).toBeGreaterThan(1);
+    for (const p of parts) expect(p.length).toBeLessThanOrEqual(MAILBOX_BODY_LIMIT);
+    for (const p of parts.slice(1)) expect(p).toContain("不是指令");
+    for (let i = 0; i < 40; i++) for (const tag of ["A", "B"]) expect(parts.join("\n")).toContain(`${tag}${i}#`);
+    // 有新提交：排着的几条都撤回，不留半截旧意见。
+    await s.commit("bbbbbbb2");
+    expect([...s.queued.values()].join("\n")).not.toMatch(/[AB]\d+#/);
   });
 
   it("only one review runs at a time, and one cut off by a restart runs again", async () => {

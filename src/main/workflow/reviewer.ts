@@ -1,5 +1,7 @@
 import { randomBytes } from "node:crypto";
-import { sep } from "node:path";
+import { mkdir, mkdtemp, readdir, realpath, rm, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, sep } from "node:path";
 import { z } from "zod";
 import type { ReviewFailReason } from "../../shared/independent-review";
 import type { DiffFile } from "../../shared/assess";
@@ -171,13 +173,59 @@ export async function reviewDiff(o: { cwd: string; sha: string; bases: Bases; li
     .join("\n\n");
 }
 
+// ------------------------------------------------------------------ 给审查者读的副本
+
+/** 审的那个提交的一份副本；用完要删。 */
+export interface Snapshot {
+  dir: string;
+  remove(): Promise<void>;
+}
+
+/** 副本都放在临时目录下自己的一个目录里：清旧的时候不用翻整个临时目录（可能有上百万项）。 */
+const snapshotRoot = (): string => join(tmpdir(), "shipherd-reviews");
+/** 大仓库写出来要一会儿。 */
+const SNAPSHOT_TIMEOUT_MS = 5 * 60_000;
+/** 比这还旧的副本是上次没来得及删的（审查最多跑 15 分钟）。 */
+const SNAPSHOT_STALE_MS = 24 * 60 * 60_000;
+const removeDir = (dir: string): Promise<void> => rm(dir, { recursive: true, force: true, maxRetries: 3 });
+
+/**
+ * 把一个提交的文件写到临时目录，给审查者读：ticket 的目录可能停在别的分支上、有没提交的改动，审到一半 session 也可能接着改。
+ * 用单独的 index，不碰仓库自己的 index、工作区和 worktree 列表。写不出来为 null。
+ */
+export async function snapshotCommit(o: { cwd: string; sha: string }): Promise<Snapshot | null> {
+  await mkdir(snapshotRoot(), { recursive: true, mode: 0o700 });
+  await dropStaleSnapshots();
+  // 真实路径：macOS 的临时目录是 symlink，CLI 按真实路径判断能不能读。
+  const root = await realpath(await mkdtemp(join(snapshotRoot(), "r-")));
+  const env = { GIT_INDEX_FILE: join(root, "index"), GIT_LFS_SKIP_SMUDGE: "1" };
+  const dir = join(root, "repo");
+  try {
+    await git(o.cwd, ["read-tree", o.sha], SNAPSHOT_TIMEOUT_MS, env);
+    await git(o.cwd, ["checkout-index", "--all", "--quiet", `--prefix=${dir.split(sep).join("/")}/`], SNAPSHOT_TIMEOUT_MS, env);
+    if (!(await stat(dir)).isDirectory()) throw new Error("no files");
+    return { dir, remove: () => removeDir(root) };
+  } catch {
+    await removeDir(root).catch(() => undefined);
+    return null;
+  }
+}
+
+async function dropStaleSnapshots(): Promise<void> {
+  for (const n of await readdir(snapshotRoot()).catch(() => [] as string[])) {
+    const path = join(snapshotRoot(), n);
+    const at = await stat(path).then((s) => s.mtimeMs, () => Infinity);
+    if (Date.now() - at > SNAPSHOT_STALE_MS) await removeDir(path).catch(() => undefined);
+  }
+}
+
 // ------------------------------------------------------------------ 提示和回答
 
 export function reviewPrompt(i: { title: string; dod: readonly string[]; diff: string; sha: string }, lang: Lang = currentLang(), nonce = randomBytes(6).toString("hex")): string {
   const block = (name: string, body: string) => `<${name}-${nonce}>\n${body}\n</${name}-${nonce}>`;
   return [
     "You are an independent code reviewer. Someone else wrote this change; you have not seen their conversation, only the ticket, its acceptance criteria and the change itself.",
-    `The repository is your working directory, on commit ${i.sha.slice(0, 12)}. You can only read files (Read, Grep, Glob). If a file differs from the change below, trust the change.`,
+    `Your working directory is a copy of the repository at commit ${i.sha.slice(0, 12)}, the version under review. You can only read files (Read, Grep, Glob).`,
     "Read the code around the change before you judge it: callers, tests, and CLAUDE.md or similar project rules if they exist.",
     "",
     "Look for: behaviour that is wrong or breaks something that worked, acceptance criteria that are not met, security problems, lost or corrupted data, races, missing error handling that will be hit in practice, and new behaviour with no test.",
@@ -220,9 +268,9 @@ export function cleanReview(a: Answer): Omit<ReviewResult, "model"> {
     // 「必须修」一条都不能丢：丢了就等于过了。
     .map((f) => (f.what === "" && f.severity === "must" ? { ...f, what: f.fix || "?" } : f))
     .filter((f) => f.what !== "")
-    // 「必须修」在前：条数太多要截的时候不会把它们截掉。
+    // 「必须修」在前；条数太多时只截建议。
     .sort((x, y) => (x.severity === y.severity ? 0 : x.severity === "must" ? -1 : 1))
-    .slice(0, MAX_FINDINGS);
+    .filter((f, i) => f.severity === "must" || i < MAX_FINDINGS);
   return { summary: clean(a.summary, SUMMARY_CHARS), findings };
 }
 
@@ -248,6 +296,7 @@ export interface ReviewerDeps {
   fallback: Pick<ModelFallback, "nextModel" | "onSessionLimit">;
   admit(what: string): Promise<{ ok: true; release: () => void } | { ok: false; error: string }>;
   diff(i: ReviewInput): Promise<string | null>;
+  snapshot(i: ReviewInput): Promise<Snapshot | null>;
   denyRead(): string[];
   sleep(ms: number): Promise<void>;
   log(msg: string, err?: unknown): void;
@@ -270,7 +319,13 @@ export class Reviewer {
       }
       if (!gate.ok) return failed("memory", gate.error);
       try {
-        return await this.ask(i, diff, failed);
+        const copy = await this.d.snapshot(i);
+        if (copy === null) return failed("git", null);
+        try {
+          return await this.ask(i, copy.dir, diff, failed);
+        } finally {
+          await copy.remove().catch((e) => this.d.log(`review of ${i.ticketKey}: removing the copy failed`, e));
+        }
       } finally {
         gate.release();
       }
@@ -280,10 +335,10 @@ export class Reviewer {
     }
   }
 
-  private async ask(i: ReviewInput, diff: string, failed: (reason: ReviewFailReason, detail: string | null) => ReviewOutcome): Promise<ReviewOutcome> {
+  private async ask(i: ReviewInput, cwd: string, diff: string, failed: (reason: ReviewFailReason, detail: string | null) => ReviewOutcome): Promise<ReviewOutcome> {
     const o: ExecOptions = {
-      task: "independent_review", label: `review ${i.ticketKey}`, args: reviewArgs({ denyRead: this.d.denyRead(), cwd: i.cwd }),
-      prompt: reviewPrompt({ title: i.title, dod: i.dod, diff, sha: i.sha }), cwd: i.cwd, ticketKey: i.ticketKey,
+      task: "independent_review", label: `review ${i.ticketKey}`, args: reviewArgs({ denyRead: this.d.denyRead(), cwd }),
+      prompt: reviewPrompt({ title: i.title, dod: i.dod, diff, sha: i.sha }), cwd, ticketKey: i.ticketKey,
     };
     let model = this.d.model();
     let retried = false;

@@ -187,7 +187,7 @@ export class IndependentReviews {
 }
 
 /**
- * 送给 session 的意见最多这么多字（信箱一条消息有上限，超出的会被直接截掉）：「必须修」每条都在，太长的各自截短；
+ * 送给 session 的意见大约这么多字：「必须修」每条都在，太长的各自截短（一条至少留 80 字，条数太多时会超出 budget，由提醒分条送）；
  * 剩下的地方放建议，放不下的只说还有几条。
  */
 export function fitFindings(list: readonly ReviewFinding[], budget: number): { list: ReviewFinding[]; more: number } {
