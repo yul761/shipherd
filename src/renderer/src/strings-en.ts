@@ -153,7 +153,7 @@ export const EN: UiStrings = {
   language: "语言 / Language",
   languageOptions: { auto: "Follow the system", zh: "中文", en: "English" } as Record<string, string>,
   languageHintWizard: "Switches the interface, Shipherd's messages and the default prompts sent to claude.",
-  languageHint: "Switches the interface, Shipherd's messages and the default prompts sent to claude. Prompts you edited yourself are kept, and content generated earlier is not translated. A session that is already open gets Shipherd's guide in the new language the next time it opens. Afterwards, Settings → Health check shows the /handoff command as needing an update: click “Install / repair” so /handoff in your sessions also uses the new language.",
+  languageHint: "Switches the interface, Shipherd's messages and the default prompts sent to claude. Content generated earlier is not translated. A session that is already open gets Shipherd's guide in the new language the next time it opens. Afterwards, Settings → Health check shows the /handoff command as needing an update: click “Install / repair” so /handoff in your sessions also uses the new language.",
   labelled: (label: string, value: string) => `${label}: ${value}`,
   newTicket: "New ticket",
   newFeature: "New epic",

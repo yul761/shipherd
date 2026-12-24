@@ -155,7 +155,7 @@ const ZH = {
   language: "语言 / Language",
   languageOptions: { auto: "跟随系统", zh: "中文", en: "English" } as Record<string, string>,
   languageHintWizard: "界面、Shipherd 的提示和发给 claude 的默认提示词都会切换。",
-  languageHint: "界面、Shipherd 的提示和发给 claude 的默认提示词都会切换；你自己改过的提示词不变，以前生成的内容不会翻译。已经开着的 session，开头那份 Shipherd 说明要等它下次打开才换成新语言。切换之后，设置 → 健康检查里的 /handoff 命令会显示需要更新：点“安装 / 修复”，session 里的 /handoff 也会换成新语言。",
+  languageHint: "界面、Shipherd 的提示和发给 claude 的默认提示词都会切换；以前生成的内容不会翻译。已经开着的 session，开头那份 Shipherd 说明要等它下次打开才换成新语言。切换之后，设置 → 健康检查里的 /handoff 命令会显示需要更新：点“安装 / 修复”，session 里的 /handoff 也会换成新语言。",
   /** 标签加值：中文用全角冒号，英文用半角。 */
   labelled: (label: string, value: string) => `${label}：${value}`,
   newTicket: "新建 ticket",
@@ -994,7 +994,7 @@ const ZH = {
   /** 更新提示（BTL-253）：顶部提示条、设置 → 基本（开关在上面，版本和检查在底部）。 */
   update: {
     checkEnabled: "检查更新",
-    checkEnabledHelp: "每天经你的 gh 查一次 GitHub 上有没有 Shipherd 的新版本，有就在顶部提示。只提示，不下载、不安装；没装 gh、没登录、离线、被限流时静默跳过。每次查询记在 审计 页。这一项默认开着：它只读，不在 GitHub 上留下任何东西。",
+    checkEnabledHelp: "每天经你的 gh 查一次 GitHub 上有没有 Shipherd 的新版本，有就在顶部提示。只提示，不下载、不安装；没装 gh、没登录、离线、被限流时静默跳过。每次查询都有记录。这一项默认开着：它只读，不在 GitHub 上留下任何东西。",
     available: (v: string) => `Shipherd ${v} 可用`,
     notes: "更新说明",
     noNotes: "这一版没有写更新说明。",

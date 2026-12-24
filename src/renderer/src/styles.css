@@ -141,6 +141,7 @@ input, select { background: var(--bg); border: 1px solid var(--border); border-r
 .feature-brief p { margin: 4px 0 0; color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
 .summary-meta { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 12px; }
 .ticket-table { width: 100%; border-collapse: collapse; margin: 2px 0 8px; }
+.ticket-table th { text-align: left; padding: 0 6px 4px; }
 .ticket-table tr { cursor: pointer; }
 .ticket-table tr:hover { background: var(--panel); }
 .ticket-table td { padding: 5px 6px; border-top: 1px solid var(--border); vertical-align: top; }
