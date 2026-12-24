@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { PATROL_AUTO } from "../schedule/patrol-turns";
 import { controllerMailSince } from "../sessions/resumer";
 import type { SessionMessage } from "../db/session-messages-repo";
 import { controllerInstruction, hasSessionMail, headsWithWakingMail, wakesUrgently, type QueuedMail } from "./wake";
@@ -64,8 +63,7 @@ describe("wakesUrgently (BTL-290: wakes one just hibernated for memory pressure)
     expect(wakesUrgently({ kind: "user", fromSession: null, toSession: "s1" }, byController)).toBe(true);
     expect(wakesUrgently(notice(), byController)).toBe(true);
   });
-  it("a patrol-turn send, a Shipherd notice of the same kind, facts, digests, reports and CI are not", () => {
-    expect(wakesUrgently({ kind: "instruction", fromSession: "s-ctrl", toSession: "s1", meta: { auto: PATROL_AUTO } }, byController)).toBe(false);
+  it("a Shipherd notice of the same kind, facts, digests, reports and CI are not", () => {
     expect(wakesUrgently({ kind: "shipherd", fromSession: null, toSession: "s1" }, byController)).toBe(false);
     expect(wakesUrgently(fact(true), byController)).toBe(false);
     expect(wakesUrgently({ kind: "brain", fromSession: null, toSession: "s1", meta: { wake: true } }, byController)).toBe(false);
@@ -82,7 +80,6 @@ describe("controllerInstruction is the one judgment controllerMailSince and wake
     { name: "a shipherd message from its own coordinator", m: { kind: "shipherd", fromSession: "s-ctrl", toSession: "s1" }, is: true },
     { name: "an instruction from a session that is not its coordinator", m: { kind: "instruction", fromSession: "s-other", toSession: "s1" }, is: false },
     { name: "a shipherd message from a session that is not its coordinator", m: { kind: "shipherd", fromSession: "s-other", toSession: "s1" }, is: false },
-    { name: "an instruction its coordinator sent during a patrol turn", m: { kind: "instruction", fromSession: "s-ctrl", toSession: "s1", meta: { auto: PATROL_AUTO } }, is: false },
     { name: "a Shipherd notice of kind shipherd (no sender)", m: { kind: "shipherd", fromSession: null, toSession: "s1" }, is: false },
     { name: "a report from its coordinator", m: { kind: "report", fromSession: "s-ctrl", toSession: "s1" }, is: false },
   ];

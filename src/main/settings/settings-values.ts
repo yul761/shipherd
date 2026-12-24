@@ -365,10 +365,6 @@ export function memoryPressureFreePercent(s: Pick<SettingsRepo, "get">): number 
 }
 
 
-/** Shipherd 总控每天巡检的时刻（shipherdPatrolTime，BTL-190 第 5 点）：关着或者存的值不合法时为 null（不猜一个时间）。 */
-export function shipherdPatrolTime(s: Pick<SettingsRepo, "get">): { h: number; m: number } | null {
-  return parseTime(s.get("shipherdPatrolTime"));
-}
 
 
 /** 审计的保留天数（auditRetentionDays，对外动作的审计用）：范围 1–3650 的整数，否则回退 90。 */

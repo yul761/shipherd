@@ -5,7 +5,7 @@ import type { SettingKey } from "../db/settings-repo";
  * bootstrap 把它交给 SettingsRepo；要放开哪一项，从这里删掉一行（再加回 EDITABLE_SETTINGS 和界面）。
  */
 export const PINNED_SETTINGS: ReadonlySet<SettingKey> = new Set<SettingKey>([
-  "nightlyTime", "workingDays", "dailyBriefTime", "dailyBriefNotify", "shipherdPatrolTime", "handoffPrompt",
+  "nightlyTime", "workingDays", "dailyBriefTime", "dailyBriefNotify", "handoffPrompt",
   "sessionMemoryReserveMb", "sessionMemoryEstimateMb", "sessionMaxRunning", "idleCloseMinutes",
   "memoryMonitor", "orphanCleanup",
   "hibernateEnabled", "hibernateYouMinutes", "hibernateCiMinutes", "hibernateReviewMinutes", "hibernateIdleMinutes", "hibernateEndWatchers",

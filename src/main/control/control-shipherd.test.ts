@@ -3,8 +3,6 @@ import { describe, expect, it } from "vitest";
 import type { SessionActivity } from "../../shared/activity";
 import type { ShipherdControlRequest, ControlResult } from "../../shared/control";
 import type { FeatureStatusRow, InboxView, PrDetail, Session, WatchedPr } from "../../shared/types";
-import type { SessionMessage } from "../db/session-messages-repo";
-import { PatrolTurns } from "../schedule/patrol-turns";
 import { BlocksRepo } from "../db/blocks-repo";
 import { FeaturesRepo } from "../db/features-repo";
 import { SessionsRepo } from "../db/sessions-repo";
@@ -12,8 +10,7 @@ import { TicketsRepo } from "../db/tickets-repo";
 import type { DeliveryCheck } from "../sessions/delivery-guard";
 import type { DeliverResult } from "../sessions/pty-manager";
 import { memDb } from "../test-utils";
-import { existsSync, mkdtempSync, readdirSync } from "node:fs";
-import { runMailbox } from "../../../hook/mailbox";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SessionMessagesRepo } from "../db/session-messages-repo";
@@ -24,7 +21,7 @@ import type { ControlHandlerDeps } from "./control-handler";
 import { controlHandler } from "./control-handler";
 
 /** Shipherd 总控（BTL-190 第 5 点）：三个 feature（一个归档了）、四个 ticket（一个归档了）和各种 session。 */
-function setup(o: { shipherdDeps?: boolean; admission?: ControlHandlerDeps["admission"]; stacks?: ControlHandlerDeps["stacks"]; assessment?: boolean; patrolling?: (id: string) => boolean; patrolTurns?: PatrolTurns } = {}) {
+function setup(o: { shipherdDeps?: boolean; admission?: ControlHandlerDeps["admission"]; stacks?: ControlHandlerDeps["stacks"]; assessment?: boolean; } = {}) {
   const db = memDb();
   const tickets = new TicketsRepo(db);
   const sessions = new SessionsRepo(db);
@@ -86,11 +83,8 @@ function setup(o: { shipherdDeps?: boolean; admission?: ControlHandlerDeps["admi
   const interrupts: string[] = [];
   const repo = new SessionMessagesRepo(db);
   const mailboxRoot = mkdtempSync(join(tmpdir(), "cb-mbox-"));
-  // 和 index.ts 一样把送到的消息交给 PatrolTurns（BTL-279 第五轮）。
-  const patrolTurns = o.patrolTurns;
   const mailbox = new Mailbox({
     repo, root: mailboxRoot,
-    ...(patrolTurns && { delivered: (m: SessionMessage) => patrolTurns.messageDelivered(sessions.head(m.toSession)?.id ?? m.toSession, m) }),
     head: (id) => sessions.head(id), termOf: (id) => {
       const h = sessions.head(id)?.id ?? id;
       return open.has(h) ? h : null;
@@ -138,8 +132,6 @@ function setup(o: { shipherdDeps?: boolean; admission?: ControlHandlerDeps["admi
         needsYou: (id) => needs.get(id) ?? null,
         inbox: { view: () => inboxView },
         shipherdSessions: () => ["bt"],
-        ...(o.patrolling && { patrolling: o.patrolling }),
-        ...(patrolTurns && { patrolling: (id: string) => patrolTurns.active(id) }),
         progress: (f) => (progressCalls.push(f), progressView),
         ...(o.assessment && {
           assessment: {
@@ -451,111 +443,6 @@ describe("Shipherd 总控 send_message and refresh_session (BTL-190 5)", () => {
     expect(submitted).toHaveLength(1);
     expect(submitted[0][1]).toContain("看一下");
     expect(repo.get(r.requestId)?.status).toBe("delivered");
-  });
-
-  it("a send in the patrol turn leaves a coordinator the user closed with × closed: queued for when the user opens it, marked as a patrol send (BTL-279 review)", async () => {
-    const asked: string[] = [];
-    const { call, opened, repo, sessions, submitted } = setup({ patrolling: (id) => (asked.push(id), id === "bt") });
-    sessions.setUserEnded("dc", 123);
-    const r = value<{ requestId: string; sessionId: string; opened?: string; wake?: string; note: string }>(await call({ op: "send_message", epic: "docs", text: "看一下" }));
-    expect(asked).toContain("bt");
-    expect(r).toMatchObject({ sessionId: "dc", wake: "ended_by_user" });
-    expect(r.opened).toBeUndefined();
-    expect(r.note).toContain("用户自己结束了这个 session");
-    expect(opened).toEqual([]);
-    await tick();
-    expect(submitted).toEqual([]);
-    expect(repo.get(r.requestId)).toMatchObject({ status: "queued", toSession: "dc", meta: { auto: "patrol" } });
-  });
-
-  it("a patrol queued while the Shipherd control is busy is never written as a hook file: it is typed in once the control stops, that turn is the patrol turn, and a send to an epic coordinator the user closed says ended_by_user (BTL-279 fifth review)", async () => {
-    let now = 5_000;
-    const turns = new PatrolTurns(() => now);
-    const { call, mailbox, mailboxRoot, repo, sessions, opened, delivered, setGuard, setNow } = setup({ patrolTurns: turns });
-    setNow(now);
-    sessions.setUserEnded("dc", 123);
-    let busy = true;
-    setGuard((id) => (busy && id === "bt" ? { ok: false, block: "busy", busy: "turn" } : { ok: true, termId: id, headId: id }));
-    const files = () => (existsSync(join(mailboxRoot, "bt")) ? readdirSync(join(mailboxRoot, "bt")) : []);
-    const patrol = mailbox.send({ kind: "patrol", from: null, to: "bt", featureId: null, body: "每日巡检", ref: "patrol:1" });
-    await tick();
-    // 在忙：巡检不写成 hook 文件，不会在别人那一轮中间读到。
-    expect(files()).toEqual([]);
-    expect(repo.get(patrol.id)?.status).toBe("queued");
-    // 别的消息在忙时照样走 hook。
-    const other = mailbox.send({ kind: "shipherd", from: null, to: "bt", featureId: null, body: "别的" });
-    await tick();
-    expect(files().filter((n) => n.includes(other.id))).toHaveLength(1);
-    expect(files().filter((n) => n.includes(patrol.id))).toEqual([]);
-    expect(turns.active("bt")).toBe(false);
-    // 停下来了：直接输入，自成一轮，这一轮就是巡检。
-    busy = false;
-    now += 1000;
-    setNow(now);
-    sessions.setWaiting("bt", true, now);
-    await mailbox.flush("bt");
-    expect(delivered.map(([t, text]) => t === "bt" && text.includes("每日巡检"))).toContain(true);
-    expect(repo.get(patrol.id)).toMatchObject({ status: "delivered", via: "input" });
-    expect(turns.active("bt")).toBe(true);
-    const r = value<{ requestId: string; wake?: string; opened?: string }>(await call({ op: "send_message", epic: "docs", text: "看一下" }));
-    expect(r).toMatchObject({ sessionId: "dc", wake: "ended_by_user" });
-    expect(opened).toEqual([]);
-    expect(repo.get(r.requestId)?.meta).toEqual({ auto: "patrol" });
-  });
-
-  for (const via of ["hook", "input"] as const) {
-    it(`the user's own words reaching the patrol turn (${via}) end it: asked to open the epic coordinator the user closed, the Shipherd control opens it (BTL-279 sixth review, controller's call)`, async () => {
-      let now = 5_000;
-      const turns = new PatrolTurns(() => now);
-      const { call, mailbox, mailboxRoot, repo, sessions, opened, setGuard, setNow } = setup({ patrolTurns: turns });
-      setNow(now);
-      sessions.setUserEnded("dc", 123);
-      let busy = false;
-      setGuard((id) => (busy && id === "bt" ? { ok: false, block: "busy", busy: "turn" } : { ok: true, termId: id, headId: id }));
-      sessions.setWaiting("bt", true, now);
-      const patrol = mailbox.send({ kind: "patrol", from: null, to: "bt", featureId: null, body: "每日巡检", ref: "patrol:1" });
-      await tick();
-      expect(repo.get(patrol.id)).toMatchObject({ status: "delivered", via: "input" });
-      expect(turns.active("bt")).toBe(true);
-      // 巡检那一轮在跑，用户在对话 tab 里说了话。
-      now += 1000;
-      setNow(now);
-      if (via === "hook") {
-        busy = true;
-        sessions.setWaiting("bt", false, now);
-      }
-      const user = mailbox.send({ kind: "user", from: null, to: "bt", featureId: null, body: "把 docs 的总控打开看看" });
-      await tick();
-      if (via === "hook") {
-        runMailbox(JSON.stringify({ hook_event_name: "PostToolUse", tool_name: "Read" }), { SHIPHERD_SESSION: "bt" }, mailboxRoot).commit();
-        mailbox.sweep("bt");
-      }
-      expect(repo.get(user.id)).toMatchObject({ status: "delivered", via });
-      expect(turns.active("bt")).toBe(false);
-      const r = value<{ requestId: string; wake?: string; opened?: string }>(await call({ op: "send_message", epic: "docs", text: "看一下" }));
-      expect(r.wake).toBeUndefined();
-      expect(r.opened).toBe("resumed");
-      expect(opened).toHaveLength(1);
-      expect(repo.get(r.requestId)?.meta ?? null).not.toEqual({ auto: "patrol" });
-    });
-  }
-
-  it("a patrol-turn send still opens a coordinator that closed on its own (not by the user), and the send is still marked as a patrol send (BTL-279 review)", async () => {
-    const { call, opened, repo } = setup({ patrolling: (id) => id === "bt" });
-    const r = value<{ requestId: string; opened?: string }>(await call({ op: "send_message", epic: "docs", text: "看一下" }));
-    expect(r.opened).toBe("resumed");
-    expect(opened).toHaveLength(1);
-    expect(repo.get(r.requestId)?.meta).toEqual({ auto: "patrol" });
-  });
-
-  it("outside the patrol turn nothing is marked, and a running coordinator gets the patrol mark only while patrolling (BTL-279 review)", async () => {
-    let patrol = false;
-    const { call, repo } = setup({ patrolling: () => patrol });
-    const plain = value<{ requestId: string }>(await call({ op: "send_message", epic: "checkout", text: "a" }));
-    expect(repo.get(plain.requestId)?.meta ?? null).toBeNull();
-    patrol = true;
-    const marked = value<{ requestId: string }>(await call({ op: "send_message", epic: "checkout", text: "b" }));
-    expect(repo.get(marked.requestId)?.meta).toEqual({ auto: "patrol" });
   });
 
   it("says waiting_memory when memory is too short to reopen a coordinator (BTL-256)", async () => {

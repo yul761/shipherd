@@ -549,54 +549,26 @@ describe("controllerMailSince (BTL-279)", () => {
     expect(controllerMailSince([m({ kind: "reply" as SessionMessage["kind"] }), m({ toSession: "other" }), m({ fromSession: "x" }), m({ fromSession: null })], "ec", headOf, controls)).toBeNull();
   });
 
-  it("a send made in the patrol turn does not count, so it does not reopen what the user closed (review suggestion 3)", () => {
-    expect(controllerMailSince([m({ queuedAt: 50, meta: { auto: "patrol" } })], "ec", headOf, controls)).toBeNull();
-    expect(controllerMailSince([m({ queuedAt: 10 }), m({ queuedAt: 50, meta: { auto: "patrol", answers: 3 } })], "ec", headOf, controls)).toBe(10);
-    // 别的 meta 照常算。
-    expect(controllerMailSince([m({ queuedAt: 40, meta: { answers: 3 } })], "ec", headOf, controls)).toBe(40);
-  });
-
-  it("with the Resumer: a patrol send after the user closed the epic coordinator leaves it ended_by_user; an explicit send after that reopens it", async () => {
-    const queued = [m({ toSession: "s1", queuedAt: 1_000_100, meta: { auto: "patrol" } })];
-    const { r, d, heads } = setup({ controllerMailSince: (h) => controllerMailSince(queued, h, (id) => id, (from) => from === "bt") });
-    heads.set("s1", session({ ticketKey: null, coordinator: true, featureId: 7, spawnedBy: null, userEndedAt: 1_000_000 }));
-    await expect(r.request("s1", "mail")).resolves.toEqual({ state: "ended_by_user" });
-    expect(d.admit).not.toHaveBeenCalled();
-    queued.push(m({ toSession: "s1", queuedAt: 1_000_200 }));
-    await expect(r.request("s1", "mail")).resolves.toEqual({ state: "resuming" });
-    expect(d.open).toHaveBeenCalledTimes(1);
-  });
 });
 
 describe("wakeStateFor (list_sessions wake, BTL-279 fourth review)", () => {
   /** 记下 status 被问时 asController 是什么；用户点 × 关掉的：总控发的会打开，别的不打开。 */
-  const deps = (o: { hibernated?: boolean; controls?: boolean; patrolling?: string[]; resumer?: boolean } = {}) => {
+  const deps = (o: { hibernated?: boolean; controls?: boolean; resumer?: boolean } = {}) => {
     const asked: { id: string; asController: boolean }[] = [];
-    const patrolled: string[] = [];
     return {
-      asked, patrolled,
+      asked,
       d: {
         hibernated: () => o.hibernated ?? false,
         controls: (caller: string | null) => (o.controls ?? true) && caller !== null,
-        patrolling: (c: string) => (patrolled.push(c), (o.patrolling ?? []).includes(c)),
         status: o.resumer === false ? null : (id: string, x: { asController: boolean }): WakeState => (asked.push({ id, ...x }), x.asController ? "resumes" : "ended_by_user"),
       },
     };
   };
 
-  it("asks as the controller when the caller controls it and is not on its patrol turn", () => {
+  it("asks as the controller when the caller controls it", () => {
     const x = deps();
     expect(wakeStateFor("epic", "bt", x.d)).toBe("resumes");
     expect(x.asked).toEqual([{ id: "epic", asController: true }]);
-    expect(x.patrolled).toEqual(["bt"]);
-  });
-
-  it("a caller on its patrol turn is not asked as the controller: the epic coordinator the user closed stays closed", () => {
-    const x = deps({ patrolling: ["bt"] });
-    expect(wakeStateFor("epic", "bt", x.d)).toBe("ended_by_user");
-    expect(x.asked).toEqual([{ id: "epic", asController: false }]);
-    // 别的调用方在巡检不影响这一个。
-    expect(wakeStateFor("epic", "other", deps({ patrolling: ["bt"] }).d)).toBe("resumes");
   });
 
   it("a caller that does not control it, or no caller, is not asked as the controller", () => {
@@ -605,7 +577,6 @@ describe("wakeStateFor (list_sessions wake, BTL-279 fourth review)", () => {
     const y = deps();
     expect(wakeStateFor("epic", null, y.d)).toBe("ended_by_user");
     expect(y.asked).toEqual([{ id: "epic", asController: false }]);
-    expect(y.patrolled).toEqual([]);
   });
 
   it("hibernated wins over everything; no resumer means not_managed", () => {

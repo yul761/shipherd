@@ -6,7 +6,7 @@ import { FLOW_DAILY_ASKS } from "../../shared/infoflow";
 import { MAIN_STRINGS } from "../strings";
 import {
   auditRetentionDays, isLoopbackHost, checkBranchTemplateFits, normalizeBranchTemplate, normalizeFlag, normalizeSetting, normalizeTicketPattern, parseTime,
-  parseWorkingDays, shipherdPatrolTime, idleCloseMinutes, sessionAdmission, refreshThreshold, scheduleConfig, SettingError,
+  parseWorkingDays, idleCloseMinutes, sessionAdmission, refreshThreshold, scheduleConfig, SettingError,
   flowDailyAsks, hibernateEndWatchersOn, hibernateMinutes, hibernateOn, memoryPressureFreePercent, memoryPressureOn, sharedMcpOn,
 } from "./settings-values";
 
@@ -134,18 +134,6 @@ describe("idle close minutes (BTL-190)", () => {
     }
   });
 
-});
-
-describe("Shipherd 总控 daily patrol time (BTL-190 5)", () => {
-  it("is off by default and reads a broken value as off", () => {
-    const s = new SettingsRepo(memDb());
-    expect(shipherdPatrolTime(s)).toBeNull();
-    s.set("shipherdPatrolTime", "09:30");
-    expect(shipherdPatrolTime(s)).toEqual({ h: 9, m: 30 });
-    // 存坏了当作关，不猜一个时间。
-    s.set("shipherdPatrolTime", "garbage");
-    expect(shipherdPatrolTime(s)).toBeNull();
-  });
 });
 
 describe("flowDailyAsks (BTL-272)", () => {

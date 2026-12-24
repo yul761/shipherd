@@ -163,7 +163,7 @@ const ZH = {
   // Shipherd 总控（BTL-190 第 5 点）
   shipherdNav: "全局总控",
   shipherdTitle: "全局总控",
-  shipherdIntro: "管所有工作的那个 session：跨 epic 协调；设了巡检时间，就每天巡检一次。子 session 的汇报都送到这里。",
+  shipherdIntro: "管所有工作的那个 session：跨 epic 协调。子 session 的汇报都送到这里。",
   shipherdWorkspace: "工作目录",
   shipherdSession: "全局总控",
   newShipherdSession: "全局总控",
@@ -1177,7 +1177,6 @@ const ZH = {
       hibernated: "它在休眠",
       deliver_failed: "Shipherd 往里输入时没等到它的输入框就绪",
     } as Record<MailboxBlockReason, string>,
-    patrolEta: "巡检不在一轮中间送：等它这一轮结束、停下来以后再输入进去",
     line: (why: string, since: string | null) => `排队中：${why}${since ? `（从 ${since} 起）` : ""}`,
     button: "现在送进去",
     title: "不管它是不是在等你回答、你刚是不是打过字，直接输入进去。屏幕上看得出它还在干活、输入框里有没发出去的字、屏幕上有确认框时照样不送。",

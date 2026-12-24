@@ -159,8 +159,6 @@ import { migrateLegacyHome } from "../migrate/legacy-home";
 import { envValue } from "../../shared/legacy-env";
 import { localDate } from "../schedule/calendar";
 import { nightlyJob, type DailyJobDeps } from "../schedule/daily-jobs";
-import { PatrolTurns } from "../schedule/patrol-turns";
-import { ShipherdPatrol } from "../schedule/shipherd-patrol";
 import { Scheduler, TICK_MS, type ScheduleTrigger } from "../schedule/scheduler";
 import { ActivityMonitor, activityIntervals } from "../sessions/activity-monitor";
 import { sessionRegistryName } from "../sessions/activity-sources";
@@ -737,8 +735,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
       // 信箱（BTL-245）：hook 已经写出去的记成送达，排着的留在库里，等下次打开再送；投影删掉。
       mailbox.termExited(id);
       idleEvidence.forget(id);
-      // 巡检那一轮跟着进程走（BTL-279 第四轮复核）：终端退出就不再算，停下的记录也不留着。
-      patrolTurns.forget(sessions.head(id)?.id ?? id);
       // 合并后因为这个终端还在跑而没清理的 worktree：终端一退出就再试（设计文档 2026-10-26）。
       const exitedHead = sessions.head(id);
       const exitedTicket = exitedHead?.ticketKey ?? null;
@@ -1086,8 +1082,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     },
     hidden: (id) => {
       hibernator?.forget(id);
-      // 移走的 session 不再留巡检的记录（BTL-279 第四轮复核）。
-      patrolTurns.forget(sessions.head(id)?.id ?? id);
     },
     log: logger,
   });
@@ -1300,16 +1294,12 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     onChange: notify,
     log: logger,
   });
-  /**
-   * 退出开始后不再发起新的调度任务。Shipherd 总控的每日巡检（BTL-190 第 5 点）用同样的触发时机，但不排进 Scheduler 的链：
-   * 它可能要等 session 停下来，不能挡住晚间 handoff。shipherdPatrol 在下面才建好：调用时才用到。
-   */
+  /** 退出开始后不再发起新的调度任务。 */
   /** 每日简报（BTL-319）：要等看板建好，在下面赋值。 */
   // eslint-disable-next-line prefer-const -- 下面的定时检查先用到它，构造要等 turn board 建好。
   let dailyBriefs: DailyBriefService | undefined;
   const checkSchedule = (trigger: ScheduleTrigger) => {
     if (headlessAbort.signal.aborted) return Promise.resolve();
-    void shipherdPatrol.check();
     try {
       dailyBriefs?.tick();
     } catch (e) {
@@ -1593,8 +1583,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
   };
   // 只读这个 head 的（BTL-305）：叫醒判断在每个 tick 给每个关着的 head 跑一次。
   const hasSessionMail = (headId: string): boolean => sessionMailWakes(queuedForHead(messagesRepo, headOf, headId), headOf, headId);
-  /** 全局总控在做巡检那一轮（BTL-279 复核建议 3）：这一轮 send_message 发的不把用户点 × 关掉的 epic 总控拉起来。 */
-  const patrolTurns = new PatrolTurns(Date.now);
   const mailbox = new Mailbox({
     repo: messagesRepo,
     root: paths.mailbox,
@@ -1647,7 +1635,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     // 寄给总控的东西按角色找现任（BTL-279、BTL-313）：新开的全局总控、同一个 epic 新开的总控。原来写给谁只决定是哪个角色。
     successor: (to) => roleSuccessor(sessions, (role) => sessionService.currentCoordinator(role), to),
     delivered: (m) => {
-      patrolTurns.messageDelivered(sessions.head(m.toSession)?.id ?? m.toSession, m);
       resumer?.delivered(m);
     },
     notify,
@@ -1747,21 +1734,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
   if (brainStore) brainStore.onChange = () => brainDigest.soon();
   // 对话 tab 的输入框和手机发给开发 session 的话。BTL-248 起排进信箱（kind user），停着的原样直接输入。
   const devSender = new DevSender({ sessions, mailbox, sanitize: sanitizeTask, now: Date.now, log: logger });
-  // Shipherd 总控的每日巡检（BTL-190 第 5 点）：到点打开（或接着用）Shipherd 总控，发巡检消息。BTL-248 起排进它的信箱。
-  const shipherdPatrol = new ShipherdPatrol({
-    time: () => settings.get("shipherdPatrolTime"),
-    jobs,
-    now: Date.now,
-    running: () => sessionService.runningShipherd(),
-    latest: () => sessionService.latestShipherd(),
-    open: (req) => sessionService.openShipherd(req),
-    mailbox,
-    headOf: (termId) => sessions.head(termId)?.id ?? termId,
-    opened: (id, termId) => mailbox.opened(id, termId, submitTask),
-    message: () => M().shipherdPatrolMessage,
-    onChange: notify,
-    log: logger,
-  });
   // 清理 session（BTL-190 第 8 点）：闲置自动关闭、隐藏 14 天后删除、「清理闲置」和「全部删除」。
   const sessionCleanup = new SessionCleanup({
     idleMinutes: () => idleCloseMinutes(settings),
@@ -2223,7 +2195,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
    */
   const sessionStopped = (stopped: string): void => {
     holdWatcher.sessionIdle(stopped);
-    patrolTurns.stopped(sessions.head(stopped)?.id ?? stopped);
     // 活动没变时 activityMonitor 不会 notify：停下来以后的「需要你」判断在这里补一次。
     void refreshActivityOf(stopped)
       .catch((e: unknown) => logger(`ci delivery: re-reading the activity of ${stopped} failed`, e))
@@ -2233,8 +2204,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
         void inboxService.flush();
         // 信箱（BTL-245）：它收过等回复的消息就把这一轮的最后一条回复送回去，再把排着的消息直接输入（永不 reject）。
         void mailbox.stopped(stopped);
-        // 在等 Shipherd 总控停下来的巡检也趁现在送（BTL-190 第 5 点，永不 reject）。
-        if (!headlessAbort.signal.aborted) void shipherdPatrol.check();
         return flushCi();
       });
     // 这个 ticket 的 PR 都马上查一次；feature 总控查它所有 ticket 的；别的按仓库。
@@ -3091,7 +3060,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
       // Shipherd 总控（BTL-190 第 5 点）的只读数据。
       shipherd: {
         shipherdSessions: () => sessions.listShipherd().map((x) => x.id),
-        patrolling: (id) => patrolTurns.active(id),
         featureRows: () => sessionService.featureRowsAll(),
         prs: () => tickets.list().flatMap((t) => prWatcher.statusOf(t.key)),
         prTurns: () => turnService.prTurns(),
@@ -3135,7 +3103,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
         return wakeStateFor(id, caller, {
           hibernated: isHibernated,
           controls: mailboxControls,
-          patrolling: (c) => patrolTurns.active(sessions.head(c)?.id ?? c),
           status: r ? (x, o) => r.status(x, o) : null,
         });
       },

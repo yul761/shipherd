@@ -551,8 +551,6 @@ const ZH = {
     hibernated: "叫醒以后送到",
     deliver_failed: "Shipherd 每 10 秒会再试，它下一次调用工具时也会读到",
   } as Record<MailboxBlockReason, string>,
-  /** 巡检的 ETA（BTL-279 第六轮）：巡检不走 hook，在忙时不会在下一次调用工具时读到。 */
-  mailboxEtaPatrol: "巡检不在一轮中间送：等它这一轮结束、停下来以后直接输入进去，自成一轮",
   mailboxDelivered: "消息已经送进去了。",
   mailboxDelivering: "Shipherd 正在把消息输入进去（在等它的输入框就绪），一般几秒钟。",
   mailboxQueuedUnknown: "消息排进了它的信箱，还没送到。Shipherd 每 10 秒会再试。",
@@ -1086,7 +1084,6 @@ const EN: MainStrings = {
     hibernated: "It goes in once it is awake",
     deliver_failed: "Shipherd retries every 10 seconds; it also reads it at its next tool call",
   } as Record<MailboxBlockReason, string>,
-  mailboxEtaPatrol: "A patrol never goes in mid-turn: it is typed in once this turn ends and the session stops, as a turn of its own",
   mailboxDelivered: "The message has gone in.",
   mailboxDelivering: "Shipherd is typing the message in (waiting for its input box), usually a few seconds.",
   mailboxQueuedUnknown: "The message is in its mailbox and has not gone in yet. Shipherd retries every 10 seconds.",

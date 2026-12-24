@@ -41,7 +41,6 @@ export const SETTING_DEFAULTS = {
   /** 同时开着的终端最多几个，只当保险；0 = 不限（默认，只看内存）。 */
   sessionMaxRunning: "0",
   /** 每天几点让 Shipherd 总控巡检一次（BTL-190 第 5 点），HH:MM；空 = 关（默认）。 */
-  shipherdPatrolTime: "",
   /** 每日简报（BTL-319）每天几点生成，HH:MM；空 = 不定时（打开时照样生成）。纯代码汇总，不花额度。 */
   dailyBriefTime: "08:00",
   /** "1" = 简报里有要你处理的事时发一条系统通知（默认关）。 */
