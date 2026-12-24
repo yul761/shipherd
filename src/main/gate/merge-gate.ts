@@ -93,7 +93,7 @@ export interface MergeGateDeps {
   tickets: Pick<TicketsRepo, "list" | "listRepos">;
   repo: MergeGateRepo;
   openTerminals(ticketKey: string): number;
-  git: Pick<typeof Git, "mainRepoRoot" | "mergeConflicts" | "isAncestor" | "fetchQuiet" | "upstreamRef" | "currentBranch" | "branchExists" | "defaultBranch" | "mergeTreeSupported">;
+  git: Pick<typeof Git, "mainRepoRoot" | "repoRoot" | "mergeConflicts" | "isAncestor" | "fetchQuiet" | "upstreamRef" | "currentBranch" | "branchExists" | "defaultBranch" | "mergeTreeSupported">;
   prInfo: typeof prInfo;
   /** GraphQL id 对应的 PR 链接（`gh api graphql` 的 mergePullRequest 只写 id）；不给就都当查不到。 */
   prUrlOfNode?: typeof prUrlOfNode;
@@ -137,10 +137,10 @@ class NotChecked extends Error {}
 class UnknownPr extends Error {}
 
 type MergeAction = Exclude<GateAction, { kind: "switch" | "pr_create" }>;
-/** 命令里的一个合并或推送，和同一条命令里在它之前、同一个目录里最后一次切的分支（没切过是 null）。 */
+/** 命令里的一个合并或推送，和同一条命令里在它之前、同一个 worktree 里切过的分支（最近的在前）。 */
 interface MergeStep {
   action: MergeAction;
-  after: SwitchAction | null;
+  after: SwitchAction[];
 }
 
 /** git 说这里不是 git 仓库（不同版本、语言的措辞都有 "not a git repository"）。 */
@@ -293,7 +293,7 @@ export class MergeGate {
    */
   private async beforeAction(req: GateRequest, clock: Clock): Promise<GateResult> {
     if (req.action.kind === "pr_create") return this.checkPrCreate(req, req.action, clock);
-    const { merges, switches } = this.stepsOf(req);
+    const { merges, switches } = await this.stepsOf(req);
     const resolved = await Promise.allSettled(merges.map((s) => this.mergeAt(req, s)));
     for (const r of resolved) {
       const denied = r.status === "fulfilled" ? r.value && this.workflowMerge(req, r.value, clock) : r.reason instanceof UnknownPr ? this.workflowUnknownPr(req, clock) : null;
@@ -313,17 +313,31 @@ export class MergeGate {
     return this.checkMerge(req, first, clock);
   }
 
-  /** 命令里的切分支和合并、推送；每个合并带上它之前在同一个目录里切到的分支。 */
-  private stepsOf(req: GateRequest): { merges: MergeStep[]; switches: SwitchAction[] } {
+  /** 命令里的切分支和合并、推送；每个合并带上它之前在同一个 worktree 里切过的分支。 */
+  private async stepsOf(req: GateRequest): Promise<{ merges: MergeStep[]; switches: SwitchAction[] }> {
     const merges: MergeStep[] = [];
     const switches: SwitchAction[] = [];
-    const dirOf = (a: GateAction) => commandDir(req.cwd, a.dir);
     for (const a of req.steps ?? [req.action]) {
       if (a.kind === "switch") switches.push(a);
       // 推自己的分支（git push -u origin feature/x）：推的是它自己，不是合并进别的分支，和目录无关。
-      else if (a.kind !== "pr_create" && !isOwnPush(a)) merges.push({ action: a, after: [...switches].reverse().find((s) => samePath(dirOf(s), dirOf(a))) ?? null });
+      else if (a.kind !== "pr_create" && !isOwnPush(a)) {
+        const after: SwitchAction[] = [];
+        for (const s of switches) if (await this.sameTree(commandDir(req.cwd, s.dir), commandDir(req.cwd, a.dir))) after.unshift(s);
+        merges.push({ action: a, after });
+      }
     }
     return { merges, switches };
+  }
+
+  /** 两个目录在不在同一个 worktree 里（`git checkout main && cd sub && git merge x`）。读不出来的（写成变量、不存在）按不在算。 */
+  private async sameTree(a: string, b: string): Promise<boolean> {
+    if (samePath(a, b)) return true;
+    if (/[$`]/.test(a + b)) return false;
+    try {
+      return samePath(await this.d.git.repoRoot(a), await this.d.git.repoRoot(b));
+    } catch {
+      return false;
+    }
   }
 
   /** 一条命令里不用审核的那一步（NotChecked）只记日志，别的步骤接着看。 */
@@ -351,6 +365,10 @@ export class MergeGate {
     if (a.kind === "pr_merge" && a.nodeId !== undefined) return this.prByNode(req, a, a.nodeId);
     // 写了仓库和 PR 号的 gh pr merge 不看目录。没写 PR 号的合的是 cwd 当前分支的 PR，还得按目录找。
     if (a.kind === "pr_merge" && a.repo !== null && a.pr !== null) return this.prIn(req, a, a.repo);
+    // 切完分支再 `git push -u origin HEAD`：推的是切到的分支自己，不是合并。
+    if (a.kind === "push" && a.target === "HEAD" && (!a.source || a.source === "HEAD") && after.length > 0) return null;
+    // git pull 多半是在更新自己的分支：不知道在哪个目录跑时不拦。
+    if (a.kind === "local_merge" && a.pull && a.dir !== null && /[$`]/.test(a.dir)) throw new NotChecked(`the directory ${a.dir} is a shell variable`);
     // `cd "$WT"`、`git -C $(…)`：hook 看到的是没展开的写法，不知道命令真正在哪个目录跑。
     if (a.dir !== null && /[$`]/.test(a.dir)) throw this.shellDir(a.dir);
     const dir = commandDir(req.cwd, a.dir);
@@ -422,7 +440,7 @@ export class MergeGate {
   /** 命令执行完：本地合并、直接 push 的占位立刻定下来；PR 的占位交给 HoldWatcher。 */
   private async after(req: GateRequest): Promise<GateResult> {
     if (req.action.kind === "switch" || req.action.kind === "pr_create") return ALLOW;
-    for (const s of this.stepsOf(req).merges) await this.unlessNotChecked(req, () => this.release(req, s), undefined);
+    for (const s of (await this.stepsOf(req)).merges) await this.unlessNotChecked(req, () => this.release(req, s), undefined);
     this.d.checkSoon();
     return ALLOW;
   }
@@ -431,7 +449,8 @@ export class MergeGate {
     if (a.kind === "pr_merge") return;
     const dir = commandDir(req.cwd, a.dir);
     const repo = await this.repoAt(dir, "nothing ran there");
-    const { branch, ref } = this.sourceOf(repo, a.kind === "local_merge" ? a.source : this.pushSource(a, await this.branchAt(dir, repo, after)));
+    const pushed = a.kind === "push" ? this.pushSource(a, await this.branchAt(dir, repo, after)) : "";
+    const { branch, ref } = a.kind === "local_merge" ? this.sourceOf(repo, a) : { branch: pushed, ref: pushed };
     const hold = this.d.repo.activeHold(repo, branch);
     if (hold?.kind !== "local") return;
     // push 改的是远端，成功后 origin/<target> 已经跟着更新；本地合并看本地的目标分支。
@@ -441,40 +460,45 @@ export class MergeGate {
   }
 
   /**
-   * 命令跑到这一步时 dir 停在哪个分支：同一条命令里先切过（`git checkout main && git merge x`）就是切到的那个，否则是现在的分支。
-   * 切到的名字不是分支也不是提交（`git checkout <文件>`）时没有切；只在远端有的分支，git checkout 会新建同名的。
+   * 命令跑到这一步时 dir 停在哪个分支：同一条命令里先切过（`git checkout main && git merge x`）就是最后切到的那个，否则是现在的分支。
+   * 切到的名字不是分支也不是提交（`git checkout <文件>`）时没有切，看再前面一次；只在远端有的分支，git checkout 会新建同名的。
    */
-  private async branchAt(dir: string, repo: string, after: SwitchAction | null): Promise<string> {
-    if (after) {
-      const b = after.branch;
-      if (after.detach) return "HEAD";
+  private async branchAt(dir: string, repo: string, after: SwitchAction[]): Promise<string> {
+    for (const s of after) {
+      const b = s.branch;
+      if (s.detach) return "HEAD";
       // isAncestor(b, b)：b 是不是一个提交。origin/main、SHA 切过去是游离的，不会等于任何目标分支。
-      if (after.create || (await this.d.git.isAncestor(repo, b, b)) || (await this.d.git.upstreamRef(repo, b)) !== b) return b;
+      if (s.create || (await this.d.git.isAncestor(repo, b, b)) || (await this.d.git.upstreamRef(repo, b)) !== b) return b;
     }
     return this.d.git.currentBranch(dir);
   }
 
   /** `git merge origin/x`、`git pull origin x`、`refs/heads/x` 合的是 ticket 的分支 x 时按 x 认；ref 仍用命令里写的那个提交。 */
-  private sourceOf(repo: string, source: string): { branch: string; ref: string } {
-    const short = source.replace(/^(?:refs\/heads\/|(?:refs\/remotes\/)?(?:origin|upstream)\/)/, "");
+  private sourceOf(repo: string, { source, pull }: Extract<GateAction, { kind: "local_merge" }>): { branch: string; ref: string } {
+    // git pull 的第一段一定是远端名（`git pull . feat/x` 的不是，那时整个名字先对得上）。
+    if (pull && this.ticketOf(repo, source) !== null) return { branch: source, ref: source };
+    const short = source.replace(pull ? /^[^/]+\// : /^(?:refs\/heads\/|(?:refs\/remotes\/)?(?:origin|upstream)\/)/, "");
     return { branch: short !== source && this.ticketOf(repo, short) !== null ? short : source, ref: source };
   }
 
   /** 这个动作要合并什么进哪里；不算合并进目标分支的（只推自己的 branch、把 main 合进自己的 branch）返回 null。 */
-  private async mergeOf(a: MergeAction, dir: string, repo: string, after: SwitchAction | null): Promise<Merge | null> {
+  private async mergeOf(a: MergeAction, dir: string, repo: string, after: SwitchAction[]): Promise<Merge | null> {
     if (a.kind === "pr_merge") {
       if (a.pr !== null && /[$`]/.test(a.pr)) throw new Error(`the PR ${a.pr} in the command uses a shell variable or substitution`);
       // 没写 PR 的合的是当前分支的 PR：同一条命令里先切过分支，就是切到的那个分支的。
-      const which = a.pr ?? (after ? await this.branchAt(dir, repo, after) : null);
+      const which = a.pr ?? (after.length > 0 ? await this.branchAt(dir, repo, after) : null);
       const pr = await this.d.prInfo(dir, which, PR_TIMEOUT_MS);
       if (!pr) throw new Error(`gh couldn't read the PR ${which ?? "of the current branch"} in ${dir}`);
       return { repo, branch: pr.head, ref: pr.head, target: pr.base, kind: "pr", prUrl: pr.url };
     }
+    // git pull 只审合的是某个 ticket 的分支：别的（pull origin main、从 upstream 同步 fork）都是在更新当前分支。
+    if (a.kind === "local_merge" && a.pull && this.ticketOf(repo, this.sourceOf(repo, a).branch) === null) return null;
     const cur = await this.branchAt(dir, repo, after);
     const target = a.kind === "local_merge" ? cur : a.target === "HEAD" ? cur : a.target;
-    const { branch, ref } = this.sourceOf(repo, a.kind === "local_merge" ? a.source : this.pushSource(a, cur));
+    const pushed = a.kind === "push" ? this.pushSource(a, cur) : "";
+    const { branch, ref } = a.kind === "local_merge" ? this.sourceOf(repo, a) : { branch: pushed, ref: pushed };
     // 推目标分支自己（在 main 上 git push origin main）：合进它的那些合并已经审核过了，再审只会重复记录、把冲突算到 main 头上。
-    if (branch === target || (a.kind === "local_merge" && branch === `origin/${target}`)) return null;
+    if (branch === target || (a.kind === "local_merge" && (branch === `origin/${target}` || branch === `upstream/${target}`))) return null;
     if (!(await this.isMergeTarget(repo, target))) return null;
     return { repo, branch, ref, target, kind: "local", prUrl: null };
   }

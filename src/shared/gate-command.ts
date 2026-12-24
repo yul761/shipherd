@@ -5,8 +5,8 @@ export type GateAction =
   /** repo：`-R/--repo` 写的仓库，或 PR 参数是链接时链接里的 owner/repo；都没有是 null（gh 按 dir 所在的仓库找）。 */
   /** nodeId：`gh api graphql` 的 mergePullRequest 按 GraphQL id 认 PR（这时 pr、repo 都是 null）；命令里读不出 id 时是 null。别的写法没有这个字段。 */
   | { kind: "pr_merge"; dir: string | null; pr: string | null; repo: string | null; nodeId?: string | null }
-  /** `git merge`，和写了远端分支的 `git pull`（source 是 `origin/x`）。 */
-  | { kind: "local_merge"; dir: string | null; source: string }
+  /** `git merge`；pull：写了远端分支的 `git pull`（source 是 `origin/x`）。 */
+  | { kind: "local_merge"; dir: string | null; source: string; pull?: true }
   /** source：推的是哪个本地分支（可能是 HEAD，即当前分支）。没写 `src:` 时和 target 同名。 */
   | { kind: "push"; dir: string | null; target: string; source?: string }
   /** detach：`--detach`，切过去以后不在任何分支上。 */
@@ -22,15 +22,24 @@ export type GateAction =
  */
 export const HOOK_PREFILTER_WORDS: readonly string[] = ["git", "gh"];
 
-/** 分词并按 && || ; | & 换行切段。引号里的内容留在同一个词里，不当分隔符。 */
+/**
+ * 分词并按 && || ; | & 换行切段。引号里的内容留在同一个词里，不当分隔符。
+ * 重定向（`2>&1`、`> out.log`、`&>/dev/null`）和 heredoc 的正文在这里去掉：切完以后就分不出 `> x` 是重定向还是引号里的字了。
+ */
 function splitSegments(command: string): string[][] {
   const segments: string[][] = [];
   let tokens: string[] = [];
   let cur = "";
   let has = false; // 当前词是否存在（空引号 '' 也算）
   let quote: "'" | '"' | null = null;
+  let redirect: "file" | "heredoc" | "heredoc-tabs" | null = null; // 下一个词是重定向的目标，不算命令的词
+  let heredocs: { end: string; tabs: boolean }[] = []; // 这一行开了、正文还没到的 heredoc
   const endToken = (): void => {
-    if (has) tokens.push(cur);
+    if (has && redirect === null) tokens.push(cur);
+    else if (has) {
+      if (redirect !== "file") heredocs.push({ end: cur, tabs: redirect === "heredoc-tabs" });
+      redirect = null;
+    }
     cur = "";
     has = false;
   };
@@ -38,6 +47,23 @@ function splitSegments(command: string): string[][] {
     endToken();
     if (tokens.length) segments.push(tokens);
     tokens = [];
+    redirect = null;
+  };
+  /** 从 at（一行的开头）跳过 heredoc 的正文，返回后面命令的开头；找不到结束的那一行就不跳（`$((1<<2))` 不是 heredoc）。 */
+  const skipHeredocs = (at: number): number => {
+    for (const h of heredocs) {
+      for (let p = at; p < command.length; ) {
+        const nl = command.indexOf("\n", p);
+        const line = command.slice(p, nl < 0 ? undefined : nl).replace(/\r$/, "");
+        p = nl < 0 ? command.length : nl + 1;
+        if ((h.tabs ? line.replace(/^\t+/, "") : line) === h.end) {
+          at = p;
+          break;
+        }
+      }
+    }
+    heredocs = [];
+    return at;
   };
   for (let i = 0; i < command.length; i++) {
     const c = command[i];
@@ -58,7 +84,16 @@ function splitSegments(command: string): string[][] {
       cur += command[++i];
       has = true;
     } else if (c === " " || c === "\t" || c === "\r") endToken(); // \r：Windows 换行留下的
-    else if (c === "\n" || c === ";" || c === "|" || c === "&") endSegment();
+    else if (/^(?:&>|[<>](?!\())/.test(command.slice(i, i + 2))) {
+      if (/^\d+$/.test(cur)) [cur, has] = ["", false]; // `2>`：文件描述符
+      endToken();
+      const op = /^(?:&>>?|<<<|<<-?|<>|[<>]&|>>|>\||[<>])/.exec(command.slice(i, i + 3))![0];
+      redirect = op === "<<" ? "heredoc" : op === "<<-" ? "heredoc-tabs" : "file";
+      i += op.length - 1;
+    } else if (c === "\n") {
+      endSegment();
+      if (heredocs.length) i = skipHeredocs(i + 1) - 1;
+    } else if (c === ";" || c === "|" || c === "&") endSegment();
     else {
       cur += c;
       has = true;
@@ -253,7 +288,7 @@ function classifySegment(tokens: string[], dir: string | null): GateAction | nul
   }
   if (sub === "pull") {
     const source = pullSource(args);
-    return source ? { kind: "local_merge", dir, source } : null;
+    return source ? { kind: "local_merge", dir, source, pull: true } : null;
   }
   if (sub === "push") {
     const pos = positionals(args, ["--repo", "-o", "--push-option", "--receive-pack", "--exec"]);
@@ -292,8 +327,7 @@ function classifySegment(tokens: string[], dir: string | null): GateAction | nul
 export function gateActions(command: string): GateAction[] {
   const out: GateAction[] = [];
   let dir: string | null = null;
-  for (const raw of splitSegments(command)) {
-    const tokens = dropRedirects(raw);
+  for (const tokens of splitSegments(command)) {
     let i = 0;
     while (i < tokens.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[i])) i++;
     if (tokens[i] === "cd") {
@@ -466,24 +500,12 @@ export function classifyPrState(command: string): PrStateCommand[] {
   return out;
 }
 
-/** 去掉重定向：`2>&1` 被 & 切开后剩下的 `2>`、`>/dev/null`、`> out.log`。 */
-function dropRedirects(tokens: string[]): string[] {
-  const out: string[] = [];
-  for (let i = 0; i < tokens.length; i++) {
-    const redirect = /^\d*(?:>>?|<)(.*)$/.exec(tokens[i]);
-    if (!redirect) out.push(tokens[i]);
-    // 只写了符号（`>` `2>`）：下一个词是目标，一起去掉；`>&` 被切开了，后面没有词。
-    else if (redirect[1] === "") i++;
-  }
-  return out;
-}
-
 /**
- * classifyShip 用的一段词：去掉重定向，把命令替换和子 shell 的开头剥掉（`PR=$(gh pr create …)`、`(cd /wt && git push)`），结尾的 `)` 也去掉。
+ * classifyShip 用的一段词：把命令替换和子 shell 的开头剥掉（`PR=$(gh pr create …)`、`(cd /wt && git push)`），结尾的 `)` 也去掉。
  */
 function shipTokens(tokens: string[]): string[] {
   const out: string[] = [];
-  for (let t of dropRedirects(tokens)) {
+  for (let t of tokens) {
     if (out.length === 0) {
       const sub = /^(?:[A-Za-z_][A-Za-z0-9_]*=)?(?:\$\(|`|\()+(.*)$/.exec(t);
       if (sub) {

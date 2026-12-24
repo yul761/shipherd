@@ -188,7 +188,7 @@ handoff 的输出没通过 JSON schema 校验时，Shipherd 会带上错误重�
 
 **它审查什么。** 只审查两类命令，而且只限 Shipherd 打开的 session（epic 总控或任何 ticket session，不管属于哪个 epic）：
 
-- 合并进目标分支：`gh pr merge`（包括 `--auto`，目标是 PR 的 base 分支）、用 `gh api` 做同样的合并（`PUT repos/…/pulls/N/merge`，或 GraphQL 的 `mergePullRequest`、`enablePullRequestAutoMerge`）、在目标分支上 `git merge` 或 `git pull <remote> <分支>`，以及 `git push` 到目标分支。看的是合并执行时文件夹停在哪个分支，所以先切到目标分支再合也算，不管写在同一条命令里（`git checkout main && git merge x`）还是分成先后两条。带显式 `src:dst` refspec 的 push，检查的是 `src` 分支（`HEAD` 指当前分支）。不带 refspec 的 `git push origin main` 推的是本地 `main`，不管你在哪个分支上，所以算作推目标分支本身，不审查。推你自己的分支也不审查。`cd` 和 `git -C` 里的目录可以写成 Windows 路径（`"C:\Users\me\repo"`）、Git Bash 路径（`/c/Users/me/repo`）或带 `~`。
+- 合并进目标分支：`gh pr merge`（包括 `--auto`，目标是 PR 的 base 分支）、用 `gh api` 做同样的合并（`PUT repos/…/pulls/N/merge`，或 GraphQL 的 `mergePullRequest`、`enablePullRequestAutoMerge`）、在目标分支上 `git merge`，或 `git pull <remote> <分支>`（分支是某个 ticket 的），以及 `git push` 到目标分支。看的是合并执行时文件夹停在哪个分支，所以先切到目标分支再合也算，不管写在同一条命令里（`git checkout main && git merge x`）还是分成先后两条。带显式 `src:dst` refspec 的 push，检查的是 `src` 分支（`HEAD` 指当前分支）。不带 refspec 的 `git push origin main` 推的是本地 `main`，不管你在哪个分支上，所以算作推目标分支本身，不审查。推你自己的分支也不审查。`cd` 和 `git -C` 里的目录可以写成 Windows 路径（`"C:\Users\me\repo"`）、Git Bash 路径（`/c/Users/me/repo`）或带 `~`。
 - 在共用文件夹里切分支（`git checkout`、`git switch`）。共用文件夹指"分支"工作模式下、另一个有打开 session 的 ticket 也在用的仓库文件夹。在你自己的 worktree 里切分支不审查。
 
 写代码、commit、跑测试、推自己的分支、用 `gh api` 读 PR、把目标分支合进自己的分支，都不会被拦。它认不出的命令一律放行。
@@ -213,13 +213,13 @@ handoff 的输出没通过 JSON schema 校验时，Shipherd 会带上错误重�
 
 **它不做什么。** 它只判断 git 能看出来的冲突。合并后的代码能不能编译、行为对不对，例如一边改了字段名而另一边还在用旧名字，交给 CI。它不替你 rebase 或解决冲突，也不管你在自己终端里跑的 git。
 
-**已知限制。** 这道检查看的是 session 将要执行的命令。它用来防误操作，不是安全边界，下面这些合并的写法认不出来：
+**已知限制。** 这道检查看的是 session 将要执行的命令。它用来防误操作，不是安全边界，下面这些合并的写法拦不住：
 
 - 包在别的东西里的命令：脚本、shell 或 git 别名、`sh -c "…"`、`( … )`、`{ …; }`、`if … then …`，或者前面带 `env`、`command`、`sudo`、`time`、`xargs`、写成 `/usr/bin/git` 这样的完整路径。
 - 不经过 `gh api` 调 GitHub API（`curl`、SDK），方法写成 shell 变量的请求，从文件读的 GraphQL 查询（`--input`、`query=@file`），以及别的会移动分支的接口（`repos/…/merges`、`repos/…/git/refs/…`）。
-- 本地合并的来源没写成分支名：commit id、`HEAD`、`-`、`FETCH_HEAD` 或 shell 变量。一条 `git merge` 或 `git pull` 写了好几个分支时，只查第一个。
+- 本地合并的来源没写成 ticket 的分支名：commit id、`HEAD`、`-`、`FETCH_HEAD`、shell 变量，或者 `git merge` 里用了 `origin`、`upstream` 以外的远端。这时认不出是哪个 ticket 的分支，不查工作流程。一条 `git merge` 或 `git pull` 写了好几个分支时，只查第一个。
 - 用别的办法移动目标分支：`git rebase`、`git reset`、`git cherry-pick`、`git branch -f`、`git update-ref`、`git fetch . x:main`。
-- 用 `pushd`、`--git-dir`、`--work-tree` 或 `GIT_DIR` 指定的目录，以及和合并写在同一条命令里的 `git checkout -`。
+- 目录写成 shell 变量时的 `git pull`（`cd "$DIR"`），用 `pushd`、`--git-dir`、`--work-tree` 或 `GIT_DIR` 指定的目录，以及和合并写在同一条命令里的 `git checkout -`。
 
 要确保没有你同意谁都合不了，请在 GitHub 上给分支开保护。
 

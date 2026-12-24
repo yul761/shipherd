@@ -156,7 +156,7 @@ describe("classifyGateCommand", () => {
     expect(gateActions("git switch main 2>&1 | tail -1; git merge x > /dev/null")).toEqual([main, x]);
     expect(gateActions("git -C /r checkout main && git -C /r merge x")).toEqual([{ ...main, dir: "/r" }, { ...x, dir: "/r" }]);
     expect(gateActions("cd /w && git -C repo merge x")).toEqual([{ ...x, dir: "/w/repo" }]);
-    expect(gateActions("git checkout main && git pull origin main && git merge x")).toEqual([main, { ...x, source: "origin/main" }, x]);
+    expect(gateActions("git checkout main && git pull origin main && git merge x")).toEqual([main, { ...x, source: "origin/main", pull: true }, x]);
     expect(classifyGateCommand("git switch main && gh pr merge 12")).toMatchObject({ kind: "pr_merge", pr: "12" });
     // 后面没有合并：照旧是切分支。
     expect(classifyGateCommand("git push -u origin x && git checkout main && git status")).toEqual(main);
@@ -167,10 +167,20 @@ describe("classifyGateCommand", () => {
   });
 
   it("reads git pull with a branch as a merge of that branch (BTL-326)", () => {
-    expect(classifyGateCommand("git pull origin feat/x")).toEqual({ kind: "local_merge", dir: null, source: "origin/feat/x" });
-    expect(classifyGateCommand("git -C /r pull --no-rebase -X theirs origin +refs/heads/feat/x:foo")).toEqual({ kind: "local_merge", dir: "/r", source: "origin/feat/x" });
-    expect(classifyGateCommand("git pull . feat/x")).toEqual({ kind: "local_merge", dir: null, source: "feat/x" });
+    expect(classifyGateCommand("git pull origin feat/x")).toEqual({ kind: "local_merge", dir: null, source: "origin/feat/x", pull: true });
+    expect(classifyGateCommand("git -C /r pull --no-rebase -X theirs origin +refs/heads/feat/x:foo")).toEqual({ kind: "local_merge", dir: "/r", source: "origin/feat/x", pull: true });
+    expect(classifyGateCommand("git pull . feat/x")).toEqual({ kind: "local_merge", dir: null, source: "feat/x", pull: true });
     for (const c of ["git pull", "git pull --ff-only", "git pull origin"]) expect(classifyGateCommand(c), c).toBeNull();
+  });
+
+  it("tells redirects from quoted text, and skips heredoc bodies (BTL-326)", () => {
+    expect(classifyGateCommand('gh pr create --title x --body "<!-- s --> hi" --draft --head feat')).toMatchObject({ kind: "pr_create", draft: true, head: "feat" });
+    expect(classifyGateCommand('gh pr merge --squash --body "<b>" 12')).toMatchObject({ pr: "12" });
+    const merge = { kind: "local_merge", dir: null, source: "feat" };
+    for (const c of ['git merge -m "> x" feat', "git merge feat 2>&1 | tail", "git merge 2>/dev/null feat", "git merge feat &>out.log", "git merge feat>out.log", "echo $((1<<2))\ngit merge feat"])
+      expect(classifyGateCommand(c), c).toEqual(merge);
+    expect(gateActions("cat > n.md <<'EOF'\ngit checkout main\ngit merge feat\nEOF\ngit status")).toEqual([]);
+    expect(gateActions("cat <<-EOF > n.md && git merge feat\n\tgit merge other\n\tEOF\ngit push origin feat:main")).toEqual([merge, { kind: "push", dir: null, source: "feat", target: "main" }]);
   });
 
   it("ignores everything else", () => {

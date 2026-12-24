@@ -44,7 +44,7 @@ function parseAction(raw: unknown): GateAction | null {
       if (a.nodeId !== undefined && !okNullable(a.nodeId)) return null;
       return { kind: "pr_merge", dir, pr: a.pr, repo: a.repo ?? null, ...(a.nodeId !== undefined && { nodeId: a.nodeId }) };
     case "local_merge":
-      return okStr(a.source) ? { kind: "local_merge", dir, source: a.source } : null;
+      return okStr(a.source) && (a.pull === undefined || a.pull === true) ? { kind: "local_merge", dir, source: a.source, ...(a.pull && { pull: true as const }) } : null;
     case "push":
       if (!okStr(a.target) || (a.source !== undefined && !okStr(a.source))) return null;
       return a.source === undefined ? { kind: "push", dir, target: a.target } : { kind: "push", dir, target: a.target, source: a.source };

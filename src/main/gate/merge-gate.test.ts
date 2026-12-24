@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { classifyGateCommand, gateActions, type GateAction } from "../../shared/gate-command";
@@ -68,7 +68,7 @@ function setup(o: { tickets?: (repo: string) => Ticket[]; repo?: string; pr?: (p
     return r ? { headSha: null, ...r } : null;
   });
   const gitDeps: MergeGateDeps["git"] = {
-    mainRepoRoot: git.mainRepoRoot, mergeConflicts: vi.fn(git.mergeConflicts), isAncestor: git.isAncestor, fetchQuiet: git.fetchQuiet, upstreamRef: git.upstreamRef,
+    mainRepoRoot: git.mainRepoRoot, repoRoot: git.repoRoot, mergeConflicts: vi.fn(git.mergeConflicts), isAncestor: git.isAncestor, fetchQuiet: git.fetchQuiet, upstreamRef: git.upstreamRef,
     currentBranch: vi.fn(git.currentBranch), branchExists: git.branchExists, defaultBranch: git.defaultBranch, mergeTreeSupported: git.mergeTreeSupported, ...o.git,
   };
   const gate = new MergeGate({
@@ -960,6 +960,31 @@ describe("MergeGate: other ways to merge (BTL-326)", () => {
     ]) expect(await t.sh(c), c).toEqual(ALLOWED);
     expect(t.asked).toEqual([]);
     expect(t.repo.activeHolds()).toEqual([]);
+  });
+
+  it("doesn't stop updating a branch when the folder is a shell variable, the remote is a fork's upstream, or there is no commit yet", async () => {
+    const calls: unknown[] = [];
+    const t = start({ pr: (n) => (calls.push(n), pr) });
+    run(t.repoPath, "update-ref", "refs/remotes/upstream/main", "dms-1");
+    const empty = tempDir();
+    run(empty, "init", "-q", "-b", "main");
+    for (const c of [
+      'cd "$WT" && git pull origin main', 'cd "$WT" && git pull origin dms-3', 'cd "$WT" && git checkout -b x origin/main && git push -u origin HEAD',
+      "git pull upstream main", "git merge upstream/main", `cd ${JSON.stringify(empty)} && git pull origin main`,
+    ]) expect(await t.sh(c), c).toEqual(ALLOWED);
+    run(t.repoPath, "checkout", "-q", "-b", "mine");
+    expect(await t.sh("git pull origin main")).toEqual(ALLOWED);
+    expect(calls).toEqual([]);
+    expect(t.repo.activeHolds()).toEqual([]);
+  });
+
+  it("follows the switch across subfolders of one worktree, and past a git checkout of a file", async () => {
+    const t = start();
+    mkdirSync(join(t.repoPath, "sub"));
+    run(t.repoPath, "checkout", "-q", "dms-3");
+    for (const c of ["git checkout main && cd sub && git merge dms-3", "git checkout main && git checkout app.txt && git merge dms-3", "git checkout main && git pull fork dms-3"]) expect(await t.sh(c), c).toEqual(DENIED());
+    run(t.repoPath, "checkout", "-q", "main");
+    expect(await t.sh("git checkout dms-1 && cd sub && git merge dms-3")).toEqual(ALLOWED);
   });
 
   it("a git checkout of a file is not a switch: the merge is judged by the current branch", async () => {
