@@ -16,7 +16,7 @@ export { noticeKey };
 export function Notice({ notice: n, now, onOpen, onGo }: { notice: NowNotice; now: number; onOpen: (t: NowTarget) => void; onGo: (r: Route) => void }) {
   const { text, actions } = noticeText(n, S, now);
   // 权限确认（第 1 层补的 approval）的按钮叫「去看看」，落到那个 session 的终端。
-  const label: Record<NoticeAction, string> = { correct: S.noticeBehalfCorrect, health: S.noticeHealth, open: n.kind === "approval" ? S.hm.act.look : S.noticeOpen, routing: S.rt.nowOpen, resend: S.noticeResend, comments: S.lp.noticeOpen, stacks: S.sk.noticeOpen, undo: S.noticeUndo, dismiss: S.noticeDismiss,
+  const label: Record<NoticeAction, string> = { correct: S.noticeBehalfCorrect, health: S.noticeHealth, open: n.kind === "approval" ? S.hm.act.look : S.noticeOpen, resend: S.noticeResend, comments: S.lp.noticeOpen, stacks: S.sk.noticeOpen, undo: S.noticeUndo, dismiss: S.noticeDismiss,
     flowApply: S.infoflow.apply, flowReject: S.infoflow.reject, flowRetry: S.infoflow.retry, flowAccept: S.infoflow.accept,
   };
   // 重发的结果（CI 结果未能送达）：送到了提醒会在下一次刷新时消失，没送到写上为什么。
@@ -47,7 +47,6 @@ export function Notice({ notice: n, now, onOpen, onGo }: { notice: NowNotice; no
       return;
     }
     if (a === "health") onGo({ page: "settings", section: "health" });
-    else if (a === "routing") onGo({ page: "settings", section: "routing" });
     else if (a === "resend" && n.kind === "ci_undelivered") {
       setResult(null);
       void api.ciResend(n.ci.item).then((r) => setResult(r === "sent" || r === "delivered" ? S.ciResendSent : S.ciResendNot(ciReasonText(r, S))), reportError);

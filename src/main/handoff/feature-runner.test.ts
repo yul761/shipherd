@@ -4,7 +4,6 @@ import type { HandoffOutcome, WatchedPr } from "../../shared/types";
 import type { HeadlessOutcome, HeadlessRequest, HeadlessRun } from "../claude/headless";
 import { FeatureHandoffsRepo } from "../db/feature-handoffs-repo";
 import { FeaturesRepo } from "../db/features-repo";
-import { FollowupsRepo } from "../db/followups-repo";
 import { HandoffsRepo } from "../db/handoffs-repo";
 import { SessionsRepo } from "../db/sessions-repo";
 import { SettingsRepo } from "../db/settings-repo";
@@ -33,7 +32,6 @@ function setup() {
   const tickets = new TicketsRepo(db);
   const sessions = new SessionsRepo(db);
   const handoffs = new HandoffsRepo(db);
-  const followups = new FollowupsRepo(db);
   const settings = new SettingsRepo(db);
   const featureHandoffs = new FeatureHandoffsRepo(db);
   const mtimes: Record<string, number> = {};
@@ -81,11 +79,10 @@ function setup() {
     newRunId: () => "run-1",
     log: (m) => logs.push(m),
   });
-  let fid = 0;
   const ticketIngest = (input: IngestInput, at: number) => {
     const saved = clock;
     clock = at;
-    ingestHandoff({ db, tickets, handoffs, followups, now: () => clock, newFollowupId: () => `f${++fid}` }, input);
+    ingestHandoff({ db, tickets, handoffs, now: () => clock }, input);
     clock = saved;
   };
   const addTicket = (key: string, over: Partial<LegacyTicket> = {}, fId: number = featureId) =>

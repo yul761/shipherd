@@ -9,9 +9,9 @@ The UI comes in English and Chinese (see `language` below). This page quotes the
 The Settings page has six tabs:
 
 1. **Basics**: [General](#general) and [Memory (StateCore)](#memory-statecore), which includes the switches for picking decisions out of conversations.
-2. **Automation**: see [Automation level](#automation-level).
+2. **Automation**: the on/off switches for optional features.
 3. **Workflow**: see [Workflow](#workflow).
-4. **Advanced**: ten groups, each collapsed until you open it: **Schedule & status**, **Sessions & memory**, **Model routing**, **Background work**, **Comments & CI**, **Readiness & risk**, **Stacks**, **Interruptions & notifications** and **Outward actions**. The sections below describe their settings.
+4. **Advanced**: nine groups, each collapsed until you open it: **Schedule & status**, **Sessions & memory**, **Background work**, **Comments & CI**, **Readiness & risk**, **Stacks**, **Interruptions & notifications** and **Outward actions**. The sections below describe their settings.
 5. **Health check**: see [Health check](#health-check); you also install or uninstall the hooks there.
 6. **About**: the version, the update check and sending feedback.
 
@@ -19,32 +19,16 @@ The merge coordinator and the `end_session` tool for epic coordinators are descr
 
 Outward actions are still recorded in the local database (`external_action_audit`); no page in the app lists them.
 
-## Automation level
-
-The **Automation** tab at the top of the Settings page chooses how much Shipherd does on its own.
-
-| Setting | Key | Default | Accepted values and notes |
-|---------|-----|---------|---------------------------|
-| Automation level | `automationLevel` | `manual` | `manual` or `semi`. **Fully automatic (later)** is shown but can't be picked yet. Picking a level writes its preset into the switches it manages, listed below; nothing else changes. Picking the same level again puts those switches back to the preset. |
-
-- **Manual.** Every managed switch is off: comments, CI and stacks wait for you.
-- **Semi-automatic.** PR comments go to the session, without replies and without resolving threads (`comments.enabled` on, `comments.reply` and `comments.resolve` off). A CI failure that looks flaky is rerun once (`ci.enabled` on, `ci.maxReruns` 1, `externalCiRerun` on). Stacks rebase on their own, and Shipherd pushes, force-pushes and opens their PRs (`autoRebase` on, `externalBranchPush`, `externalForcePush` and `externalPrOpen` on).
-- **Shipherd itself never merges**, at any level: a merge is run by you or by a session, and a [workflow](#workflow) can say who may merge. Every outward action is still recorded in the [audit](#outward-actions).
-
-The individual switches sit under **Advanced: switch by switch**, collapsed by default; they are the same settings as on the **Advanced** tab. When any managed switch no longer matches the saved level, in the global layer or in a repo layer of [Comments and CI](#comments-and-ci) or [Stacks](#stacks), the level shows **Custom** with how many switches differ. Picking a level rewrites only the global layer, so the tab lists the repos whose own settings differ; those are still edited on the **Advanced** tab, as before.
-
-**Epic level.** The header of an epic's page has an **Epic level** menu: **Follow global** (the default), **Manual** or **Semi-automatic**. An epic's own level applies only to its tickets and overrides the global and repo settings of the managed switches for them. It is stored with the epic, not as a setting. A stack follows an epic level only when every ticket in it is in an epic with that same level of its own; a stack that mixes levels keeps the normal switches.
-
 ## Workflow
 
-The **Workflow** tab sets the steps a ticket goes through; [How Shipherd works](how-it-works.md#workflows) describes what Shipherd does with them. Workflows are stored on their own, not as settings in this list. With no layer set, the tab says "No layer is set yet, so tickets work as before."
+The **Workflow** tab sets the steps a ticket goes through; [How Shipherd works](how-it-works.md#workflows) describes what Shipherd does with them. Workflows are stored on their own, not as settings in this list. With no layer set, the tab says "No layer is set, so tickets follow the default workflow." The default is **Write the code**, **Self-review**, **Open the PR**, **CI passes**, **Bot review**, **Address comments** and **Human review**; you merge In a repository with no GitHub remote the default is only **Write the code** and **Self-review**. Tickets that already existed when the default arrived are not reminded until they move to another step.
 
 - **Layers.** **Add a layer** for **Global**, a **Repo**, an **Epic** or a **Ticket**. The lowest layer that applies to a ticket wins and replaces the ones above it as a whole. **Edit** and **Clear** change or remove a layer.
 - **Steps.** Start from a preset (**Fast** or **Strict**); once you change the steps it shows **Custom**. Then **Add a step**, **Move up**, **Move down** or **Remove**. **Open the PR** has **Open as draft**. **Bot review** and **Review again** have a **Reviewer** (Copilot or Codex), and **Review again** has **Max rounds** (1 to 5, 2 by default). **Merge** has **Coordinator merges** or **I merge**; it must be the last step. Without a **Merge** step no session may merge, and you merge yourself.
 - **Notes.** Each step can have **What this step needs** (up to 2,000 characters), and the workflow can have **Notes for the whole workflow** (up to 4,000). They are sent to the session as they are, so a workflow that is too long can't be saved.
 - **Set it up with Claude** opens the **Global control** with "Help me set up the ticket workflow: " already typed in; finish the sentence and it sets the workflow up with `set_workflow`.
 
-When a workflow reaches **Bot review** on a ticket at **Semi-automatic** and **Ask a bot to review** (`externalPrReviewRequest`, off by default, under [Outward actions](#outward-actions)) is on, Shipherd asks the step's **Reviewer** itself: it requests a Copilot review or comments `@codex review` on the PR. Otherwise the session is told to ask. A workflow with **Bot review**, **Address comments**, **Review again** or **Human review** also turns the comment loop on for its tickets, so review comments go to the session; whether replies go to GitHub still follows the **Reply to review comments** switch.
+When a workflow reaches **Bot review** and **Ask a bot to review** (`externalPrReviewRequest`, off by default, under [Outward actions](#outward-actions)) is on, Shipherd asks the step's **Reviewer** itself: it requests a Copilot review or comments `@codex review` on the PR. Otherwise the session is told to ask. Review comments always go to the session; whether replies go to GitHub follows the **Reply to review comments** switch.
 
 ## Health check
 
@@ -139,8 +123,8 @@ The log (`logs/main.log` in Shipherd's data folder) records the reading at start
 
 | Setting | Key | Default | Accepted values and notes |
 |---------|-----|---------|---------------------------|
-| Write the progress, decisions, follow-ups and learnings to StateCore, and give the sessions Shipherd opens their memory | `memoryEnabled` | `1` (on) | `1` or `0`. When off, Shipherd writes nothing to StateCore and starts sessions without the memory MCP servers. Existing memory is kept. When you turn it back on, Shipherd catches up on the tickets it missed. |
-| Pick out the key points of every conversation turn | `flowExtract` | `1` (on) | `1` or `0`. After each turn of any session (the global control, an epic coordinator, a ticket or fix session), Shipherd skips turns too short to hold a decision, then has a low-tier model pick out decisions, conventions, constraints, state changes and things others should know. Each point is written to the narrowest memory that covers who it concerns (a ticket, an epic or the workspace), unless memory already has it (a point that says the opposite of one memory has, such as "not" against no "not", or "on" against "off", counts as new). It is also recorded in the decision ledger: coordinators get it in their digest, other sessions look it up with `brain_search`. Off: nothing is picked out. |
+| Write the progress, decisions and learnings to StateCore, and give the sessions Shipherd opens their memory | `memoryEnabled` | `1` (on) | `1` or `0`. When off, Shipherd writes nothing to StateCore and starts sessions without the memory MCP servers. Existing memory is kept. When you turn it back on, Shipherd catches up on the tickets it missed. |
+| Pick out the key points of every conversation turn | `flowExtract` | `1` (on) | `1` or `0`. After each turn of any session (the global control, an epic coordinator, a ticket or fix session), Shipherd skips turns too short to hold a decision, then has a model pick out decisions, conventions, constraints, state changes and things others should know. Each point is written to the narrowest memory that covers who it concerns (a ticket, an epic or the workspace), unless memory already has it (a point that says the opposite of one memory has, such as "not" against no "not", or "on" against "off", counts as new). It is also recorded in the decision ledger: coordinators get it in their digest, other sessions look it up with `brain_search`. Off: nothing is picked out. |
 | Sync state changes said in conversation | `flowAutoApply` | `1` (on) | `1` or `0`. When you clearly say in a conversation that a ticket is dropped, a ticket moves to another feature, or a feature goes first, and the model is confident, Shipherd makes that change and shows "Synced for you: …" with **Undo** under **Your turn**; the coordinators concerned see it in their digest. Closing PRs, anything an agent said and anything less certain waits for you to confirm instead. Nothing is redone if it is already that way. If the ticket closes but some PRs don't, it doesn't count as synced: **Your turn** lists each reason and offers to retry the rest, leave it or undo, and the point is only remembered once you decide. Off: every change waits for you. Needs `flowExtract`. |
 | Model asks per day, at most | `flowDailyAsks` | `300` | A whole number from 1 to 10000. Picking out points asks the model once per round. Once it has asked this many times in the last 24 hours it stops asking: **Your turn** says so and when it goes on (when enough of those asks are more than 24 hours old to get back under the limit). Rounds that come in meanwhile wait; ones that wait longer than 2 hours are dropped, and **Your turn** says how many. A timed-out or aborted ask counts too. Changing it takes effect right away. Needs `flowExtract`. |
 | Refresh automatically when the context passes this many tokens (0 = off) | `refreshThresholdTokens` | `150000` | `0` turns automatic refresh off, otherwise a whole number of tokens (at most 7 digits). When a Shipherd session has stopped, is not waiting on you and its last turn's context is at least this long, Shipherd types `/handoff`, waits until memory has stored the handoff, saves the last few turns of the conversation to `~/.shipherd/refresh/<session>.md` (no model is called), types `/clear`, then has the session recall the handoff, read that file and carry on with what it was doing (if it was waiting for you, CI or a child session, it says what for and keeps waiting). Needs memory on. The ↻ button next to a running session and a coordinator's `refresh_session` do the same on demand and do not depend on this setting. |
@@ -159,12 +143,12 @@ This section also shows:
 - **Mounting.** Each time you open a session for a ticket, Shipherd rewrites `~/.shipherd/mcp/tickets/<ticket>.json` and starts `claude` with `--mcp-config` pointing at it. The file mounts two servers: `shipherd-memory` (the ticket scope) and `shipherd-workspace`. Both run with Shipherd's own Electron in Node mode, with no model key in their environment. Nothing is registered in Claude Code's own MCP configuration.
 - **What Shipherd writes.** After every complete handoff (morning refreshes and incomplete handoffs don't count), Shipherd writes:
   - a new handoff version: status, what was done, next steps and open questions
-  - the ticket's open follow-ups and its latest decisions, as notes. Shipherd keeps at most 24 of its own notes per ticket, which leaves room for Claude's own `remember` calls.
+  - the ticket's latest decisions, as notes. Shipherd keeps at most 24 of its own notes per ticket, which leaves room for Claude's own `remember` calls.
   - the handoff's learnings, to the `workspace` scope
 
-  Shipherd also syncs a ticket at startup and when you open a session for it. It syncs again when you complete, ignore or reopen one of the ticket's follow-ups.
-- **The 30-note cap.** StateCore keeps at most 30 live notes per scope. Since statecore-mcp 1.1, a forgotten note (a finished follow-up, a replaced decision) frees its slot, and nothing else pushes out notes written by Shipherd or by Claude's `remember`. Before each write, Shipherd counts the free slots. If none is left, it skips the write rather than let StateCore evict the oldest entry, so Shipherd never evicts its own notes. When slots are short, open follow-ups go first, then decisions. The skipped entries are still in Shipherd's own database and on the ticket page, and are written as soon as a slot frees up. In the `workspace` scope, StateCore evicts the oldest learnings once it holds 30 notes.
-- **The Memory section** of a ticket page's **Log** tab shows the latest handoff, decisions, open follow-ups and other notes. Click **History** on an entry to see its version chain. The section refreshes after each Shipherd sync. It does not update live while Claude writes to memory inside a session.
+  Shipherd also syncs a ticket at startup and when you open a session for it.
+- **The 30-note cap.** StateCore keeps at most 30 live notes per scope. Since statecore-mcp 1.1, a forgotten note (a replaced decision) frees its slot, and nothing else pushes out notes written by Shipherd or by Claude's `remember`. Before each write, Shipherd counts the free slots. If none is left, it skips the write rather than let StateCore evict the oldest entry, so Shipherd never evicts its own notes. Newer decisions go first. The skipped entries are still in Shipherd's own database, and are written as soon as a slot frees up. In the `workspace` scope, StateCore evicts the oldest learnings once it holds 30 notes.
+- **The Memory section** of a ticket page's **Log** tab shows the latest handoff, decisions and other notes. Click **History** on an entry to see its version chain. The section refreshes after each Shipherd sync. It does not update live while Claude writes to memory inside a session.
 - **Long entries.** When Claude calls `remember` with `consolidate: true`, StateCore keeps the text (up to 2,000 characters) word for word as an event, not a note, so it doesn't count toward the 30 notes. Shipherd calls no model, so nothing distils events into notes: `recall` returns the most recent events (or, with a query, the most relevant ones) in full next to the notes, within its character budget. The memory tools' descriptions say so, and `remember` answers `{"ok": true, "mode": "event"}`. Events left waiting for distillation by an older version stay events and keep showing up in `recall`.
 
 ## Memory and performance
@@ -246,7 +230,6 @@ Placeholders are written as `{{name}}`. Unknown placeholders are left as they ar
 | `{{branch}}` | the branch name |
 | `{{tracker_tools}}` | the tools from `trackerTools` |
 | `{{previous_handoff}}` | the previous handoff as JSON |
-| `{{open_followups}}` | the open follow-ups as JSON |
 | `{{current_status}}` | the current ticket status (useful in the refresh prompt) |
 | `{{schema}}` | the field description |
 | `{{example}}` | a worked example |
@@ -284,48 +267,17 @@ Writing code, committing, testing and pushing your own branch never reach the co
 
 **What it doesn't do.** It only judges conflicts that git can see. Whether the merged code compiles or behaves correctly, such as one side renaming a field the other still uses, is left to CI. It doesn't rebase or resolve conflicts for you, and it ignores git you run in your own terminal.
 
-## Model routing
+## Models and limits
 
-Shipherd runs some work in the background with `claude -p`: needs-you and stuck checks, handoffs and epic summaries. **Settings → Advanced → Model routing** decides which model each of those calls uses, and what happens when a model hits a limit.
+**Which model.** Background work that runs `claude -p` uses a fixed model per kind: haiku for the needs-you and stuck checks, sonnet for the handoff refresh, the session's own model for handoffs and epic summaries, and your default model for the rest. The **Default model** setting caps all of them.
 
-**With nothing registered, nothing changes.** Until you register at least one enabled model, every call uses the same model as Shipherd 2.1.0 (haiku for the needs-you and stuck checks, sonnet for the handoff refresh, your default model for the rest). Limits are handled as before: the whole account pauses. Generic signals (below) are only recorded on the page.
+**`start_session`.** A coordinator can pass `model`: `opus`, `sonnet`, `haiku`, `fable` or a full model name. The **Default model** cap applies, and the reply names the model actually used. Anything else (including the old `high`, `mid` and `low`) is refused before any terminal opens. If your `claude` doesn't support `--model`, sessions open without it.
 
-**Tiers and chains.** Each model you register has a tier: `high`, `mid` or `low`. A model name can be an alias (`opus`), a full name (`claude-opus-5-5`) or a name your gateway knows; Shipherd passes it to `--model` as it is. Each tier has a chain, the order to try its models in. By default the chain is the tier's models in the order you registered them. Models with the same **account** label share a subscription or gateway: an account-wide limit on one marks the others of the same or a higher tier too.
-
-**First-time setup.** **Discover models** collects candidate names from `ANTHROPIC_MODEL` and related variables, the `model` in Claude Code's `settings.json`, models seen in recent usage and the CLI aliases, then sends each one a tiny test call. Only the ones that answer are offered, each with a suggested tier. Shipherd never assumes that opus, sonnet or haiku exist. A registered model that doesn't exist is marked unavailable and skipped.
-
-### Tasks and limits
-
-Every background call names its task. The table on the page shows each task's tier, its lowest allowed tier, what it does at a limit and whether it is critical. You can change any of these per task.
-
-- **fallback**: try the next model in the chain, then the tiers below, down to the lowest allowed tier.
-- **wait**: try the other models of the same tier, then wait until one recovers. Nothing is dropped.
-- **escalate**: stop after the first limit and report it.
-
-Handoffs and epic summaries keep the session's own model (switching would throw away the prompt cache).
-
-A result from a lower tier than the task asked for is marked as a fallback in usage and in the event log.
-
-**Recognising limits.** Limits are recognised by rules: the built-in ones, rules you add (a regex, an HTTP status or a reset-time pattern) and rules learned from your confirmations. On top of those, Shipherd treats as a *suspected* limit an HTTP 429, 529 or 402, an error mentioning limit, quota, billing or credit, and a model that failed three times in a row while another model succeeded. A suspected limit is attributed to that model (or to the account, if the rule says so). If no reset time is known, Shipherd backs off and then probes the model with a tiny call. Errors it couldn't classify are listed under **Unrecognised errors**. **Is this a limit?** turns one into a learned rule, so the same error is recognised next time. **Not a limit** clears the suspicion.
-
-### Interactive sessions
-
-A coordinator's `start_session` takes a tier (`high`, `mid`, `low`) or a model name, and the old `opus` and `sonnet` still work. Shipherd picks a healthy model of that tier and returns the model it actually used. An unknown name is refused before any terminal opens. If your `claude` doesn't support `--model`, sessions open without it.
-
-When a session hits a limit on one model (Fable, Opus, Sonnet or Haiku named in the message, or a spend or credit limit), Shipherd ends the terminal, resumes the same conversation on the next model with `--resume` and `--model`, and tells it to carry on. This works without a model registry (fable → opus → sonnet → haiku), and the session keeps the new model when reopened. A limit that names no model steps down once. An account-wide limit (5-hour, weekly) is not switched: you get one system notification and one card on **Your turn**, and the epic coordinator gets a message about its ticket sessions. With `routingAutoSwitch` off, the row shows a **Switch to next tier and continue** button instead.
-
-### Spending
+**At a limit.** When a session hits a limit on one model (Fable, Opus, Sonnet or Haiku named in the message, or a spend or credit limit), Shipherd ends the terminal, resumes the same conversation on the next model (fable → opus → sonnet → haiku) with `--resume` and `--model`, and tells it to carry on. The session keeps the new model when reopened. A limit that names no model steps down once. An account-wide limit (5-hour, weekly) is not switched: you get one system notification and one card on **Your turn**, and the epic coordinator gets a message about its ticket sessions. Which models are limited is kept in memory, so restarting Shipherd forgets it.
 
 | Setting | Key | Default | Accepted values and notes |
 |---------|-----|---------|---------------------------|
-| Monthly quotas | `routingQuotas` | empty | A JSON list of `{"target": "tier:high" or "model:<name>", "unit": "usd" or "tokens", "monthly": <number>}`. Money comes from the cost Claude Code reports, or tokens × the model's registered prices. Empty means no quotas. |
-| Soft thresholds (%) | `routingThresholds` | `70,90` | Two whole numbers, the first lower than the second. Past the first threshold, tasks whose policy is fallback skip the model and drop to a lower tier. Past the second, only critical tasks still use it. Quotas never block a critical task. |
-| Period start day | `routingPeriodStartDay` | `1` | 1 to 28, the day of the month a quota period begins (local time). |
-| Effort | `routingEffort` | empty | A JSON object from a task id or a tier to `low`, `medium`, `high`, `xhigh` or `max`, passed as `--effort` when your `claude` supports it. A task entry wins over its tier's. |
-| Concurrency caps | `routingMaxConcurrent` | empty | A JSON object from a tier to a whole number of background calls that may run on it at once, for example `{"high": 1}`. |
-| Auto-switch sessions | `routingAutoSwitch` | `1` (on) | `1` or `0`. When on, a session that hits a model limit switches to the next tier at once instead of showing the button. |
-
-Spend by model and by task, health per model and the fallback event log are on the same page. The **Your turn** page shows a model limit or a fallback while it lasts.
+| Switch models at a usage limit | `routingAutoSwitch` | `1` (on) | `1` or `0`, in **Advanced → Sessions & memory**. When off, the session row shows a **Continue on …** button instead. |
 
 ## Background work
 
@@ -339,11 +291,9 @@ No feature queues background work at present. Background work comes after the se
 | These hours | `bgHours` | `22:00-07:00` | Comma-separated `HH:MM-HH:MM` ranges in local time; a range may cross midnight. |
 | Idle after (minutes) | `bgIdleMinutes` | `10` | 1 to 240. Minutes without keyboard or mouse input on macOS or Windows before you count as idle. A locked screen counts as idle at once. |
 | When it has to yield | `bgYield` | `finish` | `finish`: work already running finishes, nothing new starts. `interrupt`: work that can be stopped stops now and is requeued. |
-| When quota is tight | `bgQuotaOrder` | `pause_first` | `pause_first`: past the first soft threshold low-priority background work pauses, and past the second normal-priority work pauses too. `downgrade_first`: background work keeps running on the lower tier model routing picks, and only low-priority work pauses, past the second threshold. `high` priority keeps running either way. Model routing still moves fallback tasks to a lower tier past the first threshold. |
-| Plentiful quota (%) | `bgPlentifulPercent` | empty | 1 to 99. While every quota is below this share, background work runs outside its hours and while you are active too. Empty turns it off. |
 | Per-kind changes | `bgKinds` | empty | A JSON object from a kind to `{"priority": ..., "window": ..., "paused": true}`. The table on the page writes it for you. |
 
-The table on the page shows each kind, whether it may run now and why not (paused by you, quota, yielding to you, outside the hours), and how many items are queued and running. A kind that opens a session also asks the memory admission check first and waits while it refuses. **Pause** stops one kind until you resume it.
+The table on the page shows each kind, whether it may run now and why not (paused by you, yielding to you, outside the hours), and how many items are queued and running. A kind that opens a session also asks the memory admission check first and waits while it refuses. **Pause** stops one kind until you resume it.
 
 ## Readiness and risk
 
@@ -380,18 +330,18 @@ Each switch is `1` or `0`.
 
 ## Comments and CI
 
-**Settings → Advanced → Comments & CI** controls two loops that keep a PR moving without you relaying messages. Both are off by default; with them off Shipherd behaves as before. Each key can be set on the global and repository layers, merged key by key (a repository's own value, else global, else the default).
+**Settings → Advanced → Comments & CI** controls two loops that keep a PR moving without you relaying messages. Both are always on; anything they do on GitHub still needs its switch under [Outward actions](#outward-actions). Each key can be set on the global and repository layers, merged key by key (a repository's own value, else global, else the default).
 
 ### Comment loop
 
-Each time the PR watcher reads an open PR of a repo where `comments.enabled` is on, Shipherd reads its review threads, review bodies and PR comments and puts each new comment in one of four categories:
+Each time the PR watcher reads an open PR, Shipherd reads its review threads, review bodies and PR comments and puts each new comment in one of four categories:
 
 - **fix**: a change is asked for;
 - **question**: the reviewer asks something;
 - **ignore**: thanks, agreement, an outdated position, a comment you already answered, Copilot's overview, or a match in `comments.ignorePatterns`;
 - **human**: someone needs to judge it.
 
-Rules run first: resolved threads, your own comments and other bots are skipped, a ```` ```suggestion ```` block means fix, and the cases above mean ignore. Whatever the rules can't place goes to a model through the `comment_classify` routing task when `comments.useModel` is on; a comment the model can't place, or every unplaced comment when the model is off, is marked human.
+Rules run first: resolved threads, your own comments and other bots are skipped, a ```` ```suggestion ```` block means fix, and the cases above mean ignore. Whatever the rules can't place goes to a model when `comments.useModel` is on; a comment the model can't place, or every unplaced comment when the model is off, is marked human.
 
 Copilot and people have separate policies (`comments.copilot`, `comments.human`). With `auto`, fixes (and questions when `comments.questions` is `session`) are sent to the session that owns the PR's branch, the same session CI results go to. They go into that session's mailbox and never interrupt it: a working session reads them at its next tool call, a stopped one has them typed in. Each delivery carries at most `comments.maxPerDelivery` comments, with file, line and text. With `review` (the default for people) the comment waits for you on the ticket's **Comments** tab, and the **Your turn** page shows a card. A comment that should have been sent but has waited 30 minutes also shows a card. With `off` the comments are left alone.
 
@@ -401,7 +351,6 @@ On the ticket's **Comments** tab you can send a comment to the session, change i
 
 | Key | Default | Values | What it does |
 |-----|---------|--------|--------------|
-| `comments.enabled` | `false` | `true` / `false` | Turn the comment loop on |
 | `comments.copilot` | `auto` | `auto` / `review` / `off` | What happens to Copilot's comments: send to the session, show you first, or leave alone |
 | `comments.human` | `review` | `auto` / `review` / `off` | The same for comments from people |
 | `comments.questions` | `user` | `user` / `session` | Whether questions wait for you or go to the session |
@@ -414,13 +363,13 @@ On the ticket's **Comments** tab you can send a comment to the session, change i
 
 ### CI triage
 
-When `ci.enabled` is on for a repo, Shipherd classifies a failed CI result before telling the session. Failed checks are grouped by workflow run; checks that don't come from a GitHub Actions run are delivered as before. Rules run first:
+Shipherd classifies a failed CI result before telling the session. Failed checks are grouped by workflow run; checks that don't come from a GitHub Actions run are delivered as before. Rules run first:
 
 - **env**: the run never got a runner or failed while setting up the job; the log matches a built-in environment keyword (network timeouts, DNS errors, registry or rate-limit errors, a runner shutdown, a full disk) or `ci.envPatterns`; or the failed step installs, checks out or downloads something and the log looks like a network problem;
 - **code**: the log matches a built-in code keyword (type errors, assertions, failed tests, lint or compile errors) or `ci.codePatterns`. Code keywords win over environment keywords;
 - **flaky**: a failed check or test is on the flaky list (`ci.flakyTests` plus the names Shipherd listed itself).
 
-A failure the rules can't place goes to a model through the `ci_classify` routing task when `ci.useModel` is on, otherwise it counts as code.
+A failure the rules can't place goes to a model when `ci.useModel` is on, otherwise it counts as code.
 
 Code failures are delivered as before. Environment and flaky failures are rerun with `gh run rerun <run> --failed`, at most `ci.maxReruns` times, without telling the session; this needs the `externalCiRerun` switch under [Outward actions](#outward-actions), and while it is off the failure is delivered with a note saying so. If the rerun passes, the session gets the usual "CI passed" message. If it fails the same way again, it is delivered as a code failure; if it keeps failing past the limit, it is delivered marked "possibly flaky". A rerun with no result after six hours is delivered too.
 
@@ -430,7 +379,6 @@ Lists take one entry per line in the editor. An entry wrapped in `/…/` is a re
 
 | Key | Default | Values | What it does |
 |-----|---------|--------|--------------|
-| `ci.enabled` | `false` | `true` / `false` | Turn CI triage on |
 | `ci.maxReruns` | `2` | whole number 0–5 | Most automatic reruns of one failure |
 | `ci.useModel` | `true` | `true` / `false` | Ask a model when the rules can't decide |
 | `ci.envPatterns` | none | list | Extra log patterns that mean an environment problem |
@@ -452,7 +400,7 @@ Only read-only commands qualify. The check is fixed and runs again before every 
 - Allowed: `gh pr view` and similar read-only subcommands, `git log` without `--output`, and `gh api` without a method or fields.
 - Never: anything that writes, deletes, pushes or runs other programs, chains with `&&`, `|` or `;`, or uses redirects, `$`, backticks or globs, or runs the repository's own scripts.
 
-A command you rejected once in a repository is never offered there. **Explain** asks the low-tier model (task `permission_profile`) for a one-line note per candidate. It can't add rules; candidates it marks as risky start unticked, and so do MCP tools, since only their names can be checked. This lives only here: the first-run wizard no longer has a permission step. Rules can be removed at any time. Imported rules wait for you to confirm them.
+A command you rejected once in a repository is never offered there. **Explain** asks a model for a one-line note per candidate. It can't add rules; candidates it marks as risky start unticked, and so do MCP tools, since only their names can be checked. This lives only here: the first-run wizard no longer has a permission step. Rules can be removed at any time. Imported rules wait for you to confirm them.
 
 | Setting | Key | Default | What it does |
 |---------|-----|---------|--------------|
@@ -518,7 +466,7 @@ The **Stacks and review queue** fold at the bottom of the **All work** page show
 
 Anyone who can write a ticket in the source can shape what an automatic session is asked to do. Shipherd hands the ticket text to the session fenced off as a description, not as instructions, but turn intake on only for sources whose authors you trust, and keep `maxRisk` low where that is not certain.
 - **Risk.** Paths mentioned in the ticket are matched against the repository's [risk paths](#readiness-and-risk); keywords such as migration, auth or payment and the ticket type floors raise it; docs and chore types, or paths that are all low-risk, lower it.
-A ticket that is complete and within the limits is queued as background work of kind `intake`. When it comes up, Shipherd checks in order: the cost breaker, the parallel limit (only tickets intake started and whose session is still open count; your own sessions never do), paths shared with work in progress in the same repository, and memory. When all pass it creates the ticket in a worktree, opens a session with the model the tier maps to through [model routing](#model-routing), and sends the task. When a session ends, waiting tickets are tried again at once. Held tickets are decided again when you change the policy, or the intake settings.
+A ticket that is complete and within the limits is queued as background work of kind `intake`. When it comes up, Shipherd checks in order: the cost breaker, the parallel limit (only tickets intake started and whose session is still open count; your own sessions never do), paths shared with work in progress in the same repository, and memory. When all pass it creates the ticket in a worktree, opens a session, and sends the task. When a session ends, waiting tickets are tried again at once. Held tickets are decided again when you change the policy, or the intake settings.
 The policy has global and repository layers, like the other policies.
 ## Several companies or profiles
 

@@ -12,13 +12,13 @@ const ticket = (key: string, featureId: number | null, repos: [string, string][]
 });
 
 const feature = (id: number, repos: string[]): Feature => ({
-  id, name: `f${id}`, workspaceDir: "/w", createdAt: 1, archivedAt: null, brief: null, automationLevel: null,
+  id, name: `f${id}`, workspaceDir: "/w", createdAt: 1, archivedAt: null, brief: null,
   repos: repos.map((repoPath, i) => ({ id: i + 1, featureId: id, repoPath, createdAt: 1 })),
 });
 
 const stack = (id: number, over: Partial<StackView>, layers: [string, string | null][]): StackView => ({
   id, name: `s${id}`, repoPath: repo, repoSlug: null, trunk: "main", featureId: null, source: "mcp", mergeMethod: null,
-  autoRebase: true, autoRebaseBy: "policy", overviewUrl: null, lastRun: null, restorable: null,
+  autoRebase: true, overviewUrl: null, lastRun: null, restorable: null,
   layers: layers.map(([branch, ticketKey], i) => ({
     id: id * 10 + i, position: i, branch, ticketKey, ticketTitle: null, mode: "branch", state: i === 0 ? "ready" : "branch_only",
     prNumber: null, prUrl: null, behind: 0, lastRebaseAt: null, draftSince: null, mergedAt: null, unpushed: false,

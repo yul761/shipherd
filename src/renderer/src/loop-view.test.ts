@@ -5,15 +5,15 @@ import { canCategorize, commentActions, commentSnippet, commentWhere, loopGroups
 const view = (overrides: Record<string, unknown>): LoopPolicyView => ({
   scope: { kind: "global" },
   conflicts: [],
-  keys: (["comments.enabled", "comments.maxPerDelivery", "comments.copilot", "ci.envPatterns"] as const).map((key) => ({
+  keys: (["comments.reply", "comments.maxPerDelivery", "comments.copilot", "ci.envPatterns"] as const).map((key) => ({
     key, effective: overrides[key] ?? null, origin: { kind: "default" }, override: (overrides[key] ?? null) as never,
   })) as unknown as LoopPolicyView["keys"],
 });
 
 describe("loop policy editor", () => {
   it("parses each kind of input", () => {
-    expect(parseLoopInput("comments.enabled", "true")).toBe(true);
-    expect(parseLoopInput("comments.enabled", "")).toBeNull();
+    expect(parseLoopInput("comments.reply", "true")).toBe(true);
+    expect(parseLoopInput("comments.reply", "")).toBeNull();
     expect(parseLoopInput("comments.maxPerDelivery", "5")).toBe(5);
     expect(parseLoopInput("comments.maxPerDelivery", "99")).toBeUndefined();
     expect(parseLoopInput("comments.copilot", "review")).toBe("review");
@@ -27,10 +27,10 @@ describe("loop policy editor", () => {
   });
 
   it("builds the whole layer from overrides and the draft", () => {
-    const v = view({ "comments.enabled": true, "ci.envPatterns": ["x"] });
-    expect(loopOverridesFromDraft(v, {})).toEqual({ ok: true, overrides: { "comments.enabled": true, "ci.envPatterns": ["x"] }, changed: false });
+    const v = view({ "comments.reply": true, "ci.envPatterns": ["x"] });
+    expect(loopOverridesFromDraft(v, {})).toEqual({ ok: true, overrides: { "comments.reply": true, "ci.envPatterns": ["x"] }, changed: false });
     expect(loopOverridesFromDraft(v, { "ci.envPatterns": "x" })).toMatchObject({ ok: true, changed: false });
-    expect(loopOverridesFromDraft(v, { "comments.enabled": "", "comments.maxPerDelivery": "3" })).toEqual({ ok: true, overrides: { "comments.maxPerDelivery": 3, "ci.envPatterns": ["x"] }, changed: true });
+    expect(loopOverridesFromDraft(v, { "comments.reply": "", "comments.maxPerDelivery": "3" })).toEqual({ ok: true, overrides: { "comments.maxPerDelivery": 3, "ci.envPatterns": ["x"] }, changed: true });
     expect(loopOverridesFromDraft(v, { "comments.maxPerDelivery": "abc" })).toEqual({ ok: false, badKey: "comments.maxPerDelivery" });
   });
 

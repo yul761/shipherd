@@ -1,8 +1,7 @@
-import type { AutomationLevel } from "../../shared/automation";
 import { ticketFinished, type Session, type Ticket } from "../../shared/types";
 import {
-  botOf, hasStep, maxRoundsOf, mergeByOf, parseWorkflow, pendingBefore, presetOf, progressOf, scopeKey, stepOf,
-  type MergeBy, type ReviewBot, type TicketWorkflowView, type Workflow, type WorkflowLayerView, type WorkflowProblem, type WorkflowScope, type WorkflowStep,
+  botOf, defaultWorkflow, hasStep, localDefaultWorkflow, maxRoundsOf, mergeByOf, parseWorkflow, pendingBefore, presetOf, progressOf, scopeKey, stepOf,
+  type MergeBy, type ReviewBot, type TicketWorkflowView, type Workflow, type WorkflowLayerView, type WorkflowProblem, type WorkflowScope, type WorkflowSourceScope, type WorkflowStep,
   type WorkflowStepId,
   WORKFLOW_SCOPE_KINDS,
 } from "../../shared/workflow";
@@ -18,8 +17,8 @@ import { WF } from "./strings";
  * 工作流程（BTL-273）：分层取一个 ticket 的流程，按实际情况（PR、CI、bot review、合并）和 session 的标记算每一步，
  * 用信箱提醒 session 下一步，走到 bot review 时请 Copilot / Codex，走到合并时告诉总控；闸门问它能不能开 PR、能不能合。
  *
- * 和自动化档位的关系（写在 epic 记忆里）：流程决定这个 ticket 走哪些步骤（有流程时评论转不转按流程）；
- * 档位只是总开关，决定对外动作谁做：半自动由 Shipherd 自己请 bot review，手动让 session 跑命令。
+ * 每个 ticket 都有流程（BTL-320）：没设过任何一层的走默认流程（shared/workflow 的 defaultWorkflow）。
+ * 请 bot review 由 Shipherd 自己做；对外动作里「请 bot review」关着时，把命令交给 session 跑。
  */
 
 /** 没有 CI 的仓库：PR 开了这么久还读不到 check，就当 CI 这一步不用等。 */
@@ -60,7 +59,6 @@ export interface WorkflowServiceDeps {
   slugOf(path: string): string | null;
   prs: { byTicket(key: string): TicketPr[] };
   stages: { forTicket(key: string): StageEvent[] };
-  level(ticketKey: string): AutomationLevel;
   /** withdraw：撤回了一条还排着的为 true（已经送到了、本来就没有为 false）。 */
   mailbox: { send(i: { kind: "shipherd"; from: null; to: string; featureId: number | null; body: string; ref: string }): unknown; withdraw(ref: string): boolean };
   /** 这个 ticket 的开发 session（开着、休眠着都行）；没有 null。 */
@@ -80,7 +78,7 @@ export interface WorkflowServiceDeps {
 
 export interface EffectiveWorkflow {
   workflow: Workflow;
-  scope: WorkflowScope;
+  scope: WorkflowSourceScope;
   label: string;
 }
 
@@ -92,8 +90,6 @@ export class WorkflowService {
   private readonly resolver: LayeredResolver<WorkflowHolder>;
   /** 每个 ticket 的 evaluate 串起来跑：两次并发的判断不能各请一次 bot、各送一次提醒。 */
   private readonly chains = new Map<string, Promise<void>>();
-  /** 没设流程的 ticket 上次判断时 PR 行的样子（prRead 用）。 */
-  private readonly readSig = new Map<string, string>();
 
   constructor(private readonly d: WorkflowServiceDeps) {
     this.resolver = new LayeredResolver<WorkflowHolder>({
@@ -113,28 +109,9 @@ export class WorkflowService {
 
   // ---------------------------------------------------------------- 分层
 
-  /** 有没有设过流程。PR 轮询、hook 这些热路径每次都问，所以只查一行（BTL-273 review 第 10 点）。 */
-  anyWorkflow(): boolean {
-    return this.d.repo.hasLayers();
-  }
-
-  /**
-   * 这个 ticket 生效的流程（只要流程本身）；没设过任何流程就直接 null，不去读 ticket 和分层。
-   * 读坏了也是 null：按原来的开关走。
-   */
-  workflowFor(ticketKey: string | null | undefined): Workflow | null {
-    if (!ticketKey) return null;
-    try {
-      if (!this.anyWorkflow()) return null;
-      return this.effective(ticketKey)?.workflow ?? null;
-    } catch (e) {
-      this.d.log(`workflow: reading the workflow of ${ticketKey} failed`, e);
-      return null;
-    }
-  }
-
-  label(scope: WorkflowScope): string {
+  label(scope: WorkflowSourceScope): string {
     switch (scope.kind) {
+      case "default":
       case "global":
         return "";
       case "product":
@@ -149,10 +126,12 @@ export class WorkflowService {
   }
 
   /** 给人看的「来自哪里」。 */
-  sourceText(scope: WorkflowScope): string {
+  sourceText(scope: WorkflowSourceScope): string {
     const s = WF().source;
     const l = this.label(scope);
     switch (scope.kind) {
+      case "default":
+        return s.default;
       case "global":
         return s.global;
       case "product":
@@ -196,11 +175,15 @@ export class WorkflowService {
     return out;
   }
 
-  /** 生效的流程：最深的那一层整份生效；都没设是 null（照旧）。 */
-  effective(ticketKey: string): EffectiveWorkflow | null {
+  /** 生效的流程：最深的那一层整份生效；都没设是默认流程（仓库没有 GitHub 远端的只到自审）。读不出来的层当成没设。 */
+  effective(ticketKey: string): EffectiveWorkflow {
     const c = this.chain(ticketKey);
     const last = c[c.length - 1];
-    if (!last) return null;
+    if (!last) {
+      const t = this.d.tickets.get(ticketKey);
+      const workflow = t && this.slugOfTicket(t) === null ? localDefaultWorkflow() : defaultWorkflow();
+      return { workflow, scope: { kind: "default" }, label: "" };
+    }
     return { workflow: last.workflow, scope: last.scope, label: last.label };
   }
 
@@ -390,9 +373,9 @@ export class WorkflowService {
   }
 
   view(ticketKey: string): TicketWorkflowView {
-    const eff = this.effective(ticketKey);
     const t = this.d.tickets.get(ticketKey);
-    if (!eff || !t) return { ticketKey, workflow: null, source: null, preset: null, steps: [], current: null };
+    if (!t) return { ticketKey, workflow: null, source: null, preset: null, steps: [], current: null };
+    const eff = this.effective(ticketKey);
     const { done } = this.doneSet(t, eff.workflow);
     const rounds: Partial<Record<WorkflowStepId, number>> = {};
     const reqs = this.d.repo.botRequests(ticketKey);
@@ -419,7 +402,6 @@ export class WorkflowService {
   /** session 调 workflow_step_done。只有 SESSION_STEPS 能标；其余的按实际情况算。 */
   markStep(ticketKey: string, step: WorkflowStepId, note: string | null): { ok: true; message: string } | { ok: false; message: string } {
     const eff = this.effective(ticketKey);
-    if (!eff) return { ok: false, message: WF().noWorkflow };
     if (!hasStep(eff.workflow, step)) return { ok: false, message: WF().stepNotInWorkflow(step) };
     if (!SESSION_STEPS.includes(step)) return { ok: false, message: WF().stepAuto(step) };
     const text = note?.trim() || null;
@@ -439,38 +421,10 @@ export class WorkflowService {
 
   // ---------------------------------------------------------------- 判断、提醒、请 bot
 
-  /**
-   * PR 读到了（每一轮都会来）。有流程的照旧每次判断（步骤还看 review 轮次、评论这些不在 PR 行里的东西）。
-   * 没有流程的只有「可以合了告诉总控」要判断，它只看这几样：PR 行的状态、CI、head、draft、review，epic 现在的总控，CI 算不算过（没有 CI 的宽限到没到），ticket 在不在 epic 里。
-   * 都和上次判断时一样就不重算，也不碰库（BTL-275 压下去的空闲开销）。记在内存里：重启后第一次读会判断一次，不会重复送（库里记着送过的 head）。
-   */
-  prRead(ticketKey: string): Promise<void> {
-    let sig: string;
-    try {
-      if (this.anyWorkflow() && this.effective(ticketKey)) {
-        this.readSig.delete(ticketKey);
-        return this.evaluate(ticketKey);
-      }
-      const t = this.d.tickets.get(ticketKey);
-      const now = this.d.now();
-      // 总控也算进去：总控不一定经过 opened 出现（外面开的被认领、隐藏的又显示出来），PR 行不变也要补送。
-      const coord = t?.featureId != null ? this.d.coordinator(t.featureId) : null;
-      sig = !t ? "" : `${t.featureId}|${coord}|${ticketFinished(t)}|${this.prsOf(ticketKey).map((p) => `${p.id}:${p.state}:${p.ci}:${p.headSha}:${p.isDraft}:${p.review}:${ciOk(p, now)}`).join(",")}`;
-    } catch (e) {
-      this.d.log(`workflow: reading ${ticketKey} after a PR read failed`, e);
-      return Promise.resolve();
-    }
-    if (this.readSig.get(ticketKey) === sig) return Promise.resolve();
-    this.readSig.set(ticketKey, sig);
-    return this.evaluate(ticketKey);
-  }
-
   /** 重新判断一个 ticket（PR 读到了、session 标了一步、流程改了、session 开了）。同一个 ticket 串行。 */
   evaluate(ticketKey: string): Promise<void> {
     const prev = this.chains.get(ticketKey) ?? Promise.resolve();
     const next = prev.then(() => this.evaluateNow(ticketKey)).catch((e: unknown) => {
-      // 没判断完：下一次读 PR 要重来，不能按记下的样子跳过。
-      this.readSig.delete(ticketKey);
       this.d.log(`workflow: evaluating ${ticketKey} failed`, e);
     });
     this.chains.set(ticketKey, next);
@@ -489,7 +443,7 @@ export class WorkflowService {
     if (n > 0) this.d.log(`workflow: ${n} bot review request(s) were cut off by the last quit; asking again`);
   }
 
-  /** 启动时：进行中的 ticket 都过一遍（提醒按库里记的那条判断，不重复送）。没设流程的也过：关着时 CI 绿了的要告诉总控（BTL-282）。 */
+  /** 启动时：进行中的 ticket 都过一遍（提醒按库里记的那条判断，不重复送）：关着时 CI 绿了的要告诉总控（BTL-282）。 */
   async evaluateAll(): Promise<void> {
     for (const t of this.d.tickets.list()) if (!ticketFinished(t)) await this.evaluate(t.key);
   }
@@ -501,15 +455,7 @@ export class WorkflowService {
       this.withdrawNotice(ticketKey);
       return;
     }
-    // 没有流程的时候（最常见）先问一行：PR 每读一次都会走到这里。
-    const eff = this.anyWorkflow() ? this.effective(ticketKey) : null;
-    if (!eff) {
-      // 没设流程、流程被清掉了：不给 session 提醒步骤；可以合了照样告诉总控（BTL-282）。
-      this.withdrawSessionNotice(ticketKey);
-      this.notifyCoordinator(t, null, null);
-      return;
-    }
-    const w = eff.workflow;
+    const w = this.effective(ticketKey).workflow;
     if (hasStep(w, "bot_review") || hasStep(w, "re_review")) await this.confirmBots(t);
     const now = this.d.now();
     const { done, live } = this.doneSet(t, w);
@@ -522,13 +468,27 @@ export class WorkflowService {
       }
     }
     const { current } = progressOf(w, done);
-    const asked = current === "bot_review" || current === "re_review" ? await this.askBot(t, w, current) : false;
+    const quiet = this.stayQuiet(ticketKey, current);
+    const asked = !quiet && (current === "bot_review" || current === "re_review") ? await this.askBot(t, w, current) : false;
     if (changed || asked) this.d.onChange();
-    this.notify(t, w, current);
+    if (!quiet) this.notify(t, w, current);
+  }
+
+  /** 默认流程上线前就有的 ticket（BTL-320）：停在原来那一步时不提醒、不请 bot；走到别的步骤以后照常。设了某一层流程的不受影响。 */
+  private stayQuiet(ticketKey: string, current: WorkflowStepId | null): boolean {
+    const mark = this.d.repo.quiet(ticketKey);
+    if (mark === null) return false;
+    const at = current ?? "done";
+    if (this.effective(ticketKey).scope.kind === "default" && (mark === "" || mark === at)) {
+      if (mark === "") this.d.repo.setQuiet(ticketKey, at);
+      return true;
+    }
+    this.d.repo.setQuiet(ticketKey, null);
+    return false;
   }
 
   /**
-   * 走到 bot_review / re_review：每个开着的 PR 该请的这一轮先占住（UNIQUE 行），再看档位：半自动 Shipherd 自己请，手动交给 session。
+   * 走到 bot_review / re_review：每个开着的 PR 该请的这一轮先占住（UNIQUE 行），Shipherd 自己请（对外动作关着就交给 session）。
    * 返回有没有新请求。
    */
   private async askBot(t: Ticket, w: Workflow, current: "bot_review" | "re_review"): Promise<boolean> {
@@ -550,10 +510,6 @@ export class WorkflowService {
       const claim = this.d.repo.claimBotRequest(t.key, pr.id, round, bot, pr.headSha, this.d.now());
       if (!claim) continue;
       any = true;
-      if (this.d.level(t.key) !== "semi") {
-        this.d.repo.finishBotRequest(claim.id, "asked_session", null, this.d.now());
-        continue;
-      }
       const cwd = this.d.ghCwd(pr);
       let r: BotReviewResult;
       if (cwd === null) r = { ok: false, error: "no checkout of the repository" };
@@ -565,7 +521,7 @@ export class WorkflowService {
         }
       }
       // 写回时重读：别的路径（session 说请过了、行被删了）已经动过就不覆盖。
-      // 对外动作「请 bot review」的开关关着：Shipherd 没请，和手动档一样交给 session（提醒里说开关在哪）。
+      // 对外动作「请 bot review」的开关关着：Shipherd 没请，交给 session（提醒里说开关在哪）。
       if (!r.ok && r.off) {
         this.d.repo.finishBotRequest(claim.id, "asked_session", OFF_SWITCH, this.d.now());
         this.d.log(`workflow: ${t.key} PR #${pr.number} round ${round}: asking ${bot} is off in external actions; the session asks`);
@@ -596,13 +552,13 @@ export class WorkflowService {
   }
 
   /**
-   * 告诉 epic 总控可以合了（BTL-282）：没设流程时，或者流程由总控合、走到了合并时，ticket 开着的、不是 draft 的 PR 在现在的 head 上
-   * CI 都过了，就叫醒总控。有流程、没流程是同一条（同一个 ref、库里同一条记录），总控不会收到两条。
+   * 告诉 epic 总控可以合了（BTL-282）：流程由总控合、走到了合并时，ticket 开着的 PR 在现在的 head 上
+   * CI 都过了，就叫醒总控。
    * 记录是这组 PR 和 head（不是正文）：同一组 head 只送一次，重启、换语言、流程加上去或去掉都不重送。
    * 不该合了（push 了新 head、CI 又在跑或红了、合了、流程退回去了）：还排着没送到的撤回、记录清掉，等再绿了重送；
    * 已经送到的留着记录，同一个 head 重跑 CI 红了又绿不再送。
    */
-  private notifyCoordinator(t: Ticket, w: Workflow | null, current: WorkflowStepId | null): void {
+  private notifyCoordinator(t: Ticket, w: Workflow, current: WorkflowStepId | null): void {
     const key = MERGE_NOTICE(t.key);
     const ref = MERGE_REF(t.key);
     const prev = this.d.repo.notice(key);
@@ -627,18 +583,16 @@ export class WorkflowService {
       if (pulled) this.d.repo.setNotice(key, null, this.d.now());
       return;
     }
-    const body = WF().coordinatorMerge(t.key, ready.map((p) => ({ number: p.number, url: p.url, sha7: (p.headSha ?? "").slice(0, 7), ci: p.ci === "passing" ? "passing" : "none", draft: p.isDraft })), w !== null);
+    const body = WF().coordinatorMerge(t.key, ready.map((p) => ({ number: p.number, url: p.url, sha7: (p.headSha ?? "").slice(0, 7), ci: p.ci === "passing" ? "passing" : "none", draft: p.isDraft })));
     this.d.mailbox.send({ kind: "shipherd", from: null, to, featureId: t.featureId, body, ref });
     this.d.repo.setNotice(key, sig, this.d.now());
   }
 
   /** 可以叫总控来合的 PR（按 id 排好）；还不该叫为 null。流程由用户合、没有合并这一步、ticket 不在 epic 里的都不叫。 */
-  private mergeReady(t: Ticket, w: Workflow | null, current: WorkflowStepId | null): TicketPr[] | null {
-    if (t.featureId === null) return null;
-    if (w !== null && (current !== "merge" || mergeByOf(w) !== "coordinator")) return null;
-    // 没设流程时：draft（栈的上层）还不是要合的，被要求修改的也不是。流程走到「合并」了就都算（按 draft 开的流程，PR 可能还是 draft），文案里标出 draft。
-    // 没有 head 的不知道绿的是哪一版。
-    const ready = this.prsOf(t.key).filter((p) => p.state === "open" && (w !== null || (!p.isDraft && p.review !== "changes_requested")));
+  private mergeReady(t: Ticket, w: Workflow, current: WorkflowStepId | null): TicketPr[] | null {
+    if (t.featureId === null || current !== "merge" || mergeByOf(w) !== "coordinator") return null;
+    // 走到「合并」了就都算（按 draft 开的流程，PR 可能还是 draft），文案里标出 draft。没有 head 的不知道绿的是哪一版。
+    const ready = this.prsOf(t.key).filter((p) => p.state === "open");
     const now = this.d.now();
     if (ready.length === 0 || !ready.every((p) => p.headSha !== null && ciOk(p, now))) return null;
     return ready.sort((a, b) => a.id - b.id);
@@ -716,10 +670,10 @@ export class WorkflowService {
 
   // ---------------------------------------------------------------- session guide
 
-  /** 开 session 时写进 guide 的几行；没有流程是空的。 */
+  /** 开 session 时写进 guide 的几行；没有这个 ticket 是空的。 */
   guideLines(ticketKey: string): string[] {
+    if (!this.d.tickets.get(ticketKey)) return [];
     const eff = this.effective(ticketKey);
-    if (!eff) return [];
     const s = WF();
     const w = eff.workflow;
     const lines = [s.guideHead(this.sourceText(eff.scope))];

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { upgradeLegacyPr, type Handoff, type Pr } from "../../shared/handoff";
+import { upgradeLegacyHandoff, type Handoff, type Pr } from "../../shared/handoff";
 import { dedupeHandoffPrs, rememberMergedPrs } from "../../shared/pr-memory";
 import { emptyHandoff } from "../handoff/schema";
 import { insertTicket, memDb } from "../test-utils";
@@ -18,7 +18,7 @@ function reference(db: Db, key: string): { known: Pr[]; all: Pr[] } {
   for (const r of rows) {
     let h: Handoff | null;
     try {
-      h = upgradeLegacyPr(JSON.parse(r.payload)) as Handoff;
+      h = upgradeLegacyHandoff(JSON.parse(r.payload)) as Handoff;
     } catch {
       h = null;
     }

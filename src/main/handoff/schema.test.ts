@@ -41,9 +41,9 @@ describe("CLI JSON Schema", () => {
     };
     expect(s.type).toBe("object");
     expect([...s.required].sort()).toEqual([
-      "blockers", "decisions", "done_today", "followups", "jira", "learnings", "next_steps", "open_questions", "prs", "status", "ticket",
+      "blockers", "decisions", "done_today", "jira", "learnings", "next_steps", "open_questions", "prs", "status", "ticket",
     ]);
-    expect(Object.keys(s.properties.followups.items?.properties ?? {})).toContain("due_date");
+    expect(Object.keys(s.properties.decisions.items?.properties ?? {})).toContain("statement");
     for (const key of ["$schema", "minimum", "maximum", "minLength", "pattern"]) expect(HANDOFF_JSON_SCHEMA).not.toContain(`"${key}"`);
   });
 
@@ -126,7 +126,7 @@ describe("loose parsing", () => {
 
 describe("templates", () => {
   it("default prompts carry every placeholder the runner fills", () => {
-    for (const p of ["{{ticket}}", "{{title}}", "{{branch}}", "{{tracker_tools}}", "{{previous_handoff}}", "{{open_followups}}", "{{schema}}", "{{example}}"]) {
+    for (const p of ["{{ticket}}", "{{title}}", "{{branch}}", "{{tracker_tools}}", "{{previous_handoff}}", "{{schema}}", "{{example}}"]) {
       expect(DEFAULT_HANDOFF_PROMPT).toContain(p);
     }
     for (const p of ["{{ticket}}", "{{branch}}", "{{tracker_tools}}", "{{current_status}}", "{{schema}}"]) expect(DEFAULT_REFRESH_PROMPT).toContain(p);

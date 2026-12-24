@@ -5,9 +5,9 @@ import { ExternalAuditRepo } from "../db/external-audit-repo";
 import { SETTING_DEFAULTS, SettingsRepo } from "../db/settings-repo";
 import { normalizeSetting } from "../settings/settings-values";
 import { memDb } from "../test-utils";
-import { EXTERNAL_ACTIONS, ExternalActions, type ExternalScope } from "./actions";
+import { EXTERNAL_ACTIONS, ExternalActions } from "./actions";
 
-function setup(o: { layered?: (key: string, scope: ExternalScope) => string | undefined; cutoff?: (now: number) => number } = {}) {
+function setup(o: { cutoff?: (now: number) => number } = {}) {
   const db = memDb();
   const settings = new SettingsRepo(db);
   const repo = new ExternalAuditRepo(db);
@@ -38,19 +38,6 @@ describe("ExternalActions", () => {
     settings.set("externalCiRerun", "1");
     expect(actions.allowed("ci_rerun")).toBe(true);
     expect(actions.allowed("force_push")).toBe(false);
-  });
-
-  it("lets an injected layered resolver override the global flag for a scope", () => {
-    const { actions } = setup({ layered: (key, scope) => (key === "externalPrLabel" && scope.repoSlug === "o/a" ? "1" : scope.repoSlug === "o/b" ? "0" : undefined) });
-    expect(actions.allowed("pr_label", { repoSlug: "o/a" })).toBe(true);
-    expect(actions.allowed("pr_label", { repoSlug: "o/c" })).toBe(false);
-    expect(actions.allowed("pr_label")).toBe(false);
-  });
-
-  it("falls back to the global flag when the layered resolver throws", () => {
-    const { settings, actions } = setup({ layered: () => { throw new Error("boom"); } });
-    settings.set("externalIssuePost", "1");
-    expect(actions.allowed("issue_post", { ticketKey: "T-1" })).toBe(true);
   });
 
   it("attempt skips and records when off, runs and records when on, and records failures", async () => {

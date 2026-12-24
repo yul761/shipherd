@@ -10,7 +10,6 @@ import { currentLang } from "../i18n";
 import type { EpicArchiveEntry, EpicArchiveRepo } from "../db/epic-archive-repo";
 import type { FeatureHandoffsRepo } from "../db/feature-handoffs-repo";
 import type { FeaturesRepo } from "../db/features-repo";
-import type { FollowupsRepo } from "../db/followups-repo";
 import type { HandoffsRepo } from "../db/handoffs-repo";
 import type { MemorySyncRepo } from "../db/memory-sync-repo";
 import type { TicketsRepo } from "../db/tickets-repo";
@@ -51,7 +50,6 @@ export interface MemoryServiceDeps {
   dataDir: string;
   tickets: Pick<TicketsRepo, "get" | "list">;
   handoffs: Pick<HandoffsRepo, "listByTicket">;
-  followups: Pick<FollowupsRepo, "listByTicket">;
   features: Pick<FeaturesRepo, "get" | "list" | "legacyEpics">;
   featureHandoffs: Pick<FeatureHandoffsRepo, "listByFeature">;
   /** epic 记忆的溢出存档（BTL-246 §5）；不给就不挪笔记、不搬旧 epic 记忆。 */
@@ -74,14 +72,6 @@ export function handoffSummary(p: Handoff): string {
 
 const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 const noteKey = (n: { kind: string; id: string }): string => `${n.kind}:${n.id}`;
-
-/**
- * 写入的先后（PF2）：位置不够时先写的才写得进去。未完成的 followup 优先，然后是决策；各自新的在前。
- * desiredNotes 里 followup 按创建时间从旧到新、决策从新到旧，所以只需要把 followup 倒过来。
- */
-function byPriority(notes: ShipherdNote[]): ShipherdNote[] {
-  return [...notes.filter((n) => n.kind === "followup").reverse(), ...notes.filter((n) => n.kind !== "followup")];
-}
 
 /**
  * 每次 remember 之前实测一次：还能不能追加一条而不让 StateCore 挤掉别的条目（PF2）。
@@ -209,7 +199,7 @@ export class MemoryService {
     const cursor = this.d.sync.cursor(key);
     const fresh = full.filter((h) => h.id > cursor).slice(-BACKFILL_HANDOFFS);
     const latest = full.at(-1) ?? null;
-    const desired = desiredNotes(handoffs, this.d.followups.listByTicket(key));
+    const desired = desiredNotes(handoffs);
 
     await withScope({ dataDir: this.d.dataDir, scope: ticketScope(key) }, async (s) => {
       // 有新的 handoff 就写最新那一条；没有新的但 StateCore 里没有交接（数据被删过）也补写一次。
@@ -305,7 +295,7 @@ export class MemoryService {
    * 同步一个 epic（内部是 feature）：交接是最新一份有效汇总（summary、next_steps 的文字、open_questions），
    * summary 后面接规划（brief）、约定（汇总里的决策）和以前的约定（存档）（BTL-246 §5）。
    * Shipherd 不再占这个 scope 的笔记位：以前写的决策笔记一律 forget；笔记快满时先把最旧的挪进存档（每次 Stop 和启动时都会同步）。
-   * 汇总没有 followups 和 learnings，不写 workspace。什么都没有可写时不写交接。
+   * 汇总没有 learnings，不写 workspace。什么都没有可写时不写交接。
    * 不用 memory_sync 的游标：那张表的 key 引用 tickets(key)（外键开着），feature 写不进去。
    * 改用 StateCore 自己的记录判断“这份汇总写过没有”：handoff 的 retryAfter 传汇总的 createdAt，
    * 正文相同、又是在这份汇总生成之后写的，就不再写；正文不同（新汇总、数据被删过）就写。
@@ -355,7 +345,7 @@ export class MemoryService {
     // 按现状重新比对一次再写（claude 里的 MCP 可能同时在写）。
     const after = await s.facts();
     const wanted = new Map(desired.map((n) => [noteKey(n), n]));
-    const queue = byPriority(planReconcile(after, desired).write).map((note) => ({ note, from: 1 }));
+    const queue = planReconcile(after, desired).write.map((note) => ({ note, from: 1 }));
     const visible = new Set(after.map((i) => i.text));
     // 每次重写都用更长的区分词，几轮之内必然分开；预算只是防止意外的死循环。
     let budget = desired.length * MAX_NOTE_VARIANT;
@@ -364,9 +354,8 @@ export class MemoryService {
       const r = await this.writeVisible(s, note, from, slots.take, visible);
       if (!r.written) {
         // 没有空位：这一条和后面的都不写（不挤掉任何条目）；下次同步有空位时按同样的先后再写。
-        const followups = queue.filter((q) => q.note.kind === "followup").length;
         const { used, cap } = slots.last();
-        this.notice(`${key}|slots`, `memory ${key}: no free note slot (${used}/${cap}), skipped ${followups} followup(s), ${queue.length - followups} decision(s)`);
+        this.notice(`${key}|slots`, `memory ${key}: no free note slot (${used}/${cap}), skipped ${queue.length} decision(s)`);
         return;
       }
       queue.shift();

@@ -3,15 +3,12 @@
  * 并列出仓库、产品层里改了功能开关的覆盖。一个用户可能有上百个仓库层，所以不逐层调 policyView。
  */
 import type { PolicyScope } from "../../shared/policy-scope";
-import { GOVERNED_POLICY_KEYS, type GovernedLayer } from "../../shared/automation";
 import { FEATURE_POLICY_KEYS, POLICY_FAMILIES, policyGlobalKey, type FeaturePolicyState, type PolicyFamily, type PolicyOverrideEntry } from "../../shared/feature-rows";
-import { sanitizeLoopOverrides } from "../../shared/loop-policy";
 import { sanitizeStackOverrides } from "../../shared/stacks";
 import type { Db } from "../db/database";
 
-const TABLE: Record<PolicyFamily, string> = { loop: "loop_policies", stacks: "stack_policies" };
+const TABLE: Record<PolicyFamily, string> = { stacks: "stack_policies" };
 const SANITIZE: Record<PolicyFamily, (raw: unknown) => object> = {
-  loop: sanitizeLoopOverrides,
   stacks: sanitizeStackOverrides,
 };
 
@@ -30,7 +27,7 @@ function parse(json: string): unknown {
   }
 }
 
-/** 三张策略表的每一层：范围、名字和这一层自己设了的键（已校验）。 */
+/** 策略表的每一层：范围、名字和这一层自己设了的键（已校验）。 */
 function eachLayer(db: Db, productName: (id: number) => string | null, visit: (family: PolicyFamily, scope: PolicyScope, label: string, own: Record<string, unknown>) => void): void {
   for (const family of POLICY_FAMILIES) {
     const rows = db.prepare(`SELECT scope_kind, product_id, repo_slug, overrides FROM ${TABLE[family]}`).all() as unknown as Row[];
@@ -66,13 +63,3 @@ export function readFeaturePolicy(db: Db, productName: (id: number) => string | 
   return { globals, overrides };
 }
 
-/** 自动化档位（BTL-247）的受管键在各层的值：只列设了受管键的层。 */
-export function readGovernedLayers(db: Db, productName: (id: number) => string | null): GovernedLayer[] {
-  const out: GovernedLayer[] = [];
-  eachLayer(db, productName, (family, scope, label, own) => {
-    const values: Record<string, unknown> = {};
-    for (const key of GOVERNED_POLICY_KEYS[family]) if (Object.hasOwn(own, key)) values[key] = own[key];
-    if (Object.keys(values).length > 0) out.push({ family, scope: scope.kind, label, values });
-  });
-  return out;
-}

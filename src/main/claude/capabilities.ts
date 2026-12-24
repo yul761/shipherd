@@ -24,8 +24,8 @@ export const REQUIRED_FLAGS = [
   "--strict-mcp-config",
 ] as const;
 
-/** 有就用、没有也能跑的参数：模型路由传 --model / --effort；老版本没有时不传（用 CLI 默认模型）。 */
-export const OPTIONAL_FLAGS = ["--model", "--effort"] as const;
+/** 有就用、没有也能跑的参数：老版本没有 --model 时不传（用 CLI 默认模型）。 */
+export const OPTIONAL_FLAGS = ["--model"] as const;
 
 export function parseVersion(out: string): string | null {
   return /\d+\.\d+\.\d+/.exec(out)?.[0] ?? null;

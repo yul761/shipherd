@@ -2,7 +2,7 @@ import type { Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { S } from "../src/renderer/src/strings";
-import { completeWizard, expect, type FakeGhFixture, ghCalls, ghReadPr, makeGitRepo, newButton, openAllWorkMore, openSettingsGroup, type PrViewFixture, terminalText, test, unsupportedGhCalls, openTicketTab } from "./fixtures";
+import { completeWizard, expect, type FakeGhFixture, ghCalls, ghReadPr, makeGitRepo, newButton, openAllWorkMore, openSettingsGroup, setGlobalFastWorkflow, type PrViewFixture, terminalText, test, unsupportedGhCalls, openTicketTab } from "./fixtures";
 
 const git = (cwd: string, ...a: string[]): string =>
   execFileSync("git", ["-c", "user.name=e2e", "-c", "user.email=e2e@example.com", "-c", "commit.gpgsign=false", ...a], { cwd, encoding: "utf8" }).trim();
@@ -59,6 +59,7 @@ async function enableStacks(page: Page, external: readonly string[]): Promise<vo
 /**
  * 工作流 K 验收：两层的栈（E2E-1 的 PR 在 main 上，E2E-2 的 draft PR 在 E2E-1 上），Shipherd 从开着的 PR 自动认出来；
  * 栈底 squash 合并以后，Shipherd 把 E2E-2 rebase 到新的 main 上、force push，把它的 PR 改到 main 上并标成 ready。
+ * 全局工作流程设「快速」：默认流程（BTL-320）要求开 PR 前先自审，没自审时 #52 会留着 draft。
  * 走真实的路径：StackService.tick → detect（gh pr list）→ PrWatcher 看到合并 → onMerged → rebase 引擎 → apply → promoteBottom（gh pr edit / ready）。
  * origin 是沙盒里的裸仓库（fetch、push 都是真的），PR 由假 gh 提供。Windows 上跳过：假 gh 是 sh 包装。
  */
@@ -86,6 +87,7 @@ test("when the bottom of a stack merges, the stack is rebased and the next layer
 
   const { page } = await launch(s);
   await completeWizard(page, s);
+  await setGlobalFastWorkflow(page);
   // 先建 ticket（栈的层要是 Shipherd 的分支），再开 autoRebase：自动检测只在开了的时候跑。
   await newTicket(page, "E2E-2", repo);
   await newTicket(page, "E2E-1", repo);

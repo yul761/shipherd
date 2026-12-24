@@ -77,18 +77,17 @@ const FLAGS = [
 const PR = { number: 7, url: "https://github.com/acme/backend/pull/7", state: "merged", review: "approved" };
 const HANDOFF = {
   ticket: "",
-  status: "merged_pending_followup",
+  status: "done",
   done_today: ["接口写完"],
   next_steps: ["上线后改 staging 配置"],
   blockers: [],
   prs: [PR],
   jira: null,
-  followups: [{ id: null, kind: "config", description: "改 staging 配置", trigger: "after_merge", due_date: null, done: false }],
   decisions: [{ key: "db", statement: "用 PostgreSQL" }],
   learnings: ["假 claude 的经验"],
   open_questions: [],
 };
-const REFRESH = { status: "merged_pending_followup", prs: [PR], jira: null };
+const REFRESH = { status: "done", prs: [PR], jira: null };
 /** ticket session 里键入 /handoff 时输出的 shipherd-handoff：PR 还开着、已 approve（不会触发 worktree 清理）。 */
 const COMMAND_HANDOFF = {
   ...HANDOFF,
@@ -96,7 +95,6 @@ const COMMAND_HANDOFF = {
   done_today: ["结账页写完"],
   next_steps: ["等 review"],
   prs: [{ number: 12, url: "https://github.com/acme/frontend/pull/12", state: "open", review: "approved" }],
-  followups: [],
   decisions: [],
   learnings: [],
 };
@@ -237,8 +235,8 @@ function headless() {
     const judge = !!props.stuck;
     // 整个 prompt 记下来：e2e 用它确认 Shipherd 真的读到了输出和子进程 CPU。
     if (judge) log(`judge prompt ${JSON.stringify(input)}`);
-    const summary = !judge && !props.followups && !!props.open_questions && !!props.summary;
-    const structured = judge ? STUCK_VERDICT[lang] : props.followups ? HANDOFF : summary ? FEATURE_SUMMARY[lang] : REFRESH;
+    const summary = !judge && !props.done_today && !!props.open_questions && !!props.summary;
+    const structured = judge ? STUCK_VERDICT[lang] : props.done_today ? HANDOFF : summary ? FEATURE_SUMMARY[lang] : REFRESH;
     const result = { type: "result", subtype: "success", is_error: false, session_id: `${judge ? "judge" : "fork"}-${Date.now()}`, result: JSON.stringify(structured), structured_output: structured, permission_denials: [], total_cost_usd: 0 };
     const gate = summary ? process.env.FAKE_CLAUDE_SUMMARY_GATE : undefined;
     const held = () => gate !== undefined && fs.existsSync(gate);

@@ -23,7 +23,7 @@ export function limitLine(l: LimitHit, S: UiStrings, now: number): string {
   return l.resetsAt === null ? S.limitNoReset(kind) : S.limitUntil(kind, resetClock(l.resetsAt, now));
 }
 
-export type NoticeAction = "correct" | "health" | "open" | "routing" | "resend" | "comments" | "stacks" | "undo" | "dismiss" | "flowApply" | "flowReject" | "flowRetry" | "flowAccept";
+export type NoticeAction = "correct" | "health" | "open" | "resend" | "comments" | "stacks" | "undo" | "dismiss" | "flowApply" | "flowReject" | "flowRetry" | "flowAccept";
 
 /** CI 结论为什么没递出去，一句人话（工作流 W）。认不得的原样带上。 */
 export function ciReasonText(reason: string, S: UiStrings): string {
@@ -35,12 +35,6 @@ export function ciReasonText(reason: string, S: UiStrings): string {
 export function noticeText(n: NowNotice, S: UiStrings, now: number): { text: string; actions: NoticeAction[] } {
   switch (n.kind) {
     case "claude_limited": return { text: S.noticeLimited(limitLine(n.hit, S, now)), actions: ["health"] };
-    case "routing": {
-      const parts = [];
-      if (n.limited.length) parts.push(S.rt.nowLimited(n.limited.join(", ")));
-      if (n.fallbacks) parts.push(S.rt.nowFallbacks(n.fallbacks));
-      return { text: parts.join(" · "), actions: ["routing"] };
-    }
     case "shared_mcp_failed": return { text: S.noticeSharedMcpFailed(n.error), actions: [] };
     case "session_limited": {
       const line = limitLine(n.limit, S, now);

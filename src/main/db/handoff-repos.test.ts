@@ -1,10 +1,8 @@
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
-import type { Followup } from "../../shared/types";
 import { emptyHandoff } from "../handoff/schema";
 import { insertTicket, type LegacyTicket, memDb } from "../test-utils";
 import { migrate, withTransaction } from "./database";
-import { FollowupsRepo } from "./followups-repo";
 import { HandoffsRepo } from "./handoffs-repo";
 import { JOB_NIGHTLY, JobsRepo } from "./jobs-repo";
 import { MIGRATIONS } from "./migrations";
@@ -15,11 +13,6 @@ import { TicketsRepo } from "./tickets-repo";
 const ticket = (key: string, over: Partial<LegacyTicket> = {}): LegacyTicket => ({
   key, title: null, repoPath: "/r", workMode: "branch", worktreePath: null, branch: `feature/${key}`,
   status: "active", statusManual: null, createdAt: 1, archivedAt: null, ...over,
-});
-
-const followup = (id: string, over: Partial<Followup> = {}): Followup => ({
-  id, ticketKey: "PROJ-1", kind: "config", description: `desc ${id}`, trigger: "after_merge", dueDate: null,
-  status: "open", snoozedUntil: null, source: "session", createdAt: 10, doneAt: null, ...over,
 });
 
 function setup() {
@@ -105,26 +98,6 @@ describe("HandoffsRepo", () => {
     const { db } = setup();
     db.prepare(`INSERT INTO handoffs (ticket_key, trigger, created_at, payload, degraded) VALUES ('PROJ-1', 'nightly', 1, '{broken', 0)`).run();
     expect(new HandoffsRepo(db).latest("PROJ-1")).toMatchObject({ payload: null, degraded: true });
-  });
-});
-
-describe("FollowupsRepo", () => {
-  it("inserts, updates, changes status and lists by ticket", () => {
-    const { db, tickets } = setup();
-    insertTicket(tickets, ticket("OLD-1"));
-    const repo = new FollowupsRepo(db);
-    repo.insert(followup("f1"));
-    repo.insert(followup("f2", { trigger: "on_date", dueDate: "2026-10-30" }));
-    repo.insert(followup("f3", { ticketKey: "OLD-1" }));
-    repo.update("f1", { description: "new text", trigger: "none" });
-    expect(repo.get("f1")).toMatchObject({ description: "new text", trigger: "none", kind: "config" });
-    repo.update("f2", { dueDate: null });
-    expect(repo.get("f2")?.dueDate).toBeNull();
-    repo.setStatus("f1", "done", 50);
-    expect(repo.get("f1")).toMatchObject({ status: "done", doneAt: 50 });
-    repo.setStatus("f1", "snoozed", 60, "2026-10-22");
-    expect(repo.get("f1")).toMatchObject({ status: "snoozed", doneAt: null, snoozedUntil: "2026-10-22" });
-    expect(repo.listByTicket("PROJ-1").map((f) => f.id)).toEqual(["f1", "f2"]);
   });
 });
 

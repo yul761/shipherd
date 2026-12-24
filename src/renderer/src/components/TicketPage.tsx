@@ -99,7 +99,7 @@ export function TicketPage({ ticket, onArchived, initialOpen = null, onInitialOp
     restPreviews.settle(ticket.key, closedPrs);
     setRestSeq((n) => n + 1);
   };
-  const reopen = () => api.reopenTicket(ticket.key).then((r) => setNotice(S.tc.reopened(r.restoredFollowups)), reportError);
+  const reopen = () => api.reopenTicket(ticket.key).then(() => setNotice(S.tc.reopened), reportError);
 
   return (
     <div className="ticket-page">

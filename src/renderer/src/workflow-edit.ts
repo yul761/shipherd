@@ -1,4 +1,4 @@
-import { WORKFLOW_STEPS, type WorkflowScope, type WorkflowScopeKind, type WorkflowStep, type WorkflowStepId } from "../../shared/workflow";
+import { WORKFLOW_STEPS, type WorkflowScope, type WorkflowSourceScope, type WorkflowScopeKind, type WorkflowStep, type WorkflowStepId } from "../../shared/workflow";
 import { S } from "./strings";
 
 /** 工作流程编辑器的纯逻辑（BTL-273）：加、移、删步骤，改选项，选作用域。 */
@@ -57,6 +57,7 @@ export function scopeFor(kind: WorkflowScopeKind, target: string): WorkflowScope
   return { kind: "ticket", ticketKey: target };
 }
 
-export function layerTitle(scope: WorkflowScope, label: string): string {
+export function layerTitle(scope: WorkflowSourceScope, label: string): string {
+  if (scope.kind === "default") return S.workflow.defaultSource;
   return S.workflow.scopeLabel(S.workflow.scope[scope.kind], scope.kind === "global" ? "" : label);
 }

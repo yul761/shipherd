@@ -60,12 +60,6 @@ export class LoopPolicies {
     return r ? sanitizeLoopOverrides(parse(r.overrides)) : {};
   }
 
-  /** 有没有哪一层把这个总开关打开了（没打开时 PrWatcher 的钩子什么都不做，省掉每轮的解析）。 */
-  anyEnabled(key: "comments.enabled" | "ci.enabled"): boolean {
-    const rows = this.d.db.prepare(`SELECT overrides FROM loop_policies`).all() as { overrides: string }[];
-    return rows.some((r) => (sanitizeLoopOverrides(parse(r.overrides)) as Record<string, unknown>)[key] === true);
-  }
-
   /** 把一层的覆盖整个换成 raw（校验过；不合法抛 LoopPolicyError）。 */
   setLayer(ref: LoopScope, raw: unknown): void {
     if (ref.kind === "product" && !this.d.products.product(ref.productId)) throw new Error("product not found");

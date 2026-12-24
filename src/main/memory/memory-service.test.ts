@@ -3,15 +3,14 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { FeatureHandoff, Handoff } from "../../shared/handoff";
-import type { Followup, FollowupStatus, HandoffTrigger } from "../../shared/types";
+import type { HandoffTrigger } from "../../shared/types";
 import { EpicArchiveRepo } from "../db/epic-archive-repo";
 import { FeatureHandoffsRepo } from "../db/feature-handoffs-repo";
 import { FeaturesRepo } from "../db/features-repo";
-import { FollowupsRepo } from "../db/followups-repo";
 import { HandoffsRepo } from "../db/handoffs-repo";
 import { MemorySyncRepo } from "../db/memory-sync-repo";
 import { TicketsRepo } from "../db/tickets-repo";
-import { epicScope, featureScope, NOTE_BODY_LIMIT } from "../../shared/memory";
+import { epicScope, featureScope, NOTE_BODY_LIMIT, noteText } from "../../shared/memory";
 import { insertTicket, memDb, tempDir } from "../test-utils";
 import { EPIC_ARCHIVE_AT, EPIC_ARCHIVE_KEEP, EPIC_ARCHIVE_MAX, handoffSummary, MemoryService } from "./memory-service";
 import { NOTES_CAP, withScope, type ScopeHandle } from "./statecore";
@@ -66,14 +65,13 @@ vi.hoisted(() => {
 
 const payload = (over: Partial<Handoff> = {}): Handoff => ({
   ticket: "PROJ-1", status: "active", done_today: [], next_steps: [], blockers: [], prs: [], jira: null,
-  followups: [], decisions: [], learnings: [], open_questions: [], ...over,
+  decisions: [], learnings: [], open_questions: [], ...over,
 });
 
 function setup(o: { dataDir?: string; enabled?: boolean; brain?: boolean } = {}) {
   const db = memDb();
   const tickets = new TicketsRepo(db);
   const handoffs = new HandoffsRepo(db);
-  const followups = new FollowupsRepo(db);
   const sync = new MemorySyncRepo(db);
   const features = new FeaturesRepo(db);
   const featureHandoffs = new FeatureHandoffsRepo(db);
@@ -101,7 +99,7 @@ function setup(o: { dataDir?: string; enabled?: boolean; brain?: boolean } = {})
       })
     : undefined;
   const memory = new MemoryService({
-    dataDir, tickets, handoffs, followups, sync, features, featureHandoffs, epicArchive, brain,
+    dataDir, tickets, handoffs, sync, features, featureHandoffs, epicArchive, brain,
     enabled: () => enabled,
     now: () => now,
     onSynced: (key) => synced.push(key),
@@ -109,12 +107,6 @@ function setup(o: { dataDir?: string; enabled?: boolean; brain?: boolean } = {})
   });
   const addHandoff = (p: Handoff, trigger: HandoffTrigger = "nightly", key = "PROJ-1", createdAt = (now = Math.max(now + 1, Date.now() + 60_000))) =>
     handoffs.insert({ ticketKey: key, sessionId: null, trigger, createdAt, payload: p, rawText: null })!;
-  const addFollowup = (id: string, over: Partial<Followup> = {}) =>
-    followups.insert({
-      id, ticketKey: "PROJ-1", kind: "config", description: `描述 ${id}`, trigger: "after_merge", dueDate: null,
-      status: "open", snoozedUntil: null, source: "session", createdAt: ++now, doneAt: null, ...over,
-    });
-  const setFollowup = (id: string, status: FollowupStatus) => followups.setStatus(id, status, ++now);
   // 汇总的时间用真实时钟：同一份内容是否已经写过，要拿 StateCore 写入的时间和它比（见 syncFeature）。
   const addSummary = (p: FeatureHandoff | null, featureId = 3, createdAt = Date.now()) =>
     featureHandoffs.insert({ featureId, sessionId: null, trigger: "nightly", createdAt, payload: p, rawText: null })!;
@@ -122,7 +114,7 @@ function setup(o: { dataDir?: string; enabled?: boolean; brain?: boolean } = {})
   const items = (scope = "ticket:PROJ-1") => withScope({ dataDir, scope }, (s) => s.facts());
   const slots = (scope = "ticket:PROJ-1") => withScope({ dataDir, scope }, (s) => s.noteSlots());
   return {
-    memory, dataDir, sync, logs, synced, features, epicArchive, db, ledger, brain, addHandoff, addFollowup, setFollowup, addSummary, texts, items, slots,
+    memory, dataDir, sync, logs, synced, features, epicArchive, db, ledger, brain, addHandoff, addSummary, texts, items, slots,
     setEnabled: (v: boolean) => (enabled = v),
   };
 }
@@ -445,15 +437,14 @@ describe("handoffSummary", () => {
 });
 
 describe("MemoryService.syncTicket (design 8.3)", () => {
-  it("writes the handoff, decisions, open followups and learnings of a ticket", async () => {
+  it("writes the handoff, decisions and learnings of a ticket", async () => {
     const t = setup();
-    t.addFollowup("f_1", { description: "改 staging 配置" });
     const id = t.addHandoff(payload({
       done_today: ["接口写完"], next_steps: ["补测试"], open_questions: ["要不要拆 PR？"],
       decisions: [{ key: "db", statement: "用 PostgreSQL" }], learnings: ["gh pr checks 要带 --required"],
     }));
     await t.memory.syncTicket("PROJ-1");
-    expect(await t.texts()).toEqual(["[followup:f_1] 改 staging 配置（配置，合并后）", "[decision:db] 用 PostgreSQL"]);
+    expect(await t.texts()).toEqual(["[decision:db] 用 PostgreSQL"]);
     expect(await t.texts("workspace")).toEqual(["[learning:PROJ-1] gh pr checks 要带 --required"]);
     const view = await t.memory.view("PROJ-1");
     expect(view).toMatchObject({ enabled: true, scope: "ticket:PROJ-1", error: null });
@@ -476,45 +467,44 @@ describe("MemoryService.syncTicket (design 8.3)", () => {
     expect(view.handoff?.versionCount).toBe(2);
   });
 
-  it("forgets a followup once it is done or ignored, and leaves other notes alone", async () => {
+  it("forgets the followup notes an earlier version wrote (BTL-320), and leaves other notes alone", async () => {
     const t = setup();
-    t.addFollowup("f_1");
-    t.addFollowup("f_2");
-    t.addHandoff(payload());
-    await t.memory.syncTicket("PROJ-1");
     await withScope({ dataDir: t.dataDir, scope: "ticket:PROJ-1" }, async (s) => {
+      await s.remember("[followup:f_1] 改 staging 配置（配置，合并后）");
+      await s.remember(noteText({ kind: "followup", id: "f_2", body: "部署后打开开关（开关，部署后）" }, 2));
       await s.remember("Claude 自己记的：这个仓库用 pnpm");
     });
-    t.setFollowup("f_1", "done");
-    t.setFollowup("f_2", "ignored");
+    expect(await t.texts()).toHaveLength(3);
+    t.addHandoff(payload({ decisions: [{ key: "db", statement: "用 PostgreSQL" }] }));
     await t.memory.syncTicket("PROJ-1");
-    expect(await t.texts()).toEqual(["Claude 自己记的：这个仓库用 pnpm"]);
+    expect(await t.texts()).toEqual(["Claude 自己记的：这个仓库用 pnpm", "[decision:db] 用 PostgreSQL"]);
+    expect(await t.slots()).toEqual({ used: 2, cap: NOTES_CAP });
   });
 
-  it("a reopened followup becomes visible again (Review Focus 2)", async () => {
+  it("a decision changed back to an earlier statement becomes visible again (Review Focus 2)", async () => {
     const t = setup();
-    t.addFollowup("f_1", { description: "部署后打开开关" });
-    await t.memory.syncTicket("PROJ-1");
-    t.setFollowup("f_1", "done");
-    await t.memory.syncTicket("PROJ-1");
-    expect(await t.texts()).toEqual([]);
-    t.setFollowup("f_1", "open");
-    await t.memory.syncTicket("PROJ-1");
-    const reopened = await t.texts();
-    expect(reopened).toHaveLength(1);
-    expect(reopened[0]).toMatch(/^\[followup:f_1#2( [a-z]{4}){3}\] 部署后打开开关（配置，合并后）$/);
+    const set = async (statement: string) => {
+      t.addHandoff(payload({ decisions: [{ key: "flag", statement }] }));
+      await t.memory.syncTicket("PROJ-1");
+    };
+    await set("部署后打开开关");
+    await set("开关保持关闭，改由配置中心按租户逐步放量");
+    await set("部署后打开开关");
+    const back = await t.texts();
+    expect(back).toHaveLength(1);
+    expect(back[0]).toMatch(/^\[decision:flag#2( [a-z]{4}){3}\] 部署后打开开关$/);
     // 再同步一次：变体被当作已经写好的那条，不会再写 #3。
     await t.memory.syncTicket("PROJ-1");
-    expect(await t.texts()).toEqual(reopened);
+    expect(await t.texts()).toEqual(back);
   });
 
-  it("keeps two followups with almost the same text both visible", async () => {
+  it("keeps decisions with almost the same text all visible", async () => {
     const t = setup();
-    for (const id of ["f_1", "f_2", "f_3"]) t.addFollowup(id);
+    t.addHandoff(payload({ decisions: ["d_1", "d_2", "d_3"].map((key) => ({ key, statement: `描述 ${key}（合并后处理）` })) }));
     await t.memory.syncTicket("PROJ-1");
     const texts = await t.texts();
     expect(texts).toHaveLength(3);
-    expect(texts.map((x) => /^\[followup:(f_\d)/.exec(x)?.[1]).sort()).toEqual(["f_1", "f_2", "f_3"]);
+    expect(texts.map((x) => /^\[decision:(d_\d)/.exec(x)?.[1]).sort()).toEqual(["d_1", "d_2", "d_3"]);
     expect(t.logs.filter((l) => l.includes("stays hidden"))).toEqual([]);
     // 已经分开了：再同步不改动任何条目。
     await t.memory.syncTicket("PROJ-1");
@@ -523,7 +513,6 @@ describe("MemoryService.syncTicket (design 8.3)", () => {
 
   it("is idempotent: a second sync with nothing new writes nothing", async () => {
     const t = setup();
-    t.addFollowup("f_1");
     t.addHandoff(payload({ decisions: [{ key: "db", statement: "用 PostgreSQL" }], learnings: ["经验一"] }));
     await t.memory.syncTicket("PROJ-1");
     const before = await t.memory.view("PROJ-1");
@@ -562,15 +551,14 @@ describe("MemoryService.syncTicket (design 8.3)", () => {
 
   it("does nothing when memory is turned off or the ticket is unknown", async () => {
     const t = setup({ enabled: false });
-    t.addFollowup("f_1");
-    t.addHandoff(payload({ learnings: ["x"] }));
+    t.addHandoff(payload({ decisions: [{ key: "db", statement: "用 PostgreSQL" }], learnings: ["x"] }));
     await t.memory.syncTicket("PROJ-1");
     await t.memory.syncTicket("NOPE-1");
     expect(t.sync.cursor("PROJ-1")).toBe(0);
     expect(await t.memory.view("PROJ-1")).toEqual({ enabled: false, scope: "ticket:PROJ-1", handoff: null, items: [], error: null });
     t.setEnabled(true);
     await t.memory.syncTicket("PROJ-1");
-    expect(await t.texts()).toEqual(["[followup:f_1] 描述 f_1（配置，合并后）"]);
+    expect(await t.texts()).toEqual(["[decision:db] 用 PostgreSQL"]);
   });
 
   it("never rejects and keeps the cursor when StateCore cannot open (Review Focus 1)", async () => {
@@ -600,13 +588,13 @@ describe("MemoryService.syncTicket (design 8.3)", () => {
 
   it("syncs every unarchived ticket and skips everything after stop()", async () => {
     const t = setup();
-    t.addFollowup("f_1");
+    t.addHandoff(payload({ decisions: [{ key: "a", statement: "接口走 REST" }] }));
     await t.memory.syncAll();
-    expect(await t.texts()).toEqual(["[followup:f_1] 描述 f_1（配置，合并后）"]);
-    t.addFollowup("f_2");
+    expect(await t.texts()).toEqual(["[decision:a] 接口走 REST"]);
+    t.addHandoff(payload({ decisions: [{ key: "b", statement: "缓存用 Redis" }] }));
     t.memory.stop();
     await t.memory.syncTicket("PROJ-1");
-    expect(await t.texts()).toEqual(["[followup:f_1] 描述 f_1（配置，合并后）"]);
+    expect(await t.texts()).toEqual(["[decision:a] 接口走 REST"]);
   });
 });
 
@@ -614,31 +602,28 @@ describe("MemoryService.syncTicket (design 8.3)", () => {
 const distinct = (i: number) => ["north", "pixel", "river", "stone", "tiger", "vault"].map((w) => `${w}${i}q${i * 13}`).join(" ");
 
 describe("MemoryService notes cap guard (PF2)", () => {
-  it("a ticket goes through more than 30 lifetime notes: finished followups free their slots, and nothing churns", async () => {
+  it("a ticket goes through more than 30 lifetime notes: replaced decisions free their slots, and nothing churns", async () => {
     const t = setup();
-    t.addHandoff(payload({ decisions: [{ key: "db", statement: "用 PostgreSQL 存储会话" }] }));
-    t.addFollowup("keep", { description: "上线前通知运维" });
+    const fixed = [{ key: "db", statement: "用 PostgreSQL 存储会话" }, { key: "keep", statement: "上线前通知运维" }];
+    t.addHandoff(payload({ decisions: fixed }));
     await t.memory.syncTicket("PROJ-1");
     const pinned = await t.items();
-    expect(pinned.map((i) => i.text).sort()).toEqual(["[decision:db] 用 PostgreSQL 存储会话", "[followup:keep] 上线前通知运维（配置，合并后）"]);
+    expect(pinned.map((i) => i.text).sort()).toEqual(["[decision:db] 用 PostgreSQL 存储会话", "[decision:keep] 上线前通知运维"]);
 
-    // 40 个 followup 先打开再完成：statecore-mcp 1.1 起 forget 释放位置，每一个都写得进去。
+    // 同一个决策改 40 次：statecore-mcp 1.1 起 forget 释放位置，每一版都写得进去。
     for (let i = 0; i < 40; i++) {
-      t.addFollowup(`tmp_${i}`, { description: distinct(i) });
+      t.addHandoff(payload({ decisions: [...fixed, { key: "tmp", statement: distinct(i) }] }));
       await t.memory.syncTicket("PROJ-1");
       const now = await t.items();
-      // 一直写下的两条从没被挤掉、也没被重写（factId 不变）。
+      // 一直不变的两条从没被挤掉、也没被重写（factId 不变）。
       for (const p of pinned) expect(now).toContainEqual(p);
-      expect(now.some((x) => x.text.startsWith(`[followup:tmp_${i}]`))).toBe(true);
-      t.setFollowup(`tmp_${i}`, "done");
-      await t.memory.syncTicket("PROJ-1");
-      expect(await t.items()).toEqual(pinned);
+      expect(now).toHaveLength(3);
+      expect(now.some((x) => x.text === `[decision:tmp] ${distinct(i)}`)).toBe(true);
     }
-    expect(await t.slots()).toEqual({ used: 2, cap: NOTES_CAP });
+    expect(await t.slots()).toEqual({ used: 3, cap: NOTES_CAP });
 
     // 输入不变时第二次同步什么都不写：条目（含 factId、时间）和占用都不变。
-    t.addFollowup("late", { description: distinct(99) });
-    t.addHandoff(payload({ decisions: [{ key: "db", statement: "用 PostgreSQL 存储会话" }, { key: "cache", statement: "缓存用 Redis" }] }));
+    t.addHandoff(payload({ decisions: [...fixed, { key: "tmp", statement: distinct(39) }, { key: "cache", statement: "缓存用 Redis" }] }));
     await t.memory.syncTicket("PROJ-1");
     const first = await t.items();
     expect(first).toHaveLength(4);
@@ -649,40 +634,42 @@ describe("MemoryService notes cap guard (PF2)", () => {
     const chain = await t.memory.why("PROJ-1", pinned.find((p) => p.text.startsWith("[decision:db]"))!.factId!);
     expect(chain).toHaveLength(1);
     expect(t.logs.some((l) => l.includes("no free note slot"))).toBe(false);
-    expect(t.logs.some((l) => /north|上线前|Redis|tmp_/.test(l))).toBe(false);
+    expect(t.logs.some((l) => /north|上线前|Redis/.test(l))).toBe(false);
   });
 
-  it("when only some notes fit, writes open followups first, newest first, then decisions", async () => {
+  it("when only some notes fit, writes the most recently changed decisions first", async () => {
     const t = setup();
     // Claude 自己记的 29 条占掉位置，只剩 1 个。
     await withScope({ dataDir: t.dataDir, scope: "ticket:PROJ-1" }, async (s) => {
       for (let i = 0; i < NOTES_CAP - 1; i++) await s.remember(`Claude 自己记的 ${distinct(i)}`);
     });
-    t.addFollowup("f_old", { description: distinct(100) });
-    t.addFollowup("f_new", { description: distinct(101) });
-    t.addHandoff(payload({ decisions: [{ key: "db", statement: "用 PostgreSQL" }] }));
+    const old = { key: "d_old", statement: distinct(100) };
+    t.addHandoff(payload({ decisions: [old] }), "nightly", "PROJ-1", 1);
+    t.addHandoff(payload({ decisions: [old, { key: "d_new", statement: distinct(101) }] }), "nightly", "PROJ-1", 2);
     await t.memory.syncTicket("PROJ-1");
     const shipherd = (await t.texts()).filter((x) => x.startsWith("["));
-    expect(shipherd).toEqual([`[followup:f_new] ${distinct(101)}（配置，合并后）`]);
+    expect(shipherd).toEqual([`[decision:d_new] ${distinct(101)}`]);
     expect(await t.texts()).toHaveLength(NOTES_CAP);
-    expect(t.logs).toContain("memory PROJ-1: no free note slot (30/30), skipped 1 followup(s), 1 decision(s)");
+    expect(t.logs).toContain("memory PROJ-1: no free note slot (30/30), skipped 1 decision(s)");
   });
 
   it("writes a displaced note back before anything else, so a tight slot budget never loses a visible note", async () => {
     const t = setup();
-    t.addFollowup("f_1");
+    const note = (key: string) => ({ key, statement: `描述 ${key}（合并后处理）` });
+    t.addHandoff(payload({ decisions: [note("f_1")] }));
     await t.memory.syncTicket("PROJ-1");
     // 只剩 1 个位置。
     await withScope({ dataDir: t.dataDir, scope: "ticket:PROJ-1" }, async (s) => {
       for (let i = 0; i < NOTES_CAP - 2; i++) await s.remember(`Claude 自己记的 ${distinct(i)}`);
     });
-    t.addFollowup("f_3", { description: distinct(3) });
-    // f_2 最新、先写；它和 f_1 只差 id，StateCore 把它当成 f_1 的修订原地替换（不占位置），f_1 要马上用变体写回去。
-    t.addFollowup("f_2");
+    // f_2 先写；它和 f_1 只差 id，StateCore 把它当成 f_1 的修订原地替换（不占位置），f_1 要马上用变体写回去。
+    t.addHandoff(payload({ decisions: [note("f_1"), note("f_2"), { key: "f_3", statement: distinct(3) }] }));
     await t.memory.syncTicket("PROJ-1");
-    const shipherd = (await t.texts()).filter((x) => x.startsWith("[followup:"));
-    expect(shipherd.map((x) => /^\[followup:(f_\d)/.exec(x)?.[1]).sort()).toEqual(["f_1", "f_2"]);
-    expect(t.logs).toContain("memory PROJ-1: no free note slot (30/30), skipped 1 followup(s), 0 decision(s)");
+    const shipherd = (await t.texts()).filter((x) => x.startsWith("[decision:"));
+    expect(shipherd.map((x) => /^\[decision:(f_\d)/.exec(x)?.[1]).sort()).toEqual(["f_1", "f_2"]);
+    // f_1 确实是被挤掉后用变体写回去的。
+    expect(shipherd.some((x) => x.startsWith("[decision:f_1#2 "))).toBe(true);
+    expect(t.logs).toContain("memory PROJ-1: no free note slot (30/30), skipped 1 decision(s)");
     const before = await t.items();
     await t.memory.syncTicket("PROJ-1");
     expect(await t.items()).toEqual(before);
@@ -723,38 +710,36 @@ describe("MemoryService fix round 1 (task 4 review)", () => {
 
   it("a note the MCP pushed out and wrote back is registered again, and forgetting it frees its slot (statecore-mcp 1.1)", async () => {
     const t = setup();
-    t.addFollowup("f_1", { description: distinct(1) });
-    t.addHandoff(payload({ decisions: [{ key: "a", statement: distinct(2) }, { key: "b", statement: distinct(3) }] }));
-    await t.memory.syncTicket("PROJ-1");
     const x = `[followup:f_1] ${distinct(1)}（配置，合并后）`;
     const da = `[decision:a] ${distinct(2)}`;
     const db = `[decision:b] ${distinct(3)}`;
-    // claude 里的 MCP（不受 Shipherd 的保护）写满并多写一条：挤掉最旧的 f_1；它又一字不差地写回 f_1，挤掉 decision:a。
+    t.addHandoff(payload({ decisions: [{ key: "a", statement: distinct(2) }, { key: "b", statement: distinct(3) }] }));
+    // 旧版本写下的 followup 条目排在最旧。claude 里的 MCP（不受 Shipherd 的保护）写满并多写一条：挤掉它；它又一字不差地写回，挤掉 decision:a。
     await raw(t.dataDir, async (s) => {
+      for (const text of [x, da, db]) await s.remember(text);
       for (let i = 0; i < NOTES_CAP - 2; i++) await s.remember(`Claude 自己记的 ${distinct(10 + i)}`);
       await s.remember(x);
     });
     expect((await t.items()).find((i) => i.text === x)?.factId).not.toBeNull();
     expect(await t.slots()).toEqual({ used: NOTES_CAP, cap: NOTES_CAP });
-    // f_1 完成：Shipherd forget 它，腾出的位置正好把被挤掉的 decision:a 写回去。
-    t.setFollowup("f_1", "done");
+    // Shipherd forget 掉旧的 followup 条目，腾出的位置正好把被挤掉的 decision:a 写回去。
     await t.memory.syncTicket("PROJ-1");
     const texts = await t.texts();
     expect(texts).toEqual(expect.arrayContaining([da, db]));
-    expect(texts.some((x2) => x2.startsWith("[followup:f_1"))).toBe(false);
+    expect(texts.some((x2) => x2.startsWith("[followup:"))).toBe(false);
     expect(await t.slots()).toEqual({ used: NOTES_CAP, cap: NOTES_CAP });
     expect(t.logs.some((l) => l.includes("no free note slot"))).toBe(false);
   });
 
   it("measures free slots before every write, so a concurrent MCP write cannot make the estimate low (finding 2)", async () => {
     const t = setup();
-    t.addHandoff(payload({ decisions: [{ key: "db", statement: distinct(1) }] }));
+    const first = { key: "db", statement: distinct(1) };
+    t.addHandoff(payload({ decisions: [first] }));
     await t.memory.syncTicket("PROJ-1");
     await raw(t.dataDir, async (s) => {
       for (let i = 0; i < NOTES_CAP - 3; i++) await s.remember(`Claude 自己记的 ${distinct(10 + i)}`);
     });
-    t.addFollowup("f_a", { description: distinct(2) });
-    t.addFollowup("f_b", { description: distinct(3) });
+    t.addHandoff(payload({ decisions: [first, { key: "f_b", statement: distinct(3) }, { key: "f_a", statement: distinct(2) }] }));
     // Shipherd 写第一条之后，claude 里的 MCP 同时写了一条：位置刚好满了。
     let external = false;
     wrapScopes((sc) => sc === scope, (s) => ({
@@ -771,8 +756,8 @@ describe("MemoryService fix round 1 (task 4 review)", () => {
     await t.memory.syncTicket("PROJ-1");
     const texts = await t.texts();
     expect(texts).toContain(`[decision:db] ${distinct(1)}`);
-    expect(texts).toContain(`[followup:f_b] ${distinct(3)}（配置，合并后）`);
-    expect(texts.some((x) => x.startsWith("[followup:f_a]"))).toBe(false);
+    expect(texts).toContain(`[decision:f_b] ${distinct(3)}`);
+    expect(texts.some((x) => x.startsWith("[decision:f_a]"))).toBe(false);
     expect(await t.slots()).toEqual({ used: NOTES_CAP, cap: NOTES_CAP });
   });
 
@@ -795,24 +780,23 @@ describe("MemoryService fix round 1 (task 4 review)", () => {
     await raw(t.dataDir, async (s) => {
       for (let i = 0; i < NOTES_CAP; i++) await s.remember(`Claude 自己记的 ${distinct(10 + i)}`);
     });
-    t.addFollowup("f_a", { description: distinct(1) });
+    const a = { key: "f_a", statement: distinct(1) };
+    t.addHandoff(payload({ decisions: [a] }));
     const full = (n: number) => t.logs.filter((l) => l.includes("no free note slot")).length === n;
     await t.memory.syncTicket("PROJ-1");
     await t.memory.syncTicket("PROJ-1");
     await t.memory.syncTicket("PROJ-1");
     expect(full(1)).toBe(true);
-    t.addFollowup("f_b", { description: distinct(2) });
+    t.addHandoff(payload({ decisions: [a, { key: "f_b", statement: distinct(2) }] }));
     await t.memory.syncTicket("PROJ-1");
     await t.memory.syncTicket("PROJ-1");
     expect(full(2)).toBe(true);
-    expect(t.logs.at(-1)).toBe("memory PROJ-1: no free note slot (30/30), skipped 2 followup(s), 0 decision(s)");
+    expect(t.logs.at(-1)).toBe("memory PROJ-1: no free note slot (30/30), skipped 2 decision(s)");
   });
 
   it("keeps the cursor when a reconcile fails halfway (finding 6)", async () => {
     const t = setup();
-    t.addFollowup("f_1", { description: distinct(1) });
-    t.addFollowup("f_2", { description: distinct(2) });
-    t.addHandoff(payload({ learnings: ["经验一"] }));
+    t.addHandoff(payload({ decisions: [{ key: "f_1", statement: distinct(1) }, { key: "f_2", statement: distinct(2) }], learnings: ["经验一"] }));
     let writes = 0;
     wrapScopes((sc) => sc === scope, (s) => ({
       ...s,

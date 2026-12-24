@@ -1,4 +1,3 @@
-import { isAutomationLevel, type AutomationLevel } from "../../shared/automation";
 import type { Feature, FeatureRepo } from "../../shared/types";
 import { samePath } from "../tickets/ticket-service";
 import type { Db } from "./database";
@@ -10,7 +9,6 @@ interface FeatureRow {
   created_at: number;
   archived_at: number | null;
   brief: string | null;
-  automation_level: string | null;
 }
 
 interface FeatureRepoRow {
@@ -36,7 +34,6 @@ export class FeaturesRepo {
       createdAt: r.created_at,
       archivedAt: r.archived_at,
       brief: r.brief,
-      automationLevel: isAutomationLevel(r.automation_level) ? r.automation_level : null,
     };
   }
 
@@ -75,15 +72,6 @@ export class FeaturesRepo {
     return this.list().find((f) => samePath(f.workspaceDir, dir)) ?? null;
   }
 
-  /** 这个 epic 自己选的自动化档位（BTL-247）；null = 跟随全局。 */
-  automationLevel(id: number): AutomationLevel | null {
-    const row = this.db.prepare(`SELECT automation_level FROM features WHERE id = ?`).get(id) as { automation_level: string | null } | undefined;
-    return row && isAutomationLevel(row.automation_level) ? row.automation_level : null;
-  }
-
-  setAutomationLevel(id: number, level: AutomationLevel | null): void {
-    this.db.prepare(`UPDATE features SET automation_level = ? WHERE id = ?`).run(level, id);
-  }
 
   setName(id: number, name: string): void {
     this.db.prepare(`UPDATE features SET name = ? WHERE id = ?`).run(name, id);

@@ -27,11 +27,6 @@ export interface ExternalActionsDeps {
   repo: Pick<ExternalAuditRepo, "insert" | "prune">;
   /** 全局设置。 */
   setting(key: ExternalActionSetting): string;
-  /**
-   * 分层设置（契约 4.2）：这个范围里有没有覆盖。没有返回 undefined，回到全局。
-   * 分层设置合进来之前不注入，只看全局。
-   */
-  layered?: (key: ExternalActionSetting, scope: ExternalScope) => string | undefined;
   now(): number;
   /** 保留期的起点（auditCutoff）；不给就不清理。 */
   cutoff?: (now: number) => number;
@@ -45,16 +40,9 @@ export class ExternalActions {
 
   constructor(private readonly d: ExternalActionsDeps) {}
 
-  /** 这种动作现在能不能做：先看范围里的覆盖，再看全局；只有 "1" 算开。 */
-  allowed(kind: ExternalActionKind, scope: ExternalScope = {}): boolean {
-    const key = EXTERNAL_ACTION_SETTINGS[kind];
-    let v: string | undefined;
-    try {
-      v = this.d.layered?.(key, scope);
-    } catch (e) {
-      this.d.log?.(`external actions: layered setting ${key} failed`, e);
-    }
-    return (v ?? this.d.setting(key)).trim() === "1";
+  /** 这种动作现在能不能做：只有 "1" 算开。 */
+  allowed(kind: ExternalActionKind): boolean {
+    return this.d.setting(EXTERNAL_ACTION_SETTINGS[kind]).trim() === "1";
   }
 
   /**
@@ -80,8 +68,7 @@ export class ExternalActions {
    * 方便事后抽查"本来会做什么"。
    */
   async attempt<T>(kind: ExternalActionKind, detail: ExternalDetail, run: () => Promise<T>): Promise<AttemptResult<T>> {
-    const scope = detail.scope ?? {};
-    if (!this.allowed(kind, scope)) return { ran: false, auditId: this.record(kind, { ...detail, outcome: "skipped" }) };
+    if (!this.allowed(kind)) return { ran: false, auditId: this.record(kind, { ...detail, outcome: "skipped" }) };
     try {
       const value = await run();
       return { ran: true, value, auditId: this.record(kind, { ...detail, outcome: "done" }) };

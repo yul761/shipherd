@@ -74,6 +74,8 @@ export function SessionPerfSettings() {
       {flagField("hibernateEndWatchers", S.hib.settings.endWatchers, S.hib.settings.endWatchersHelp)}
       {flagField("memoryPressureEnabled", S.hib.settings.pressure, S.hib.settings.pressureHelp)}
       {numberField("memoryPressureFreePercent", S.hib.settings.pressureFree, undefined, { min: 1, max: 50 })}
+      {/* 撞限自动往下换模型（BTL-312）。 */}
+      {flagField("routingAutoSwitch", S.perf.autoSwitch, S.perf.autoSwitchHelp)}
       {/* 共享 MCP（WS-M H）。 */}
       {flagField("sharedMcp", S.perf.sharedMcp, S.perf.sharedMcpHelp)}
       {platform() === "win32" && flagField("winBundledConpty", S.perf.winBundledConpty, S.perf.winBundledConptyHelp)}

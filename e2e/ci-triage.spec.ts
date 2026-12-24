@@ -36,7 +36,7 @@ test("a network timeout in CI is rerun and passes without the failure reaching t
 
   const { page } = await launch(s);
   await completeWizard(page, s);
-  await setLoopPolicy(page, { "ci.enabled": "true" }, ["ci_rerun"]);
+  await setLoopPolicy(page, { "ci.maxReruns": "2" }, ["ci_rerun"]);
 
   await (await newButton(page, "newTicket")).click();
   await page.getByLabel(S.ticketKey, { exact: true }).fill("E2E-9");

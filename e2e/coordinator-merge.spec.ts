@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { S } from "../src/renderer/src/strings";
-import { completeWizard, create, expect, FAKE_GH_ORIGIN, makeGitRepo, newButton, newTicket, openTab, terminalText, test, unsupportedGhCalls, type Sandbox } from "./fixtures";
+import { completeWizard, create, expect, FAKE_GH_ORIGIN, makeGitRepo, newButton, newTicket, openTab, setGlobalFastWorkflow, terminalText, test, unsupportedGhCalls, type Sandbox } from "./fixtures";
 
 const url = "https://github.com/acme/app/pull/61";
 
@@ -16,12 +16,13 @@ function inputsIn(s: Sandbox, cwd: string): string[] {
 }
 
 /**
- * BTL-282：哪一层都没设工作流程（最常见）时，epic 里一个 ticket 的 PR 在某个 head 上 CI 绿了，Shipherd 自己叫醒 epic 总控「可以合」，
+ * BTL-282：工作流程定了由总控合时（这里全局设「快速」；什么都不设的默认流程由用户合，不叫总控），epic 里一个 ticket 的 PR
+ * 在某个 head 上 CI 绿了，Shipherd 自己叫醒 epic 总控「可以合」，
  * 每个 head 只送一次。以前 CI 结论只送 ticket session，总控要等人来问。
- * 走真实的路径：PrWatcher 读到 CI 通过 → onPrRead → WorkflowService.evaluate（没有流程也判断）→ 信箱 → 停着的总控直接输入。
+ * 走真实的路径：PrWatcher 读到 CI 通过 → onPrRead → WorkflowService.evaluate → 信箱 → 停着的总控直接输入。
  * Windows 上跳过：假 gh 是 sh 包装，resolveGh 只认 gh.exe。
  */
-test("with no workflow set, a PR turning green wakes the epic coordinator once", async ({ makeSandbox, launch }) => {
+test("when the workflow says the coordinator merges, a PR turning green wakes the epic coordinator once", async ({ makeSandbox, launch }) => {
   test.skip(process.platform === "win32", "the fake gh is an sh wrapper; resolveGh only accepts gh.exe on Windows");
   test.setTimeout(120_000);
   const s = makeSandbox({
@@ -39,6 +40,7 @@ test("with no workflow set, a PR turning green wakes the epic coordinator once",
   const shop = join(s.dir, "shop");
   const { page } = await launch(s);
   await completeWizard(page, s);
+  await setGlobalFastWorkflow(page);
   makeGitRepo(join(shop, "app"), FAKE_GH_ORIGIN);
   makeGitRepo(join(shop, "api"));
   await create(page, await newButton(page, "newFeature"), S.featureName, "pay", shop);

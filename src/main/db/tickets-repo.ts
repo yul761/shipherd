@@ -49,6 +49,9 @@ function toRepo(r: RepoRow): TicketRepo {
 export type NewTicket = Omit<Ticket, "repos" | "featureId" | "blockId"> & { featureId?: number | null; blockId?: number | null };
 export type NewRepo = Omit<TicketRepo, "id" | "worktreeRemovedAt" | "cleanupBlocked">;
 
+/** BTL-320 去掉了「已合并·待收尾」：旧库里还这么记着的读出来当 done，行不改。 */
+const storedStatus = (s: string): TicketStatus => (s === "merged_pending_followup" ? "done" : (s as TicketStatus));
+
 export class TicketsRepo {
   constructor(private readonly db: Db) {}
 
@@ -57,8 +60,8 @@ export class TicketsRepo {
       key: r.key,
       title: r.title,
       repos: this.listRepos(r.key),
-      status: r.status as TicketStatus,
-      statusManual: r.status_manual as TicketStatus | null,
+      status: storedStatus(r.status),
+      statusManual: r.status_manual === null ? null : storedStatus(r.status_manual),
       createdAt: r.created_at,
       archivedAt: r.archived_at,
       featureId: r.feature_id === null ? null : Number(r.feature_id),

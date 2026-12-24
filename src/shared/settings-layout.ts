@@ -12,7 +12,7 @@ export const SETTINGS_TABS = ["basic", "features", "workflow", "advanced", "mobi
 export type SettingsTabId = (typeof SETTINGS_TABS)[number];
 
 export const ADVANCED_GROUPS = [
-  "schedule", "sessions", "routing", "cost", "loop", "review", "stacks", "interrupts", "external",
+  "schedule", "sessions", "cost", "loop", "review", "stacks", "interrupts", "external",
 ] as const;
 export type AdvancedGroupId = (typeof ADVANCED_GROUPS)[number];
 
@@ -21,7 +21,7 @@ export function visibleSettingsTabs(mobile: boolean): SettingsTabId[] {
   return SETTINGS_TABS.filter((t) => mobile || t !== "mobile");
 }
 
-/** 路由里的 `section`：一个 tab，或者高级里的一个分组。旧值 health / routing / cost 仍然有效。 */
+/** 路由里的 `section`：一个 tab，或者高级里的一个分组。旧值 health / cost 仍然有效。 */
 export type SettingsSection = SettingsTabId | AdvancedGroupId;
 
 export function isSettingsTab(v: unknown): v is SettingsTabId {
@@ -61,8 +61,7 @@ export const SETTING_PLACEMENT: Record<EditableSettingKey, Placement> = {
   flowExtract: basic,
   flowAutoApply: basic,
   flowDailyAsks: basic,
-  // 自动化（tab id 仍是 features）：全局档位
-  automationLevel: { tab: "features" },
+  // 自动化（tab id 仍是 features）
   // 高级 › 定时与 handoff
   nightlyTime: adv("schedule"),
   workingDays: adv("schedule"),
@@ -92,20 +91,12 @@ export const SETTING_PLACEMENT: Record<EditableSettingKey, Placement> = {
   memoryPressureFreePercent: adv("sessions"),
   sharedMcp: adv("sessions"),
   winBundledConpty: adv("sessions"),
-  // 高级 › 模型路由
-  routingQuotas: adv("routing"),
-  routingThresholds: adv("routing"),
-  routingPeriodStartDay: adv("routing"),
-  routingEffort: adv("routing"),
-  routingMaxConcurrent: adv("routing"),
-  routingAutoSwitch: adv("routing"),
+  routingAutoSwitch: adv("sessions"),
   // 高级 › 后台任务
   bgWindow: adv("cost"),
   bgHours: adv("cost"),
   bgIdleMinutes: adv("cost"),
   bgYield: adv("cost"),
-  bgQuotaOrder: adv("cost"),
-  bgPlentifulPercent: adv("cost"),
   bgKinds: adv("cost"),
   // 高级 › 就绪和风险
   // UI 重做第 1 层：首页「请你 review」只看登记过的仓库还是全部

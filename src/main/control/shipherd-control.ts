@@ -376,12 +376,10 @@ export function shipherdControl(d: ControlHandlerDeps, h: ShipherdControlHelpers
       }
       case "list_stacks":
         return d.stacks ? d.stacks.handle({ kind: "shipherd" }, req) : fail(M().ctlStacksOff);
-      // ticket 的关闭和后续事项（BTL-270）：改东西的只接受开着的 Shipherd 总控自己发的，list_followups 谁都能看。
+      // ticket 的关闭和状态（BTL-270）：只接受开着的 Shipherd 总控自己发的。
       case "close_ticket":
       case "reopen_ticket":
       case "set_ticket_status":
-      case "list_followups":
-      case "resolve_followup":
         return d.ticketOps ? d.ticketOps.handle({ kind: "shipherd" }, req, { from: self?.id ?? req.from, canWrite: fromOpenShipherd }) : fail(M().ctlTicketOpsOff);
       case "stack_define":
       case "stack_rebase":

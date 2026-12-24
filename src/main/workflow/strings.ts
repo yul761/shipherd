@@ -58,10 +58,10 @@ const ZH = {
   reReviewAsked: (bot: ReviewBot, round: number, max: number) => `Shipherd 又请了一次 ${BOT[bot]} review（再请的第 ${round}/${max} 轮），等结果。`,
   mergeWait: (by: MergeBy): string =>
     by === "coordinator" ? "前面的步骤都做完了，等总控来合。CI 绿了 Shipherd 会告诉总控，你不用另外 report，也别自己合，停下就行。" : "前面的步骤都做完了，等用户自己合；你别合，停下就行。",
-  /** 给 epic 总控（BTL-282）：没设流程时 flow 是 false。 */
-  coordinatorMerge: (key: string, prs: MergeReadyPr[], flow: boolean): string => {
+  /** 给 epic 总控（BTL-282）。 */
+  coordinatorMerge: (key: string, prs: MergeReadyPr[]): string => {
     const items = prs.map((p) => `PR #${p.number}${p.draft ? "（draft）" : " "}${p.ci === "passing" ? "CI 全绿" : "没有 CI"}（head ${p.sha7}）`).join("、");
-    return `${key} ${flow ? "的工作流程走到「合并」了：" : "的 "}${items}，可以合。\n${prs.map((p) => p.url).join("\n")}`;
+    return `${key} 的工作流程走到「合并」了：${items}，可以合。\n${prs.map((p) => p.url).join("\n")}`;
   },
   // 闸门
   prPending: (ids: WorkflowStepId[]) => `先别开 PR：工作流程里开 PR 之前还有${ZH.list(ids)}没做完。做完再开。`,
@@ -75,7 +75,6 @@ const ZH = {
   stepAuto: (step: WorkflowStepId) => `「${ZH_STEPS[step]}」不用你标：Shipherd 会按实际情况（PR、CI、review、合并）自己判断。`,
   stepTooEarly: (step: WorkflowStepId, before: WorkflowStepId) => `现在还不能标「${ZH_STEPS[step]}」：前面的「${ZH_STEPS[before]}」还没做完。`,
   stepNoteTooLong: (max: number) => `说明太长了（最多 ${max} 字），请写短一点再标。`,
-  noWorkflow: "这个 ticket 没有设工作流程，不用标步骤。",
   problem: (p: WorkflowProblem): string => {
     switch (p.code) {
       case "empty":
@@ -118,7 +117,7 @@ const ZH = {
   ctlNotYours: "epic 总控只能改自己这个 epic 和它的 ticket 的流程；全局、产品、仓库的流程找全局总控改。",
   ctlNotYourSession: "只有这个 ticket 自己的 session 能标步骤。",
   ctlSet: (scope: string) => `${scope} 的工作流程设好了，这个范围里进行中的 ticket 会按新流程走。`,
-  ctlCleared: (scope: string) => `${scope} 的工作流程清掉了，改用上一层的（都没有就照旧）。`,
+  ctlCleared: (scope: string) => `${scope} 的工作流程清掉了，改用上一层的（都没有就按默认流程）。`,
   ctlUnchanged: "和现在的一样，没改。",
   uiBadScope: "认不出这一层。",
   ctlPresetsNote: "steps 可以直接用这里的 id，也可以写成 { id, note, draft, bot, maxRounds, mergeBy }。merge 不写 mergeBy 是总控来合；流程里没有 merge 就是用户自己合。",
@@ -134,6 +133,7 @@ const ZH = {
     merge: "合并（mergeBy: coordinator / user），要放在最后",
   } as Record<WorkflowStepId, string>,
   source: {
+    default: "默认流程",
     global: "全局设置",
     product: (name: string) => `产品「${name}」`,
     repo: (slug: string) => `仓库 ${slug}`,
@@ -173,9 +173,9 @@ const EN: WorkflowStrings = {
     by === "coordinator"
       ? "Everything before the merge is done. The coordinator merges: Shipherd tells them once CI is green, so you don't need to report it. Don't merge yourself, just stop."
       : "Everything before the merge is done. The user merges; don't merge, just stop.",
-  coordinatorMerge: (key, prs, flow) => {
+  coordinatorMerge: (key, prs) => {
     const items = prs.map((p) => `PR #${p.number}${p.draft ? " (draft)" : ""} ${p.ci === "passing" ? "CI is green" : "has no CI"} (head ${p.sha7})`).join(", ");
-    return `${key}${flow ? ' reached "merge" in its workflow: ' : ": "}${items}. Ready to merge.\n${prs.map((p) => p.url).join("\n")}`;
+    return `${key} reached "merge" in its workflow: ${items}. Ready to merge.\n${prs.map((p) => p.url).join("\n")}`;
   },
   prPending: (ids) => `Don't open the PR yet: the workflow still has ${EN.list(ids)} to do first.`,
   prDraft: "This workflow opens a draft first: add --draft.",
@@ -187,7 +187,6 @@ const EN: WorkflowStrings = {
   stepAuto: (step) => `You don't mark "${EN_STEPS[step]}": Shipherd tells from the facts (PR, CI, reviews, merge).`,
   stepTooEarly: (step, before) => `You can't mark "${EN_STEPS[step]}" yet: "${EN_STEPS[before]}" before it isn't done.`,
   stepNoteTooLong: (max) => `The note is too long (${max} characters at most). Shorten it and mark again.`,
-  noWorkflow: "This ticket has no workflow, so there are no steps to mark.",
   problem: (p) => {
     switch (p.code) {
       case "empty":
@@ -229,7 +228,7 @@ const EN: WorkflowStrings = {
   ctlNotYours: "An epic coordinator can only change the workflow of its own epic and its tickets; ask the global control for global, product or repo workflows.",
   ctlNotYourSession: "Only this ticket's own session can mark steps.",
   ctlSet: (scope) => `The workflow for ${scope} is set; tickets in progress there follow it from now on.`,
-  ctlCleared: (scope) => `The workflow for ${scope} is cleared; the layer above applies (or the old behavior if none is set).`,
+  ctlCleared: (scope) => `The workflow for ${scope} is cleared; the layer above applies (or the default workflow if none is set).`,
   ctlUnchanged: "Same as now; nothing changed.",
   uiBadScope: "That layer isn't recognized.",
   ctlPresetsNote: "steps can use these ids directly, or objects { id, note, draft, bot, maxRounds, mergeBy }. A merge without mergeBy is done by the coordinator; a workflow without merge leaves it to the user.",
@@ -245,6 +244,7 @@ const EN: WorkflowStrings = {
     merge: "merge (mergeBy: coordinator / user), must be last",
   },
   source: {
+    default: "the default workflow",
     global: "the global setting",
     product: (name) => `product "${name}"`,
     repo: (slug) => `repo ${slug}`,

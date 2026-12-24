@@ -6,7 +6,7 @@ import type { StackActionResult, StackPolicyOverrides, StackView, StacksFilter }
 import { api } from "../api";
 import { reportError } from "../errors";
 import { policyScopeFromKey, policyScopeKey } from "../policy-scope";
-import { isBottom, lastRunLines, layerActions, stackAutoRebaseNote, stackEpicLines, stackInputValue, stackKeyKind, stackOverridesFromDraft, stackShown, type StackDraft } from "../stack-view";
+import { isBottom, lastRunLines, layerActions, stackAutoRebaseNote, stackInputValue, stackKeyKind, stackOverridesFromDraft, stackShown, type StackDraft } from "../stack-view";
 import { S } from "../strings";
 import { useStateRefetch } from "./useStateRefetch";
 
@@ -185,7 +185,6 @@ function StackPolicyEditor() {
               })}
             </tbody>
           </table>
-          {stackEpicLines(current.epic, S).map((line, i) => <p key={i} className="muted" data-testid="stack-policy-epic">{line}</p>)}
           <div className="actions">
             <button className="primary" data-testid="stack-save" disabled={busy} onClick={save}>{S.lp.save}</button>
             <button data-testid="stack-discard" disabled={busy || Object.keys(draft).length === 0} onClick={() => setDraft({})}>{S.lp.discard}</button>

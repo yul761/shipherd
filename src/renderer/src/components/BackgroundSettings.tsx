@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { BG_PRIORITIES, BG_QUOTA_ORDERS, BG_WINDOWS, BG_YIELDS, type BgKindStatus } from "../../../shared/background";
+import { BG_PRIORITIES, BG_WINDOWS, BG_YIELDS, type BgKindStatus } from "../../../shared/background";
 import type { EditableSettingKey, EditableSettings } from "../../../shared/settings";
 import { resetClock } from "../availability-view";
 import { api, ShipherdError } from "../api";
@@ -8,9 +8,9 @@ import { reportError } from "../errors";
 import { S } from "../strings";
 import { useStateRefetch } from "./useStateRefetch";
 
-const BG_KEYS = ["bgHours", "bgIdleMinutes", "bgPlentifulPercent"] as const satisfies readonly EditableSettingKey[];
+const BG_KEYS = ["bgHours", "bgIdleMinutes"] as const satisfies readonly EditableSettingKey[];
 
-/** 设置页「后台任务」（工作流 L）：时段、让路方式、额度紧张时的顺序，和每种任务的优先级 / 时段 / 停用。 */
+/** 设置页「后台任务」（工作流 L）：时段、让路方式和每种任务的优先级 / 时段 / 停用。 */
 export function BackgroundSettings() {
   const status = useStateRefetch("bg-status", api.backgroundStatus);
   const [values, setValues] = useState<EditableSettings | null>(null);
@@ -38,13 +38,13 @@ export function BackgroundSettings() {
   const value = (k: EditableSettingKey) => draft[k] ?? values[k];
   const select = (k: EditableSettingKey, options: readonly string[], labels: Record<string, string>) => (
     <label className="field">
-      {S.cs[k === "bgWindow" ? "bgWindow" : k === "bgYield" ? "bgYield" : "bgQuotaOrder"]}
+      {S.cs[k === "bgWindow" ? "bgWindow" : "bgYield"]}
       <select data-testid={`setting-${k}`} value={values[k]} onChange={(e) => void save(k, e.target.value)}>
         {options.map((o) => <option key={o} value={o}>{labels[o] ?? o}</option>)}
       </select>
     </label>
   );
-  const label: Record<(typeof BG_KEYS)[number], string> = { bgHours: S.cs.bgHours, bgIdleMinutes: S.cs.bgIdleMinutes, bgPlentifulPercent: S.cs.bgPlentiful };
+  const label: Record<(typeof BG_KEYS)[number], string> = { bgHours: S.cs.bgHours, bgIdleMinutes: S.cs.bgIdleMinutes };
   const kindPatch = (k: BgKindStatus, patch: Parameters<typeof withKindOverride>[2]) => void save("bgKinds", withKindOverride(values.bgKinds, k.kind, patch));
 
   return (
@@ -52,7 +52,7 @@ export function BackgroundSettings() {
       <h2>{S.set.groups.cost}</h2>
       <p className="muted">{S.cs.bgIntro}</p>
       {error && <p className="error" role="alert">{error}</p>}
-      {status && <p className="muted" data-testid="bg-now">{S.cs.bgNow(status.idle.idle, status.idle.idleSeconds, status.inHours, S.cs.quotaLevel[status.quota.plentiful ? "plentiful" : status.quota.level])}</p>}
+      {status && <p className="muted" data-testid="bg-now">{S.cs.bgNow(status.idle.idle, status.idle.idleSeconds, status.inHours)}</p>}
       {select("bgWindow", BG_WINDOWS, S.cs.window)}
       {BG_KEYS.map((k) => (
         <label key={k} className="field">
@@ -61,7 +61,6 @@ export function BackgroundSettings() {
         </label>
       ))}
       {select("bgYield", BG_YIELDS, S.cs.yieldMode)}
-      {select("bgQuotaOrder", BG_QUOTA_ORDERS, S.cs.quotaOrder)}
       {status && (
         <>
           <h4 className="policy-group">{S.cs.kindsTitle}</h4>

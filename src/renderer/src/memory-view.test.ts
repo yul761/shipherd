@@ -7,7 +7,7 @@ const item = (text: string, group = "Notes", factId: string | null = "id"): Memo
 const entry = (over: Partial<WhyEntry>): WhyEntry => ({ id: "x", content: "", addedAt: "2026-10-21T01:00:00.000Z", supersededBy: null, retiredAt: null, retiredReason: null, ...over });
 
 describe("memory view helpers", () => {
-  it("splits Shipherd's decisions and followups from other notes and strips the prefix", () => {
+  it("splits Shipherd's decisions from other notes, strips the prefix and hides old followup notes", () => {
     const sections = memorySections([
       item("[decision:db] 用 MySQL"),
       item("[followup:f_1#2 abcd efgh ijkl] 改配置"),
@@ -15,10 +15,9 @@ describe("memory view helpers", () => {
       item("偏好 tabs", "Preferences"),
       item("[decision:cache] 不用缓存"),
     ]);
-    expect(sections.map((s) => s.title)).toEqual([S.memoryDecisions, S.memoryFollowups, S.memoryNotes, "Preferences"]);
+    expect(sections.map((s) => s.title)).toEqual([S.memoryDecisions, S.memoryNotes, "Preferences"]);
     expect(sections[0].rows.map((r) => r.text)).toEqual(["用 MySQL", "不用缓存"]);
-    expect(sections[1].rows.map((r) => r.text)).toEqual(["改配置"]);
-    expect(sections[2].rows.map((r) => r.text)).toEqual(["Claude 记的：用 pnpm"]);
+    expect(sections[1].rows.map((r) => r.text)).toEqual(["Claude 记的：用 pnpm"]);
     expect(memorySections([])).toEqual([]);
   });
 

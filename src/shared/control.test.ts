@@ -331,7 +331,7 @@ describe("parseControlRequest for stacks (workstream K)", () => {
   });
 });
 
-describe("parseControlRequest for closing tickets and followups (BTL-270)", () => {
+describe("parseControlRequest for closing tickets (BTL-270)", () => {
   for (const base of [{ v: 1, featureId: 2, from: "c" }, { v: 1, shipherd: true, from: "c" }] as const) {
     const scope = "featureId" in base ? "an epic coordinator" : "the Shipherd coordinator";
     it(`accepts close_ticket, reopen_ticket and set_ticket_status from ${scope}`, () => {
@@ -362,16 +362,6 @@ describe("parseControlRequest for closing tickets and followups (BTL-270)", () =
       expect(parseControlRequest({ ...base, op: "set_ticket_status", ticket: "P-1", status: "needs_decision" })).toBeNull();
       expect(parseControlRequest({ ...base, op: "set_ticket_status", ticket: "P-1", status: "closed" })).toBeNull();
       expect(parseControlRequest({ ...base, op: "set_ticket_status", ticket: "P-1", status: "nope" })).toBeNull();
-    });
-
-    it(`accepts list_followups and resolve_followup from ${scope}`, () => {
-      expect(parseControlRequest({ ...base, op: "list_followups" })).toEqual({ ...base, op: "list_followups" });
-      expect(parseControlRequest({ ...base, op: "list_followups", ticket: "P-1", all: true })).toEqual({ ...base, op: "list_followups", ticket: "P-1", all: true });
-      expect(parseControlRequest({ ...base, op: "resolve_followup", followup: "f1", status: "ignored", reason: "以后再说" }))
-        .toEqual({ ...base, op: "resolve_followup", followup: "f1", status: "ignored", reason: "以后再说" });
-      expect(parseControlRequest({ ...base, op: "resolve_followup", followup: "f1", status: "snoozed", reason: "r" })).toBeNull();
-      expect(parseControlRequest({ ...base, op: "resolve_followup", followup: "f1", status: "done" })).toBeNull();
-      expect(parseControlRequest({ ...base, op: "list_followups", all: "yes" })).toBeNull();
     });
   }
 

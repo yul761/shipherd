@@ -1,6 +1,6 @@
 /**
  * 评论闭环和 CI 分类（工作流 I）的策略：扁平的点分键，每个键能在全局 / 产品 / 仓库任一层单独覆盖（契约 4.2）。
- * 两个总开关默认关：什么都不配置的用户看到的和 2.1.0 一样（Shipherd 3 总设计的反目标）。
+ * PR 评论转给 session 和 CI 分类常开，没有总开关（BTL-320）；回复、resolve、重跑 CI 这些对外的事另有自己的开关。
  */
 
 export type LoopPolicyGroup = "comments" | "ci";
@@ -25,7 +25,6 @@ export const ATTRIBUTION_MODES = ["auto", "review", "off"] as const;
 export type AttributionMode = (typeof ATTRIBUTION_MODES)[number];
 
 export const LOOP_POLICY_KEYS = [
-  b("comments.enabled", "comments", false),
   e("comments.copilot", "comments", ATTRIBUTION_MODES, "auto"),
   e("comments.human", "comments", ATTRIBUTION_MODES, "review"),
   e("comments.questions", "comments", ["user", "session"], "user"),
@@ -35,7 +34,6 @@ export const LOOP_POLICY_KEYS = [
   b("comments.reply", "comments", true),
   b("comments.resolve", "comments", true),
   e("comments.replyLanguage", "comments", ["en", "zh"], "en"),
-  b("ci.enabled", "ci", false),
   i("ci.maxReruns", "ci", 2, 0, 5),
   b("ci.useModel", "ci", true),
   l("ci.envPatterns", "ci"),
@@ -49,7 +47,6 @@ export type LoopPolicyKey = (typeof LOOP_POLICY_KEYS)[number]["key"];
 export type LoopValue = boolean | number | string | string[];
 
 export interface LoopPolicy {
-  "comments.enabled": boolean;
   "comments.copilot": AttributionMode;
   "comments.human": AttributionMode;
   "comments.questions": "user" | "session";
@@ -59,7 +56,6 @@ export interface LoopPolicy {
   "comments.reply": boolean;
   "comments.resolve": boolean;
   "comments.replyLanguage": "en" | "zh";
-  "ci.enabled": boolean;
   "ci.maxReruns": number;
   "ci.useModel": boolean;
   "ci.envPatterns": string[];

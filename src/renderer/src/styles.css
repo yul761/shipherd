@@ -333,13 +333,9 @@ button.link { border: none; background: transparent; padding: 0; color: inherit;
 .day-list { margin: 4px 0 10px; padding-left: 20px; }
 textarea { font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; width: 100%; resize: vertical; }
 .mono { font-family: Menlo, Consolas, "Cascadia Mono", monospace; font-size: 12px; }
-/* ticket「记录」页签：待跟进、交接记录、记忆三个小节并排，窄了改成上下。 */
-.ticket-log { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+/* ticket「记录」页签：交接记录、记忆两个小节并排，窄了改成上下。 */
+.ticket-log { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 @media (max-width: 900px) { .ticket-log { grid-template-columns: 1fr; } }
-/* 记录页签是三栏，一栏只有三百来像素：放不下时说明和按钮换到下一行，正文至少留 10em，不会被挤没。 */
-.followup { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; padding: 4px 0; }
-.followup .text { flex: 1 1 10em; min-width: 0; overflow-wrap: anywhere; }
-.followup.closed .text { color: var(--muted); text-decoration: line-through; }
 .handoff-entry { padding: 8px 0; border-top: 1px solid var(--border); }
 .raw { white-space: pre-wrap; font-size: 12px; background: var(--panel); padding: 8px; border-radius: 6px; }
 .settings-section { margin-top: 24px; display: flex; flex-direction: column; gap: 12px; max-width: 760px; }
@@ -423,7 +419,7 @@ button.danger { border-color: var(--danger); color: var(--danger); }
 
 /* 检查（工作流 E1） */
 
-/* 设置页的 tab（常规 / 模型路由）和模型路由页（3.0）。 */
+/* 设置页的 tab。 */
 .settings-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); margin-bottom: 12px; }
 /* 设置 › 高级：默认收起的分组。 */
 .adv-groups > .muted { margin-bottom: 8px; }
@@ -444,16 +440,6 @@ button.danger { border-color: var(--danger); color: var(--danger); }
 .feature-partial { color: var(--muted); font-size: 12px; }
 .feature-actions { display: inline-flex; gap: 6px; margin-left: auto; }
 .feature-elsewhere { color: var(--danger); font-size: 12px; }
-/* 设置 › 自动化：档位（BTL-247） */
-.automation-level { margin-bottom: 16px; }
-.automation-level h3 { margin: 0 0 4px; }
-.automation-options { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
-.automation-option { display: grid; grid-template-columns: auto 1fr; column-gap: 8px; align-items: baseline; }
-.automation-option > .muted { grid-column: 2; font-size: 12px; }
-.automation-option.disabled { opacity: 0.55; }
-.automation-label { font-weight: 600; }
-.automation-advanced > summary { cursor: pointer; font-weight: 600; padding: 6px 0; }
-.epic-level { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; }
 /* 首页空状态（FirstRunHome）：三种开工方式和主流程。 */
 .first-run { max-width: 760px; }
 .first-run h1 { margin: 0 0 8px; font-size: 22px; }
@@ -474,12 +460,6 @@ button.danger { border-color: var(--danger); color: var(--danger); }
 .first-run-defaults { font-size: 13px; }
 .first-run-defaults button.link { color: var(--accent); }
 .wizard-stuck button.link { color: var(--accent); }
-.routing-settings section { margin: 14px 0; }
-.routing-settings th { text-align: left; font-weight: 500; color: var(--muted); font-size: 12px; padding: 4px 6px; }
-.routing-settings .ticket-table tr { cursor: default; }
-.routing-settings .row-actions { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
-.routing-settings pre.sample { margin: 0 0 2px; max-height: 6em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11.5px; }
-.routing-settings label.check { display: inline-flex; gap: 4px; align-items: center; }
 .session-limit { display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .session-limit[data-testid="session-switched"] { flex-wrap: nowrap; white-space: nowrap; flex: none; font-size: 12px; }
 .perf-tips { margin: 4px 0 0; padding-left: 18px; color: var(--muted); font-size: 12.5px; }

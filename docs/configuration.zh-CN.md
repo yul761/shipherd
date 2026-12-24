@@ -9,9 +9,9 @@ Shipherd 没有配置文件。所有设置都在 **设置** 页里改，存在 `
 设置页有六个标签：
 
 1. **基本**：[常规](#常规)和[记忆（StateCore）](#记忆statecore)，从对话里记决定的开关也在这里。
-2. **自动化**：见[自动化档位](#自动化档位)。
+2. **自动化**：可选功能的开关。
 3. **工作流程**：见[工作流程](#工作流程)。
-4. **高级**：十组，每组默认收起，点开才展开：**定时与状态**、**Session 与内存**、**模型路由**、**后台任务**、**评论与 CI**、**就绪和风险**、**栈**、**打断与通知** 和 **对外动作**。下面各节写的是这些组里的设置。
+4. **高级**：九组，每组默认收起，点开才展开：**定时与状态**、**Session 与内存**、**后台任务**、**评论与 CI**、**就绪和风险**、**栈**、**打断与通知** 和 **对外动作**。下面各节写的是这些组里的设置。
 5. **健康检查**：见[健康检查](#健康检查)；安装、卸载 hook 也在这里。
 6. **关于**：版本、检查更新和发送反馈。
 
@@ -19,32 +19,16 @@ Shipherd 没有配置文件。所有设置都在 **设置** 页里改，存在 `
 
 对外动作仍然记在本地数据库里（`external_action_audit`），应用里没有单独的页面列它们。
 
-## 自动化档位
-
-设置页顶上的 **自动化** 标签决定 Shipherd 自己做多少事。
-
-| 设置 | 键 | 默认值 | 可填的值和说明 |
-|------|----|--------|----------------|
-| 自动化档位 | `automationLevel` | `manual` | `manual` 或 `semi`。**全自动（以后）** 会显示，但还不能选。选一档会把它管的开关（见下面）写成这一档的预设，别的都不动。再选一次同一档，会把这些开关恢复成预设。 |
-
-- **手动。** 受管的开关全关：评论、CI、栈都等你处理。
-- **半自动。** PR 评论转给 session，不回复、不标 resolved（`comments.enabled` 开，`comments.reply` 和 `comments.resolve` 关）。看起来不稳定的 CI 失败重跑一次（`ci.enabled` 开，`ci.maxReruns` 为 1，`externalCiRerun` 开）。栈自动 rebase，Shipherd 推送、强推并开 PR（`autoRebase` 开，`externalBranchPush`、`externalForcePush`、`externalPrOpen` 开）。
-- **Shipherd 自己从不合并**，哪一档都一样：合并由你或某个 session 来做，[工作流程](#工作流程)可以规定谁能合。对外动作照样记进[审计](#对外动作)。
-
-一个个开关收在默认折叠的 **高级：一个个开关** 里，和 **高级** 标签里对应的设置是同一个。只要有受管的开关和存的档位对不上（全局层，或者[评论与 CI](#评论与-ci)、[栈](#栈)的仓库层），档位就显示 **自定义**，并写着有几个开关不一样。点档位只改全局那一层，所以这个标签会列出自己的设置不一样的仓库；它们照旧在 **高级** 标签里改。
-
-**epic 档位。** epic 页标题旁边有 **epic 档位** 下拉框：**跟随全局**（默认）、**手动** 或 **半自动**。epic 自己选的档位只管它的 ticket，对这些 ticket 盖过受管开关在全局、仓库两层的设置。它存在 epic 上，不是一项设置。一个栈里每个 ticket 所在的 epic 都自己选了同一档时，这个栈才按那一档；档位混着的栈按原来的开关。
-
 ## 工作流程
 
-**工作流程** 标签设一个 ticket 要走哪些步骤；Shipherd 拿它们做什么，见 [Shipherd 是怎么工作的](how-it-works.zh-CN.md#工作流程)。工作流程单独存放，不算这里列出的设置项。一层都没设时，标签上写着「还没设任何一层，ticket 照原来的方式做。」
+**工作流程** 标签设一个 ticket 要走哪些步骤；Shipherd 拿它们做什么，见 [Shipherd 是怎么工作的](how-it-works.zh-CN.md#工作流程)。工作流程单独存放，不算这里列出的设置项。一层都没设时，标签上写着「还没设任何一层，ticket 按默认流程做。」默认流程是 **写代码**、**自我 review**、**开 PR**、**CI 通过**、**bot review**、**处理意见**、**人工 review**，合并由你来仓库没有 GitHub 远端时，默认流程只有 **写代码** 和 **自我 review**。默认流程上线前就有的 ticket，走到别的步骤以后才开始提醒。
 
 - **层。** **加一层**，选 **全局**、**仓库**、**epic** 或 **ticket**。对一个 ticket 生效的层里，最下面那层说了算，整个替换上面的层。**改** 和 **清掉** 修改或去掉一层。
 - **步骤。** 从预设（**快速** 或 **严格**）开始，改过步骤后显示 **自定义**；再 **加一步**、**上移**、**下移** 或 **去掉**。**开 PR** 可以选 **先开 draft**。**bot review** 和 **再请 review** 要选 **请谁**（Copilot 或 Codex），**再请 review** 还有 **最多几轮**（1 到 5，默认 2）。**合并** 选 **总控合** 或 **我自己合**，而且必须是最后一步。没有 **合并** 这一步时，session 都不能合，要你自己合。
 - **说明。** 每一步可以写 **这一步的要求**（最多 2000 字），整个流程可以写 **整体说明**（最多 4000 字）。它们原样发给 session，所以太长的流程存不了。
 - **用 Claude 设置** 打开 **全局总控**，输入框里已经填好「帮我设一下 ticket 的工作流程：」；把话说完，它会用 `set_workflow` 设好。
 
-流程走到 **bot review** 时，ticket 是 **半自动**、并且 **请 bot review**（`externalPrReviewRequest`，默认关，在[对外动作](#对外动作)里）开着，Shipherd 才按这一步的 **请谁** 自己去请：请 Copilot review，或者在 PR 上评论 `@codex review`。否则提醒 session 自己去请。流程里有 **bot review**、**处理意见**、**再请 review** 或 **人工 review** 时，它的 ticket 也会打开评论循环，review 评论会转给 session；回复要不要发到 GitHub，仍然看 **回复 review 评论** 这个开关。
+流程走到 **bot review** 时，**请 bot review**（`externalPrReviewRequest`，默认关，在[对外动作](#对外动作)里）开着，Shipherd 就按这一步的 **请谁** 自己去请：请 Copilot review，或者在 PR 上评论 `@codex review`。否则提醒 session 自己去请。review 评论一律转给 session；回复要不要发到 GitHub，看 **回复 review 评论** 这个开关。
 
 ## 健康检查
 
@@ -139,8 +123,8 @@ macOS 上的可用内存按 Activity Monitor 的算法从 `vm_stat` 算：总量
 
 | 设置 | 键 | 默认值 | 可填的值和说明 |
 |------|----|--------|----------------|
-| 把状态里的进度、决策、follow-up 和经验写进 StateCore，并在 Shipherd 打开的 session 里挂上记忆 | `memoryEnabled` | `1`（开） | `1` 或 `0`。关掉后，Shipherd 不往 StateCore 写任何东西，启动 session 时也不挂记忆 MCP server。已有的记忆会保留。重新打开后，Shipherd 会把漏掉的 ticket 补上。 |
-| 自动整理每轮对话里的要点 | `flowExtract` | `1`（开） | `1` 或 `0`。任何 session（全局总控、epic 总控、ticket 和修复 session）每说完一轮，Shipherd 先跳过太短、没有决定的轮，再让低档模型挑出决定、约定、限制、状态变化和该让别人知道的事。每条写进覆盖相关对象的最小一级记忆（ticket、epic 或整个工作区），记忆里已经有的不写（意思跟记忆里那条相反的，比如一个有「不」一个没有、一个「开启」一个「关闭」，算新的）；写下的同时记进决定账本，总控通过摘要收到，别的 session 用 `brain_search` 查。关掉就不再抽。 |
+| 把状态里的进度、决策和经验写进 StateCore，并在 Shipherd 打开的 session 里挂上记忆 | `memoryEnabled` | `1`（开） | `1` 或 `0`。关掉后，Shipherd 不往 StateCore 写任何东西，启动 session 时也不挂记忆 MCP server。已有的记忆会保留。重新打开后，Shipherd 会把漏掉的 ticket 补上。 |
+| 自动整理每轮对话里的要点 | `flowExtract` | `1`（开） | `1` 或 `0`。任何 session（全局总控、epic 总控、ticket 和修复 session）每说完一轮，Shipherd 先跳过太短、没有决定的轮，再让模型挑出决定、约定、限制、状态变化和该让别人知道的事。每条写进覆盖相关对象的最小一级记忆（ticket、epic 或整个工作区），记忆里已经有的不写（意思跟记忆里那条相反的，比如一个有「不」一个没有、一个「开启」一个「关闭」，算新的）；写下的同时记进决定账本，总控通过摘要收到，别的 session 用 `brain_search` 查。关掉就不再抽。 |
 | 对话里说的状态变化直接同步 | `flowAutoApply` | `1`（开） | `1` 或 `0`。你在对话里明确说了某个 ticket 不做了、换到别的 feature、哪个 feature 先做，而且模型有把握时，Shipherd 直接改好，在「轮到你」里显示「已替你同步：……」，可以撤销。相关的总控从摘要里看到。要关 PR 的、agent 说的、拿不准的都先等你确认。本来就是这样的不会重做。ticket 关了、但有 PR 没关上时不算同步完：「轮到你」里逐条列出原因，可以重试剩下的、就这样或者撤销，这条要点等你定了再记。关掉就全部等你确认。要 `flowExtract` 开着。 |
 | 每天最多问模型几次 | `flowDailyAsks` | `300` | 1 到 10000 的整数。抽要点每轮问一次模型，最近 24 小时问到这个数就先停：「轮到你」页上说一声，写明什么时候接着（等到足够多的那几次超过 24 小时、回到上限以下）。这期间说完的轮先等着，等了 2 个小时还没轮到的就不再处理，「轮到你」页上写明丢了几轮。超时、被中止的那次也算一次。改了马上生效。要 `flowExtract` 开着。 |
 | 上下文超过多少 token 时自动换新（0 = 关） | `refreshThresholdTokens` | `150000` | `0` 表示关掉自动换新，否则填一个 token 整数（最多 7 位）。当 Shipherd 的某个 session 已经停下、没在等你，而且上一轮的上下文至少有这么长时，Shipherd 会输入 `/handoff`，等记忆真的存好 handoff，把最近几轮对话存到 `~/.shipherd/refresh/<session>.md`（不调用模型），再输入 `/clear`，然后让 session recall 那份 handoff、读这个文件，接着做换新前在做的事（如果当时在等你、等 CI 或等子 session，就说一句在等什么并继续等）。需要打开记忆。运行中的 session 旁边的 ↻ 按钮，以及总控的 `refresh_session`，可以随时手动换新，不受这项设置影响。 |
@@ -159,12 +143,12 @@ macOS 上的可用内存按 Activity Monitor 的算法从 `vm_stat` 算：总量
 - **挂载。** 每次你为某个 ticket 打开 session，Shipherd 都会重写 `~/.shipherd/mcp/tickets/<ticket>.json`，并用指向它的 `--mcp-config` 启动 `claude`。这个文件挂上两个 server：`shipherd-memory`（ticket 的 scope）和 `shipherd-workspace`。两者都用 Shipherd 自带的 Electron 以 Node 模式运行，环境里没有任何模型 key。Claude Code 自己的 MCP 配置里什么都不注册。
 - **Shipherd 写什么。** 每次完整的 handoff 之后（早间刷新和不完整的 handoff 不算），Shipherd 会写入：
   - 一个新的 handoff 版本：状态、做完了什么、下一步和待定的问题
-  - 这个 ticket 未完成的 follow-up 和最新的决定，作为笔记。Shipherd 每个 ticket 最多保留 24 条自己的笔记，给 Claude 自己的 `remember` 留出位置。
+  - 这个 ticket 最新的决定，作为笔记。Shipherd 每个 ticket 最多保留 24 条自己的笔记，给 Claude 自己的 `remember` 留出位置。
   - handoff 里的经验，写进 `workspace` scope
 
-  Shipherd 在启动时和你为某个 ticket 打开 session 时也会同步这个 ticket。你完成、忽略或重新打开它的某条 follow-up 时，也会再同步一次。
-- **30 条笔记的上限。** StateCore 每个 scope 最多保留 30 条有效笔记。从 statecore-mcp 1.1 起，被遗忘的笔记（做完的 follow-up、被替换的决定）会让出位置，别的东西也不会把 Shipherd 或 Claude 的 `remember` 写的笔记挤出去。每次写入前，Shipherd 会数还剩几个空位。一个都不剩时，它跳过这次写入，而不是让 StateCore 淘汰最旧的一条，所以 Shipherd 从不淘汰自己的笔记。空位不够时，先写未完成的 follow-up，再写决定。跳过的条目仍然在 Shipherd 自己的数据库里和 ticket 页上，一有空位就会写进去。在 `workspace` scope 里，笔记满 30 条后，StateCore 会淘汰最旧的经验。
-- **ticket 页 记录 tab 里的 记忆 一节** 显示最新的 handoff、决定、未完成的 follow-up 和其他笔记。点某条上的 **来历** 可以看它的版本链。这一节在 Shipherd 每次同步后刷新，Claude 在 session 里写记忆时不会实时更新。
+  Shipherd 在启动时和你为某个 ticket 打开 session 时也会同步这个 ticket。
+- **30 条笔记的上限。** StateCore 每个 scope 最多保留 30 条有效笔记。从 statecore-mcp 1.1 起，被遗忘的笔记（被替换的决定）会让出位置，别的东西也不会把 Shipherd 或 Claude 的 `remember` 写的笔记挤出去。每次写入前，Shipherd 会数还剩几个空位。一个都不剩时，它跳过这次写入，而不是让 StateCore 淘汰最旧的一条，所以 Shipherd 从不淘汰自己的笔记。空位不够时，先写新的决定。跳过的条目仍然在 Shipherd 自己的数据库里，一有空位就会写进去。在 `workspace` scope 里，笔记满 30 条后，StateCore 会淘汰最旧的经验。
+- **ticket 页 记录 tab 里的 记忆 一节** 显示最新的 handoff、决定和其他笔记。点某条上的 **来历** 可以看它的版本链。这一节在 Shipherd 每次同步后刷新，Claude 在 session 里写记忆时不会实时更新。
 - **长内容。** Claude 调用 `remember` 时带上 `consolidate: true`，StateCore 会把这段文字（最多 2000 个字符）作为一条事件原样存下，不算笔记，所以不占那 30 条的位置。Shipherd 不调用任何模型，所以没有什么会把事件蒸馏成笔记：`recall` 在字数上限之内，把最近的事件（带查询时是最相关的事件）完整地和笔记一起返回。记忆工具的说明也这样写，`remember` 回的是 `{"ok": true, "mode": "event"}`。旧版本留下的、还在等蒸馏的事件，就一直作为事件留着，`recall` 照样能读到。
 
 ## 内存与性能
@@ -246,7 +230,6 @@ Shipherd 自己从不和你的 tracker 通信。handoff 通过公司 Claude Code
 | `{{branch}}` | 分支名 |
 | `{{tracker_tools}}` | `trackerTools` 里的工具 |
 | `{{previous_handoff}}` | 上一次 handoff 的 JSON |
-| `{{open_followups}}` | 未完成的 follow-up 的 JSON |
 | `{{current_status}}` | ticket 当前的状态（刷新提示词里用得上） |
 | `{{schema}}` | 字段说明 |
 | `{{example}}` | 一个完整的示例 |
@@ -284,48 +267,17 @@ Shipherd 自己从不和你的 tracker 通信。handoff 通过公司 Claude Code
 
 **它不做什么。** 它只判断 git 能看出来的冲突。合并后的代码能不能编译、行为对不对，例如一边改了字段名而另一边还在用旧名字，交给 CI。它不替你 rebase 或解决冲突，也不管你在自己终端里跑的 git。
 
-## 模型路由
+## 模型和限额
 
-Shipherd 在后台用 `claude -p` 做一些事：「需要你」和卡住判断、handoff、epic 汇总。**设置 → 高级 → 模型路由**决定每一种调用用哪个模型，以及模型撞到限额时怎么办。
+**用哪个模型。**后台的 `claude -p` 每一类用固定的模型：「需要你」和卡住判断用 haiku，handoff 刷新用 sonnet，handoff 和 epic 汇总沿用 session 自己的模型，其余用你的默认模型。**默认模型**设置是它们的上限。
 
-**什么都不登记就什么都不变。** 在你登记至少一个启用的模型之前，每个调用都和 Shipherd 2.1.0 用同一个模型（「需要你」和卡住判断用 haiku，handoff 刷新用 sonnet，其余用你的默认模型）。限额照旧处理：整个账号暂停。下面说的通用信号只记在页面上。
+**`start_session`。**总控可以传 `model`：`opus`、`sonnet`、`haiku`、`fable` 或完整模型名。受**默认模型**上限约束，回复里写实际用的模型。别的值（包括以前的 `high`、`mid`、`low`）在开终端之前就拒绝。你的 `claude` 不支持 `--model` 时，session 不带这个参数打开。
 
-**档位和链。** 每个登记的模型有一个档位：`high`、`mid` 或 `low`。模型名可以是别名（`opus`）、完整名字（`claude-opus-5-5`），或者你的网关认识的名字；Shipherd 原样传给 `--model`。每一档有一条链，也就是试这一档模型的顺序。默认按登记的顺序。**账号**标签相同的模型共用一个订阅或网关：其中一个撞到账号级限额时，同账号同档和更高档的模型也一起标上。
+**撞限时。**session 的某个模型撞限（报错里写了 Fable、Opus、Sonnet 或 Haiku，或是花费 / 额度限制）时，Shipherd 结束终端，用 `--resume` 和 `--model` 在下一个模型上接着同一段对话（fable → opus → sonnet → haiku），并叫它继续。重新打开时还用新模型。没写是哪个模型的限额往下换一次。整个账号的限额（5 小时、每周）不换：你收到一条系统通知和「轮到你」上的一张卡，epic 总控收到一条关于它的 ticket session 的消息。哪些模型在限额里只记在内存中，重启 Shipherd 就忘了。
 
-**第一次设置。** **发现模型**从 `ANTHROPIC_MODEL` 等变量、Claude Code `settings.json` 里的 `model`、最近用量里出现过的模型和 CLI 别名收集候选名字，给每个发一次很小的测试调用，只列出有回应的，并给出建议档位。Shipherd 从不假设 opus、sonnet、haiku 一定存在。登记了却不存在的模型标成不可用并跳过。
-
-### 任务和限额
-
-每个后台调用都带着它的任务。页面上的表列出每个任务的档位、最低允许档位、撞限时怎么办、是不是关键任务，每一项都可以按任务改。
-
-- **fallback（降级）**：试链里的下一个模型，再往下一档，最低到允许的档位。
-- **wait（等待）**：先试同一档的其他模型，都不行就等其中一个恢复。不会丢掉。
-- **escalate（上报）**：第一次撞限就停下并报出来。
-
-handoff 和 epic 汇总沿用 session 自己的模型（换模型会让 prompt 缓存整个失效）。
-
-比任务要的档位低的结果会在用量和事件记录里标成降级。
-
-**识别限额。** 限额靠规则识别：内置规则、你加的规则（正则、HTTP 状态码或恢复时间的格式）和从你的确认里学到的规则。此外，Shipherd 把这些当作*疑似*限额：HTTP 429、529、402，报错里提到 limit、quota、billing、credit，以及同一个模型连续失败三次而别的模型成功了。疑似限额记在那个模型上（规则说是账号级的就记在账号上）。不知道恢复时间时，Shipherd 先退避，再用一次很小的调用探测。分不出来的报错列在**未识别的报错**里：**这是限额吗？**把它变成一条学到的规则，下次同样的报错就能认出来；**不是限额**清掉疑似标记。
-
-### 交互 session
-
-总控的 `start_session` 接受档位（`high`、`mid`、`low`）或模型名，旧的 `opus`、`sonnet` 照旧能用。Shipherd 挑这一档里健康的模型，返回实际用的模型。不认识的名字在开终端之前就拒绝。你的 `claude` 不支持 `--model` 时，session 不带它打开。
-
-session 撞到某个模型的限额（提示里点名了 Fable、Opus、Sonnet、Haiku，或者花费、credit 上限）时，Shipherd 结束终端，用 `--resume` 加下一个模型的 `--model` 接着同一段对话，并让它接着做。没配模型注册表也一样（fable → opus → sonnet → haiku），之后重开这个 session 继续用新模型。没点名模型的限额只降一次。整个账号的限额（5 小时、本周）不换模型：发一次系统通知，**轮到你**上出一张卡片，ticket session 撞限时给 epic 总控发一条消息。关掉 `routingAutoSwitch` 后改为在那一行显示**换下一档继续**按钮。
-
-### 花费
-
-| 设置 | 键 | 默认值 | 可接受的值和说明 |
-|------|----|--------|------------------|
-| 每月配额 | `routingQuotas` | 空 | JSON 列表，每项是 `{"target": "tier:high" 或 "model:<名字>", "unit": "usd" 或 "tokens", "monthly": <数字>}`。金额取 Claude Code 报的费用，没有时用 token × 登记的价格。空表示不设配额。 |
-| 软阈值（%） | `routingThresholds` | `70,90` | 两个整数，前一个小于后一个。过了第一个，策略是 fallback 的任务跳过这个模型、降到低一档；过了第二个，只有关键任务还用它。配额从不挡关键任务。 |
-| 周期开始日 | `routingPeriodStartDay` | `1` | 1 到 28，每月从哪天开始算配额（本地时间）。 |
-| 思考强度 | `routingEffort` | 空 | JSON 对象，键是任务 id 或档位，值是 `low`、`medium`、`high`、`xhigh` 或 `max`；你的 `claude` 支持时作为 `--effort` 传。任务的设置优先于它档位的。 |
-| 并发上限 | `routingMaxConcurrent` | 空 | JSON 对象，键是档位，值是同时最多跑几个后台调用的整数，比如 `{"high": 1}`。 |
-| session 自动切换 | `routingAutoSwitch` | `1`（开） | `1` 或 `0`。打开时撞到模型限额的 session 马上换下一档，不再显示按钮。 |
-
-同一页上还有按模型和按任务的花费、每个模型的健康状态和降级事件记录。**轮到你**页在模型撞限或降级期间显示提示。
+| 设置 | 键 | 默认 | 取值和说明 |
+|------|----|------|-----------|
+| 撞限时自动换模型 | `routingAutoSwitch` | `1`（开） | `1` 或 `0`，在**高级 → Session 与内存**。关掉后 session 那一行显示 **换到 … 继续** 按钮。 |
 
 ## 后台任务
 
@@ -339,8 +291,6 @@ session 撞到某个模型的限额（提示里点名了 Fable、Opus、Sonnet�
 | 这些小时 | `bgHours` | `22:00-07:00` | 逗号分开的几段 `HH:MM-HH:MM`，本地时间，可以跨午夜。 |
 | 空闲的分钟数 | `bgIdleMinutes` | `10` | 1 到 240。macOS 或 Windows 上多少分钟没碰键盘鼠标算空闲；锁屏马上算空闲。 |
 | 该让路时 | `bgYield` | `finish` | `finish`：已经在跑的跑完，不开新的。`interrupt`：能停的马上停，放回队列。 |
-| 额度紧张时 | `bgQuotaOrder` | `pause_first` | `pause_first`：过了第一档停低优先级的后台任务，过了第二档普通优先级的也停。`downgrade_first`：后台任务用模型路由挑的低一档模型接着跑，过了第二档只停低优先级的。`high` 优先级两种都不停。不管选哪种，过了第一档模型路由照样把 fallback 的任务降档。 |
-| 额度充裕（%） | `bgPlentifulPercent` | 空 | 1 到 99。每个配额都用了不到这个比例时，后台任务在时段外、你在用电脑时也跑。空 = 不用。 |
 | 按种类改 | `bgKinds` | 空 | JSON 对象，种类 → `{"priority": ..., "window": ..., "paused": true}`。页面上的表格会替你写。 |
 
 页面上的表格列出每种后台任务、现在能不能跑和为什么不能（你停了、额度、给你让路、不在时段内），以及排队和在跑的数量。会开 session 的种类开之前还要过内存准入，不放行时就等着。**停用**让这一种停下，直到你恢复。
@@ -380,18 +330,18 @@ session 撞到某个模型的限额（提示里点名了 Fable、Opus、Sonnet�
 
 ## 评论与 CI
 
-**设置 → 高级 → 评论与 CI** 管两个闭环，让 PR 不用你来回传话也能往前走。两个都默认关；关着时 Shipherd 和以前一样。每个键都能在全局、仓库两层设置，按键合并（仓库自己的值，否则全局的，否则默认值）。
+**设置 → 高级 → 评论与 CI** 管两个闭环，让 PR 不用你来回传话也能往前走。两个都常开；要往 GitHub 上做的事，仍要打开[对外动作](#对外动作)里对应的开关。每个键都能在全局、仓库两层设置，按键合并（仓库自己的值，否则全局的，否则默认值）。
 
 ### 评论闭环
 
-`comments.enabled` 开着的仓库，PR 监视每读一次开着的 PR，Shipherd 就读它的 review thread、review 正文和 PR 评论，把每条新评论分成四类：
+PR 监视每读一次开着的 PR，Shipherd 就读它的 review thread、review 正文和 PR 评论，把每条新评论分成四类：
 
 - **要改**：要求改代码；
 - **提问**：reviewer 在问问题；
 - **可忽略**：致谢、表态、位置已过时、你已经回复过、Copilot 的总览，或者匹配 `comments.ignorePatterns`；
 - **需要人判断**。
 
-先用规则：已经 resolve 的 thread、你自己的评论和其他机器人的评论跳过，带 ```` ```suggestion ```` 的算要改，上面那几种情况算可忽略。规则判断不了的，`comments.useModel` 开着时经模型路由的 `comment_classify` 任务交给模型；模型也给不出结果的，或者模型关着时规则判断不了的，都算需要人判断。
+先用规则：已经 resolve 的 thread、你自己的评论和其他机器人的评论跳过，带 ```` ```suggestion ```` 的算要改，上面那几种情况算可忽略。规则判断不了的，`comments.useModel` 开着时交给模型；模型也给不出结果的，或者模型关着时规则判断不了的，都算需要人判断。
 
 Copilot 和人的评论分开设置（`comments.copilot`、`comments.human`）。设成 `auto` 时，要改的（`comments.questions` 是 `session` 时还有提问）送进这个 PR 分支所属的 session，也就是 CI 结论送去的那个 session。评论放进这个 session 的信箱，不会打断它：在干活就在下一次调用工具时读到，停着就直接输入进去。一次最多送 `comments.maxPerDelivery` 条，带文件、行号和原文。设成 `review`（人的评论默认这样）时，评论在 ticket 的 **评论** 标签里等你看，**轮到你** 页会有一张卡片。该送进 session 却等了 30 分钟还没送出去的评论也会有卡片。设成 `off` 就不处理。
 
@@ -401,7 +351,6 @@ push 之后，Shipherd 在新的 head 上核对送出去的每条评论：行内
 
 | 键 | 默认值 | 取值 | 作用 |
 |----|--------|------|------|
-| `comments.enabled` | `false` | `true` / `false` | 启用评论闭环 |
 | `comments.copilot` | `auto` | `auto` / `review` / `off` | Copilot 的评论怎么办：送进 session、先给你看、不处理 |
 | `comments.human` | `review` | `auto` / `review` / `off` | 人的评论怎么办，同上 |
 | `comments.questions` | `user` | `user` / `session` | 提问等你回答，还是送进 session |
@@ -414,13 +363,13 @@ push 之后，Shipherd 在新的 head 上核对送出去的每条评论：行内
 
 ### CI 分类
 
-仓库的 `ci.enabled` 开着时，CI 失败的结论先分类再告诉 session。失败的检查按 workflow run 分组；不是 GitHub Actions run 的检查照旧送。先用规则：
+CI 失败的结论先分类再告诉 session。失败的检查按 workflow run 分组；不是 GitHub Actions run 的检查照旧送。先用规则：
 
 - **环境问题**：run 没分到 runner，或者在准备 job 时就失败了；日志匹配内置的环境类关键字（网络超时、DNS 错误、包仓库或限流错误、runner 被关、磁盘满）或 `ci.envPatterns`；或者失败的那一步在安装、checkout、下载，日志看着像网络问题；
 - **代码问题**：日志匹配内置的代码类关键字（类型错误、断言、测试失败、lint 或编译错误）或 `ci.codePatterns`。同时命中两类时按代码问题算；
 - **flaky**：失败的检查或测试在 flaky 名单上（`ci.flakyTests` 加上 Shipherd 自动列入的）。
 
-规则判断不了的，`ci.useModel` 开着时经模型路由的 `ci_classify` 任务交给模型，否则按代码问题算。
+规则判断不了的，`ci.useModel` 开着时交给模型，否则按代码问题算。
 
 代码问题照旧送进 session。环境问题和 flaky 用 `gh run rerun <run> --failed` 重跑，最多 `ci.maxReruns` 次，不告诉 session；这要打开[对外动作](#对外动作)里的 `externalCiRerun`，关着时照常送，并注明自动重跑没开。重跑通过了，session 收到平常的"CI 全部通过"。重跑后又是同样的失败，按代码问题送；超过次数还在失败，送的时候标上"可能是 flaky"。重跑 6 小时还没有结果的也照常送。
 
@@ -430,7 +379,6 @@ push 之后，Shipherd 在新的 head 上核对送出去的每条评论：行内
 
 | 键 | 默认值 | 取值 | 作用 |
 |----|--------|------|------|
-| `ci.enabled` | `false` | `true` / `false` | 启用 CI 分类 |
 | `ci.maxReruns` | `2` | 整数 0–5 | 同一个失败最多自动重跑几次 |
 | `ci.useModel` | `true` | `true` / `false` | 规则判断不了时问模型 |
 | `ci.envPatterns` | 无 | 列表 | 额外的、算环境问题的日志模式 |
@@ -456,7 +404,7 @@ Shipherd 在本机读最近 30 天的 Claude Code transcript（不会传出本�
   - 带重定向、`$`、反引号或通配符的；
   - 跑仓库自己脚本的。
 
-在一个仓库里被你拒绝过一次的命令，不会再在这个仓库里出现。**解释** 会请低档模型（任务 `permission_profile`）给每个候选写一行说明。它不能加规则；它标为有风险的候选默认不勾；MCP 工具只能按名字判断，也默认不勾。首次运行的向导里不再有这一步，只在这里。规则随时可以删。导入的规则要等你确认。
+在一个仓库里被你拒绝过一次的命令，不会再在这个仓库里出现。**解释** 会请模型给每个候选写一行说明。它不能加规则；它标为有风险的候选默认不勾；MCP 工具只能按名字判断，也默认不勾。首次运行的向导里不再有这一步，只在这里。规则随时可以删。导入的规则要等你确认。
 
 | 设置 | 键 | 默认值 | 作用 |
 |------|----|--------|------|
@@ -522,7 +470,7 @@ Shipherd 在本机读最近 30 天的 Claude Code transcript（不会传出本�
 
 能在来源里写 ticket 的人，就能影响自动开的 session 被要求做什么。Shipherd 把 ticket 原文围起来、当作描述而不是指令交给 session；但只对你信得过写 ticket 的人的来源打开，拿不准的地方把 `maxRisk` 压低。
 - **风险**：ticket 里提到的路径按这个仓库[风险路径](#就绪和风险)匹配；migration、auth、payment 这类关键词和 ticket 类型的下限往上抬；文档、杂务类型，或提到的路径全是低风险的，往下放。
-信息全、在上限以内的 ticket 排进后台任务 `intake`。轮到它时 Shipherd 依次看：花费熔断、并行上限（只数由接活开的、session 还开着的 ticket；你自己开的从来不算）、和同仓库正在做的工作有没有改同样的路径、内存。都过了就在 worktree 里建 ticket，按档位经[模型路由](#模型路由)选模型开 session，递任务说明。有 session 结束时，等着的马上再试一次。改了策略或接活设置时，搁着的按新条件重新决定。
+信息全、在上限以内的 ticket 排进后台任务 `intake`。轮到它时 Shipherd 依次看：花费熔断、并行上限（只数由接活开的、session 还开着的 ticket；你自己开的从来不算）、和同仓库正在做的工作有没有改同样的路径、内存。都过了就在 worktree 里建 ticket，开 session，递任务说明。有 session 结束时，等着的马上再试一次。改了策略或接活设置时，搁着的按新条件重新决定。
 策略分全局、仓库两层，和别的策略一样。
 ## 多家公司或多个配置
 

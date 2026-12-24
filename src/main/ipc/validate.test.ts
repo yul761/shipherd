@@ -5,7 +5,7 @@ import { convListOptsArg, convQueryArg, convRootArg } from "./validate";
 import { devMessageArg, messageIdArg, reportsPageArg } from "./validate";
 import { TASK_LIMIT } from "../../shared/control";
 import { CONV_LIST_MAX, CONV_QUERY_MAX } from "../../shared/conversation";
-import { commentActionArg, flakyActionArg, loopSetArg, policyScopeArg, boolArg, addRepoArg, CLOSE_RETRY_MAX, closeRetryArg, closeTicketArg, createFeatureArg, createTicketArg, dirArg, featureIdArg, inboxAnswerArg, inboxBehalfArg, inboxIdArg, inboxScopeArg, messageScopeArg, prStagesScopeArg, prUrlArg, linkUrlArg, openShipherdArg, openFeatureArg, openFixArg, clipboardTextArg, factIdArg, repoIdArg, routingActionArg, sessionIdArg, switchModelArg, sessionIdsArg, ticketKeyArg, updateRepoArg, updateTicketArg, versionArg, flowActArg, flowIdArg } from "./validate";
+import { commentActionArg, flakyActionArg, loopSetArg, policyScopeArg, boolArg, addRepoArg, CLOSE_RETRY_MAX, closeRetryArg, closeTicketArg, createFeatureArg, createTicketArg, dirArg, featureIdArg, inboxAnswerArg, inboxBehalfArg, inboxIdArg, inboxScopeArg, messageScopeArg, prStagesScopeArg, prUrlArg, linkUrlArg, openShipherdArg, openFeatureArg, openFixArg, clipboardTextArg, factIdArg, repoIdArg, sessionIdArg, switchModelArg, sessionIdsArg, ticketKeyArg, updateRepoArg, updateTicketArg, versionArg, flowActArg, flowIdArg } from "./validate";
 import { EXTERNAL_LINK_MAX } from "../util/external-link";
 
 describe("memory IPC arguments", () => {
@@ -171,23 +171,8 @@ describe("policy scope arguments", () => {
   });
 });
 
-describe("routingActionArg", () => {
-  it("accepts well-formed actions and rejects the rest", () => {
-    expect(routingActionArg({ op: "discover" })).toEqual({ op: "discover" });
-    const model = { name: "corp-x", tier: "mid", enabled: true, account: "default", priceIn: 3, priceOut: null, note: "" };
-    expect(routingActionArg({ op: "addModel", model })).toEqual({ op: "addModel", model });
-    expect(routingActionArg({ op: "updateModel", name: "corp-x", patch: { enabled: false } })).toEqual({ op: "updateModel", name: "corp-x", patch: { enabled: false } });
-    expect(routingActionArg({ op: "setTaskRoute", route: { task: "comment_classify", tier: "low" } })).toEqual({
-      op: "setTaskRoute", route: { task: "comment_classify", tier: "low", minTier: null, policy: null, critical: null },
-    });
-    expect(routingActionArg({ op: "confirmError", id: 3, category: "usage_limit", accountLevel: true })).toMatchObject({ id: 3 });
-    for (const bad of [
-      null, { op: "nope" }, { op: "addModel", model: { ...model, priceIn: -1 } }, { op: "addModel", model: { ...model, tier: "ultra" } },
-      { op: "setChain", tier: "mid", models: [1] }, { op: "setTaskRoute", route: { task: "bogus" } }, { op: "confirmError", id: 1.5, category: "usage_limit", accountLevel: true },
-      { op: "moveModel", name: "x", delta: 2 }, { op: "addRule", rule: { kind: "eval", pattern: "x", category: null, accountLevel: false, note: "" } },
-    ]) {
-      expect(() => routingActionArg(bad)).toThrow();
-    }
+describe("switchModelArg", () => {
+  it("takes nothing or a model name", () => {
     expect(switchModelArg(undefined)).toBeUndefined();
     expect(switchModelArg("corp-x")).toBe("corp-x");
     expect(() => switchModelArg("bad name!")).toThrow();
@@ -205,8 +190,8 @@ describe("background IPC args (workstream L)", () => {
 
 describe("comment and CI loop arguments", () => {
   it("validates a loop policy change", () => {
-    expect(loopSetArg({ scope: { kind: "repo", slug: "o/r" }, overrides: { "ci.maxReruns": 1, "comments.enabled": true } }))
-      .toEqual({ scope: { kind: "repo", slug: "o/r" }, overrides: { "ci.maxReruns": 1, "comments.enabled": true } });
+    expect(loopSetArg({ scope: { kind: "repo", slug: "o/r" }, overrides: { "ci.maxReruns": 1, "comments.reply": true } }))
+      .toEqual({ scope: { kind: "repo", slug: "o/r" }, overrides: { "ci.maxReruns": 1, "comments.reply": true } });
     expect(() => loopSetArg({ scope: { kind: "global" }, overrides: { "ci.maxReruns": 9 } })).toThrow();
     expect(() => loopSetArg({ scope: { kind: "global" }, overrides: { nope: true } })).toThrow();
     expect(() => loopSetArg({ scope: { kind: "global" }, overrides: { "ci.envPatterns": ["/(/"] } })).toThrow();

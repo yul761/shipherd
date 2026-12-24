@@ -161,7 +161,7 @@ describe("page reads cannot be bypassed (BTL-298 follow-up 7)", () => {
         }
       }
     }
-    expect(seen).toBeGreaterThan(45);
+    expect(seen).toBeGreaterThan(40);
     expect(bad).toEqual([]);
   });
 });

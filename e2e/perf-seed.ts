@@ -91,7 +91,7 @@ export function seedRefreshBench(dbFile: string, root: string, scale: SeedScale 
             { number: openNo, url: `https://github.com/acme/app/pull/${openNo}`, state: "open", review: null },
             { number: mergedNo, url: `https://github.com/acme/app/pull/${mergedNo}`, state: h < scale.handoffsPerTicket / 2 ? "open" : "merged", review: null },
           ],
-          jira: null, followups: [], decisions: [filler(300, "decided")], learnings: [filler(300, "learned")], open_questions: [],
+          jira: null, decisions: [filler(300, "decided")], learnings: [filler(300, "learned")], open_questions: [],
         };
         insHandoff.run(key, head, h % 10 === 0 ? "refresh" : "command", at, JSON.stringify(payload), filler(scale.rawChars, `${key} handoff ${h}`));
       }

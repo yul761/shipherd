@@ -4,7 +4,7 @@ import { execFile } from "node:child_process";
 import type { CoreHost } from "./host";
 import type { RendererHub } from "./renderer-hub";
 import { KeyedSecretBox } from "./keyed-secret-box";
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { existsSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { availableParallelism, cpus, freemem, homedir, hostname, release as osRelease, tmpdir, totalmem, userInfo } from "node:os";
@@ -47,7 +47,6 @@ import { BackgroundRepo } from "../db/background-repo";
 import { readBgSettings } from "../background/bg-settings";
 import { electronIdleSignal } from "../background/idle";
 import { BackgroundQueue } from "../background/queue";
-import { routingQuota } from "../background/routing-quota";
 import { BackgroundScheduler } from "../background/scheduler";
 import type { AutostartState, MergeEvent, NowNotice, NowTarget, NowView } from "../../shared/types";
 import { AvailabilityRepo } from "../db/availability-repo";
@@ -59,8 +58,7 @@ import { probeMcpTools } from "../claude/mcp-probe";
 import { projectMcpApprovalSettings, projectMcpConfigs } from "../claude/project-mcp";
 import { MAILBOX_EVENT, mailboxHookCommand } from "../../shared/mailbox";
 import { headlessEnv } from "../claude/spawn";
-import { openDatabase, peekSetting, schemaVersion, withTransaction } from "../db/database";
-import { FollowupsRepo } from "../db/followups-repo";
+import { openDatabase, peekSetting, schemaVersion } from "../db/database";
 import { HandoffsRepo } from "../db/handoffs-repo";
 import { JobsRepo } from "../db/jobs-repo";
 import { MemorySyncRepo } from "../db/memory-sync-repo";
@@ -157,9 +155,7 @@ import { WebhookStore } from "../notify/webhook-store";
 import { PermissionProfileService } from "../permissions/profile-service";
 import { registerIpc } from "../ipc/register";
 import { prWatchListHandler } from "../ipc/prwatch-handlers";
-import { readFeaturePolicy, readGovernedLayers } from "../settings/feature-policy";
-import { AutomationLevels } from "../automation/levels";
-import { featurePolicyLayers, type FeaturePolicyDeps } from "../ipc/feature-policy-handlers";
+import { readFeaturePolicy } from "../settings/feature-policy";
 import type { EditableSettingKey } from "../../shared/settings";
 import type { LoopPolicyOverrides, LoopScope } from "../../shared/loop-policy";
 import type { StackPolicySetResult } from "../../shared/stacks";
@@ -273,16 +269,10 @@ import { RepoIdentity } from "../util/repo-identity";
 import type { HeadlessExecDeps, UsageReport } from "../handoff/headless-exec";
 import * as git from "../tickets/git";
 import { KeepAwake } from "../keep-awake";
-import { RoutingRepo } from "../db/routing-repo";
-import { ModelDiscovery } from "../routing/discovery";
-import { DISCOVERY_USAGE_WINDOW_MS, MODEL_PROBE_TIMEOUT_MS, probeWithHeadless, readClaudeSettingsModel } from "../routing/probe";
-import { RoutingService } from "../routing/routing-service";
+import { ModelFallback, sessionModelChoice } from "../routing/model-fallback";
 import { SessionModelSwitcher } from "../routing/session-switch";
-import { routingSettings } from "../routing/routing-settings";
-import type { DiscoveryView } from "../../shared/model-routing";
 import { WorkflowRepo } from "../db/workflow-repo";
 import { requestBotReview, requestBotReviewGuarded, reviewCommentCount } from "../workflow/bot-review";
-import { loopWithWorkflow } from "../workflow/overrides";
 import { workflowControl } from "../workflow/workflow-control";
 import { workflowHandlers } from "../workflow/workflow-ipc";
 import { WorkflowService } from "../workflow/workflow-service";
@@ -541,7 +531,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
   const applyLanguage = () => applyLangSetting(settings.get("language"));
   applyLanguage();
   const handoffs = new HandoffsRepo(db);
-  const followups = new FollowupsRepo(db);
   const jobs = new JobsRepo(db);
   const featureHandoffs = new FeatureHandoffsRepo(db);
   // PR 进度的原始事件：PR 监视和 hook 的 skill 事件共用这一个。
@@ -589,7 +578,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     dataDir: paths.statecore,
     tickets,
     handoffs,
-    followups,
     features,
     featureHandoffs,
     epicArchive,
@@ -874,48 +862,22 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     onLimit: (hit: LimitHit, job: string) => availability.report({ ...hit, source: "headless", job, sessionId: null }),
     onSuccess: (startedAt: number) => availability.noteSuccess(startedAt),
   };
-  /** 没走路由的 headless 设置（模型探测用：只用指定的模型、不回报健康）。 */
-  const probeDeps: HeadlessExecDeps = {
-    run: runHeadless, ready: () => healthReady, claude: () => health.claude(), baseEnv: process.env, sessions, now: Date.now, newRunId: randomUUID,
-    signal: headlessAbort.signal, onUsage: recordHeadlessUsage, timeoutMs: MODEL_PROBE_TIMEOUT_MS, log: logger,
-  };
-  const probeModel = (model: string) => probeWithHeadless(probeDeps, model);
-  // 默认模型（BTL-311）：每次现读设置。模型探测不过它（要探的就是指定的那个模型）。
+  // 默认模型（BTL-311）：每次现读设置。
   const capToDefault = (model: string | null): string | null => capModel(model, settings.get("defaultModel"));
-  // 模型路由（3.0）：没有登记任何模型时每个调用点照旧用 2.1.0 的模型。
-  const routingRepo = new RoutingRepo(db);
-  const routing: RoutingService = new RoutingService({
-    repo: routingRepo, usage: usageRepo, settings: () => routingSettings(settings), flags: () => health.claudeFlags(), now: Date.now,
-    probe: probeModel,
-    discovery: { view: (): DiscoveryView | null => discovery.view(), run: (): Promise<void> => discovery.run() },
-    onChange: () => notify(), log: logger,
-  });
-  const discovery: ModelDiscovery = new ModelDiscovery({
-    env: process.env,
-    settingsModel: () => readClaudeSettingsModel(paths.claudeSettings),
-    recentModels: () => usageRepo.modelsSince(Date.now() - DISCOVERY_USAGE_WINDOW_MS),
-    registry: (): string[] => routing.config().registry.map((m) => m.name),
-    probe: probeModel,
-    onResult: (name, from, r) => {
-      // 登记了却不存在 / 在限额里的：记到健康状态，路由跳过它。
-      if (from !== "registry") return;
-      if (r.ok) routing.health.probeResult(name, { ok: true });
-      else if (r.hit) routing.onLimit(name, r.hit, { task: "model_probe", accountLevel: false });
-    },
-    now: Date.now, onChange: () => notify(), log: logger,
-  });
+  // 撞限换模型（BTL-312）：哪些模型正在限额里只记在内存里。
+  const fallback = new ModelFallback(Date.now);
+  const modelFlag = () => health.claudeFlags().model;
   /** 卡住判断和「需要你」判断共用的 headless 设置。 */
   const judgeDeps: HeadlessExecDeps = {
     run: runHeadless, ready: () => healthReady, claude: () => health.claude(), baseEnv: process.env, sessions, now: Date.now, newRunId: randomUUID,
-    signal: headlessAbort.signal, onUsage: recordHeadlessUsage, ...availabilityHooks, routing, capModel: capToDefault, log: logger,
+    signal: headlessAbort.signal, onUsage: recordHeadlessUsage, ...availabilityHooks, modelFlag, capModel: capToDefault, log: logger,
   };
-  // 后台调度（工作流 L，设计 addendum 第 3 节）：交互 session 优先；后台任务按优先级、时段（空闲 / 这些小时）、额度跑。
+  // 后台调度（工作流 L，设计 addendum 第 3 节）：交互 session 优先；后台任务按优先级、时段（空闲 / 这些小时）跑。
   const idleSignal = electronIdleSignal(powerMonitor, process.platform);
   const bgScheduler = new BackgroundScheduler({
     settings: () => readBgSettings(settings),
     setSetting: (key, value) => settings.set(key, value),
     idle: idleSignal,
-    quota: () => routingQuota(routing),
     now: Date.now,
     onEvent: (kind, r) => logger(`background: ${kind} ${r.kind}${r.reason ? ` (${r.reason})` : ""}`),
     log: logger,
@@ -934,38 +896,11 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
   });
   const productsRepo = new ProductsRepo(db);
   const registerRepos = () => registerKnownRepos({ db, products: productsRepo, identity: repoIdentity, now: Date.now });
-  // 自动化档位（BTL-247）：全局档位套用时写受管开关；epic 自己选了档位时盖在原来的开关上。
-  // 三族策略和「设置变了以后该跑的」在后面才建好，先占位，registerIpc 之前接上（只有选档位时才用到）。
-  const automationHooks: { policy: Pick<FeaturePolicyDeps, "globalLayer" | "writeLayer"> | null; settingChanged: (key: EditableSettingKey) => void } = {
-    policy: null,
-    settingChanged: () => {},
-  };
-  const automation = new AutomationLevels({
-    setting: (k) => settings.get(k),
-    writeSetting: (k, v) => {
-      settings.set(k, v);
-      automationHooks.settingChanged(k);
-    },
-    globalLayer: (f) => {
-      if (!automationHooks.policy) throw new Error("automation: policies are not ready");
-      return automationHooks.policy.globalLayer(f);
-    },
-    writeLayer: (f, l) => {
-      if (!automationHooks.policy) throw new Error("automation: policies are not ready");
-      automationHooks.policy.writeLayer(f, l);
-    },
-    layers: () => readGovernedLayers(db, (id) => productsRepo.product(id)?.name ?? null),
-    featureLevel: (id) => features.automationLevel(id),
-    ticketFeature: (k) => tickets.get(k)?.featureId ?? null,
-    log: logger,
-  });
   // 对外动作（契约 4.8，ws-b）：开关和审计的框架；接入的 workstream 用 externalActions.attempt（现在是导出成 lint 的推送分支和开 PR）。
   const externalAudit = new ExternalAuditRepo(db);
   const externalActions = new ExternalActions({
     repo: externalAudit,
     setting: (key) => settings.get(key),
-    // epic 自己选了档位：受管的对外开关按那一档（BTL-247）；其他照旧看全局设置。
-    layered: (key, scope) => automation.external(key, scope.ticketKey),
     now: Date.now,
     cutoff: (now) => auditCutoff(now, auditRetentionDays(settings)),
     log: logger,
@@ -995,8 +930,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
   });
   // 工作流程（BTL-273）在后面才建好：评论闭环的策略在这之前就要定义，用到时才读它。
   const workflowHooks: { service: WorkflowService | null } = { service: null };
-  /** 这个 ticket 生效的流程；没有、读坏了都是 null（按原来的开关）。 */
-  const workflowOf = (ticketKey?: string | null) => workflowHooks.service?.workflowFor(ticketKey) ?? null;
   const repoIdentity = new RepoIdentity();
   // 带 hash 的 session 说明文件内容一变就多一份，启动时清掉 30 天没用过的。
   pruneSessionGuides(paths.mcp, Date.now());
@@ -1077,7 +1010,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
         const head = sessions.head(id);
         // 对话记录里没读到模型时，按它实际跑的算：库里存的是当初要的，可能被默认模型压下来了。
         const ran = transcriptModel ?? (head ? sessionService.modelFor(head) : null);
-        routing.onSessionLimit(switcher.hitModel(id, hit.message, ran), hit, account);
+        fallback.onSessionLimit(switcher.hitModel(id, hit.message, ran), hit, account);
         // 复盘之类的后台 session 重开不了，不换。
         if (!head || !(head.shipherd || head.ticketKey || head.featureId !== null)) return;
         void switcher.noteLimit(id, hit, at, ran)
@@ -1107,7 +1040,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
   /** 这个 session 有 transcript（SessionService 判断能不能 --resume）。 */
   const transcriptExists = (id: string): boolean => transcriptLocator.state(id) !== "absent";
   const sessionService = new SessionService({
-    knownModel: routing.registered,
     actualModel: (id) => activityMonitor.get(id)?.model ?? null,
     tickets, sessions, settings, ticketService, pty, blocks,
     activity: (id) => activityMonitor.get(id),
@@ -1159,7 +1091,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
       if (h?.userEndedAt != null) sessions.setUserEnded(h.id, null);
       resumer?.opened(termId);
       // 工作流程（BTL-273）：之前没有 session 收提醒的，现在有了。
-      if (h?.ticketKey && workflowHooks.service?.anyWorkflow()) void workflowHooks.service.evaluate(h.ticketKey);
+      if (h?.ticketKey) void workflowHooks.service?.evaluate(h.ticketKey);
       // epic 总控打开了：没有总控时绿了的 PR 现在告诉它（BTL-282；送过的按库里的记录不重送）。
       else if (h && h.ticketKey === null && h.featureId !== null && h.fixesSession === null && workflowHooks.service) {
         for (const t of tickets.list()) if (t.featureId === h.featureId && !ticketFinished(t)) void workflowHooks.service.evaluate(t.key);
@@ -1172,7 +1104,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     },
     log: logger,
   });
-  // 交互 session 撞限后「换下一档继续」（3.0 模型路由）：按 session 的种类用 --resume 重新打开。
+  // 交互 session 撞限后「换下一个模型继续」（BTL-312）：按 session 的种类用 --resume 重新打开。
   const switcher = new SessionModelSwitcher({
     head: (id) => sessions.head(id),
     setModel: (id, model, byUser) => sessions.setModel(id, model, byUser),
@@ -1185,14 +1117,11 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
       if (h.featureId !== null) return sessionService.openFeature({ featureId: h.featureId, sessionId: h.id });
       return Promise.resolve({ ok: false, reason: "no_session" } as const);
     },
-    // 没记模型的 session 跑的是默认模型，下一档从它往下找。
-    nextModel: (m) => nextUnderDefault(m, (x) => routing.nextModel(x), settings.get("defaultModel")),
-    autoSwitch: () => routing.autoSwitch(),
+    // 没记模型的 session 跑的是默认模型，下一个模型从它往下找。
+    nextModel: (m) => nextUnderDefault(m, (x) => fallback.nextModel(x), settings.get("defaultModel")),
+    autoSwitch: () => settings.get("routingAutoSwitch") === "1",
     now: Date.now, onChange: () => notify(), log: logger,
-    onSwitched: (id, from, to) => {
-      routing.event("session_switch", { model: from, toModel: to, detail: id });
-      limits.resolved(id);
-    },
+    onSwitched: (id) => limits.resolved(id),
     continueWork: (termId, from, to) => {
       submitTask(termId, M().limit.carryOn(from, to)).catch((e: unknown) => logger("routing: asking the switched session to carry on failed", e));
     },
@@ -1264,7 +1193,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
   }
   const ingest = (input: IngestInput) => {
     const r = ingestHandoff(
-      { db, tickets, handoffs, followups, now: Date.now, newFollowupId: () => `f_${randomBytes(4).toString("hex")}`, linkPrs: (k, prs) => void prLinker.linkHandoffPrs(k, prs), linkedOpen, givenUpPrs, shipherdClosedPrs, foreignPr },
+      { db, tickets, handoffs, now: Date.now, linkPrs: (k, prs) => void prLinker.linkHandoffPrs(k, prs), linkedOpen, givenUpPrs, shipherdClosedPrs, foreignPr },
       input,
     );
     // 设计文档 5.4：入库后同步写入 StateCore（异步，失败只记日志）。
@@ -1284,7 +1213,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
   /** 一个 session 存下的累计花费（BTL-239）：handoff、feature 汇总都是从开发 session 分出来的，记 T1 − 它。 */
   const costBase = (id: string) => transcriptCostBase(paths.claudeProjects, id);
   const runner = new HandoffRunner({
-    tickets, sessions, handoffs, followups, settings, ingest,
+    tickets, sessions, handoffs, settings, ingest,
     // ticketPrs 在后面才建；早间刷新时早就有了。
     ticketPrs: { byTicket: (key) => ticketPrs.byTicket(key) },
     dirs: (t) => ticketService.headlessDirs(t),
@@ -1299,7 +1228,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     signal: headlessAbort.signal,
     onUsage: recordHeadlessUsage,
     ...availabilityHooks,
-    routing,
+    modelFlag,
     capModel: capToDefault,
     costBase,
     log: logger,
@@ -1330,7 +1259,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     signal: headlessAbort.signal,
     onUsage: recordHeadlessUsage,
     ...availabilityHooks,
-    routing,
+    modelFlag,
     capModel: capToDefault,
     costBase,
     log: logger,
@@ -1966,8 +1895,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
   };
   // 评论闭环和 CI 分类（工作流 I）：三层策略（契约 4.2），模型经路由（comment_classify / ci_classify），对外动作过 4.8 的开关。
   const loopPolicies = new LoopPolicies({ db, products: { productsOf: (slug) => productsRepo.productsOf(slug), product: (id) => productsRepo.product(id) }, now: Date.now });
-  /** 仓库的三层策略；给了 ticket 且它所在 epic 自己选了自动化档位时，受管的键按那一档（BTL-247）。 */
-  const loopPolicyFor = (slug: string | null, ticketKey?: string | null) => loopWithWorkflow(workflowOf(ticketKey), automation.loop(loopPolicies.forSlug(slug), ticketKey));
+  const loopPolicyFor = (slug: string | null) => loopPolicies.forSlug(slug);
   const ciTriageRepo = new CiTriageRepo(db);
   const commentItems = new CommentItemsRepo(db);
   const loopStats = new LoopStats({ comments: commentItems, triage: ciTriageRepo });
@@ -2067,11 +1995,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
   const stackService = new StackService({
     repo: new StacksRepo(db, Date.now),
     policy: stackPolicy,
-    // 自动化档位（BTL-247）：栈里各层 ticket 所在 epic 自己选的档位盖在三层策略上；「半自动」epic 的仓库也做栈检测。
-    overlay: (base, keys) => automation.stack(base, keys),
-    autoRebaseRepos: () => [
-      ...new Set(tickets.list().filter((t) => stackTicketLive(t) && automation.overrideForTicket(t.key) === "semi").flatMap((t) => t.repos.map((r) => r.repoPath))),
-    ],
     external: externalActions,
     // 工作流程（BTL-273）：自动开栈底的 PR 不经过 hook，照样用 hook 的判断（工作流程服务在下面才建好）。
     workflowGate: async (i) => (await workflowHooks.service?.prOpenMode(i)) ?? { mode: "open" as const },
@@ -2149,7 +2072,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     policy: prPolicyFor,
     openCommentItems: (prId) => {
       const pr = ticketPrs.get(prId);
-      if (!pr || !loopPolicyFor(pr.slug, pr.ticketKey)["comments.enabled"]) return null;
+      if (!pr) return null;
       return commentItems.byPr(prId).filter((c) => c.state === "pending" || c.state === "review" || c.state === "queued" || c.state === "delivered").length;
     },
     waitingOnGate: (pr) =>
@@ -2177,7 +2100,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     slugOf: (path) => repoIdentity.slugOf(path),
     prs: ticketPrs,
     stages: prStages,
-    level: (key) => automation.levelForTicket(key),
     mailbox: { send: (x) => mailbox.send({ ...x, body: sanitizeTask(x.body) }), withdraw: (ref) => mailbox.withdraw(ref) },
     // 和 CI 结论、评论同一个收件人判断（分支的主人、ticket 分支上的 session、休眠的）：ticket 的每个仓库依次看。
     recipient: (key) => {
@@ -2216,12 +2138,9 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
   });
   workflowHooks.service = workflow;
   workflow.recoverInterrupted();
-  // 启动时把有流程的进行中 ticket 过一遍：上次关着时 PR、CI 变了的补上进度；提醒按库里记的那条，不重复送。
+  // 启动时把进行中的 ticket 过一遍：上次关着时 PR、CI 变了的补上进度；提醒按库里记的那条，不重复送。
   void workflow.evaluateAll();
-  /**
-   * PR 读到了、合并了：ticket 重新判断一次（只读库；串行，提醒按库里记的那条去重）。
-   * 没设流程的也要判断：CI 绿了要告诉 epic 总控可以合（BTL-282）。
-   */
+  /** PR 读到了、合并了：ticket 重新判断一次（只读库；串行，提醒按库里记的那条去重）。 */
   const workflowSoon = (key: string | null | undefined): void => {
     if (key) void workflow.evaluate(key);
   };
@@ -2264,11 +2183,11 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
       if (!base?.payload) return;
       const next = prHandoff(key, ticketPrs.byTicket(key), { id: base.id, createdAt: base.createdAt, status: base.payload.status, prs: base.payload.prs, blockers: base.payload.blockers });
       if (!next) return;
-      // 和早间刷新一样：done_today、followups、decisions、learnings 清空，免得重复计算、重复写进记忆。
+      // 和早间刷新一样：done_today、decisions、learnings 清空，免得重复计算、重复写进记忆。
       ingest({
         ticketKey: key, sessionId: null, trigger: "refresh",
         payload: {
-          ...base.payload, status: next.status, done_today: [], followups: [], decisions: [], learnings: [], prs: next.prs,
+          ...base.payload, status: next.status, done_today: [], decisions: [], learnings: [], prs: next.prs,
           ...(next.clearBlockers && { blockers: [] }),
         },
         rawText: null, sourceRef: next.sourceRef,
@@ -2283,8 +2202,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
       // PR 之前交的证据（当时还没有 PR）挂到它上面。
       for (const r of rows) if (r.headSha && r.headBranch) evidenceRepo.attachPr(r.id, { repoSlug: r.slug, branch: r.headBranch, headSha: r.headSha });
       void assessment.observe(rows, pr).catch((e: unknown) => logger("assess: observing a PR failed", e));
-      // 没设流程的 ticket 只在 PR 行变了时才判断（prRead），每一轮的空闲读不重算、不写库。
-      for (const key of new Set(rows.map((r) => r.ticketKey))) if (key) void workflow.prRead(key);
+      for (const key of new Set(rows.map((r) => r.ticketKey))) workflowSoon(key);
       return commentLoop.observe(rows, pr, where);
     },
     onHumanComment: (ticketKey, prNumber, count) => {
@@ -2756,7 +2674,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     withLimitNotices(limits.card(), switcher.switches(), (id) => limits.session(id), collectNotices({
       built: buildNotices({
         availability: availability.view(),
-        routing: routing.attention(),
         sharedMcpError: sharedMcpOn(settings) && mcpHub.status().state === "failed" ? mcpHub.status().error : null,
       }),
       ci: ciNotices(ciDelivery.undelivered(), (key) => tickets.get(key)?.title ?? null),
@@ -2865,7 +2782,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
       workflow: (key) => workflow.summary(key),
     }),
   });
-  // 设置变了以后该跑的：设置页保存、套用自动化档位预设都走这里（BTL-247 抽出来给档位用）。
+  // 设置变了以后该跑的：设置页保存走这里。
   const onSettingChanged = (key: EditableSettingKey): void => {
     // 后台调度的设置（工作流 L）：马上按新的时段、空闲、额度重算，该让路的让路。
     if (key.startsWith("bg")) bgScheduler.tick();
@@ -2879,15 +2796,13 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
       notify();
     }
   };
-  automationHooks.settingChanged = onSettingChanged;
-  // 两族策略的读写入口：设置 › 自动化的开关、套用档位预设、register 的 loop / stacks 用同一份。
+  // 两族策略的读写入口：设置 › 自动化的开关、register 的 loop / stacks 用同一份。
   const loopPolicyIo = {
     policyView: (scope: LoopScope) => loopPolicies.view(scope),
     policySet: (scope: LoopScope, overrides: LoopPolicyOverrides) => loopPolicies.setLayer(scope, overrides),
   };
   const stackPolicyIo = {
-    // BTL-278：被 epic 档位盖过的栈在设置页说出来
-    policyView: (scope: PolicyScope) => ({ ...stackPolicy.view(scope), epic: stackService.epicNote(scope) }),
+    policyView: (scope: PolicyScope) => stackPolicy.view(scope),
     policySet: (scope: PolicyScope, overrides: Record<string, unknown>): StackPolicySetResult => {
       try {
         stackPolicy.setLayer(scope, overrides);
@@ -2898,7 +2813,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
       }
     },
   };
-  automationHooks.policy = featurePolicyLayers({ loop: loopPolicyIo, stacks: stackPolicyIo });
   const keepAwakeSwitch = keepAwake;
   // 「发送反馈」（BTL-254）：链接只开 github.com/yul761/shipherd；诊断脱敏后先给用户看，确认了再存进下载目录。
   const feedback = new FeedbackService({
@@ -2941,8 +2855,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
   });
   // 关 ticket（BTL-270）：界面（IPC）和两级总控（close_ticket 等）共用这一份依赖。
   const ticketCloseDeps: TicketCloseDeps = {
-    tickets, followups,
-    transaction: (fn) => withTransaction(db, fn),
+    tickets,
     // 哪些开着的 PR 能关、怎么关、怎么结束 session：tickets/ticket-close-wiring.ts（单独测）。
     ...closeWiring({
       tickets, ticketPrs, branchOwners, ghDir: prGhDir, slugOf: (path) => repoIdentity.slugOfAsync(path), defaultBranch: (repo) => git.defaultBranch(repo), prHead, prClose, external: externalActions,
@@ -2967,7 +2880,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
         .map((s) => ({ id: s.id, termId: sessionService.termIdOf(s.id), hibernated: isHibernated(s.id) }))
         .filter((s) => s.termId !== null || s.hibernated),
     rederive: (key) => {
-      rederiveTicketStatus({ tickets, handoffs, followups, now: Date.now, linkedOpen, givenUpPrs, shipherdClosedPrs, foreignPr }, key);
+      rederiveTicketStatus({ tickets, handoffs, now: Date.now, linkedOpen, givenUpPrs, shipherdClosedPrs, foreignPr }, key);
       void memory.syncTicket(key);
     },
     // 总控、路由发起的不强制读放弃了的、认定不存在的 PR（BTL-261），用户发起的才强制；等决定的 ticket 连关掉的也读一次。
@@ -3107,7 +3020,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     },
     recheckCleanup: (key) => cleanupIfMerged(cleanupDeps, handoffs, key),
     autostart,
-    tickets, ticketService, featureService, sessionService, activity: activityMonitor, pty, health, followups, handoffs, settings, runner, featureRunner, scheduler, jobs, gateRepo,
+    tickets, ticketService, featureService, sessionService, activity: activityMonitor, pty, health, handoffs, settings, runner, featureRunner, scheduler, jobs, gateRepo,
     memory,
     messages: (scope) => mailbox.views(scope, sessions.listShipherd().map((x) => x.id)),
     deliverNow: (id) => mailbox.deliverNow(id),
@@ -3156,7 +3069,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
       },
     },
     availability,
-    routing,
     // 点了知道了：那张卡片里也去掉。
     switcher: { switch: (id, model) => switcher.switch(id, model), views: () => switcher.views(), dismiss: (id) => { switcher.dismiss(id); limits.resolved(id); } },
     background: {
@@ -3198,11 +3110,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     // 进视图缓存（BTL-275）：每种 notify 都作废它（view-scopes.ts），只省掉同一批变化之间重复的 now:view。
     nowView: currentNow,
     dailyBrief: (day) => dailyBriefs!.view(day),
-    rederive: (key) => {
-      rederiveTicketStatus({ tickets, handoffs, followups, now: Date.now, linkedOpen, givenUpPrs, shipherdClosedPrs, foreignPr }, key);
-      // followup 完成 / 忽略 / 恢复：StateCore 里对应的条目跟着 forget / 重写。
-      void memory.syncTicket(key);
-    },
     detectTrackerTools,
     featurePolicy: () => readFeaturePolicy(db, (id) => productsRepo.product(id)?.name ?? null),
     workflow: workflowHandlers({
@@ -3211,14 +3118,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
       features, tickets,
       slugOf: (path) => repoIdentity.slugOf(path),
     }),
-    automation: {
-      state: () => automation.state(),
-      apply: (level) => automation.apply(level),
-      // epic 档位改了（在跑的 session 的说明要下次打开才换）。
-      setFeatureLevel: (id, level) => {
-        features.setAutomationLevel(id, level);
-      },
-    },
     router: hub,
     now: Date.now,
     notify,
@@ -3348,11 +3247,11 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
       submit: submitTask,
       memoryEnabled: () => memoryOn(settings),
       ticketPattern: () => settings.get("ticketPattern"),
-      sessionModel: (m) => routing.sessionModel(m),
+      sessionModel: (m) => sessionModelChoice(m, health.claudeFlags().model),
       capModel: capToDefault,
       admission,
       stacks: new StackControl({ service: stackService, tickets: () => tickets.list(), features }),
-      ticketOps: new TicketControl({ tickets, followups, ...ticketClose, rederive: ticketCloseDeps.rederive, notify: ticketCloseDeps.notify, now: Date.now, log: logger }),
+      ticketOps: new TicketControl({ tickets, ...ticketClose, notify: ticketCloseDeps.notify, now: Date.now, log: logger }),
       log: logger,
     }),
     log: logger,
@@ -3488,7 +3387,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     if (stacksTimer) clearInterval(stacksTimer);
     availability.dispose();
     notifier?.dispose();
-    routing.dispose();
     clearTimeout(renameScan);
     clearInterval(renameVerify);
     if (hookDiscoveryTimer) clearTimeout(hookDiscoveryTimer);

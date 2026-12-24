@@ -11,9 +11,7 @@ import { FLOW_DAY_MS, FLOW_NOTE_SUFFIX_MAX, FLOW_SOURCE_NAME_LIMIT, FLOW_TEXT_LI
 import { NOTE_BODY_LIMIT, plainNoteBody } from "../../shared/memory";
 import { ConvRepo } from "../db/conv-repo";
 import { InfoflowRepo } from "../db/infoflow-repo";
-import { FollowupsRepo } from "../db/followups-repo";
 import { TicketsRepo } from "../db/tickets-repo";
-import { withTransaction } from "../db/database";
 import { insertTicket, memDb } from "../test-utils";
 import { closePreview, closeTicket, reopenTicket, retryClose, type ClosablePr, type OpenPrs, type TicketCloseDeps } from "../tickets/ticket-close";
 import type { ActionWorld, CloseStep, TicketActions } from "./actions";
@@ -81,7 +79,7 @@ function setup(
   const closedPrs = new Set<string>();
   const closeDeps: TicketCloseDeps | null = o.realClose
     ? {
-        tickets, followups: new FollowupsRepo(db), transaction: (fn) => withTransaction(db, fn),
+        tickets,
         openPrs: async () => ({ closable: o.realClose!.prs.filter((p) => !closedPrs.has(p.url)), unclosable: o.realClose!.unclosable ?? [] }),
         closePr: async (pr, reason, x) => {
           const r = await o.realClose!.closePr(pr, reason, x);

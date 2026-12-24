@@ -1,5 +1,4 @@
 import type { FlowLeftovers } from "./infoflow";
-import type { AutomationLevel } from "./automation";
 import type { CommentsWaiting } from "./loop";
 import type { StackNoticeInfo } from "./stacks";
 import type { MemorySnapshot, SessionMemory } from "./mem-usage";
@@ -12,10 +11,10 @@ import type { PrMergeable, PrMergeState, PrReviewer, PrReviewRequest } from "./p
  * done 是做完了；closed 是不做了（需求变了、PR 关掉了，只能手动设，见 closeTicket）；
  * needs_decision 是自动的：PR 全都关了没合、也没有开着的，等人决定重开、另开还是关掉（BTL-270）。
  */
-export const TICKET_STATUSES = ["active", "in_review", "blocked", "merged_pending_followup", "done", "needs_decision", "closed"] as const;
+export const TICKET_STATUSES = ["active", "in_review", "blocked", "done", "needs_decision", "closed"] as const;
 export type TicketStatus = (typeof TICKET_STATUSES)[number];
 /** 手动能设的状态：needs_decision 只由 PR 推出来，手动设没有意义。 */
-export const MANUAL_TICKET_STATUSES = ["active", "in_review", "blocked", "merged_pending_followup", "done", "closed"] as const satisfies readonly TicketStatus[];
+export const MANUAL_TICKET_STATUSES = ["active", "in_review", "blocked", "done", "closed"] as const satisfies readonly TicketStatus[];
 export type ManualTicketStatus = (typeof MANUAL_TICKET_STATUSES)[number];
 /** 谁关的 ticket：用户在界面上、总控（close_ticket）、还是信息路由（BTL-272）。 */
 export const TICKET_CLOSE_SOURCES = ["user", "coordinator", "routing"] as const;
@@ -100,8 +99,6 @@ export interface Feature {
   archivedAt: number | null;
   /** 规划（null：没有）：以前 epic session 建 feature 时给的，和旧 epic 的规划（BTL-246 迁移并进来）。 */
   brief: string | null;
-  /** 自动化档位（BTL-247）：这个 epic 自己选的；null = 跟随全局。 */
-  automationLevel: AutomationLevel | null;
 }
 
 export type FeatureStatus = "stuck" | "waiting" | "not_started" | "active" | "archived";
@@ -179,7 +176,7 @@ export interface Session {
   featureId: number | null;
   /** 修复 session：为了解决哪个卡住的 session 开的（null：不是修复 session）。 */
   fixesSession: string | null;
-  /** 开出来时用的模型（别名或模型路由里的名字；换模型后是新的那个）；null：没指定，恢复时也不传 --model。 */
+  /** 开出来时用的模型（别名或完整模型名；换模型后是新的那个）；null：没指定，恢复时也不传 --model。 */
   model: string | null;
   /** model 是用户自己选的（/model、换模型）：默认模型的上限不压它（BTL-311）。缺省 false。 */
   modelByUser?: boolean;
@@ -395,36 +392,6 @@ export const FINISHED_STATUSES: readonly TicketStatus[] = ["done", "closed"];
 /** ticket 已经完成：归档了，或者实际状态（手动改的优先）在 FINISHED_STATUSES 里。 */
 export const ticketFinished = (t: Pick<Ticket, "status" | "statusManual" | "archivedAt">): boolean =>
   t.archivedAt !== null || FINISHED_STATUSES.includes(effectiveStatus(t));
-
-export const FOLLOWUP_KINDS = ["config", "flag", "deploy", "doc", "other"] as const;
-export type FollowupKind = (typeof FOLLOWUP_KINDS)[number];
-export const FOLLOWUP_TRIGGERS = ["after_merge", "after_deploy", "on_date", "none"] as const;
-export type FollowupTrigger = (typeof FOLLOWUP_TRIGGERS)[number];
-
-export const FOLLOWUP_STATUSES = ["open", "done", "snoozed", "ignored"] as const;
-export type FollowupStatus = (typeof FOLLOWUP_STATUSES)[number];
-export type FollowupSource = "jira" | "session" | "manual";
-
-export interface Followup {
-  id: string;
-  ticketKey: string;
-  kind: FollowupKind;
-  description: string;
-  trigger: FollowupTrigger;
-  /** YYYY-MM-DD，只有 trigger 为 on_date 时有值。 */
-  dueDate: string | null;
-  status: FollowupStatus;
-  /** YYYY-MM-DD；推迟到这一天（含）重新出现。 */
-  snoozedUntil: string | null;
-  source: FollowupSource;
-  createdAt: number;
-  doneAt: number | null;
-  /** 总控或用户处理（完成、忽略）时写的原因（BTL-270 resolve_followup / close_ticket）。 */
-  resolvedReason?: string | null;
-  resolvedSource?: TicketCloseSource | null;
-  /** 关 ticket 时顺手忽略的：重新打开时还原成忽略前的状态。 */
-  ignoredByClose?: boolean;
-}
 
 export type HandoffTrigger = "nightly" | "manual" | "command" | "refresh";
 
@@ -709,8 +676,6 @@ export type NowNotice =
   /** 终端停在权限确认上（第 1 层的 you/shipherd 用）。 */
   /** startup：等的是启动对话框（信任文件夹、新的 MCP server），不是权限确认（BTL-262 审查）。 */
   | { kind: "approval"; target: NowTarget; title: string | null; startup?: boolean }
-  /** 模型路由（3.0）：有模型撞限或不可用，或最近一小时有任务降级。只在配置了路由时出现。 */
-  | { kind: "routing"; limited: string[]; fallbacks: number }
   /** CI 结论超过半小时没递出去（工作流 W）：可以重发、打开 ticket。 */
   | { kind: "ci_undelivered"; ci: CiUndelivered; target: NowTarget; title: string | null }
   /** 评论闭环（工作流 I）：有评论等你看分类，或该送进 session 的评论超过 30 分钟没送出去。每个 PR 一条。 */

@@ -41,7 +41,7 @@ function errorOf(r: { stderr: string; spawnError?: string | null; timedOut?: boo
   return firstLine(r.stderr) || (r.spawnError ? `gh failed (${r.spawnError})` : "gh failed");
 }
 
-/** 给 session 自己跑的命令（手动档，或 Shipherd 请失败时）。 */
+/** 给 session 自己跑的命令（「请 bot review」开关关着，或 Shipherd 请失败时）。 */
 export function botReviewCommands(slug: string, number: number, bot: ReviewBot): string[] {
   const { path, host } = apiParts(slug);
   const h = host.length ? ` ${host.join(" ")}` : "";

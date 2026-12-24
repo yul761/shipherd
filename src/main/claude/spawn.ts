@@ -1,6 +1,7 @@
 import { HEADLESS_SESSION_PREFIX } from "../../shared/hook-envelope";
 import { dirFromEnv } from "../paths";
 import { pathKey } from "../util/env";
+import { isModelName } from "../../shared/model-routing";
 import { isCmdShim } from "./launch";
 import { envValue, LEGACY_SESSION_VARS } from "../../shared/legacy-env";
 
@@ -9,16 +10,12 @@ export interface SpawnSpec {
   args: string[];
 }
 
-/** session 的模型：别名（opus、sonnet、haiku、fable）或模型路由里登记的名字。 */
+/** session 的模型：别名（opus、sonnet、haiku、fable）或完整模型名。 */
 export type SessionModel = string;
 
-const ALIASES: ReadonlySet<string> = new Set(["opus", "sonnet", "haiku", "fable"]);
-
-/** 记下的模型：别名，或者 known 认得的名字（模型路由里登记的）；别的值（老数据、手改）当没记。 */
-export function storedModel(s: { model: string | null }, known?: (model: string) => boolean): SessionModel | null {
-  const m = s.model;
-  if (!m) return null;
-  return ALIASES.has(m) || known?.(m) ? m : null;
+/** 记下的模型，原样传给 --model；不像模型名的值（手改过的库）当没记。 */
+export function storedModel(s: { model: string | null }): SessionModel | null {
+  return isModelName(s.model) ? s.model : null;
 }
 
 /** 子代理默认用 sonnet，省 token；用户环境里已有的值优先。 */

@@ -5,7 +5,7 @@ import type { Session } from "../../shared/types";
 import { closeStep, infoflowLookups, infoflowTicketActions, type InfoflowLookupDeps } from "./wiring";
 
 const closed = (over: Partial<Extract<CloseResult, { ok: true }>> = {}): Extract<CloseResult, { ok: true }> => ({
-  ok: true, ticket: "BTL-12", ignoredFollowups: 0, closedPrs: [], prErrors: [], endedSessions: [], sessionErrors: [], reopenedMeanwhile: false, ...over,
+  ok: true, ticket: "BTL-12", closedPrs: [], prErrors: [], endedSessions: [], sessionErrors: [], reopenedMeanwhile: false, ...over,
 });
 
 function actions(retryResult: RetryCloseResult) {

@@ -1,14 +1,12 @@
-import { isModelName, isTier } from "../../shared/model-routing";
+import { isModelName } from "../../shared/model-routing";
 import { renderBranch } from "../../shared/branch";
 import { LANG_SETTINGS } from "../../shared/i18n";
 import { isAbsolute } from "node:path";
 import vm from "node:vm";
-import { isAutomationLevel } from "../../shared/automation";
 import type { EditableSettingKey } from "../../shared/settings";
 import { SETTING_DEFAULTS, type SettingsRepo } from "../db/settings-repo";
 import { M } from "../strings";
 import { NOTIFY_EVENTS, NOTIFY_FORMATS } from "../../shared/interrupts";
-import { normalizeRoutingSetting, RoutingSettingError } from "../routing/routing-settings";
 import { BgSettingError, normalizeBgSetting } from "../background/bg-settings";
 
 export class SettingError extends Error {
@@ -280,11 +278,6 @@ export function normalizeSetting(key: EditableSettingKey, value: string): string
     case "interruptSelfServe":
     case "notifyDetails":
       return normalizeFlag(value);
-    case "automationLevel": {
-      const t = value.trim();
-      if (!isAutomationLevel(t)) throw new SettingError(M().automationLevel);
-      return t;
-    }
     case "notifyFormat": {
       const t = value.trim();
       if (!(NOTIFY_FORMATS as readonly string[]).includes(t)) throw new SettingError(M().interrupts.notifyFormat);
@@ -317,8 +310,8 @@ export function normalizeSetting(key: EditableSettingKey, value: string): string
       const lower = t.toLowerCase();
       if (!t) return "";
       if (["opus", "sonnet", "haiku", "fable"].includes(lower)) return lower;
-      // high / mid / low 是路由的档位，claude --model 不认。
-      if (isModelName(t) && !isTier(lower)) return t;
+      // high / mid / low 是删掉的档位词，claude --model 不认。
+      if (isModelName(t) && !["high", "mid", "low"].includes(lower)) return t;
       throw new SettingError(M().badDefaultModel);
     }
     case "refreshThresholdTokens": {
@@ -365,24 +358,12 @@ export function normalizeSetting(key: EditableSettingKey, value: string): string
       if (!(LANG_SETTINGS as readonly string[]).includes(t)) throw new SettingError(M().language);
       return t;
     }
-    case "routingQuotas":
-    case "routingThresholds":
-    case "routingPeriodStartDay":
-    case "routingEffort":
-    case "routingMaxConcurrent":
     case "routingAutoSwitch":
-      try {
-        return normalizeRoutingSetting(key, value);
-      } catch (e) {
-        if (e instanceof RoutingSettingError) throw new SettingError(e.message);
-        throw e;
-      }
+      return value.trim() === "1" ? "1" : "0";
     case "bgWindow":
     case "bgHours":
     case "bgIdleMinutes":
     case "bgYield":
-    case "bgQuotaOrder":
-    case "bgPlentifulPercent":
     case "bgKinds":
       try {
         return normalizeBgSetting(key, value);

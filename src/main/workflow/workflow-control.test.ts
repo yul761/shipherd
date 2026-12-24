@@ -32,7 +32,6 @@ function setup() {
     slugOf: () => "o/a",
     prs: { byTicket: () => [] },
     stages: { forTicket: () => [] },
-    level: () => "semi",
     mailbox: { send: () => {}, withdraw: () => false },
     recipient: () => null,
     coordinator: () => null,
@@ -65,7 +64,7 @@ describe("workflow tools", () => {
     const r = value(t.ctl.coordinator({ op: "set_workflow", steps: ["implement", "self_review", "open_pr", "ci_green", { id: "merge", mergeBy: "coordinator" }] }, { featureId: 4 }));
     expect(r).toMatchObject({ scope: "epic:4.3.0", changed: true, note: expect.stringContaining("设好了") });
     expect(t.service.effective("A-1")?.scope).toEqual({ kind: "feature", featureId: 4 });
-    expect(t.service.effective("B-1")).toBeNull();
+    expect(t.service.effective("B-1")?.scope).toEqual({ kind: "default" });
     const g = value(t.ctl.coordinator({ op: "get_workflow" }, { featureId: 4 }));
     expect(g).toMatchObject({ scope: "epic:4.3.0", set: true, tickets: [{ ticket: "A-1", source: "feature:4", current: "implement", done: 0, total: 5 }] });
     // 同样的再设一次：没改

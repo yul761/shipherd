@@ -52,8 +52,6 @@ import { perfParts } from "../diag/perf-stats";
 export interface SessionServiceDeps {
   /** transcript 里这个 session 实际在用的模型；没读到为 null。session 行上显示它。 */
   actualModel?: (sessionId: string) => string | null;
-  /** 模型路由里登记了这个名字：恢复 session 时才把记下的非别名模型传给 --model。 */
-  knownModel?: (model: string) => boolean;
   tickets: TicketsRepo;
   sessions: SessionsRepo;
   settings: SettingsRepo;
@@ -570,7 +568,7 @@ export class SessionService {
   /** --resume 带哪个模型（BTL-311）：用户自己选的照旧；别的不超过设置里的默认模型。 */
   modelFor(head: Session): SessionModel | null {
     if (head.modelByUser && head.model) return head.model;
-    return capModel(storedModel(head, this.d.knownModel), this.defaultModel());
+    return capModel(storedModel(head), this.defaultModel());
   }
 
   /**

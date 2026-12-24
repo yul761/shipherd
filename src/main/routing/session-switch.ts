@@ -33,19 +33,19 @@ export interface SessionSwitchDeps {
   reopen: (head: Session, o?: { force?: boolean }) => Promise<OpenSessionResult>;
   /** 这个模型之后用哪个（RoutingService.nextModel）；没有为 null。 */
   nextModel: (current: string | null) => string | null;
-  /** 设置里的「撞限自动换下一档」（默认开，BTL-312）。 */
+  /** 设置里的「撞限自动换模型」（默认开，BTL-312）。 */
   autoSwitch: () => boolean;
   now: () => number;
   sleep?: (ms: number) => Promise<void>;
   /** 换好、重新打开以后让它接着做刚才没做完的事（终端里发一句话）。 */
   continueWork?: (termId: string, from: string | null, to: string) => void;
   onChange?: () => void;
-  /** 换成功了（记进模型路由的事件记录）。 */
+  /** 换成功了。 */
   onSwitched?: (sessionId: string, from: string | null, to: string) => void;
   log?: (msg: string, err?: unknown) => void;
 }
 
-/** 一次撞限怎么处理了：换了；换不了（没下一档、整个账号限额、关了自动换、换失败）；不用管（临时限流、换之前的旧记录）。 */
+/** 一次撞限怎么处理了：换了；换不了（没有下一个模型、整个账号限额、关了自动换、换失败）；不用管（临时限流、换之前的旧记录）。 */
 export type LimitOutcome =
   | { kind: "switched"; from: string | null; to: string }
   | { kind: "blocked"; model: string | null; scope: LimitScope }
@@ -60,7 +60,7 @@ interface Limited {
 }
 
 /**
- * 交互 session 撞限之后（3.0 模型路由）：在 session 行上提示，用户点「换下一档继续」时结束终端、记下新模型、
+ * 交互 session 撞限之后（BTL-312）：在 session 行上提示，用户点「换到下一个模型继续」时结束终端、记下新模型、
  * 用 --resume + --model 接着这段对话。设置打开了自动切换时撞限就直接换。
  */
 export class SessionModelSwitcher {

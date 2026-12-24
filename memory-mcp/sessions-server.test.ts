@@ -55,10 +55,6 @@ describe("shipherd-sessions MCP server", () => {
     const call = server.handle({ jsonrpc: "2.0", id: 21, method: "tools/call", params: { name: "start_session", arguments: { ticket: "A-1", task: "t", model: "sonnet" } } });
     expect(await answer({ v: 1, ok: true, value: {} })).toMatchObject({ op: "start_session", model: "sonnet" });
     await call;
-    const tier = setup();
-    const tierCall = tier.server.handle({ jsonrpc: "2.0", id: 24, method: "tools/call", params: { name: "start_session", arguments: { ticket: "A-1", task: "t", model: "mid" } } });
-    expect(await tier.answer({ v: 1, ok: true, value: {} })).toMatchObject({ op: "start_session", model: "mid" });
-    await tierCall;
     const bad = setup(200);
     expect(await bad.server.handle({ jsonrpc: "2.0", id: 22, method: "tools/call", params: { name: "start_session", arguments: { ticket: "A-1", task: "t", model: "bad name!" } } })).toMatchObject({ result: { isError: true } });
     const badFeature = setup(200, { featureId: 7 });
@@ -79,7 +75,8 @@ describe("shipherd-sessions MCP server", () => {
       const start = tools.find((t) => t.name === "start_session")!;
       const model = (start.inputSchema.properties as Record<string, { enum?: readonly string[]; description: string }>).model;
       expect(model.enum).toBeUndefined();
-      expect(model.description).toMatch(/high \/ mid \/ low/);
+      expect(model.description).not.toMatch(/\bmid\b|high \//);
+      expect(model.description).toMatch(/sonnet/);
       expect(model.description).toMatch(/opus/);
       expect("required" in start.inputSchema && start.inputSchema.required).not.toContain("model");
     }
@@ -142,7 +139,7 @@ describe("shipherd-sessions for a feature coordinator (design 2026-10-26)", () =
       "list_features", "create_feature", "reorder_features", "set_ticket_feature", "daily_brief", "get_workflow", "set_workflow", "list_workflow_presets", "send_message",
       "list_stacks", "stack_define", "stack_rebase", "stack_layer_mode", "ask_user", "report",
       "list_prs", "pr_assessment",
-      "close_ticket", "reopen_ticket", "set_ticket_status", "list_followups", "resolve_followup",
+      "close_ticket", "reopen_ticket", "set_ticket_status",
     ]);
     expect(list.result.tools).toEqual([...FEATURE_TOOLS, FEATURE_SEND_TOOL, ...STACK_TOOLS, ...INBOX_TOOLS, ...FEATURE_PR_TOOLS, ...TICKET_TOOLS]);
     expect(FEATURE_TOOLS_EN.find((t) => t.name === "set_ticket_feature")!.inputSchema.properties.feature.type).toEqual(["string", "null"]);
@@ -301,9 +298,9 @@ describe("stack tools (workstream K)", () => {
   });
 });
 
-describe("ticket close and follow-up tools (BTL-270)", () => {
+describe("ticket close and status tools (BTL-270)", () => {
   it("both coordinators have them in Chinese and English with the same arguments", async () => {
-    expect(TICKET_TOOLS.map((t) => t.name)).toEqual(["close_ticket", "reopen_ticket", "set_ticket_status", "list_followups", "resolve_followup"]);
+    expect(TICKET_TOOLS.map((t) => t.name)).toEqual(["close_ticket", "reopen_ticket", "set_ticket_status"]);
     for (const [i, t] of TICKET_TOOLS.entries()) {
       expect(t.description).toMatch(/[\u4e00-\u9fff]/);
       expect(TICKET_TOOLS_EN[i].name).toBe(t.name);
@@ -328,9 +325,6 @@ describe("ticket close and follow-up tools (BTL-270)", () => {
         ["reopen_ticket", { ticket: "P-1" }, { op: "reopen_ticket", ticket: "P-1" }],
         ["set_ticket_status", { ticket: "P-1", status: "auto" }, { op: "set_ticket_status", ticket: "P-1", status: "auto" }],
         ["set_ticket_status", { ticket: "P-1", status: "closed", reason: "r" }, { op: "set_ticket_status", ticket: "P-1", status: "closed", reason: "r" }],
-        ["list_followups", {}, { op: "list_followups" }],
-        ["list_followups", { ticket: "P-1", all: true }, { op: "list_followups", ticket: "P-1", all: true }],
-        ["resolve_followup", { followup: "f1", status: "ignored", reason: "不用做" }, { op: "resolve_followup", followup: "f1", status: "ignored", reason: "不用做" }],
       ];
       for (const [tool, args, req] of cases) {
         const call = callTool(server, tool, args);
@@ -340,7 +334,7 @@ describe("ticket close and follow-up tools (BTL-270)", () => {
       for (const [tool, args] of [
         ["close_ticket", { ticket: "P-1" }], ["close_ticket", { ticket: "P-1", reason: "x".repeat(REASON_LIMIT + 1) }], ["close_ticket", { ticket: "P-1", reason: "r", close_prs: "yes" }],
         ["set_ticket_status", { ticket: "P-1", status: "closed" }], ["set_ticket_status", { ticket: "P-1", status: "needs_decision" }],
-        ["resolve_followup", { followup: "f1", status: "open", reason: "r" }], ["reopen_ticket", {}],
+        ["reopen_ticket", {}],
       ] as [string, object][]) {
         const bad = (await callTool(server, tool, args)) as { result: { isError?: boolean; content: { text: string }[] } };
         expect(bad.result.isError, `${tool} ${JSON.stringify(args)}`).toBe(true);

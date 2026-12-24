@@ -37,7 +37,7 @@ test("a Copilot comment reaches the session, and after the push it is replied to
 
   const { page } = await launch(s);
   await completeWizard(page, s);
-  await setLoopPolicy(page, { "comments.enabled": "true" }, ["comment_reply", "comment_resolve"]);
+  await setLoopPolicy(page, { "comments.reply": "true" }, ["comment_reply", "comment_resolve"]);
 
   await (await newButton(page, "newTicket")).click();
   await page.getByLabel(S.ticketKey, { exact: true }).fill("E2E-8");

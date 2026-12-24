@@ -1,7 +1,6 @@
 import type { ClosePrErrorKind, ManualTicketStatus, TicketCloseSource, TicketStatus, UnclosablePrKind } from "../../shared/types";
 import { prUrlKey } from "../../shared/pr-url";
 import { effectiveStatus, RETRYABLE_CLOSE_PR_ERRORS } from "../../shared/types";
-import type { FollowupsRepo } from "../db/followups-repo";
 import type { TicketsRepo } from "../db/tickets-repo";
 import { M } from "../strings";
 
@@ -138,8 +137,6 @@ export interface LiveSession {
 
 export interface TicketCloseDeps {
   tickets: Pick<TicketsRepo, "get" | "close" | "setStatusManual">;
-  followups: Pick<FollowupsRepo, "ignoreForClose" | "restoreAfterReopen">;
-  transaction<T>(fn: () => T): T;
   /**
    * 这个 ticket 开着的 PR：能关的和关不了的（classifyOpenPrs）。要核对 gh（默认分支、head 在不在 fork 上），所以是异步的。
    * 给了 onlyPrs（prUrlKey）就只看、只核对点名的这些（BTL-270 审查）。
@@ -154,7 +151,7 @@ export interface TicketCloseDeps {
    * 正在干活、屏幕上有等用户回答的确认不关（返回原因）。
    */
   endSession(s: LiveSession, source: TicketCloseSource): { ok: true } | { ok: false; error: string };
-  /** followup 变了以后重算自动状态（rederiveTicketStatus）。 */
+  /** 按最新的 handoff 和 PR 重算自动状态（rederiveTicketStatus）。 */
   rederive(key: string): void;
   /**
    * 马上重读这个 ticket 的 PR（prWatcher.soonTicket），不等下一轮轮询。source 不是 user 时不强制读放弃了的、认定不存在的 PR（BTL-261）；
@@ -185,7 +182,7 @@ export interface CloseOptions {
 
 export type CloseResult =
   | {
-      ok: true; ticket: string; ignoredFollowups: number; closedPrs: string[]; prErrors: PrCloseError[]; endedSessions: string[];
+      ok: true; ticket: string; closedPrs: string[]; prErrors: PrCloseError[]; endedSessions: string[];
       sessionErrors: { id: string; error: string }[];
       /** 关 PR 的时候有人重新打开了 ticket：后面的 PR 没关、session 没结束。 */
       reopenedMeanwhile: boolean;
@@ -203,13 +200,12 @@ export type CloseResult =
    */
   | { ok: false; error: "pick_prs"; ticket: string; closable: { url: string; number: number }[]; prErrors: PrCloseError[]; alreadyClosed: boolean };
 
-export type ReopenResult = { ok: true; ticket: string; restoredFollowups: number; status: TicketStatus } | { ok: false; error: "no_ticket" | "not_closed" };
+export type ReopenResult = { ok: true; ticket: string; status: TicketStatus } | { ok: false; error: "no_ticket" | "not_closed" };
 
 const oneLine = (s: string): string => s.replace(/\s+/g, " ").trim();
 
 /**
- * 关掉 ticket（BTL-270）：不做了，和 done（做完了）分开。手动状态写 closed，记下原因和来源；没做完的后续事项（open、snoozed）
- * 标成忽略、记下原来的状态（reopenTicket 还原）。要求了就关开着的 PR、结束 session：这两步失败不回滚关闭，结果里分项报告
+ * 关掉 ticket（BTL-270）：不做了，和 done（做完了）分开。手动状态写 closed，记下原因和来源。要求了就关开着的 PR、结束 session：这两步失败不回滚关闭，结果里分项报告
  * （没关成的 PR、关不了的 PR、没结束的 session 都列出来）。关 PR 时等 gh，每一步之前核对 ticket 还关着，被重新打开了就停。
  * 最后马上重读 PR、通知界面刷新。
  */
@@ -230,15 +226,12 @@ export async function closeTicket(d: TicketCloseDeps, key: string, o: CloseOptio
     // 等 gh 的时候可能有人关了它：那就按关着的走（关剩下的）。
     if (d.tickets.get(key)?.statusManual === "closed") return closeTicket(d, key, o);
   }
-  const ignoredFollowups = d.transaction(() => {
-    d.tickets.close(key, { at: d.now(), reason, source: o.source });
-    return d.followups.ignoreForClose(key, reason, o.source);
-  });
+  d.tickets.close(key, { at: d.now(), reason, source: o.source });
   d.log(`ticket ${key} closed by ${o.source}: ${reason}`);
   d.notify();
   // 点名了的（关闭框里勾了的、pr_urls）才关、才报；没点名时关不了的照样全报出来（它们还开着，不当作关完了）。
   const r = await closeLeftovers(d, key, reason, { ...o, ...(o.prUrls && { onlyPrs: new Set(o.prUrls.map(prUrlKey)) }), ...(known && { known, noClose: true }) });
-  return { ok: true, ticket: key, ignoredFollowups, ...r };
+  return { ok: true, ticket: key, ...r };
 }
 
 const pickPrs = (key: string, open: OpenPrs, alreadyClosed: boolean): CloseResult => ({
@@ -254,7 +247,7 @@ const pickPrs = (key: string, open: OpenPrs, alreadyClosed: boolean): CloseResul
  */
 async function closeRemaining(d: TicketCloseDeps, key: string, reason: string, o: CloseOptions): Promise<CloseResult> {
   if (!o.closePrs && !o.endSessions) {
-    if (o.source === "user") return { ok: true, ticket: key, ignoredFollowups: 0, closedPrs: [], prErrors: [], endedSessions: [], sessionErrors: [], reopenedMeanwhile: false, alreadyClosed: true };
+    if (o.source === "user") return { ok: true, ticket: key, closedPrs: [], prErrors: [], endedSessions: [], sessionErrors: [], reopenedMeanwhile: false, alreadyClosed: true };
     return { ok: false, error: "already_closed", checkedPrs: false };
   }
   const onlyPrs = o.prUrls && new Set(o.prUrls.map(prUrlKey));
@@ -266,14 +259,14 @@ async function closeRemaining(d: TicketCloseDeps, key: string, reason: string, o
     if (!now) return { ok: false, error: "no_ticket" };
     if (now.statusManual !== "closed") {
       d.log(`ticket ${key}: reopened while reading its PRs; closed nothing`);
-      return { ok: true, ticket: key, ignoredFollowups: 0, closedPrs: [], prErrors: [], endedSessions: [], sessionErrors: [], reopenedMeanwhile: true, alreadyClosed: true };
+      return { ok: true, ticket: key, closedPrs: [], prErrors: [], endedSessions: [], sessionErrors: [], reopenedMeanwhile: true, alreadyClosed: true };
     }
     const left = nameable(known);
     if (unnamed && left > 0) return pickPrs(key, known, true);
     if (o.prUrls === undefined && left === 0 && !o.endSessions) return { ok: false, error: "already_closed", checkedPrs: true };
   }
   const r = await closeLeftovers(d, key, reason, { ...o, ...(onlyPrs && { onlyPrs }), ...(known && { known, noClose: unnamed }) });
-  return { ok: true, ticket: key, ignoredFollowups: 0, ...r, alreadyClosed: true };
+  return { ok: true, ticket: key, ...r, alreadyClosed: true };
 }
 
 export interface RetryCloseOptions {
@@ -367,28 +360,25 @@ async function closeLeftovers(d: TicketCloseDeps, key: string, reason: string, o
   return { closedPrs, prErrors, endedSessions, sessionErrors, reopenedMeanwhile };
 }
 
-/** 撤销关闭：回到自动状态，关闭时忽略的后续事项（之后没人动过的）还原。关掉的 PR、结束的 session 不会自己回来。 */
+/** 撤销关闭：回到自动状态。关掉的 PR、结束的 session 不会自己回来。 */
 export function reopenTicket(d: TicketCloseDeps, key: string, source: TicketCloseSource): ReopenResult {
   const t = d.tickets.get(key);
   if (!t) return { ok: false, error: "no_ticket" };
   if (t.statusManual !== "closed") return { ok: false, error: "not_closed" };
-  const restoredFollowups = d.transaction(() => {
-    d.tickets.setStatusManual(key, null);
-    return d.followups.restoreAfterReopen(key);
-  });
+  d.tickets.setStatusManual(key, null);
   d.log(`ticket ${key} reopened by ${source}`);
   d.rederive(key);
   d.refreshPrs(key, source);
   d.notify();
   const after = d.tickets.get(key);
-  return { ok: true, ticket: key, restoredFollowups, status: after ? effectiveStatus(after) : t.status };
+  return { ok: true, ticket: key, status: after ? effectiveStatus(after) : t.status };
 }
 
 export type SetStatusResult = { ok: true; ticket: string; status: TicketStatus; reopened: boolean } | { ok: false; error: "no_ticket" };
 
 /**
  * 手动设状态（closed 以外；null 是清掉手动状态、回到自动）：界面的状态下拉框和总控的 set_ticket_status 共用。
- * 关着的先撤销关闭（reopenTicket：后续事项还原），再设；只是撤销关闭时（null）不再多写一次。
+ * 关着的先撤销关闭（reopenTicket），再设；只是撤销关闭时（null）不再多写一次。
  */
 export function setTicketStatus(d: TicketCloseDeps, key: string, status: Exclude<ManualTicketStatus, "closed"> | null, source: TicketCloseSource): SetStatusResult {
   const t = d.tickets.get(key);

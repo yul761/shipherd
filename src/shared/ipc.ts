@@ -54,7 +54,7 @@ export const IPC = {
   /** 唤醒一个休眠的 session（--resume），等到它起来或者失败；返回 WakeResult。 */
   sessionsWake: "sessions:wake",
   sessionOpenFix: "sessions:openFix",
-  /** session 撞限后「换下一档继续」（3.0 模型路由）：结束终端，用 --resume + --model 接着。 */
+  /** session 撞限后「换下一个模型继续」（BTL-312）：结束终端，用 --resume + --model 接着。 */
   sessionsSwitchModel: "sessions:switchModel",
   sessionsDismissLimit: "sessions:dismissLimit",
   /** 撞限的交互 session（session 行上的提示）。 */
@@ -106,10 +106,7 @@ export const IPC = {
   linkOpen: "link:open",
   /** Claude 可用状态（限流、模型不可用）。 */
   availabilityGet: "availability:get",
-  /** 设置页「模型路由」（3.0）。 */
-  routingView: "routing:view",
-  routingAct: "routing:act",
-  /** 后台调度的现状（空闲、时段、额度、每种任务）；手动停 / 恢复一种任务。 */
+  /** 后台调度的现状（空闲、时段、每种任务）；手动停 / 恢复一种任务。 */
   backgroundStatus: "background:status",
   backgroundAct: "background:act",
   /** 重发一条递不出去的 CI 结论（工作流 W）：马上再试一次，返回结果（sent 或没递的原因）。 */
@@ -120,8 +117,6 @@ export const IPC = {
   inboxAnswer: "inbox:answer",
   /** 「总控已代答」提醒（BTL-269 A2）：改答案（当作更正送进 session）或者知道了。 */
   inboxBehalf: "inbox:behalf",
-  followupsList: "followups:list",
-  followupsSetStatus: "followups:setStatus",
   handoffsList: "handoffs:list",
   handoffsRun: "handoffs:run",
   jobsRunNightly: "jobs:runNightly",
@@ -179,9 +174,6 @@ export const IPC = {
   appKeepAwakeChanged: "app:keepAwakeChanged",
   clipboardRead: "clipboard:read",
   clipboardWrite: "clipboard:write",
-  // 自动化档位（BTL-247）：全局档位的显示（读）和 epic 自己选的档位（写）。全局档位本身走 settings:set。
-  automationState: "automation:state",
-  featuresSetAutomationLevel: "features:setAutomationLevel",
   // 更新提示（BTL-253）：状态（读）、手动检查、跳过这个版本、关闭提示条、在浏览器里打开 release 页。
   updateState: "update:state",
   updateCheck: "update:check",
@@ -220,8 +212,8 @@ export const INVOKE_CHANNELS: readonly string[] = [
   IPC.mergeEvents, IPC.prWatchList, IPC.prStages, IPC.prOpen, IPC.linkOpen,
 
 
-  IPC.availabilityGet, IPC.ciResend, IPC.routingView, IPC.routingAct, IPC.backgroundStatus, IPC.backgroundAct, IPC.sessionsSwitchModel, IPC.sessionsDismissLimit, IPC.sessionsLimits, IPC.nowView, IPC.turnBoard, IPC.turnSendToAgent, IPC.turnHomeOpened, IPC.viewsRefresh, IPC.inboxList, IPC.inboxAnswer, IPC.inboxBehalf,
-  IPC.followupsList, IPC.followupsSetStatus, IPC.handoffsList, IPC.handoffsRun, IPC.jobsRunNightly,
+  IPC.availabilityGet, IPC.ciResend, IPC.backgroundStatus, IPC.backgroundAct, IPC.sessionsSwitchModel, IPC.sessionsDismissLimit, IPC.sessionsLimits, IPC.nowView, IPC.turnBoard, IPC.turnSendToAgent, IPC.turnHomeOpened, IPC.viewsRefresh, IPC.inboxList, IPC.inboxAnswer, IPC.inboxBehalf,
+  IPC.handoffsList, IPC.handoffsRun, IPC.jobsRunNightly,
   IPC.settingsGet, IPC.settingsSet, IPC.settingsReset, IPC.settingsDetectTrackerTools, IPC.settingsFeaturePolicy, IPC.settingsPolicyPatch,
   IPC.loopPolicyGet, IPC.loopPolicySet, IPC.loopCommentsList, IPC.loopCommentsAct, IPC.loopFlakyList, IPC.loopFlakyAct, IPC.loopEffect,
   IPC.interruptsState, IPC.interruptsAct, IPC.profilesGet, IPC.profilesScan,
@@ -231,7 +223,7 @@ export const INVOKE_CHANNELS: readonly string[] = [
   IPC.memoryView, IPC.memoryWhy, IPC.memUsageHistory, IPC.convList, IPC.convSearch,
   IPC.convSend, IPC.inboxReports,
   IPC.appAutostartGet, IPC.appAutostartSet, IPC.appKeepAwakeGet, IPC.appKeepAwakeSet, IPC.appLanguage, IPC.clipboardRead, IPC.clipboardWrite,
-  IPC.automationState, IPC.featuresSetAutomationLevel,
+ 
   IPC.updateState, IPC.updateCheck, IPC.updateSkip, IPC.updateDismiss, IPC.updateOpenRelease,
   IPC.diagSnapshot, IPC.diagExport,
   IPC.feedbackOpen, IPC.feedbackDiagPreview, IPC.feedbackDiagSave,

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  mergeByOf, parseScopeRef, parseWorkflow, pendingBefore, presetOf, presetWorkflow, progressOf, WORKFLOW_PRESETS, workflowWantsComments,
+  mergeByOf, parseScopeRef, parseWorkflow, pendingBefore, presetOf, presetWorkflow, progressOf, WORKFLOW_PRESETS,
   type WorkflowStepId,
 } from "./workflow";
 
@@ -61,12 +61,6 @@ describe("progress", () => {
     expect(mergeByOf(presetWorkflow("fast"))).toBe("coordinator");
     expect(mergeByOf(presetWorkflow("strict"))).toBe("user");
     expect(mergeByOf({ steps: [{ id: "implement" }, { id: "open_pr" }], notes: "" })).toBe("user");
-  });
-
-  it("comments are wanted only with review steps", () => {
-    expect(workflowWantsComments(presetWorkflow("fast"))).toBe(false);
-    expect(workflowWantsComments(presetWorkflow("strict"))).toBe(true);
-    expect(workflowWantsComments(null)).toBe(false);
   });
 });
 

@@ -37,7 +37,7 @@ Some tools start from the work rather than the sessions, as Shipherd does:
 
 ## How much it does on its own
 
-**Settings → Automation** has a level. **Manual**, the default, does nothing outside on your behalf. **Semi-automatic** passes PR comments to the session, reruns a flaky CI failure once and rebases and pushes stacks on its own. An epic can pick its own level in its page header. The individual switches are under **Settings → Advanced → Outward actions**. Shipherd never merges on its own, and every outward action is recorded in the local audit table. See [Automation level](configuration.md#automation-level).
+By default a ticket goes from the written requirement to a PR that is ready for your review: write the code, self-review, open the PR, CI passes, bot review, address comments. PR comments and CI failures always go back to the session. Acting on GitHub (replies, reruns, pushes) stays behind the switches under **Settings → Advanced → Outward actions**, all off by default. Shipherd never merges on its own, and every outward action is recorded in the local audit table. See [Workflow](configuration.md#workflow).
 
 ## What Shipherd doesn't do
 

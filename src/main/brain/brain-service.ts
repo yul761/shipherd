@@ -301,7 +301,7 @@ export class BrainService {
   /**
    * 对一遍这个范围在 StateCore 里现在的笔记：账本里没有的记进来（statecore），有的补上 factKey（之后 forget 只给 factKey）。
    * 不在 StateCore 里的不动（可能是被挤掉、挪进了存档）。Shipherd 的 [decision:…] 笔记换了说法时，旧说法被新的取代。
-   * [followup:…] 是待办状态，交接里有，不进账本。返回读到了 StateCore、也写进了账本没有。
+   * [followup:…]（旧版本写的待办）不进账本。返回读到了 StateCore、也写进了账本没有。
    * 摘要起点（startDigests）以前就在 StateCore 里的（StateCore 给的时间更早，或者没给时间），除了这次 remember 自己那条，
    * 都是回填、对账读进来的历史：标成 history，总控的摘要不推。起点以后 session、Shipherd 新写的不算，不管是哪条路径读进来的。
    */

@@ -7,10 +7,6 @@ const hit = (kind: AvailabilityHit["kind"]): AvailabilityHit => ({ kind, resetsA
 const view = (over: Partial<AvailabilityView> = {}): AvailabilityView => ({ state: "ok", current: null, lastHit: null, retryAt: null, ...over });
 
 describe("buildNotices", () => {
-  it("model routing attention becomes a routing notice", () => {
-    expect(buildNotices({ availability: view(), routing: null })).toEqual([]);
-    expect(buildNotices({ availability: view(), routing: { limited: ["H"], fallbacks: 2 } })).toEqual([{ kind: "routing", limited: ["H"], fallbacks: 2 }]);
-  });
 
   it("a model that is unavailable is not reported as a usage limit", () => {
     const current = hit("model_unavailable");

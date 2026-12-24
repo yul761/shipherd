@@ -133,6 +133,21 @@ describe("/handoff command for feature coordinators", () => {
       description: ["生成 Shipherd handoff（当前 ticket 的进度摘要；在 epic 总控里是 epic 汇总）", "生成 Shipherd handoff（当前 ticket 的进度摘要）"],
       purpose: ["供之后的 session 和记忆使用。", "供 Shipherd 的早间简报使用。"],
       urlRule: "- PR 的 url 照 gh 输出的原样复制，不要自己拼或猜。\n",
+      followupSchema: `  followups: {                    // 合并或部署之后还要做的事
+    id: string | null,            // 已有的项填原来的 id；新项填 null
+    kind: "config" | "flag" | "deploy" | "doc" | "other",
+    description: string,
+    trigger: "after_merge" | "after_deploy" | "on_date" | "none",
+    due_date: string | null,      // YYYY-MM-DD，只有 trigger 是 on_date 时填写
+    done: boolean
+  }[],
+`,
+      followupExample: [
+        { id: "f_1a2b3c4d", kind: "config", description: "改 staging 的 token TTL 为 15 分钟", trigger: "after_merge", due_date: null, done: false },
+        { id: null, kind: "flag", description: "全量打开 new_login 开关", trigger: "on_date", due_date: "2026-10-30", done: false },
+      ],
+      followupRule: "- 已有的 followup 如果知道 id 就填 id，否则 id 填 null。\n",
+      jsonRule: "- 最后输出一个",
     },
     en: {
       hash: "d942faeb2ca90337a20ae215bef582b6206c62eb252be0c4ad8d06eb4b6c46f8",
@@ -142,6 +157,21 @@ describe("/handoff command for feature coordinators", () => {
       ],
       purpose: ["for later sessions and memory.", "for Shipherd's morning brief."],
       urlRule: "- Copy each PR url exactly as gh prints it; never build or guess one.\n",
+      followupSchema: `  followups: {                    // what still has to happen after the merge or deploy
+    id: string | null,            // keep the id of an existing item; null for a new one
+    kind: "config" | "flag" | "deploy" | "doc" | "other",
+    description: string,
+    trigger: "after_merge" | "after_deploy" | "on_date" | "none",
+    due_date: string | null,      // YYYY-MM-DD, only when trigger is on_date
+    done: boolean
+  }[],
+`,
+      followupExample: [
+        { id: "f_1a2b3c4d", kind: "config", description: "Set the token TTL on staging to 15 minutes", trigger: "after_merge", due_date: null, done: false },
+        { id: null, kind: "flag", description: "Turn the new_login flag on for everyone", trigger: "on_date", due_date: "2026-10-30", done: false },
+      ],
+      followupRule: "- For an existing followup, use its id if you know it; otherwise use null.\n",
+      jsonRule: "- Write every text field in English.",
     },
   } as const;
 
@@ -170,6 +200,11 @@ describe("/handoff command for feature coordinators", () => {
       const [purposeNow, purposeBefore] = PREVIOUS[l].purpose;
       // 后来加的那句“PR 的 url 照原样复制”也去掉，才是那个版本的正文。
       const previous = current.replace(featureCoordinatorSection(l), "").replace(now, before).replace(purposeNow, purposeBefore).replace(PREVIOUS[l].urlRule, "")
+        // BTL-320 去掉的跟进：状态枚举、schema 说明、例子和命令正文里的那一行，加回去才是那个版本。
+        .replace('"blocked" | "done",', '"blocked" | "merged_pending_followup" | "done",')
+        .replace("  decisions: { key: string, statement: string }[],", PREVIOUS[l].followupSchema + "  decisions: { key: string, statement: string }[],")
+        .replace('  "decisions": [', `  "followups": ${JSON.stringify(PREVIOUS[l].followupExample, null, 2).replaceAll("\n", "\n  ")},\n  "decisions": [`)
+        .replace(PREVIOUS[l].jsonRule, PREVIOUS[l].followupRule + PREVIOUS[l].jsonRule)
         // 那个版本的 schema 说明里写的是 lessons（BTL-314 改成 things）。
         .replace("things other tickets can use later", "lessons other tickets can use later")
         // 那个版本是改名（BTL-260）前装的，正文里是 Butler。

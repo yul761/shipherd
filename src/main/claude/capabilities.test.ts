@@ -46,8 +46,8 @@ describe("capabilities", () => {
 
   it("optional flags are detected but never reported missing", async () => {
     expect(parseFlags(HELP)["--model"]).toBe(false);
-    const withModel = `${HELP}  --model <model>   Model for the current session\n  --effort <level>   Effort level\n`;
-    expect(parseFlags(withModel)).toMatchObject({ "--model": true, "--effort": true });
+    const withModel = `${HELP}  --model <model>   Model for the current session\n`;
+    expect(parseFlags(withModel)).toMatchObject({ "--model": true });
     const h = await probeClaude("/bin/claude", {}, async (_f, args) => (args[0] === "--version" ? "2.1.0" : HELP));
     expect(h.missingFlags).toEqual([]);
     expect(h.flags["--model"]).toBe(false);

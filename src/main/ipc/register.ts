@@ -11,11 +11,10 @@ import type { MemoryHistoryPoint } from "../../shared/mem-usage";
 import type { StackActionResult, StackLayerMode, StackPolicyLayer, StackPolicySetResult, StackPolicyView, StacksFilter, StacksView } from "../../shared/stacks";
 import { IPC } from "../../shared/ipc";
 import {
-  FOLLOWUP_STATUSES, type AutostartState, type CiItemRef, type FollowupStatus, type InboxView, type JobStateView, type McpProbe, type MergeEvent, type DeliverNowResult, type MessageScope, type MessageView, type NowView, type OpenSessionRequest, type RefreshSessionResult, type TicketStatus, type ManualTicketStatus, type WatchedPr, type TicketView, type FeatureView,
+  type AutostartState, type CiItemRef, type InboxView, type JobStateView, type McpProbe, type MergeEvent, type DeliverNowResult, type MessageScope, type MessageView, type NowView, type OpenSessionRequest, type RefreshSessionResult, type TicketStatus, type ManualTicketStatus, type WatchedPr, type TicketView, type FeatureView,
 } from "../../shared/types";
 import type { MemoryService } from "../memory/memory-service";
 import { JOB_NIGHTLY, type JobsRepo } from "../db/jobs-repo";
-import type { FollowupsRepo } from "../db/followups-repo";
 import type { HandoffsRepo } from "../db/handoffs-repo";
 import type { MergeGateRepo } from "../db/merge-gate-repo";
 import type { SettingsRepo } from "../db/settings-repo";
@@ -32,7 +31,6 @@ import type { PrStagesService } from "../prwatch/pr-stages-service";
 import type { PrOpenResult } from "../util/github-url";
 import type { LinkOpenResult } from "../util/external-link";
 import type { InboxService } from "../inbox/inbox-service";
-import { addDays, localDate } from "../schedule/calendar";
 import type { Scheduler } from "../schedule/scheduler";
 import type { ActivityMonitor } from "../sessions/activity-monitor";
 import type { PtyApi } from "../term-host/client";
@@ -50,15 +48,14 @@ import type { workflowHandlers } from "../workflow/workflow-ipc";
 import type { DevSender } from "../conversation/dev-send";
 import { settingsHandlers } from "./settings-handlers";
 import { featurePolicyHandlers, featurePolicyLayers } from "./feature-policy-handlers";
-import { isAutomationLevel, type AutomationLevel, type AutomationState } from "../../shared/automation";
 import type { FeaturePolicyState } from "../../shared/feature-rows";
 import { interruptsActionArg, type InterruptsFacade } from "../interrupts/facade";
 import type { InterruptsActResult, InterruptsState, ProfileScan } from "../../shared/interrupts";
-import { addRepoArg, automationLevelArg, closeRetryArg, closeTicketArg, backgroundActionArg, commentActionArg, flakyActionArg, loopSetArg, routingActionArg, switchModelArg, boolArg, ciItemArg, turnFilterArg, turnSendArg, createFeatureArg, createTicketArg, dirArg, featureIdArg, featureNameArg, inboxAnswerArg, inboxBehalfArg, inboxIdArg, inboxScopeArg, messageScopeArg, prStagesScopeArg, prUrlArg, openShipherdArg, openFeatureArg, openFixArg, repoIdArg, sessionIdArg, sessionIdsArg, ticketKeyArg, updateRepoArg, updateTicketArg, policyScopeArg, versionArg, relayUrlArg, stacksFilterArg, stackIdArg, stackLayerModeArg, stackPolicySetArg, prPolicySetArg, reportsPageArg, feedbackOpenArg, linkUrlArg, messageIdArg, flowIdArg, flowActArg } from "./validate";
+import { addRepoArg, closeRetryArg, closeTicketArg, backgroundActionArg, commentActionArg, flakyActionArg, loopSetArg, switchModelArg, boolArg, ciItemArg, turnFilterArg, turnSendArg, createFeatureArg, createTicketArg, dirArg, featureIdArg, featureNameArg, inboxAnswerArg, inboxBehalfArg, inboxIdArg, inboxScopeArg, messageScopeArg, prStagesScopeArg, prUrlArg, openShipherdArg, openFeatureArg, openFixArg, repoIdArg, sessionIdArg, sessionIdsArg, ticketKeyArg, updateRepoArg, updateTicketArg, policyScopeArg, versionArg, relayUrlArg, stacksFilterArg, stackIdArg, stackLayerModeArg, stackPolicySetArg, prPolicySetArg, reportsPageArg, feedbackOpenArg, linkUrlArg, messageIdArg, flowIdArg, flowActArg } from "./validate";
 import { M } from "../strings";
 import type { ClaudeAvailability } from "../claude/availability";
 import type { AvailabilityView } from "../../shared/availability";
-import type { RoutingAction, RoutingView, SessionLimitView } from "../../shared/model-routing";
+import type { SessionLimitView } from "../../shared/model-routing";
 import type { SwitchResult } from "../routing/session-switch";
 import type { DiagService } from "../diag/diag-service";
 import type { FeedbackService } from "../feedback/feedback-service";
@@ -81,7 +78,6 @@ export interface IpcDeps {
   /** 用户在界面上点 × 结束一个终端之前（BTL-256：记成用户结束，之后不自动恢复）。 */
   userEnded?: (termId: string) => void;
   health: HealthService;
-  followups: FollowupsRepo;
   handoffs: HandoffsRepo;
   settings: SettingsRepo;
   gateRepo: Pick<MergeGateRepo, "recentEvents">;
@@ -126,8 +122,6 @@ export interface IpcDeps {
   };
   /** Claude 可用状态。 */
   availability: Pick<ClaudeAvailability, "view">;
-  /** 模型路由（3.0）：设置页的整份数据和操作；act 返回错误文字，成功为 null。 */
-  routing: { view(): RoutingView; act(a: RoutingAction): Promise<string | null> };
   /** 后台调度（工作流 L）。 */
   background: { status(): BackgroundStatusView; act(a: BackgroundAction): void };
   /** session 撞限后换模型（SessionModelSwitcher）。 */
@@ -205,8 +199,6 @@ export interface IpcDeps {
     cancelPairing(): void;
     unpair(): Promise<MobileBridgeView>;
   };
-  /** followup 状态变化后重新推导 ticket 状态。 */
-  rederive: (ticketKey: string) => void;
   /** 关掉 / 重新打开 ticket（tickets/ticket-close.ts，BTL-270）。来源记成 user。 */
   ticketClose?: {
     close(key: string, o: CloseOptions): Promise<CloseResult>;
@@ -219,12 +211,6 @@ export interface IpcDeps {
   detectTrackerTools: () => Promise<McpProbe>;
   /** 设置 › 功能：三张策略表各读一次（UI 重做第 6 层）。 */
   featurePolicy: () => FeaturePolicyState;
-  /** 自动化档位（BTL-247）：设置页的显示、套用全局预设、epic 自己选的档位。 */
-  automation: {
-    state(): AutomationState;
-    apply(level: AutomationLevel): void;
-    setFeatureLevel(featureId: number, level: AutomationLevel | null): void;
-  };
   /** 工作流程（BTL-273）：设置页的分层、ticket 和 epic 的流程条。 */
   workflow?: ReturnType<typeof workflowHandlers>;
   /** 渲染进程请求的入口（BTL-310：核心进程里是渲染进程 port 的路由表）。 */
@@ -266,15 +252,6 @@ export function registerIpc(d: IpcDeps): void {
     d.router.handle(channel, (...args: unknown[]) => h(...args));
   };
 
-  const setFollowupStatus = (id: string, status: FollowupStatus) => {
-    if (!(FOLLOWUP_STATUSES as readonly string[]).includes(status)) throw new Error(`unknown followup status: ${String(status)}`);
-    const f = d.followups.get(id);
-    if (!f) throw new TicketError("not_found", M().followupNotFound);
-    const now = d.now();
-    d.followups.setStatus(id, status, now, status === "snoozed" ? addDays(localDate(now), 1) : null);
-    d.rederive(f.ticketKey);
-  };
-
   handle(IPC.ticketsList, () => (d.views ? d.views.tickets() : d.sessionService.ticketViews()));
   handle(IPC.ticketsCreate, async (raw: unknown) => {
     const t = await d.ticketService.create(createTicketArg(raw));
@@ -282,9 +259,9 @@ export function registerIpc(d: IpcDeps): void {
     return t;
   });
   handle(IPC.ticketsSetStatus, (key: string, status: TicketStatus | null) => {
-    // closed 要原因、要忽略后续事项，走 ticketsClose；needs_decision 只能自动得出。
+    // closed 要原因，走 ticketsClose；needs_decision 只能自动得出。
     if (status === "closed" || status === "needs_decision") throw new TicketError("invalid_status", M().ticketStatusNotManual);
-    // 和总控的 set_ticket_status 同一个函数：从「已关闭」换成别的，先撤销关闭（关闭时忽略的后续事项还原）。
+    // 和总控的 set_ticket_status 同一个函数：从「已关闭」换成别的，先撤销关闭。
     if (d.ticketClose) {
       if (!d.ticketClose.setStatus(key, status, "user").ok) throw new TicketError("not_found", M().ctlNoTicket(key));
       return;
@@ -406,12 +383,6 @@ export function registerIpc(d: IpcDeps): void {
     const r = await d.sessionService.openFeature(openFeatureArg(raw));
     d.notify();
     return r;
-  });
-  // 自动化档位（BTL-247）
-  handle(IPC.automationState, (): AutomationState => d.automation.state());
-  handle(IPC.featuresSetAutomationLevel, (id: unknown, level: unknown) => {
-    d.automation.setFeatureLevel(featureIdArg(id), automationLevelArg(level));
-    d.notify();
   });
   // 工作流程（BTL-273）：没接上时读到的是「没设」，改的话报错。
   handle(IPC.workflowState, () => d.workflow?.state() ?? { layers: [], targets: { products: [], repos: [], features: [], tickets: [] } });
@@ -601,12 +572,6 @@ export function registerIpc(d: IpcDeps): void {
   handle(IPC.policyLayers, () => d.review.policyLayers());
   handle(IPC.reviewQueue, (): ReviewQueueItem[] => d.review.queue());
   handle(IPC.availabilityGet, (): AvailabilityView => d.availability.view());
-  handle(IPC.routingView, (): RoutingView => d.routing.view());
-  handle(IPC.routingAct, async (raw: unknown): Promise<string | null> => {
-    const r = await d.routing.act(routingActionArg(raw));
-    d.notify();
-    return r;
-  });
   handle(IPC.backgroundStatus, (): BackgroundStatusView => d.background.status());
   handle(IPC.backgroundAct, (raw: unknown): void => {
     d.background.act(backgroundActionArg(raw));
@@ -638,12 +603,6 @@ export function registerIpc(d: IpcDeps): void {
   });
   handle(IPC.inboxReports, (scope: unknown, o: unknown) => d.inbox.reportsPage(inboxScopeArg(scope), reportsPageArg(o)));
 
-  handle(IPC.followupsList, (ticketKey: string) => d.followups.listByTicket(ticketKey));
-  handle(IPC.followupsSetStatus, (id: string, status: FollowupStatus) => {
-    setFollowupStatus(id, status);
-    d.notify();
-  });
-
   handle(IPC.handoffsList, (ticketKey: string) => d.handoffs.listByTicket(ticketKey));
   handle(IPC.handoffsRun, async (ticketKey: string) => {
     const outcome = await d.runner.runManual(ticketKey);
@@ -665,9 +624,6 @@ export function registerIpc(d: IpcDeps): void {
 
   const settingsIpc = settingsHandlers({
     ...d,
-    applyAutomationLevel: (level) => {
-      if (isAutomationLevel(level)) d.automation.apply(level);
-    },
   });
   handle(IPC.settingsGet, settingsIpc.get);
   handle(IPC.settingsSet, settingsIpc.set);

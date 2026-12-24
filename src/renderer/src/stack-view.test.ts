@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { StackLayerView, StackPolicyView, StackView } from "../../shared/stacks";
-import { layerActions, lastRunLines, parseStackInput, stackAutoRebaseNote, stackEpicLines, stackKeyKind, stackNoticeText, stackOverridesFromDraft, stackShown } from "./stack-view";
+import { layerActions, lastRunLines, parseStackInput, stackAutoRebaseNote, stackKeyKind, stackNoticeText, stackOverridesFromDraft, stackShown } from "./stack-view";
 import { STRINGS } from "./strings";
 
 const layer = (id: number, state: StackLayerView["state"]): StackLayerView => ({
@@ -9,7 +9,7 @@ const layer = (id: number, state: StackLayerView["state"]): StackLayerView => ({
 });
 const stack = (layers: StackLayerView[]): StackView => ({
   id: 1, name: "s", repoPath: "/r", repoSlug: null, trunk: "main", featureId: null, source: "mcp", mergeMethod: null,
-  autoRebase: true, autoRebaseBy: "policy", overviewUrl: null, layers, lastRun: null, restorable: null,
+  autoRebase: true, overviewUrl: null, layers, lastRun: null, restorable: null,
 });
 
 describe("stack view (workstream K)", () => {
@@ -136,16 +136,7 @@ describe("stack view (workstream K)", () => {
       const s = stack([layer(1, "ready")]);
       expect(stackAutoRebaseNote(s, S)).toBeNull();
       expect(stackAutoRebaseNote({ ...s, autoRebase: false }, S)).toBe(S.sk.autoRebaseOff);
-      expect(stackAutoRebaseNote({ ...s, autoRebaseBy: "epic" }, S)).toBe(S.sk.autoRebaseEpicOn);
-      expect(stackAutoRebaseNote({ ...s, autoRebase: false, autoRebaseBy: "epic" }, S)).toBe(S.sk.autoRebaseEpicOff);
-      expect(stackAutoRebaseNote({ ...s, autoRebase: false, autoRebaseBy: "explicit_off" }, S)).toBe(S.sk.autoRebaseExplicitOff);
-      expect(stackEpicLines({ on: [], ignored: [] }, S)).toEqual([]);
-      const epic = stackEpicLines({ on: ["pay"], ignored: ["ship"] }, S);
-      expect(epic).toHaveLength(2);
-      expect(epic[0]).toContain("pay");
-      expect(epic[1]).toContain("ship");
     }
-    expect(STRINGS.zh.sk.autoRebaseEpicOn).toContain("因为 epic 是半自动，已开着");
   });
 
   it("parses policy input by key kind", () => {

@@ -863,23 +863,4 @@ describe("StackService guards before rewriting branches (BTL-278)", () => {
     await w.svc.rebaseNow(id);
     expect(g(w.repo, "merge-base", "--is-ancestor", "origin/main", "d") === "").toBe(true);
   });
-
-  it("an explicit repo-level off beats a semi epic, a global off does not, and the view says which", async () => {
-    const w = world({ autoRebase: false });
-    const id = await defineAll(w);
-    const name = w.repoT.get(id)!.name;
-    const card = async () => (await w.svc.view({ featureId: null })).stacks[0]!;
-    w.deps.overlay = (base) => ({ ...base, autoRebase: true });
-    expect(w.svc.policyOf(w.repoT.get(id)!).autoRebase).toBe(true);
-    expect(await card()).toMatchObject({ autoRebase: true, autoRebaseBy: "epic" });
-    expect(w.svc.epicNote({ kind: "global" })).toEqual({ on: [name], ignored: [] });
-    w.policy.setLayer({ kind: "repo", slug: "acme/app" }, { autoRebase: false });
-    expect(w.svc.policyOf(w.repoT.get(id)!).autoRebase).toBe(false);
-    expect(await card()).toMatchObject({ autoRebase: false, autoRebaseBy: "explicit_off" });
-    expect(w.svc.epicNote({ kind: "repo", slug: "acme/app" })).toEqual({ on: [], ignored: [name] });
-    expect(w.svc.epicNote({ kind: "repo", slug: "other/repo" })).toEqual({ on: [], ignored: [] });
-    w.policy.setLayer({ kind: "repo", slug: "acme/app" }, {});
-    w.deps.overlay = undefined;
-    expect(await card()).toMatchObject({ autoRebase: false, autoRebaseBy: "policy" });
-  });
 });

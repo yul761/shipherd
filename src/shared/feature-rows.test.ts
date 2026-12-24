@@ -10,7 +10,6 @@ import {
   type FeatureRow,
   type PolicyOverrideEntry,
 } from "./feature-rows";
-import { LOOP_POLICY_DEFAULTS, LOOP_POLICY_KEYS } from "./loop-policy";
 import { EDITABLE_SETTINGS, type EditableSettings } from "./settings";
 import { STACK_POLICY_DEFAULTS, STACK_POLICY_KEYS } from "./stacks";
 
@@ -29,7 +28,7 @@ const repo = (slug: string, family: PolicyOverrideEntry["family"], key: string, 
 describe("feature rows", () => {
   it("has a row for every feature and every key is real", () => {
     expect([...FEATURE_IDS].sort()).toEqual(Object.keys(FEATURES).sort());
-    const policyKeys: Record<string, Set<string>> = { loop: new Set(), stacks: new Set() };
+    const policyKeys: Record<string, Set<string>> = { stacks: new Set() };
     for (const id of FEATURE_IDS) {
       for (const sw of FEATURES[id].switches) {
         if (sw.kind === "setting") {
@@ -37,16 +36,11 @@ describe("feature rows", () => {
           continue;
         }
         policyKeys[sw.family].add(sw.key);
-        if (sw.family === "loop") {
-          expect(LOOP_POLICY_KEYS.map((d) => d.key) as string[]).toContain(sw.key);
-          expect((LOOP_POLICY_DEFAULTS as unknown as Record<string, unknown>)[sw.key]).toBe(false);
-        } else {
-          expect(STACK_POLICY_KEYS as readonly string[]).toContain(sw.key);
-          expect((STACK_POLICY_DEFAULTS as unknown as Record<string, unknown>)[sw.key]).toBe(false);
-        }
+        expect(STACK_POLICY_KEYS as readonly string[]).toContain(sw.key);
+        expect((STACK_POLICY_DEFAULTS as unknown as Record<string, unknown>)[sw.key]).toBe(false);
       }
     }
-    for (const fam of ["loop", "stacks"] as const) {
+    for (const fam of ["stacks"] as const) {
       expect([...FEATURE_POLICY_KEYS[fam]].sort()).toEqual([...policyKeys[fam]].sort());
     }
   });
@@ -66,10 +60,9 @@ describe("feature rows", () => {
     for (const id of FEATURE_IDS) {
       for (const w of applyFeatureToggle(id, true)) {
         if (w.kind === "setting") expect(w.key.startsWith("external"), `${id}:${w.key}`).toBe(false);
-        else expect(["comments.reply", "comments.resolve"]).not.toContain(w.key);
       }
     }
-    expect(applyFeatureToggle("review_comments", true)).toEqual([{ kind: "policy", family: "loop", key: "comments.enabled", value: true }]);
+    expect(applyFeatureToggle("stacks", true)).toEqual([{ kind: "policy", family: "stacks", key: "autoRebase", value: true }]);
   });
 
   it("writes all keys of a multi-key row together", () => {
@@ -88,24 +81,22 @@ describe("feature rows", () => {
 
   it("counts layers that override, and notes the ones that disagree with the global value", () => {
     const policy: FeaturePolicyState = {
-      globals: { "loop:ci.enabled": false },
+      globals: { "stacks:autoRebase": false },
       overrides: [
-        repo("a/one", "loop", "ci.enabled", true),
-        repo("a/two", "loop", "ci.enabled", true),
-        repo("a/three", "loop", "ci.enabled", false),
-        { family: "loop", key: "ci.enabled", scope: { kind: "product", productId: 7 }, label: "P", value: true },
-        repo("a/one", "loop", "comments.enabled", true),
+        repo("a/one", "stacks", "autoRebase", true),
+        repo("a/two", "stacks", "autoRebase", true),
+        repo("a/three", "stacks", "autoRebase", false),
+        { family: "stacks", key: "autoRebase", scope: { kind: "product", productId: 7 }, label: "P", value: true },
       ],
     };
-    const rows = featureRows(defaults(), policy);
-    expect(row(rows, "ci_triage").otherScopes).toEqual({ repos: 3, products: 1, differing: 3 });
-    expect(row(rows, "ci_triage").state).toBe("off");
-    expect(row(rows, "review_comments").otherScopes).toEqual({ repos: 1, products: 0, differing: 1 });
+    const r = row(featureRows(defaults(), policy), "stacks");
+    expect(r.otherScopes).toEqual({ repos: 3, products: 1, differing: 3 });
+    expect(r.state).toBe("off");
   });
 
   it("counts the same scope once per row", () => {
-    const policy: FeaturePolicyState = { globals: {}, overrides: [repo("a/one", "loop", "ci.enabled", true), repo("a/one", "loop", "ci.enabled", true)] };
-    expect(row(featureRows(defaults(), policy), "ci_triage").otherScopes).toEqual({ repos: 1, products: 0, differing: 1 });
+    const policy: FeaturePolicyState = { globals: {}, overrides: [repo("a/one", "stacks", "autoRebase", true), repo("a/one", "stacks", "autoRebase", true)] };
+    expect(row(featureRows(defaults(), policy), "stacks").otherScopes).toEqual({ repos: 1, products: 0, differing: 1 });
   });
 
   it("handles hundreds of overrides", () => {
@@ -116,7 +107,7 @@ describe("feature rows", () => {
   });
 
   it("treats a policy global as off when the state has no entry for it", () => {
-    expect(row(featureRows(defaults(), empty), "ci_triage").state).toBe("off");
-    expect(row(featureRows(defaults(), { globals: { "loop:ci.enabled": true }, overrides: [] }), "ci_triage").state).toBe("on");
+    expect(row(featureRows(defaults(), empty), "stacks").state).toBe("off");
+    expect(row(featureRows(defaults(), { globals: { "stacks:autoRebase": true }, overrides: [] }), "stacks").state).toBe("on");
   });
 });

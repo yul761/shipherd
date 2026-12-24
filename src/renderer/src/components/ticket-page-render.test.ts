@@ -45,13 +45,11 @@ describe("TicketPrBody", () => {
 
 describe("TicketLogTab", () => {
   const html = renderToStaticMarkup(createElement(TicketLogTab, { ticketKey: "BTL-1" }));
-  it("shows follow-ups, handoffs and memory as three sections, not toggles", () => {
-    expect(html).toContain(`>${S.lay.logFollowups}<`);
+  it("shows handoffs and memory as two sections, not toggles", () => {
     expect(html).toContain(`>${S.lay.logHandoffs}<`);
     expect(html).toContain(`>${S.lay.logMemory}<`);
-    expect([S.lay.logFollowups, S.lay.logHandoffs, S.lay.logMemory]).toEqual(["待跟进", "状态记录", "记忆"]);
+    expect([S.lay.logHandoffs, S.lay.logMemory]).toEqual(["状态记录", "记忆"]);
     expect(html).not.toContain("overview-panel");
-    expect(html).toContain(S.noFollowups);
     expect(html).toContain(S.noHandoffs);
   });
   it("lists the status history without the update button: that lives on the overview (BTL-244)", () => {

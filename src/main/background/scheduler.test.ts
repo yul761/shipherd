@@ -1,24 +1,20 @@
 import { describe, expect, it, vi } from "vitest";
-import type { SpendLevel } from "../../shared/model-routing";
 import { readBgSettings } from "./bg-settings";
 import { fakeIdleSignal } from "./idle";
-import { BackgroundScheduler, type BgQuota } from "./scheduler";
+import { BackgroundScheduler } from "./scheduler";
 import { HIGH, LOW, LOW_PAIR, NORMAL, UNLISTED } from "./test-kinds.testkit";
 
 const at = (h: number, m = 0) => new Date(2026, 10, 18, h, m).getTime();
 
-function setup(o: { settings?: Record<string, string>; idleSeconds?: number; locked?: boolean; now?: number; level?: SpendLevel; maxRatio?: number | null } = {}) {
+function setup(o: { settings?: Record<string, string>; idleSeconds?: number; locked?: boolean; now?: number } = {}) {
   const settings: Record<string, string> = { ...o.settings };
   const idle = fakeIdleSignal({ idleSeconds: o.idleSeconds ?? 0, locked: o.locked ?? false });
   let now = o.now ?? at(12);
-  let level: SpendLevel = o.level ?? "ok";
-  let maxRatio: number | null = o.maxRatio === undefined ? null : o.maxRatio;
-  const quota: BgQuota = { level: () => level, maxRatio: () => maxRatio, until: () => at(23, 59) };
   const events: string[] = [];
   const s = new BackgroundScheduler({
     settings: () => readBgSettings({ get: (k) => settings[k] ?? "" }),
     setSetting: (k, v) => { settings[k] = v; },
-    idle, quota: () => quota, now: () => now,
+    idle, now: () => now,
     onEvent: (kind, refs) => events.push(`${kind}:${refs.kind}`), log: () => undefined,
     setInterval: () => 1, clearInterval: () => undefined,
   });
@@ -26,8 +22,6 @@ function setup(o: { settings?: Record<string, string>; idleSeconds?: number; loc
   return {
     s, idle, settings, events,
     setNow: (t: number) => { now = t; },
-    setLevel: (l: SpendLevel) => { level = l; },
-    setRatio: (r: number | null) => { maxRatio = r; },
   };
 }
 
@@ -75,32 +69,6 @@ describe("background scheduler gate", () => {
     const t = setup({ settings: { bgWindow: "anytime", bgKinds: JSON.stringify({ [LOW_PAIR]: { window: "idle" } }) }, idleSeconds: 0 });
     expect(t.s.gate(LOW_PAIR).run).toBe(false);
     expect(t.s.gate(NORMAL).run).toBe(true);
-  });
-
-  it("pause-first: soft stops low priority, hard stops normal too, high keeps running", () => {
-    const t = setup({ level: "soft" });
-    expect(t.s.gate(LOW_PAIR)).toEqual({ run: false, reason: "quota", until: at(23, 59) });
-    expect(t.s.gate(NORMAL)).toEqual({ run: true });
-    t.setLevel("hard");
-    expect(t.s.gate(NORMAL).run).toBe(false);
-    expect(t.s.gate(HIGH)).toEqual({ run: true });
-  });
-
-  it("downgrade-first: soft stops nothing, hard stops only low priority", () => {
-    const t = setup({ settings: { bgQuotaOrder: "downgrade_first" }, level: "soft" });
-    expect(t.s.gate(LOW_PAIR).run).toBe(true);
-    t.setLevel("hard");
-    expect(t.s.gate(LOW_PAIR).run).toBe(false);
-    expect(t.s.gate(NORMAL).run).toBe(true);
-  });
-
-  it("plentiful quota lifts the window but not the quota check", () => {
-    const t = setup({ settings: { bgWindow: "idle", bgPlentifulPercent: "30" }, idleSeconds: 0, maxRatio: 0.1 });
-    expect(t.s.gate(LOW_PAIR).run).toBe(true);
-    t.setRatio(0.5);
-    expect(t.s.gate(LOW_PAIR).run).toBe(false);
-    t.setRatio(null);
-    expect(t.s.gate(LOW_PAIR).run).toBe(false);
   });
 
   it("manual pause comes first", () => {

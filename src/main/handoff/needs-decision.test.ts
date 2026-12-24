@@ -37,7 +37,7 @@ describe("needsDecision is the one rule behind deriveStatus, prHandoff and await
             openPrs,
             allClosed: openPrs === 0,
           });
-          const derived = deriveStatus({ status, prs, blockers }, 0, { remembered: [], linkedOpen: false });
+          const derived = deriveStatus({ status, prs, blockers }, { remembered: [], linkedOpen: false });
           expect(derived === "needs_decision").toBe(expected);
           const watched = prHandoff("BTL-1", set.prs.map(([n, s]) => row(n, s)), { id: 1, createdAt: 0, status, prs: [], blockers });
           expect(watched?.status === "needs_decision").toBe(expected);
@@ -61,6 +61,6 @@ describe("needsDecision is the one rule behind deriveStatus, prHandoff and await
   it("a model-reported closed that a reopened PR contradicts goes back to review in prHandoff, as in deriveStatus", () => {
     const out = prHandoff("BTL-1", [row(7, "open")], { id: 1, createdAt: 0, status: "closed", prs: [], blockers: [] });
     expect(out?.status).toBe("in_review");
-    expect(deriveStatus({ status: "closed", prs: [asPr(7, "open")], blockers: [] }, 0, { remembered: [], linkedOpen: false })).toBe("in_review");
+    expect(deriveStatus({ status: "closed", prs: [asPr(7, "open")], blockers: [] }, { remembered: [], linkedOpen: false })).toBe("in_review");
   });
 });

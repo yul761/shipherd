@@ -1,6 +1,6 @@
 import type { Db } from "./database";
 
-/** 每个 ticket 已经写进 StateCore 的最新 handoff id（handoff 和 learnings 只写一次；决策和 followup 每次都按现状比对）。 */
+/** 每个 ticket 已经写进 StateCore 的最新 handoff id（handoff 和 learnings 只写一次；决策每次都按现状比对）。 */
 export class MemorySyncRepo {
   constructor(private readonly db: Db) {}
 

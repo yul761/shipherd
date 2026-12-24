@@ -1,4 +1,4 @@
-import { upgradeLegacyPr, type Handoff, type Pr } from "../../shared/handoff";
+import { upgradeLegacyHandoff, type Handoff, type Pr } from "../../shared/handoff";
 import { dedupeHandoffPrs, rememberMergedPrs } from "../../shared/pr-memory";
 import type { HandoffRecord, HandoffTrigger } from "../../shared/types";
 import type { Db } from "./database";
@@ -20,7 +20,7 @@ function parsePayload(text: string | null): Handoff | null {
   if (!text) return null;
   try {
     // 1.1 之前存的是单个 pr。
-    return upgradeLegacyPr(JSON.parse(text)) as Handoff;
+    return upgradeLegacyHandoff(JSON.parse(text)) as Handoff;
   } catch {
     return null;
   }
@@ -143,7 +143,7 @@ export class HandoffsRepo {
     const stamp = `${s.n}:${s.m ?? 0}:${tableGen(this.db, "handoffs")}`;
     const hit = this.prCache.get(ticketKey);
     if (hit?.stamp === stamp) return hit;
-    // 只在库里取出 prs（1.1 之前的是单个 pr），不把整个 payload 解析一遍：和 parsePayload + upgradeLegacyPr 读到的一样
+    // 只在库里取出 prs（1.1 之前的是单个 pr），不把整个 payload 解析一遍：和 parsePayload + upgradeLegacyHandoff 读到的一样
     //（读不出来的 JSON、不是对象的跳过；有 prs 用 prs，没有 prs 有 pr 时是 [pr] 或 []，都没有跳过）。
     const rows = this.db
       .prepare(

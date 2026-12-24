@@ -46,7 +46,7 @@ function subscribe(cb: () => void): () => void {
 const REASON_MS = 5000;
 
 /**
- * session 行上的撞限提示（3.0 模型路由）：哪个模型撞限，「换到 X 继续」按钮（结束终端，--resume + --model 接着）。
+ * session 行上的撞限提示（BTL-312）：哪个模型撞限，「换到 X 继续」按钮（结束终端，--resume + --model 接着）。
  * 没撞限时不显示。
  */
 export function SessionLimit({ sessionId }: { sessionId: string }) {

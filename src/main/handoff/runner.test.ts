@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import { TicketPrsRepo } from "../db/ticket-prs-repo";
 import type { Handoff } from "../../shared/handoff";
 import { headlessArgs, READ_ONLY_TOOLS, runHeadless, unsafeCmdArg, type HeadlessOutcome, type HeadlessRequest, type HeadlessRun } from "../claude/headless";
-import { FollowupsRepo } from "../db/followups-repo";
 import { HandoffsRepo } from "../db/handoffs-repo";
 import { SessionsRepo } from "../db/sessions-repo";
 import { SettingsRepo } from "../db/settings-repo";
@@ -31,7 +30,6 @@ function setup(opts: { run?: HeadlessRun; signal?: AbortSignal; projectMcp?: (cw
   const tickets = new TicketsRepo(db);
   const sessions = new SessionsRepo(db);
   const handoffs = new HandoffsRepo(db);
-  const followups = new FollowupsRepo(db);
   const settings = new SettingsRepo(db);
   const mtimes: Record<string, number> = {};
   const calls: HeadlessRequest[] = [];
@@ -42,11 +40,10 @@ function setup(opts: { run?: HeadlessRun; signal?: AbortSignal; projectMcp?: (cw
       calls.push(req);
       return respond(req, calls.length);
     });
-  let fid = 0;
-  const ingest = (input: IngestInput) => ingestHandoff({ db, tickets, handoffs, followups, now: () => NOW, newFollowupId: () => `f${++fid}` }, input);
+  const ingest = (input: IngestInput) => ingestHandoff({ db, tickets, handoffs, now: () => NOW }, input);
   const ticketPrs = new TicketPrsRepo(db);
   const runner = new HandoffRunner({
-    tickets, sessions, handoffs, followups, settings, ingest, ticketPrs,
+    tickets, sessions, handoffs, settings, ingest, ticketPrs,
     dirs: (t) => {
       const first = t.repos[0]?.worktreePath ?? t.repos[0]?.repoPath ?? "/ws";
       return { cwd: first, addDirs: opts.addDirs ?? [], repoDirs: [first, ...(opts.addDirs ?? [])] };
@@ -120,7 +117,7 @@ describe("HandoffRunner", () => {
     settings.set("trackerTools", "mcp__jira__get_issue");
     ingest({
       ticketKey: "A-1", sessionId: "s-A-1", trigger: "command", rawText: null,
-      payload: valid({ next_steps: ["上一次的下一步"], followups: [{ id: null, kind: "config", description: "改配置", trigger: "after_merge", due_date: null, done: false }] }),
+      payload: valid({ next_steps: ["上一次的下一步"] }),
     });
     const batch = await runner.runNightly();
     expect(batch).toMatchObject({ status: "ok", outcomes: [{ ticketKey: "A-1", status: "stored", degraded: false }] });
@@ -137,7 +134,6 @@ describe("HandoffRunner", () => {
     expect(req.args.join(" ")).not.toContain("上一次的下一步");
     expect(req.prompt).toContain("A-1");
     expect(req.prompt).toContain("上一次的下一步");
-    expect(req.prompt).toContain('"id": "f1"');
     expect(req.env).toMatchObject({ SHIPHERD_SESSION: "headless:run-1", PATH: "/login/bin" });
     expect(req.env.SHIPHERD_TICKET).toBeUndefined();
     expect(sessions.get("fork-1")).toMatchObject({ dismissed: true });
@@ -222,12 +218,12 @@ describe("HandoffRunner", () => {
     expect(args.slice(args.indexOf("--model"), args.indexOf("--model") + 2)).toEqual(["--model", "sonnet"]);
   });
 
-  it("forks without --model when the session has none or an unknown one", async () => {
+  it("forks without --model when the session has none or a stored value that is not a model name", async () => {
     const { runner, addTicket, sessions, calls, mtimes } = setup();
     addTicket("A-1", NOW + 10);
     await runner.runManual("A-1");
     expect(calls[0].args).not.toContain("--model");
-    sessions.insertIfAbsent({ id: "s-A-2", ticketKey: "A-1", cwd: "/w/A-1", origin: "shipherd", lastActivityAt: 2, createdAt: 2, model: "gpt-9" });
+    sessions.insertIfAbsent({ id: "s-A-2", ticketKey: "A-1", cwd: "/w/A-1", origin: "shipherd", lastActivityAt: 2, createdAt: 2, model: "not a model" });
     mtimes["s-A-2"] = NOW + 10;
     sessions.setReplacedBy("s-A-1", "s-A-2");
     await runner.runManual("A-1");
@@ -238,7 +234,7 @@ describe("HandoffRunner", () => {
     const { runner, addTicket, calls, setRespond, ingest } = setup();
     addTicket("A-1");
     ingest({ ticketKey: "A-1", sessionId: "s-A-1", trigger: "nightly", rawText: null, payload: valid({ prs: [{ number: 9, url: "u", state: "open", review: "pending" }] }) });
-    setRespond(async () => ok({ status: "merged_pending_followup", pr: { number: 9, url: "u", state: "merged", review: "approved" }, jira: null }));
+    setRespond(async () => ok({ status: "done", pr: { number: 9, url: "u", state: "merged", review: "approved" }, jira: null }));
     await runner.refreshForBrief();
     const args = calls[0].args;
     expect(args.slice(args.indexOf("--model"), args.indexOf("--model") + 2)).toEqual(["--model", "sonnet"]);
@@ -283,7 +279,6 @@ describe("HandoffRunner", () => {
         prs: [{ number: 9, url: "u", state: "open", review: "pending" }],
         done_today: ["做了 X"],
         next_steps: ["合并后改配置"],
-        followups: [{ id: null, kind: "config", description: "改配置", trigger: "after_merge", due_date: null, done: false }],
       }),
     });
     expect(tickets.get("A-1")?.status).toBe("in_review");
@@ -295,9 +290,10 @@ describe("HandoffRunner", () => {
     expect(calls[0].cwd).toBe("/w/A-1");
     const latest = handoffs.latest("A-1")!;
     expect(latest).toMatchObject({ trigger: "refresh", sessionId: null });
-    // 回复用的是旧的单个 pr 写法：入库前换成 prs。
+    // 回复用的是旧的单个 pr 和旧状态 merged_pending_followup：入库前换成 prs 和 done。
     expect(latest.payload).toMatchObject({ done_today: [], next_steps: ["合并后改配置"], prs: [{ state: "merged" }] });
-    expect(tickets.get("A-1")?.status).toBe("merged_pending_followup");
+    expect(latest.payload?.status).toBe("done");
+    expect(tickets.get("A-1")?.status).toBe("done");
   });
 
   it("lets the refresh and the handoff see every repo of a multi-repo ticket (--add-dir), but not the session's own directory twice", async () => {

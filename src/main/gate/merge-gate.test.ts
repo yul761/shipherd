@@ -753,10 +753,9 @@ describe("commandDir", () => {
 });
 
 describe("MergeGate: workflow (BTL-273)", () => {
-  const wf = (o: { prCreate?: string | null; merge?: string | null; any?: boolean } = {}) => {
+  const wf = (o: { prCreate?: string | null; merge?: string | null } = {}) => {
     const calls: { prCreate: unknown[]; merge: unknown[] } = { prCreate: [], merge: [] };
     const workflow: NonNullable<MergeGateDeps["workflow"]> = {
-      anyWorkflow: () => o.any ?? true,
       prCreate: (i) => {
         calls.prCreate.push(i);
         return o.prCreate ?? null;
@@ -768,13 +767,6 @@ describe("MergeGate: workflow (BTL-273)", () => {
     };
     return { workflow, calls };
   };
-
-  it("doesn't look at gh pr create when no workflow is set anywhere", async () => {
-    const w = wf({ any: false, prCreate: "no" });
-    const t = setup({ workflow: w.workflow });
-    expect(await t.ask({ kind: "pr_create", dir: "$WT", head: null, draft: false, repo: null })).toEqual({ v: 1, decision: "allow" });
-    expect(w.calls.prCreate).toEqual([]);
-  });
 
   it("asks the workflow about gh pr create for the ticket of this repo and branch", async () => {
     const w = wf({ prCreate: "先别开 PR" });
