@@ -659,8 +659,6 @@ export interface CiUndelivered {
 
 export type NowNotice =
   | { kind: "claude_limited"; hit: AvailabilityHit; retryAt: number | null }
-  /** 共享 MCP（WS-M H）开着但 hub 起不来：新开的 session 退回各自的 MCP 进程，Shipherd 按退避在重试。 */
-  | { kind: "shared_mcp_failed"; error: string }
   | { kind: "session_limited"; target: NowTarget; title: string | null; limit: LimitHit }
   /** 额度用完、换不了（BTL-312）：一次限额一张，列出模型、受影响的 session、恢复时间。 */
   | { kind: "limit_blocked"; models: string[]; titles: string[]; sessionIds: string[]; resetsAt: number | null; at: number; target: NowTarget }
@@ -704,7 +702,6 @@ export interface NowView {
   /** 内存卡片（WS-M A）：最近一次采样；监控关着或还没采到为 null 或缺省。 */
   mem?: MemorySnapshot | null;
   /** 共享 MCP（WS-M H）开着没有：关着时内存卡片提示开了大约能省多少。 */
-  sharedMcp?: boolean;
 }
 
 /** 信箱（BTL-245）：消息的种类。 */

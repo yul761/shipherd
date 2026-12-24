@@ -285,7 +285,7 @@ export function sessionAdmission(s: Pick<SettingsRepo, "get">): { reserveMb: num
 /** 开关读法：存成 "1" 才算开，其余（包括损坏的值）都按默认值。 */
 function flagOn(
   s: Pick<SettingsRepo, "get">,
-  key: "memoryMonitor" | "orphanCleanup" | "hibernateEnabled" | "hibernateEndWatchers" | "memoryPressureEnabled" | "sharedMcp",
+  key: "memoryMonitor" | "orphanCleanup" | "hibernateEnabled" | "hibernateEndWatchers" | "memoryPressureEnabled",
 ): boolean {
   const v = s.get(key).trim();
   return v === "0" || v === "1" ? v === "1" : SETTING_DEFAULTS[key] === "1";
@@ -303,8 +303,6 @@ export const hibernateOn = (s: Pick<SettingsRepo, "get">): boolean => flagOn(s, 
 export const hibernateEndWatchersOn = (s: Pick<SettingsRepo, "get">): boolean => flagOn(s, "hibernateEndWatchers");
 /** 内存紧张时休眠（WS-M C）开着没有。 */
 export const memoryPressureOn = (s: Pick<SettingsRepo, "get">): boolean => flagOn(s, "memoryPressureEnabled");
-/** 共享 MCP（WS-M H）开着没有。 */
-export const sharedMcpOn = (s: Pick<SettingsRepo, "get">): boolean => flagOn(s, "sharedMcp");
 
 /** 休眠的分钟数：0 或者最多 5 位的整数。 */
 const HIBERNATE_MINUTES_RE = /^\d{1,5}$/;
@@ -333,7 +331,6 @@ export function memoryPressureFreePercent(s: Pick<SettingsRepo, "get">): number 
   const n = Number(t);
   return /^\d{1,2}$/.test(t) && n >= 1 && n <= MAX_PRESSURE_PERCENT ? n : Number(SETTING_DEFAULTS.memoryPressureFreePercent);
 }
-
 
 
 

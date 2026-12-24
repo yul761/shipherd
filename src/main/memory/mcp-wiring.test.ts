@@ -38,11 +38,7 @@ describe("the ticket memory MCP only reaches interactive sessions (P4-R6)", () =
     expect(block("const sessionService = new SessionService({")).toContain("mcpConfig: memoryMcpConfig,");
   });
 
-  it("every MCP config builder goes through placeMcp, and headless runs get none", () => {
-    for (const name of ["memoryMcpConfig", "featureMcpConfig", "shipherdMcpConfig"]) {
-      // 每个配置函数都经 placeMcp 决定写到哪。
-      expect(block(`const ${name} = (`, "\n  };"), name).toMatch(/return placeMcp\(termId, servers, /);
-    }
+  it("every MCP config builder writes its own file, and headless runs get none", () => {
     expect(indexSource.match(/\bwriteTicketMcpConfig\(/g)).toHaveLength(1);
     expect(block("const memoryMcpConfig =", "\n  };")).toContain("writeTicketMcpConfig(");
 

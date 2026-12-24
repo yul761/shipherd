@@ -53,8 +53,6 @@ const path = require("node:path");
 const readline = require("node:readline");
 const { spawn, spawnSync } = require("node:child_process");
 const { randomUUID } = require("node:crypto");
-const http = require("node:http");
-const { URL } = require("node:url");
 
 const args = process.argv.slice(2);
 const has = (name) => args.includes(name);
@@ -246,41 +244,11 @@ function headless() {
   });
 }
 
-/** MCP Streamable HTTP 的一次 POST（共享 MCP，WS-M H）：JSON 进 JSON 出，通知回 202。 */
-function httpRpc(url, body) {
-  return new Promise((resolve, reject) => {
-    const u = new URL(url);
-    const req = http.request(
-      { host: u.hostname, port: u.port, path: u.pathname, method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream" } },
-      (res) => {
-        let data = "";
-        res.setEncoding("utf8");
-        res.on("data", (c) => (data += c));
-        res.on("end", () => {
-          if (res.statusCode === 202) resolve(null);
-          else if (res.statusCode !== 200) reject(new Error(`HTTP ${res.statusCode} ${data}`));
-          else resolve(JSON.parse(data));
-        });
-      },
-    );
-    req.on("error", reject);
-    req.end(JSON.stringify(body));
-  });
-}
-
 /**
- * 和 Claude Code 一样调用 shipherd-sessions 的一个工具。stdio：按配置启动 server，握手后调用；env 在继承的环境上叠加配置里的，SHIPHERD_SESSION 就是这样传下去的。
- * http（共享 MCP）：对配置里的 URL 握手、发 initialized、再调用。
+ * 和 Claude Code 一样调用 shipherd-sessions 的一个工具：按配置启动 server，握手后调用；env 在继承的环境上叠加配置里的，SHIPHERD_SESSION 就是这样传下去的。
  */
 function callMcpTool(configPath, tool, input) {
   const server = JSON.parse(fs.readFileSync(configPath, "utf8")).mcpServers["shipherd-sessions"];
-  if (server.type === "http") {
-    const rpc = (id, method, params) => httpRpc(server.url, { jsonrpc: "2.0", id, method, params });
-    return rpc(1, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "fake-claude", version: "1" } })
-      .then(() => httpRpc(server.url, { jsonrpc: "2.0", method: "notifications/initialized" }))
-      .then(() => rpc(2, "tools/call", { name: tool, arguments: input }))
-      .then((m) => m.result);
-  }
   return new Promise((resolve, reject) => {
     const child = spawn(server.command, server.args, { env: { ...process.env, ...server.env }, stdio: ["pipe", "pipe", "ignore"], windowsHide: true });
     const send = (id, method, params) => child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);

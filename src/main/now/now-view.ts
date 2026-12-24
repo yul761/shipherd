@@ -28,7 +28,6 @@ export interface NowInput {
   sessionMemory?: (sessionId: string) => SessionMemory | null;
   memorySnapshot?: MemorySnapshot | null;
   /** 共享 MCP（WS-M H）开着没有。 */
-  sharedMcp?: boolean;
 }
 
 /**
@@ -172,5 +171,5 @@ export function buildNowView(i: NowInput): NowView {
     : null;
   const all = [...(shipherd ? [shipherd] : []), ...features.flatMap((f) => f.rows)];
   const limited: NowNotice[] = all.flatMap((r) => (r.activity?.limit ? [{ kind: "session_limited" as const, target: r.target, title: r.title, limit: r.activity.limit }] : []));
-  return { notices: [...i.notices, ...limited], features, shipherd, running: all.filter((r) => r.working).length, memory: i.memory, merges: i.merges, mem: i.memorySnapshot ?? null, ...(i.sharedMcp !== undefined && { sharedMcp: i.sharedMcp }) };
+  return { notices: [...i.notices, ...limited], features, shipherd, running: all.filter((r) => r.working).length, memory: i.memory, merges: i.merges, mem: i.memorySnapshot ?? null };
 }

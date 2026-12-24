@@ -37,7 +37,6 @@ extraResources:
     filter:
       - statecore-mcp.cjs
       - shipherd-sessions-mcp.cjs
-      - mcp-hub.cjs
 # spawn-helper 的执行位、macOS 没有签名证书时的 ad-hoc 签名、resources 的完整性检查。
 afterPack: scripts/after-pack.cjs
 publish: null

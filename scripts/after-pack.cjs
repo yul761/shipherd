@@ -23,7 +23,7 @@ exports.default = async function afterPack(context) {
   const appPath = mac ? join(context.appOutDir, `${context.packager.appInfo.productFilename}.app`) : context.appOutDir;
   const resources = mac ? join(appPath, "Contents", "Resources") : join(appPath, "resources");
   const hook = join(resources, "hook", mac ? "shipherd-hook" : "shipherd-hook.exe");
-  for (const f of [hook, ...["statecore-mcp.cjs", "shipherd-sessions-mcp.cjs", "mcp-hub.cjs"].map((n) => join(resources, "memory-mcp", n))]) {
+  for (const f of [hook, ...["statecore-mcp.cjs", "shipherd-sessions-mcp.cjs"].map((n) => join(resources, "memory-mcp", n))]) {
     if (!existsSync(f)) throw new Error(`missing ${f}: run pnpm build && pnpm build:hook before packaging`);
   }
   const pty = join(resources, "app.asar.unpacked", "node_modules", "node-pty");

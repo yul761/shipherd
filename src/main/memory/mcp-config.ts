@@ -1,11 +1,10 @@
 import { randomBytes } from "node:crypto";
-import { mkdirSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { FEATURE_SERVER, featureScope, MEMORY_SERVER, ticketScope, WORKSPACE_SCOPE, WORKSPACE_SERVER } from "../../shared/memory";
 import { currentLang } from "../i18n";
 import { renameWithRetrySync } from "../util/fs-retry";
 import { ticketFileStem } from "../util/ticket-file";
-import type { HubRouteSpec } from "./mcp-hub";
 
 // 三个记忆 server 的名字定义在 shared/memory.ts（hook 程序也要用来认记忆写入，BTL-280）。
 export { FEATURE_SERVER, MEMORY_SERVER, WORKSPACE_SERVER };
@@ -186,66 +185,4 @@ export function removeTicketMcpConfigs(mcpDir: string, ticketKey: string): void 
       // 本来就没有。
     }
   }
-}
-
-/**
- * 共享 MCP（WS-M H）：stdio 的 server 换成 hub 上的路由。记忆按 STATECORE_SCOPE，shipherd-sessions 带着它的变量和调用者（终端 id），
- * 和 stdio 时 claude 传下去的 SHIPHERD_SESSION 一样。认不出的 server 返回 null（这个终端就用 stdio）。
- */
-export function hubRoutes(servers: Record<string, StdioServerSpec>, termId: string): Record<string, HubRouteSpec> | null {
-  const out: Record<string, HubRouteSpec> = {};
-  for (const [name, spec] of Object.entries(servers)) {
-    if (name === SESSIONS_SERVER) {
-      const env = Object.fromEntries(Object.entries(spec.env).filter(([k]) => k.startsWith("SHIPHERD_")));
-      out[name] = { server: "sessions", env, from: termId };
-    } else if (spec.env.STATECORE_SCOPE) {
-      out[name] = { server: "memory", scope: spec.env.STATECORE_SCOPE };
-    } else {
-      return null;
-    }
-  }
-  return out;
-}
-
-/** 共享 MCP 时每个终端一份配置：mcp/terms/<终端 id>.json（里面的 URL 带着这个终端的 token）。 */
-export const TERMINAL_MCP_SUBDIR = "terms";
-
-export function terminalMcpFile(mcpDir: string, termId: string): string {
-  // 终端 id 是 Shipherd 生成的 UUID；别的字符一律换掉，路径永远在 mcp/terms 里面。
-  return join(mcpDir, TERMINAL_MCP_SUBDIR, `${termId.replace(/[^A-Za-z0-9-]/g, "_")}.json`);
-}
-
-export function writeTerminalMcpConfig(o: { mcpDir: string; termId: string; servers: Record<string, McpServerSpec> }): string {
-  return writeConfig(terminalMcpFile(o.mcpDir, o.termId), o.servers);
-}
-
-/** 终端退出：它的 token 已经撤掉，配置文件也删掉。 */
-export function removeTerminalMcpConfig(mcpDir: string, termId: string): void {
-  try {
-    unlinkSync(terminalMcpFile(mcpDir, termId));
-  } catch {
-    // 本来就没有（这个终端用的是 stdio）。
-  }
-}
-
-/** 启动时：上次留下的终端配置都没用了（hub 是新的，token 全失效）。返回删掉的个数。 */
-export function pruneTerminalMcpConfigs(mcpDir: string): number {
-  const dir = join(mcpDir, TERMINAL_MCP_SUBDIR);
-  let names: string[];
-  try {
-    names = readdirSync(dir);
-  } catch {
-    return 0;
-  }
-  let n = 0;
-  for (const name of names) {
-    if (!name.endsWith(".json") && !name.endsWith(".tmp")) continue;
-    try {
-      unlinkSync(join(dir, name));
-      n++;
-    } catch {
-      // 删不掉的留到下次。
-    }
-  }
-  return n;
 }

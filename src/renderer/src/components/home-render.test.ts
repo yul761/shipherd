@@ -79,7 +79,7 @@ describe("Sidebar", () => {
 
 describe("Notice (moved out of the Now page)", () => {
   it("keeps the notice keys", () => {
-    expect(noticeKey({ kind: "shared_mcp_failed", error: "x" })).toBe("shared_mcp_failed");
+    expect(noticeKey({ kind: "flow_capped", used: 1, cap: 1, resumesAt: null, dropped: 0 })).toBe("flow_capped");
   });
 
   it("an approval notice has a Take-a-look button", () => {
@@ -108,11 +108,11 @@ describe("HomeMore (the old Now page's run-status blocks)", () => {
 
   it("lists Shipherd's tell-you-only notices; the ones that need you are cards, not here", () => {
     const html = render(view({ notices: [
-      { kind: "shared_mcp_failed", error: "lint" },
+      { kind: "flow_capped", used: 1, cap: 1, resumesAt: null, dropped: 0 },
       { kind: "approval", target: { page: "ticket", key: "BTL-1", sessionId: "s" }, title: null } as NowNotice,
     ] }));
     expect(html).toContain(S.hm.infoNotices);
-    expect(html).toContain('data-testid="now-notice-shared_mcp_failed"');
+    expect(html).toContain('data-testid="now-notice-flow_capped"');
     expect(html).not.toContain('data-testid="now-notice-approval"');
     expect(render(view({ notices: [{ kind: "approval", target: { page: "ticket", key: "BTL-1", sessionId: "s" }, title: null } as NowNotice] }))).not.toContain(S.hm.infoNotices);
   });
@@ -267,8 +267,8 @@ describe("TurnCard", () => {
   });
 
   it("a Shipherd card renders the notice with its own buttons", () => {
-    const html = render(item({ owner: "you", kind: "shipherd", notice: { kind: "shared_mcp_failed", error: "x" } }, { ticketKey: null, featureId: null }));
-    expect(html).toContain('data-testid="now-notice-shared_mcp_failed"');
+    const html = render(item({ owner: "you", kind: "shipherd", notice: { kind: "flow_capped", used: 1, cap: 1, resumesAt: null, dropped: 0 } }, { ticketKey: null, featureId: null }));
+    expect(html).toContain('data-testid="now-notice-flow_capped"');
     expect(html).toContain(S.hm.kind.shipherd);
     expect(html).not.toContain(S.hm.act.look);
   });

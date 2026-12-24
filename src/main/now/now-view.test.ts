@@ -444,8 +444,8 @@ describe("buildNowView with ask_user decisions (BTL-190 2+3)", () => {
   it("a limited session row adds a session_limited notice with its target", () => {
     const limit = { kind: "usage_limit" as const, resetsAt: 9000, message: "m" };
     const a1 = ticket("A-1", null, [session("s-a1", { ticketKey: "A-1" })]);
-    const v = buildNowView(input({ tickets: [a1], activity: () => act("s-a1", { kind: "waiting", limit }), notices: [{ kind: "shared_mcp_failed", error: "x" }] }));
-    expect(v.notices).toEqual([{ kind: "shared_mcp_failed", error: "x" }, { kind: "session_limited", target: { page: "ticket", key: "A-1", sessionId: "s-a1" }, title: "title A-1", limit }]);
+    const v = buildNowView(input({ tickets: [a1], activity: () => act("s-a1", { kind: "waiting", limit }), notices: [{ kind: "flow_capped", used: 1, cap: 1, resumesAt: null, dropped: 0 }] }));
+    expect(v.notices).toEqual([{ kind: "flow_capped", used: 1, cap: 1, resumesAt: null, dropped: 0 }, { kind: "session_limited", target: { page: "ticket", key: "A-1", sessionId: "s-a1" }, title: "title A-1", limit }]);
   });
 
   it("a limited row is not idle", () => {

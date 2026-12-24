@@ -15,7 +15,7 @@ describe("3.0.0 defaults: nothing new acts on its own", () => {
 
   it("keeps every new master switch off", () => {
     for (const key of [
-      "hibernateEnabled", "memoryPressureEnabled", "sharedMcp",
+      "hibernateEnabled", "memoryPressureEnabled",
      
       "sessionMaxRunning", "showOutsideSessions", "autoResumeAfterRestart",
     ] as const) expect(SETTING_DEFAULTS[key], key).toBe("0");

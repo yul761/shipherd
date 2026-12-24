@@ -129,8 +129,7 @@ import type { HookEnvelope } from "../../shared/hook-envelope";
 import { roleSuccessor } from "../sessions/coordinator-role";
 import { derivedFrom, findCleared } from "./transcript-origin";
 import { createFileLogger, type Logger } from "../logger";
-import { hubRoutes, memoryServers, pruneTerminalMcpConfigs, removeFeatureMcpConfig, removeTerminalMcpConfig, removeTicketMcpConfigs, SESSIONS_AUTO_ALLOW, sessionsServer, type StdioServerSpec, writeShipherdMcpConfig, writeFeatureMcpConfig, writeTerminalMcpConfig, writeTicketMcpConfig } from "../memory/mcp-config";
-import { McpHub, spawnHub } from "../memory/mcp-hub";
+import { memoryServers, removeFeatureMcpConfig, removeTicketMcpConfigs, SESSIONS_AUTO_ALLOW, sessionsServer, type StdioServerSpec, writeShipherdMcpConfig, writeFeatureMcpConfig, writeTicketMcpConfig } from "../memory/mcp-config";
 import { MemoryService } from "../memory/memory-service";
 import { withScope } from "../memory/statecore";
 import { admissionError } from "../control/admission";
@@ -198,7 +197,7 @@ import { turnCoordinators as turnCoordinatorsOf } from "../turn/coordinators";
 import { ReviewRequestsRepo } from "../db/review-requests-repo";
 import { REVIEW_AWAY_IDLE_SECONDS, ReviewRequestPoller, bindFocusCatchUp } from "../prwatch/review-requests";
 import {
-  hibernateEndWatchersOn, hibernateMinutes, hibernateOn, idleCloseMinutes, sharedMcpOn, auditRetentionDays, memoryOn,
+  hibernateEndWatchersOn, hibernateMinutes, hibernateOn, idleCloseMinutes, auditRetentionDays, memoryOn,
   flowDailyAsks, memoryPressureFreePercent, memoryPressureOn, refreshThreshold, scheduleConfig, sessionAdmission, SettingError,
 } from "../settings/settings-values";
 import { AssessRepo } from "../db/assess-repo";
@@ -367,11 +366,6 @@ function bundledHookPath(): string {
 /** 打包好的 StateCore MCP（任务 7）：开发时在 build/ 下（pnpm dev / build 会先生成），安装包里在 resources 下。 */
 function bundledMemoryMcpPath(): string {
   return app.isPackaged ? join(resourcesDir(), "memory-mcp", "statecore-mcp.cjs") : join(devBuildDir(), "memory-mcp", "statecore-mcp.cjs");
-}
-
-/** 共享 MCP 的 hub（WS-M H，和记忆 MCP 一起打包）。 */
-function bundledHubPath(): string {
-  return app.isPackaged ? join(resourcesDir(), "memory-mcp", "mcp-hub.cjs") : join(devBuildDir(), "memory-mcp", "mcp-hub.cjs");
 }
 
 /** 总控 session 的 shipherd-sessions MCP（和记忆 MCP 一起打包，放在同一个目录）。 */
@@ -723,9 +717,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
       if (closing) return;
       lostToHostCrash.exited(id, code, { quitting: quitState.quitting });
       procs?.terminalExited(id);
-      // 共享 MCP（WS-M H）：撤掉这个终端的路由，删掉它的配置文件。
-      mcpHub.removeTerminal(id);
-      removeTerminalMcpConfig(paths.mcp, id);
       // 信箱（BTL-245）：hook 已经写出去的记成送达，排着的留在库里，等下次打开再送；投影删掉。
       mailbox.termExited(id);
       idleEvidence.forget(id);
@@ -752,13 +743,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     pty.connect(port);
     if (restarted) resumeAfterHostCrash?.(lostToHostCrash.take());
   });
-  // 共享 MCP（WS-M H）：上次留下的终端配置都失效了（token 是上一个 hub 的）。
-  try {
-    pruneTerminalMcpConfigs(paths.mcp);
-  } catch (e) {
-    logger("could not clear old shared MCP configs", e);
-  }
-  const mcpHub = new McpHub({ spawn: spawnHub(bundledHubPath(), (l) => logger(l)), dataDir: paths.statecore, log: logger, changed: () => notify() });
   const memoryMcpScript = bundledMemoryMcpPath();
   let memoryMcpMissingLogged = false;
   let sessionsMcpMissingLogged = false;
@@ -789,49 +773,23 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     }
     return servers as Record<string, StdioServerSpec>;
   };
-  /**
-   * 共享 MCP 开着、hub 在跑：这个终端的 server 换成 hub 上的路由，写进 mcp/terms/<终端>.json；否则 null，调用方写今天的 stdio 配置。
-   * hub 还在启动、挂了、bundle 不在的时候都是 stdio，session 照样有 Shipherd 的 MCP。
-   */
-  let hubMissingLogged = false;
-  const sharedMcpConfig = (termId: string, servers: Record<string, StdioServerSpec>): string | null => {
-    if (!sharedMcpOn(settings)) return null;
-    if (!existsSync(bundledHubPath())) {
-      if (!hubMissingLogged) logger(`shared MCP hub bundle missing at ${bundledHubPath()}; sessions use their own MCP processes (run pnpm build:memory-mcp)`);
-      hubMissingLogged = true;
-      return null;
-    }
-    const routes = hubRoutes(servers, termId);
-    const urls = routes && mcpHub.route(termId, routes);
-    if (!urls) return null;
-    try {
-      return writeTerminalMcpConfig({ mcpDir: paths.mcp, termId, servers: Object.fromEntries(Object.entries(urls).map(([name, url]) => [name, { type: "http" as const, url }])) });
-    } catch (e) {
-      // 写不了这个终端的配置：撤掉刚登记的路由，这个 session 用 stdio。
-      logger("could not write the shared MCP config; this session uses its own MCP processes", e);
-      mcpHub.removeTerminal(termId);
-      return null;
-    }
-  };
-  /** 这组 server 的 --mcp-config 写到哪：共享 MCP 开着走 hub，否则写 stdio 文件（stdio()）。 */
-  const placeMcp = (termId: string, servers: Record<string, StdioServerSpec>, stdio: () => string): string => sharedMcpConfig(termId, servers) ?? stdio();
   /** 每次打开 session 时重写这个 ticket 的 --mcp-config 文件（设计文档 4.2、8.4）。什么都不挂时返回 null。 */
-  const memoryMcpConfig = (ticketKey: string, opts: { featureId: number | null }, termId: string): string | null => {
+  const memoryMcpConfig = (ticketKey: string, opts: { featureId: number | null }): string | null => {
     const servers = mcpServers({ ticketKey, featureId: opts.featureId }, { ticketKey });
     if (Object.keys(servers).length === 0) return null;
-    return placeMcp(termId, servers, () => writeTicketMcpConfig({ mcpDir: paths.mcp, ticketKey, servers }));
+    return writeTicketMcpConfig({ mcpDir: paths.mcp, ticketKey, servers });
   };
   /** feature 总控：feature 记忆、全局记忆和 feature 模式的 shipherd-sessions。 */
-  const featureMcpConfig = (featureId: number, termId: string): string | null => {
+  const featureMcpConfig = (featureId: number): string | null => {
     const servers = mcpServers({ featureId }, { featureId });
     if (Object.keys(servers).length === 0) return null;
-    return placeMcp(termId, servers, () => writeFeatureMcpConfig({ mcpDir: paths.mcp, featureId, servers }));
+    return writeFeatureMcpConfig({ mcpDir: paths.mcp, featureId, servers });
   };
   /** Shipherd 总控（BTL-190 第 5 点）：只有全局记忆（shipherd-workspace）和 Shipherd 模式的 shipherd-sessions。 */
-  const shipherdMcpConfig = (termId: string): string | null => {
+  const shipherdMcpConfig = (): string | null => {
     const servers = mcpServers({}, { shipherd: true });
     if (Object.keys(servers).length === 0) return null;
-    return placeMcp(termId, servers, () => writeShipherdMcpConfig({ mcpDir: paths.mcp, servers }));
+    return writeShipherdMcpConfig({ mcpDir: paths.mcp, servers });
   };
   const availability = new ClaudeAvailability({ repo: new AvailabilityRepo(db, logger), now: Date.now, onChange: notify, log: logger });
   /** headless 运行报告限流 / 成功给可用状态。 */
@@ -2568,7 +2526,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     withLimitNotices(limits.card(), switcher.switches(), (id) => limits.session(id), collectNotices({
       built: buildNotices({
         availability: availability.view(),
-        sharedMcpError: sharedMcpOn(settings) && mcpHub.status().state === "failed" ? mcpHub.status().error : null,
       }),
       ci: ciNotices(ciDelivery.undelivered(), (key) => tickets.get(key)?.title ?? null),
       comments: commentNotices(commentLoop.waiting(), (key) => tickets.get(key)?.title ?? null),
@@ -2810,7 +2767,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
         notices,
         sessionMemory: (id) => procServices.monitor.memoryOf(id),
         memorySnapshot: procServices.monitor.snapshot(),
-        sharedMcp: sharedMcpOn(settings),
       }));
       return view;
     } finally {
@@ -3206,8 +3162,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     diag?.suspend();
     keepAwakeSwitch.set(false);
   });
-  // 共享 MCP 开着就现在启动 hub，免得第一批 session 还在等它起来、先用了 stdio（WS-M H）。
-  if (sharedMcpOn(settings) && existsSync(bundledHubPath())) mcpHub.start();
   // 原来栈 tick 每分钟无条件发一次 data notify，顺带盖住了好几样（BTL-275 去掉了它）：每分钟看一次，
   // 「现在」页只按时间出现的提醒（comment loop 超过 30 分钟没送到等）变了、本地日期变了（看板的「今天合并」过午夜翻篇）就发；
   // 另外兜底全量发一次，盖住只在内存里变了、又没 notify 的状态。基线现在就记（启动时的状态）。窗口藏着时 notify 照旧攒着。
@@ -3227,7 +3181,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     updateChecker.stop();
     hibernator?.stop();
     wakeQueue?.stop();
-    mcpHub.stop();
     clearInterval(discoveryTimer);
     clearInterval(refreshTimer);
     clearInterval(scheduleTimer);

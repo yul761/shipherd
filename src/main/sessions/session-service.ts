@@ -73,13 +73,13 @@ export interface SessionServiceDeps {
    * featureId：ticket 属于的 feature，要多挂 feature 的记忆（设计文档 2026-10-26）。
    * termId：要启动的终端。共享 MCP（WS-M H）开着时配置按终端写，shipherd-sessions 的调用者由路由带着。
    */
-  mcpConfig?: (ticketKey: string, opts: { featureId: number | null }, termId: string) => string | null;
+  mcpConfig?: (ticketKey: string, opts: { featureId: number | null }) => string | null;
   /** feature 总控的 --mcp-config 文件（feature 记忆、全局记忆、shipherd-sessions）。 */
-  featureMcpConfig?: (featureId: number, termId: string) => string | null;
+  featureMcpConfig?: (featureId: number) => string | null;
   /** Shipherd 总控的工作目录（BTL-190 第 5 点）；不给就没有 Shipherd 总控。 */
   shipherdWorkspace?: string;
   /** Shipherd 总控的 --mcp-config 文件。 */
-  shipherdMcpConfig?: (termId: string) => string | null;
+  shipherdMcpConfig?: () => string | null;
   /**
    * 交互 session 的 --settings 文件：直接启用仓库 .mcp.json 里的 server，不停在选择对话框上（用户在 dirs 里禁用过的照旧禁用）。
    * 返回 null 时不加 --settings。
@@ -139,8 +139,8 @@ interface WorkspaceTarget {
   repoPaths: string[];
   /** 要 claude 看到的目录；工作区里面的、不存在的不加 --add-dir。 */
   dirs: string[];
-  /** 这个终端的 --mcp-config 文件。 */
-  mcpConfig: (termId: string) => string | null;
+  /** --mcp-config 文件。 */
+  mcpConfig: () => string | null;
   guideKind: GuideKind;
   /** 只有修复 session 非空。 */
   guideRepoPaths: string[];
@@ -229,7 +229,7 @@ export class SessionService {
     const launch = resolveLaunch(claudePath, [], this.d.platform, { ...this.d.launchFs, pathValue });
     // 终端 id 先定下来：共享 MCP 的配置按终端写（WS-M H）。恢复时就是 head 的 id。
     const termId = head ? head.id : this.d.newId();
-    const mcpConfigPath = this.configPath(ticket.key, () => this.d.mcpConfig?.(ticket.key, { featureId: ticket.featureId }, termId) ?? null, claudePath, launch.viaCmd);
+    const mcpConfigPath = this.configPath(ticket.key, () => this.d.mcpConfig?.(ticket.key, { featureId: ticket.featureId }) ?? null, claudePath, launch.viaCmd);
     const settingsPath = this.configPath(ticket.key, () => this.d.mcpSettings?.([cwd, ...ticket.repos.map((r) => r.repoPath)], termId) ?? null, claudePath, launch.viaCmd, "MCP approval settings");
     // ticket 总控去掉了（BTL-246）：以前的 ticket 总控从「隐藏的 session」里恢复时，按普通 ticket session 开（工具、说明都是 ticket 的）。
     const guidePath = this.configPath(ticket.key, () => this.d.guidePath?.("ticket", ticket.repos.map((r) => r.repoPath), ticket.key) ?? null, claudePath, launch.viaCmd, "session guide");
@@ -395,7 +395,7 @@ export class SessionService {
       }
       return this.startInWorkspace({
         label: "shipherd", workspace, repoPaths: [], dirs: [],
-        mcpConfig: (termId) => this.d.shipherdMcpConfig?.(termId) ?? null,
+        mcpConfig: () => this.d.shipherdMcpConfig?.() ?? null,
         guideKind: "shipherd",
         guideRepoPaths: [],
         row: { shipherd: true },
@@ -550,7 +550,7 @@ export class SessionService {
       repoPaths: feature.repos.map((r) => r.repoPath),
       // feature 下未归档 ticket 的仓库工作目录。
       dirs,
-      mcpConfig: (termId) => this.d.featureMcpConfig?.(feature.id, termId) ?? null,
+      mcpConfig: () => this.d.featureMcpConfig?.(feature.id) ?? null,
       guideKind: fixes ? "ticket" : "coordinator",
       guideRepoPaths,
       row: { coordinator: !fixes, featureId: feature.id, fixesSession: fixes ?? null, model: fixes ? "sonnet" : null },
@@ -590,7 +590,7 @@ export class SessionService {
     const cwd = head?.cwd || target.workspace;
     const launch = resolveLaunch(claudePath, [], this.d.platform, { ...this.d.launchFs, pathValue });
     const termId = head ? head.id : this.d.newId();
-    const mcpConfigPath = this.configPath(target.label, () => target.mcpConfig(termId), claudePath, launch.viaCmd);
+    const mcpConfigPath = this.configPath(target.label, () => target.mcpConfig(), claudePath, launch.viaCmd);
     const coordinator = target.guideKind === "coordinator" || target.guideKind === "shipherd";
     const settingsPath = this.configPath(target.label, () => this.d.mcpSettings?.([cwd, ...target.repoPaths], termId, { coordinator }) ?? null, claudePath, launch.viaCmd, "MCP approval settings");
     const guidePath = this.configPath(target.label, () => this.d.guidePath?.(target.guideKind, target.guideRepoPaths) ?? null, claudePath, launch.viaCmd, "session guide");

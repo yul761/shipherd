@@ -29,7 +29,6 @@ describe("noticeText", () => {
   it("texts and actions for each kind", () => {
     expect(noticeText({ kind: "claude_limited", hit, retryAt: at }, S, now)).toEqual({ text: "Claude 用量已达上限，14:30 恢复", actions: ["health"] });
     expect(noticeText({ kind: "claude_limited", hit, retryAt: at }, S, now).text).toBe("Claude 用量已达上限，14:30 恢复");
-    expect(noticeText({ kind: "shared_mcp_failed", error: "exited (1)" }, S, now).text).toMatch(/共享 MCP 起不来（exited \(1\)）/);
     const target = { page: "ticket" as const, key: "A-1", sessionId: "s" };
     expect(noticeText({ kind: "session_limited", target, title: "通知中心", limit: hit }, S, now)).toEqual({ text: "通知中心：用量已达上限，14:30 恢复", actions: ["open"] });
     expect(noticeText({ kind: "session_limited", target, title: null, limit: hit }, S, now).text).toBe("用量已达上限，14:30 恢复");

@@ -7,7 +7,7 @@ import { api } from "../api";
 import type { Route } from "../App";
 import { reportError } from "../errors";
 import { setWizardSkipped, wizardSkipped } from "../local-prefs";
-import { shipherdLines, formatKb, heavyMcp, peakKb, sharedMcpSavingKb, snapshotLine, sparkPath } from "../mem-view";
+import { shipherdLines, formatKb, heavyMcp, peakKb, snapshotLine, sparkPath } from "../mem-view";
 import { mergeEventText } from "../merge-events-view";
 import { usageDetails, usageLine } from "../now-view";
 import { S } from "../strings";
@@ -141,7 +141,6 @@ function MemoryCard({ snap, view }: { snap: MemorySnapshot; view: NowView }) {
           <div>
             <h4>{S.perf.memShipherd}</h4>
             <ul>{shipherdLines(snap, S).map((l) => <li key={l}>{l}</li>)}</ul>
-            {view.sharedMcp === false && sharedMcpSavingKb(snap) > 0 && <p className="muted">{S.perf.sharedMcpSave(formatKb(sharedMcpSavingKb(snap)))}</p>}
           </div>
           <div>
             <h4>{S.perf.memHistory}{history.length > 1 ? ` · ${formatKb(peakKb(history))}` : ""}</h4>

@@ -7,7 +7,7 @@ import { MAIN_STRINGS } from "../strings";
 import {
   auditRetentionDays, checkBranchTemplateFits, normalizeBranchTemplate, normalizeFlag, normalizeSetting, normalizeTicketPattern, parseTime,
   parseWorkingDays, idleCloseMinutes, sessionAdmission, refreshThreshold, scheduleConfig, SettingError,
-  flowDailyAsks, hibernateEndWatchersOn, hibernateMinutes, hibernateOn, memoryPressureFreePercent, memoryPressureOn, sharedMcpOn,
+  flowDailyAsks, hibernateEndWatchersOn, hibernateMinutes, hibernateOn, memoryPressureFreePercent, memoryPressureOn,
 } from "./settings-values";
 
 describe("settings values", () => {
@@ -195,16 +195,6 @@ describe("hibernation settings (WS-M B, C)", () => {
     expect(hibernateMinutes(s, "idle")).toBe(15);
     expect(hibernateMinutes(s, "you")).toBe(30);
     expect(memoryPressureFreePercent(s)).toBe(10);
-  });
-
-
-  it("reads the shared MCP switch, off by default (WS-M H)", () => {
-    const s = new SettingsRepo(memDb());
-    expect(sharedMcpOn(s)).toBe(false);
-    s.set("sharedMcp", "1");
-    expect(sharedMcpOn(s)).toBe(true);
-    s.set("sharedMcp", "junk");
-    expect(sharedMcpOn(s)).toBe(false);
   });
 });
 

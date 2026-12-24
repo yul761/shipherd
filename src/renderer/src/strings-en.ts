@@ -233,7 +233,6 @@ export const EN: UiStrings = {
   limitUntil: (kind: string, at: string) => `${kind}, resets ${at}`,
   limitNoReset: (kind: string) => `${kind}`,
   noticeLimited: (line: string) => `Claude ${line}`,
-  noticeSharedMcpFailed: (err: string) => `The shared MCP could not start (${err}). New sessions use their own MCP processes until Shipherd's retry succeeds`,
   noticeSessionLimited: (title: string, line: string) => `${title}: ${line}`,
   noticeLimitBlocked: (models: string, sessions: string, resets: string | null) =>
     `${models} hit the usage limit and there is nothing to switch to. Stopped: ${sessions}. ${resets === null ? "Reset time unknown." : `Resets ${resets}.`}`,
@@ -742,7 +741,6 @@ export const EN: UiStrings = {
     memSessions: "Sessions",
     memFree: "System free",
     memShipherdMcp: "Shipherd's MCP",
-    sharedMcpSave: (size: string) => `Turning on the shared MCP would save about ${size}`,
     memHistory: "Last 24 hours",
     memNone: "No sample yet",
     memRow: (mb: string) => `Memory ${mb}`,

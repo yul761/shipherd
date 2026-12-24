@@ -18,7 +18,7 @@
   "src/main/infoflow/infoflow-service.ts": {"interval":1},
   "src/main/logger.ts": {"fsSync":4},
   "src/main/mailbox/mailbox.ts": {"fsSync":8},
-  "src/main/memory/mcp-config.ts": {"fsSync":8},
+  "src/main/memory/mcp-config.ts": {"fsSync":5},
   "src/main/migrate/legacy-home.ts": {"fsSync":40},
   "src/main/procs/memory-monitor.ts": {"interval":1},
   "src/main/sessions/discovery.ts": {"fsSync":4},

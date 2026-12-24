@@ -238,7 +238,6 @@ const ZH = {
   limitUntil: (kind: string, at: string) => `${kind}，${at} 恢复`,
   limitNoReset: (kind: string) => `${kind}`,
   noticeLimited: (line: string) => `Claude ${line}`,
-  noticeSharedMcpFailed: (err: string) => `共享 MCP 起不来（${err}），新开的 session 先用各自的 MCP 进程，Shipherd 会自己重试`,
   noticeSessionLimited: (title: string, line: string) => `${title}：${line}`,
   noticeLimitBlocked: (models: string, sessions: string, resets: string | null) =>
     `${models} 的额度用完了，换不了别的。停住的：${sessions}。${resets === null ? "恢复时间不清楚。" : `${resets} 恢复。`}`,
@@ -753,7 +752,6 @@ const ZH = {
     memSessions: "session",
     memFree: "系统可用",
     memShipherdMcp: "Shipherd 的 MCP",
-    sharedMcpSave: (size: string) => `开启共享 MCP 约可省 ${size}`,
     memHistory: "最近 24 小时",
     memNone: "还没有采样",
     memRow: (mb: string) => `内存 ${mb}`,
