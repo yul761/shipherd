@@ -81,7 +81,7 @@ export type NoteKind = (typeof NOTE_KINDS)[number];
 
 export interface ShipherdNote {
   kind: NoteKind;
-  /** 决策的 key 或 followup 的 id，已经过 noteId() 处理。 */
+  /** 决策的 key（followup 是旧版本写的，只用来认出来、forget 掉），已经过 noteId() 处理。 */
   id: string;
   /** 已经过 noteBody() 处理的正文。 */
   body: string;

@@ -123,7 +123,7 @@ macOS 上的可用内存按 Activity Monitor 的算法从 `vm_stat` 算：总量
 
 | 设置 | 键 | 默认值 | 可填的值和说明 |
 |------|----|--------|----------------|
-| 把状态里的进度、决策、follow-up 和经验写进 StateCore，并在 Shipherd 打开的 session 里挂上记忆 | `memoryEnabled` | `1`（开） | `1` 或 `0`。关掉后，Shipherd 不往 StateCore 写任何东西，启动 session 时也不挂记忆 MCP server。已有的记忆会保留。重新打开后，Shipherd 会把漏掉的 ticket 补上。 |
+| 把状态里的进度、决策和经验写进 StateCore，并在 Shipherd 打开的 session 里挂上记忆 | `memoryEnabled` | `1`（开） | `1` 或 `0`。关掉后，Shipherd 不往 StateCore 写任何东西，启动 session 时也不挂记忆 MCP server。已有的记忆会保留。重新打开后，Shipherd 会把漏掉的 ticket 补上。 |
 | 自动整理每轮对话里的要点 | `flowExtract` | `1`（开） | `1` 或 `0`。任何 session（全局总控、epic 总控、ticket 和修复 session）每说完一轮，Shipherd 先跳过太短、没有决定的轮，再让低档模型挑出决定、约定、限制、状态变化和该让别人知道的事。每条写进覆盖相关对象的最小一级记忆（ticket、epic 或整个工作区），记忆里已经有的不写（意思跟记忆里那条相反的，比如一个有「不」一个没有、一个「开启」一个「关闭」，算新的）；写下的同时记进决定账本，总控通过摘要收到，别的 session 用 `brain_search` 查。关掉就不再抽。 |
 | 对话里说的状态变化直接同步 | `flowAutoApply` | `1`（开） | `1` 或 `0`。你在对话里明确说了某个 ticket 不做了、换到别的 feature、哪个 feature 先做，而且模型有把握时，Shipherd 直接改好，在「轮到你」里显示「已替你同步：……」，可以撤销。相关的总控从摘要里看到。要关 PR 的、agent 说的、拿不准的都先等你确认。本来就是这样的不会重做。ticket 关了、但有 PR 没关上时不算同步完：「轮到你」里逐条列出原因，可以重试剩下的、就这样或者撤销，这条要点等你定了再记。关掉就全部等你确认。要 `flowExtract` 开着。 |
 | 每天最多问模型几次 | `flowDailyAsks` | `300` | 1 到 10000 的整数。抽要点每轮问一次模型，最近 24 小时问到这个数就先停：「轮到你」页上说一声，写明什么时候接着（等到足够多的那几次超过 24 小时、回到上限以下）。这期间说完的轮先等着，等了 2 个小时还没轮到的就不再处理，「轮到你」页上写明丢了几轮。超时、被中止的那次也算一次。改了马上生效。要 `flowExtract` 开着。 |
@@ -143,12 +143,12 @@ macOS 上的可用内存按 Activity Monitor 的算法从 `vm_stat` 算：总量
 - **挂载。** 每次你为某个 ticket 打开 session，Shipherd 都会重写 `~/.shipherd/mcp/tickets/<ticket>.json`，并用指向它的 `--mcp-config` 启动 `claude`。这个文件挂上两个 server：`shipherd-memory`（ticket 的 scope）和 `shipherd-workspace`。两者都用 Shipherd 自带的 Electron 以 Node 模式运行，环境里没有任何模型 key。Claude Code 自己的 MCP 配置里什么都不注册。
 - **Shipherd 写什么。** 每次完整的 handoff 之后（早间刷新和不完整的 handoff 不算），Shipherd 会写入：
   - 一个新的 handoff 版本：状态、做完了什么、下一步和待定的问题
-  - 这个 ticket 未完成的 follow-up 和最新的决定，作为笔记。Shipherd 每个 ticket 最多保留 24 条自己的笔记，给 Claude 自己的 `remember` 留出位置。
+  - 这个 ticket 最新的决定，作为笔记。Shipherd 每个 ticket 最多保留 24 条自己的笔记，给 Claude 自己的 `remember` 留出位置。
   - handoff 里的经验，写进 `workspace` scope
 
-  Shipherd 在启动时和你为某个 ticket 打开 session 时也会同步这个 ticket。你完成、忽略或重新打开它的某条 follow-up 时，也会再同步一次。
-- **30 条笔记的上限。** StateCore 每个 scope 最多保留 30 条有效笔记。从 statecore-mcp 1.1 起，被遗忘的笔记（做完的 follow-up、被替换的决定）会让出位置，别的东西也不会把 Shipherd 或 Claude 的 `remember` 写的笔记挤出去。每次写入前，Shipherd 会数还剩几个空位。一个都不剩时，它跳过这次写入，而不是让 StateCore 淘汰最旧的一条，所以 Shipherd 从不淘汰自己的笔记。空位不够时，先写未完成的 follow-up，再写决定。跳过的条目仍然在 Shipherd 自己的数据库里和 ticket 页上，一有空位就会写进去。在 `workspace` scope 里，笔记满 30 条后，StateCore 会淘汰最旧的经验。
-- **ticket 页 记录 tab 里的 记忆 一节** 显示最新的 handoff、决定、未完成的 follow-up 和其他笔记。点某条上的 **来历** 可以看它的版本链。这一节在 Shipherd 每次同步后刷新，Claude 在 session 里写记忆时不会实时更新。
+  Shipherd 在启动时和你为某个 ticket 打开 session 时也会同步这个 ticket。
+- **30 条笔记的上限。** StateCore 每个 scope 最多保留 30 条有效笔记。从 statecore-mcp 1.1 起，被遗忘的笔记（被替换的决定）会让出位置，别的东西也不会把 Shipherd 或 Claude 的 `remember` 写的笔记挤出去。每次写入前，Shipherd 会数还剩几个空位。一个都不剩时，它跳过这次写入，而不是让 StateCore 淘汰最旧的一条，所以 Shipherd 从不淘汰自己的笔记。空位不够时，先写新的决定。跳过的条目仍然在 Shipherd 自己的数据库里，一有空位就会写进去。在 `workspace` scope 里，笔记满 30 条后，StateCore 会淘汰最旧的经验。
+- **ticket 页 记录 tab 里的 记忆 一节** 显示最新的 handoff、决定和其他笔记。点某条上的 **来历** 可以看它的版本链。这一节在 Shipherd 每次同步后刷新，Claude 在 session 里写记忆时不会实时更新。
 - **长内容。** Claude 调用 `remember` 时带上 `consolidate: true`，StateCore 会把这段文字（最多 2000 个字符）作为一条事件原样存下，不算笔记，所以不占那 30 条的位置。Shipherd 不调用任何模型，所以没有什么会把事件蒸馏成笔记：`recall` 在字数上限之内，把最近的事件（带查询时是最相关的事件）完整地和笔记一起返回。记忆工具的说明也这样写，`remember` 回的是 `{"ok": true, "mode": "event"}`。旧版本留下的、还在等蒸馏的事件，就一直作为事件留着，`recall` 照样能读到。
 
 ## 内存与性能
@@ -230,7 +230,6 @@ Shipherd 自己从不和你的 tracker 通信。handoff 通过公司 Claude Code
 | `{{branch}}` | 分支名 |
 | `{{tracker_tools}}` | `trackerTools` 里的工具 |
 | `{{previous_handoff}}` | 上一次 handoff 的 JSON |
-| `{{open_followups}}` | 未完成的 follow-up 的 JSON |
 | `{{current_status}}` | ticket 当前的状态（刷新提示词里用得上） |
 | `{{schema}}` | 字段说明 |
 | `{{example}}` | 一个完整的示例 |

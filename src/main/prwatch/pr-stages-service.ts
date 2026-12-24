@@ -26,14 +26,14 @@ const scopePr = (p: TicketPr): ScopePr => ({
 });
 
 /**
- * D-6：ticket 的 PR 都合并或关闭、至少一个合并；或者（手动优先的）状态已经是 merged_pending_followup / done。
+ * D-6：ticket 的 PR 都合并或关闭、至少一个合并；或者（手动优先的）状态已经是 done。
  * 一直读不到、放弃了的（prGivenUp）开着的 PR 不挡。从没读成功过的行（checkedAt 0）只是链接时的说法（例如模型在 handoff 里编的 URL），不算。
  */
 export function ticketMerged(
   t: Pick<Ticket, "status" | "statusManual">, prs: (Pick<TicketPr, "state"> & Partial<Pick<TicketPr, "readRetryAt" | "readGoneAt" | "checkedAt">>)[],
 ): boolean {
   const status = effectiveStatus(t);
-  if (status === "merged_pending_followup" || status === "done") return true;
+  if (status === "done") return true;
   const read = prs.filter((p) => p.checkedAt !== 0);
   return read.length > 0 && read.every((p) => p.state !== "open" || prGivenUp({ readRetryAt: p.readRetryAt ?? null, readGoneAt: p.readGoneAt ?? null })) && read.some((p) => p.state === "merged");
 }

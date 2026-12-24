@@ -1,29 +1,17 @@
 import { describe, expect, it, vi } from "vitest";
-import type { Followup } from "../../shared/types";
-import { withTransaction } from "../db/database";
-import { FollowupsRepo } from "../db/followups-repo";
 import { TicketsRepo } from "../db/tickets-repo";
 import { insertTicket, memDb } from "../test-utils";
 import { M } from "../strings";
 import { classifyOpenPrs, closePreview, closeTicket, prRefreshOptions, reopenTicket, retryClose, setTicketStatus, type ClosablePr, type LiveSession, type OpenPrRow, type OpenPrs, type TicketCloseDeps } from "./ticket-close";
 
-const followup = (id: string, o: Partial<Followup> = {}): Followup => ({
-  id, ticketKey: "T-1", kind: "doc", description: id, trigger: "none", dueDate: null, status: "open", snoozedUntil: null, source: "session", createdAt: 1, doneAt: null, ...o,
-});
-
 function setup(o: { prs?: ClosablePr[]; unclosable?: OpenPrs["unclosable"]; openPrs?: TicketCloseDeps["openPrs"]; sessions?: LiveSession[]; closePr?: TicketCloseDeps["closePr"]; endSession?: TicketCloseDeps["endSession"] } = {}) {
   const db = memDb();
   const tickets = new TicketsRepo(db);
-  const followups = new FollowupsRepo(db);
   insertTicket(tickets, { key: "T-1", title: null, repoPath: "/r", workMode: "branch", worktreePath: null, branch: "b", status: "blocked", statusManual: null, createdAt: 1, archivedAt: null });
-  followups.insert(followup("open"));
-  followups.insert(followup("snoozed", { status: "snoozed", snoozedUntil: "2026-12-01" }));
-  followups.insert(followup("done", { status: "done", doneAt: 5 }));
   const calls: string[] = [];
   const refreshSources: string[] = [];
   const d: TicketCloseDeps = {
-    tickets, followups,
-    transaction: (fn) => withTransaction(db, fn),
+    tickets,
     openPrs: o.openPrs ?? (async () => ({ closable: o.prs ?? [], unclosable: o.unclosable ?? [] })),
     closePr: o.closePr ?? (async (pr) => (calls.push(`close ${pr.url}`), "closed")),
     liveSessions: () => o.sessions ?? [],
@@ -37,21 +25,17 @@ function setup(o: { prs?: ClosablePr[]; unclosable?: OpenPrs["unclosable"]; open
     now: () => 100,
     log: () => {},
   };
-  return { d, tickets, followups, calls, refreshSources };
+  return { d, tickets, calls, refreshSources };
 }
 
 describe("closeTicket", () => {
-  it("sets the manual status to closed with the reason and source, ignores what is left to do, and notifies", async () => {
-    const { d, tickets, followups, calls } = setup();
+  it("sets the manual status to closed with the reason and source, and notifies", async () => {
+    const { d, tickets, calls } = setup();
     const r = await closeTicket(d, "T-1", { reason: "需求变了", source: "coordinator" });
-    expect(r).toEqual({ ok: true, ticket: "T-1", ignoredFollowups: 2, closedPrs: [], prErrors: [], endedSessions: [], sessionErrors: [], reopenedMeanwhile: false });
+    expect(r).toEqual({ ok: true, ticket: "T-1", closedPrs: [], prErrors: [], endedSessions: [], sessionErrors: [], reopenedMeanwhile: false });
     const t = tickets.get("T-1")!;
     expect(t.statusManual).toBe("closed");
     expect(t.closure).toEqual({ at: 100, reason: "需求变了", source: "coordinator" });
-    const byId = Object.fromEntries(followups.listByTicket("T-1").map((f) => [f.id, f]));
-    expect(byId.open).toMatchObject({ status: "ignored", resolvedReason: "需求变了", resolvedSource: "coordinator", ignoredByClose: true });
-    expect(byId.snoozed).toMatchObject({ status: "ignored", snoozedUntil: null, ignoredByClose: true });
-    expect(byId.done).toMatchObject({ status: "done", ignoredByClose: false });
     expect(d.notify).toHaveBeenCalled();
     // 不要求时不关 PR、不结束 session；照样马上重读 PR。
     expect(calls).toEqual(["rederive T-1", "refresh T-1"]);
@@ -172,7 +156,7 @@ describe("closeTicket", () => {
   it("a coordinator or routing close asking to close PRs without naming them does nothing and returns what could be closed (BTL-270 review)", async () => {
     for (const source of ["coordinator", "routing"] as const) {
       const prs: ClosablePr[] = [{ url: "https://github.com/o/r/pull/1", number: 1, slug: "o/r", cwd: "/r" }];
-      const { d, tickets, followups, calls } = setup({ prs, unclosable: [{ url: "https://github.com/o/r/pull/9", number: 9, kind: "given_up" }], sessions: [{ id: "s1", termId: "s1", hibernated: false }] });
+      const { d, tickets, calls } = setup({ prs, unclosable: [{ url: "https://github.com/o/r/pull/9", number: 9, kind: "given_up" }], sessions: [{ id: "s1", termId: "s1", hibernated: false }] });
       const r = await closeTicket(d, "T-1", { reason: "不做了", source, closePrs: true, endSessions: true });
       expect(r).toEqual({
         ok: false, error: "pick_prs", ticket: "T-1", closable: [{ url: "https://github.com/o/r/pull/1", number: 1 }],
@@ -180,7 +164,6 @@ describe("closeTicket", () => {
       });
       expect(calls).toEqual([]);
       expect(tickets.get("T-1")?.statusManual).toBeNull();
-      expect(followups.get("open")?.status).toBe("open");
     }
     // 用户（关闭框）不点名就是能关的全部。
     const { d, calls } = setup({ prs: [{ url: "https://github.com/o/r/pull/1", number: 1, slug: "o/r", cwd: "/r" }] });
@@ -248,7 +231,7 @@ describe("closeTicket on a ticket that is already closed (closing the PRs left o
     calls.length = 0;
     reasons.length = 0;
     const r2 = await closeTicket(d, "T-1", { reason: "再试一次", source: "coordinator", closePrs: true, prUrls: [pr(2).url] });
-    expect(r2).toEqual({ ok: true, ticket: "T-1", ignoredFollowups: 0, closedPrs: [pr(2).url], prErrors: [], endedSessions: [], sessionErrors: [], reopenedMeanwhile: false, alreadyClosed: true });
+    expect(r2).toEqual({ ok: true, ticket: "T-1", closedPrs: [pr(2).url], prErrors: [], endedSessions: [], sessionErrors: [], reopenedMeanwhile: false, alreadyClosed: true });
     expect(asked.at(-1)).toEqual([pr(2).url]);
     expect(calls).toEqual(["close 2", "rederive T-1", "refresh T-1"]);
     expect(reasons).toEqual(["需求变了"]);
@@ -287,7 +270,7 @@ describe("closeTicket on a ticket that is already closed (closing the PRs left o
     for (const source of ["coordinator", "user"] as const) {
       const r = await closeTicket(d, "T-1", { reason: "x", source, closePrs: true, prUrls: [pr(4).url, pr(5).url] });
       expect(r).toEqual({
-        ok: true, ticket: "T-1", ignoredFollowups: 0, closedPrs: [], endedSessions: [], sessionErrors: [], reopenedMeanwhile: false, alreadyClosed: true,
+        ok: true, ticket: "T-1", closedPrs: [], endedSessions: [], sessionErrors: [], reopenedMeanwhile: false, alreadyClosed: true,
         prErrors: [
           { url: pr(4).url, kind: "not_own_branch", error: M().ticketClosePrWhy("not_own_branch", null) },
           { url: pr(5).url, kind: "shared_branch", ticket: "T-2", error: M().ticketClosePrWhy("shared_branch", "T-2") },
@@ -313,7 +296,7 @@ describe("closeTicket on a ticket that is already closed (closing the PRs left o
       if (tickets.get("T-1")?.statusManual !== "closed") tickets.close("T-1", { at: 50, reason: "需求变了", source: "user" });
       calls.length = 0;
       const r = await closeTicket(d, "T-1", { reason: "x", closePrs: true, ...o });
-      expect(r).toEqual({ ok: true, ticket: "T-1", ignoredFollowups: 0, closedPrs: [], prErrors: [], endedSessions: [], sessionErrors: [], reopenedMeanwhile: true, alreadyClosed: true });
+      expect(r).toEqual({ ok: true, ticket: "T-1", closedPrs: [], prErrors: [], endedSessions: [], sessionErrors: [], reopenedMeanwhile: true, alreadyClosed: true });
       expect(calls.filter((c) => c.startsWith("close ") || c.startsWith("end "))).toEqual([]);
     }
   });
@@ -339,7 +322,7 @@ describe("closeTicket on a ticket that is already closed (closing the PRs left o
     tickets.close("T-1", { at: 50, reason: "需求变了", source: "coordinator" });
     calls.length = 0;
     expect(await closeTicket(d, "T-1", { reason: "我也不做了", source: "user", closePrs: false, prUrls: [], endSessions: false })).toEqual({
-      ok: true, ticket: "T-1", ignoredFollowups: 0, closedPrs: [], prErrors: [], endedSessions: [], sessionErrors: [], reopenedMeanwhile: false, alreadyClosed: true,
+      ok: true, ticket: "T-1", closedPrs: [], prErrors: [], endedSessions: [], sessionErrors: [], reopenedMeanwhile: false, alreadyClosed: true,
     });
     expect(calls).toEqual([]);
     expect(tickets.get("T-1")!.closure).toEqual({ at: 50, reason: "需求变了", source: "coordinator" });
@@ -367,7 +350,7 @@ describe("closeTicket on a ticket that is already closed (closing the PRs left o
 
   it("a ticket closed by someone else while the coordinator's first read runs is treated as closed: nothing is closed twice", async () => {
     const ref: { tickets?: TicketsRepo } = {};
-    const { d, tickets: t, followups } = setup({
+    const { d, tickets: t } = setup({
       openPrs: async () => {
         if (ref.tickets!.get("T-1")?.statusManual !== "closed") ref.tickets!.close("T-1", { at: 50, reason: "用户先关了", source: "user" });
         return { closable: [], unclosable: [] };
@@ -376,8 +359,6 @@ describe("closeTicket on a ticket that is already closed (closing the PRs left o
     ref.tickets = t;
     expect(await closeTicket(d, "T-1", { reason: "不做了", source: "coordinator", closePrs: true })).toEqual({ ok: false, error: "already_closed", checkedPrs: true });
     expect(t.get("T-1")!.closure).toEqual({ at: 50, reason: "用户先关了", source: "user" });
-    // 没走第二次关闭：后续事项没被这次忽略。
-    expect(followups.get("open")?.status).toBe("open");
   });
 });
 
@@ -425,23 +406,14 @@ describe("retryClose (the close dialog's retry)", () => {
 });
 
 describe("reopenTicket", () => {
-  it("undoes the close: back to the automatic status, the followups it ignored come back as they were", async () => {
-    const { d, tickets, followups, calls } = setup();
+  it("undoes the close: back to the automatic status", async () => {
+    const { d, tickets, calls } = setup();
     await closeTicket(d, "T-1", { reason: "需求变了", source: "coordinator" });
-    // 关了以后有人手动处理过的那条不还原。
-    followups.setStatus("open", "done", 200);
-    followups.insert(followup("again"));
-    followups.setStatus("again", "ignored", 200);
     calls.length = 0;
-    const r = reopenTicket(d, "T-1", "user");
-    expect(r).toEqual({ ok: true, ticket: "T-1", restoredFollowups: 1, status: "blocked" });
+    expect(reopenTicket(d, "T-1", "user")).toEqual({ ok: true, ticket: "T-1", status: "blocked" });
     const t = tickets.get("T-1")!;
     expect(t.statusManual).toBeNull();
     expect(t.closure).toBeNull();
-    const byId = Object.fromEntries(followups.listByTicket("T-1").map((f) => [f.id, f]));
-    expect(byId.snoozed).toMatchObject({ status: "snoozed", snoozedUntil: "2026-12-01", ignoredByClose: false, resolvedReason: null });
-    expect(byId.open).toMatchObject({ status: "done" });
-    expect(byId.again).toMatchObject({ status: "ignored" });
     expect(calls).toEqual(["rederive T-1", "refresh T-1"]);
     expect(d.notify).toHaveBeenCalled();
   });
@@ -455,11 +427,10 @@ describe("reopenTicket", () => {
 
 describe("setTicketStatus (the status menu and set_ticket_status)", () => {
   it("on a closed ticket undoes the close first, then sets the manual status; null only undoes the close", async () => {
-    const { d, tickets, followups } = setup();
+    const { d, tickets } = setup();
     await closeTicket(d, "T-1", { reason: "需求变了", source: "user" });
     expect(setTicketStatus(d, "T-1", "in_review", "user")).toEqual({ ok: true, ticket: "T-1", status: "in_review", reopened: true });
     expect(tickets.get("T-1")).toMatchObject({ statusManual: "in_review", closure: null });
-    expect(followups.get("open")?.status).toBe("open");
     await closeTicket(d, "T-1", { reason: "又不做了", source: "user" });
     expect(setTicketStatus(d, "T-1", null, "user")).toMatchObject({ ok: true, status: "blocked", reopened: true });
     expect(tickets.get("T-1")?.statusManual).toBeNull();

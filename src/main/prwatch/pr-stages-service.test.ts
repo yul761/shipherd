@@ -142,9 +142,9 @@ describe("PrStagesService", () => {
     expect(sr(0).state).toBe("skipped");
   });
 
-  it("feature 1 shape: five merged_pending_followup tickets count 5/5, including one with no PRs", () => {
+  it("feature 1 shape: five done tickets count 5/5, including one with no PRs", () => {
     const keys = ["F-1", "F-2", "F-3", "F-4", "F-5"];
-    const tickets = keys.map((k, i) => ticket(k, [repo(i + 1, k)], 10, { status: "merged_pending_followup" }));
+    const tickets = keys.map((k, i) => ticket(k, [repo(i + 1, k)], 10, { status: "done" }));
     // F-1 到 F-4 各有一个合并了的 PR（F-2 还有一个关掉的）；F-5 没有 PR。
     const prs = keys.slice(0, 4).map((k, i) => prRow({ id: i + 1, ticketKey: k, repoId: i + 1, number: i + 1, state: "merged", mergedAt: 200 }));
     prs.push(prRow({ id: 9, ticketKey: "F-2", repoId: 2, number: 9, state: "closed", closedAt: 150 }));
@@ -165,7 +165,7 @@ describe("PrStagesService", () => {
     expect(ticketMerged(st("active"), [{ state: "merged" }, { state: "open" }])).toBe(false);
     expect(ticketMerged(st("active"), [])).toBe(false);
     expect(ticketMerged(st("done"), [])).toBe(true);
-    expect(ticketMerged(st("merged_pending_followup"), [{ state: "open" }])).toBe(true);
+    expect(ticketMerged(st("done"), [{ state: "open" }])).toBe(true);
     expect(ticketMerged(st("done", "active"), [])).toBe(false);
     expect(ticketMerged(st("active", "done"), [{ state: "open" }])).toBe(true);
   });

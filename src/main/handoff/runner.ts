@@ -1,8 +1,7 @@
-import { HandoffSchema, RefreshSchema, upgradeLegacyPr, type Handoff } from "../../shared/handoff";
+import { HandoffSchema, RefreshSchema, upgradeLegacyHandoff, type Handoff } from "../../shared/handoff";
 import { effectiveStatus, type HandoffOutcome, type Session, type Ticket } from "../../shared/types";
 import { storedModel } from "../claude/spawn";
 import { headlessArgs, READ_ONLY_TOOLS } from "../claude/headless";
-import type { FollowupsRepo } from "../db/followups-repo";
 import type { HandoffsRepo } from "../db/handoffs-repo";
 import type { SettingsRepo } from "../db/settings-repo";
 import type { TicketsRepo } from "../db/tickets-repo";
@@ -26,7 +25,6 @@ export interface BatchResult {
 export interface HandoffRunnerDeps extends HeadlessExecDeps {
   tickets: TicketsRepo;
   handoffs: HandoffsRepo;
-  followups: FollowupsRepo;
   settings: SettingsRepo;
   ingest: (input: IngestInput) => IngestResult;
   /** 不 fork session 时后台 claude 在哪里跑（见 TicketService.headlessDirs）。 */
@@ -68,7 +66,7 @@ export class HandoffRunner {
   }
 
   /**
-   * 早间快速刷新：只查 in_review / merged_pending_followup / needs_decision 的 PR 和 tracker 状态。
+   * 早间快速刷新：只查 in_review / needs_decision 的 PR 和 tracker 状态。
    * 等决定的也查：关掉的 PR 在 GitHub 网页上重开了、另开了一个，早报才不会还说要你决定（BTL-270 审查）。
    * 但只查 ticket 主分支（ticket 仓库记的分支）上有 PR 的：刷新是一次模型调用，只看主分支；别的分支上的 PR
    * PR 轮询每半小时读一次（DECIDING_REREAD_MS），不再花一次模型调用（BTL-270 审查，省用量）。
@@ -79,7 +77,7 @@ export class HandoffRunner {
       .list()
       .filter((t) => {
         const s = effectiveStatus(t);
-        return s === "in_review" || s === "merged_pending_followup" || (s === "needs_decision" && onMainBranch(t));
+        return s === "in_review" || (s === "needs_decision" && onMainBranch(t));
       })
       .map((t) => t.key);
     return this.batch(keys, (key) => this.refresh(key));
@@ -120,7 +118,6 @@ export class HandoffRunner {
       ticket: t,
       status: effectiveStatus(t),
       previous: this.d.handoffs.latestValid(t.key)?.payload ?? null,
-      openFollowups: this.d.followups.listByTicket(t.key).filter((f) => f.status === "open" || f.status === "snoozed"),
       trackerTools: trackerTools(this.d.settings),
     };
   }
@@ -159,12 +156,12 @@ export class HandoffRunner {
 
     let attempt = await this.exec(key, "handoff", args, prompt, cwd, session?.id, sessionModel);
     if (!attempt.ok) return attempt.outcome;
-    let checked = validate(HandoffSchema, upgradeLegacyPr(attempt.value));
+    let checked = validate(HandoffSchema, upgradeLegacyHandoff(attempt.value));
     if (!checked.ok) {
       this.d.log?.(`handoff ${key}: output failed validation, retrying once: ${checked.errors}`);
       attempt = await this.exec(key, "handoff", args, retryPrompt(prompt, checked.errors), cwd, session?.id, sessionModel);
       if (!attempt.ok) return attempt.outcome;
-      checked = validate(HandoffSchema, upgradeLegacyPr(attempt.value));
+      checked = validate(HandoffSchema, upgradeLegacyHandoff(attempt.value));
     }
     const r = this.d.ingest({ ticketKey: key, sessionId: session?.id ?? null, trigger, payload: checked.ok ? checked.value : null, rawText: attempt.rawText });
     if (!r.stored) return failed(key, r.reason, r.reason);
@@ -180,14 +177,14 @@ export class HandoffRunner {
     const args = headlessArgs({ schema: REFRESH_JSON_SCHEMA, allowedTools: this.allowedTools(), mcpConfigs: this.mcpConfigs(cwd), addDirs });
     const attempt = await this.exec(key, "handoff_refresh", args, prompt, cwd);
     if (!attempt.ok) return attempt.outcome;
-    const checked = validate(RefreshSchema, upgradeLegacyPr(attempt.value));
+    const checked = validate(RefreshSchema, upgradeLegacyHandoff(attempt.value));
     // 刷新结果不完整就保留旧数据：不写入、不重试。
     if (!checked.ok) return failed(key, "invalid_output", checked.errors);
     // 存成一条完整的 handoff，简报永远只看“最新一条完整 handoff”。done_today 清空，免得“上个工作日”重复计算。
     const base: Handoff = ctx.previous ?? emptyHandoff(key);
     const payload: Handoff = {
       ...base, ticket: key, status: checked.value.status, prs: checked.value.prs, jira: checked.value.jira,
-      done_today: [], followups: [], decisions: [], learnings: [],
+      done_today: [], decisions: [], learnings: [],
     };
     const r = this.d.ingest({ ticketKey: key, sessionId: null, trigger: "refresh", payload, rawText: attempt.rawText });
     if (!r.stored) return failed(key, r.reason, r.reason);

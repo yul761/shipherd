@@ -77,7 +77,7 @@ export interface PrStagesTicket {
   /** 没有行（没有仓库）的 ticket 也知道自己在哪个 feature 下。 */
   featureId: number | null;
   archived: boolean;
-  /** 整个 ticket 算已合并（D-6）：PR 都合并或关闭且至少一个合并，或者状态是 merged_pending_followup / done。 */
+  /** 整个 ticket 算已合并（D-6）：PR 都合并或关闭且至少一个合并，或者状态是 done。 */
   merged: boolean;
   hasRepos: boolean;
   rows: PrStagesView[];

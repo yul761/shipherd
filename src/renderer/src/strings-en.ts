@@ -15,7 +15,7 @@ import type { ReportKind } from "../../shared/control";
 import type { YouKind } from "../../shared/turn";
 import type { TurnTone } from "./turn-tone";
 import type { StackLayerState, StackMarkersWhere, StackPolicyErrorCode, StackPolicyKey, StackRunOutcome, StackSource, StackTrigger } from "../../shared/stacks";
-import type { ClosePrErrorKind, FeatureHandoffTrigger, FollowupKind, FollowupTrigger, HandoffTrigger, HibernateReason, InboxRole, MailboxBlockReason, MessageKind, MessageStatus, RefreshRefusal, TicketStatus, UsageKind } from "../../shared/types";
+import type { ClosePrErrorKind, FeatureHandoffTrigger, HandoffTrigger, HibernateReason, InboxRole, MailboxBlockReason, MessageKind, MessageStatus, RefreshRefusal, TicketStatus, UsageKind } from "../../shared/types";
 import type { UiStrings } from "./strings";
 import type { AdvancedGroupId, SettingsTabId } from "../../shared/settings-layout";
 import type { MergeBy, WorkflowPresetId, WorkflowScopeKind, WorkflowStepId } from "../../shared/workflow";
@@ -26,7 +26,6 @@ const n = (count: number, one: string, many = `${one}s`) => `${count} ${count ==
 
 /** English UI strings (design 2026-10-26 i18n). Same keys and shapes as the Chinese table in strings.ts. */
 export const EN_STATUS: Record<TicketStatus, string> = {
-  merged_pending_followup: "Merged · follow-ups left",
   active: "In progress",
   blocked: "Blocked",
   in_review: "In review",
@@ -567,7 +566,7 @@ export const EN: UiStrings = {
     restLede: "The ticket is closed, but these PRs are still open. Only the ticked ones are closed, with the close reason as the comment.",
     restNone: "No PRs left that can be closed",
     restConfirm: "Close ticked PRs",
-    reopened: (count: number) => (count > 0 ? `Reopened; ${n(count, "follow-up")} ${count === 1 ? "is" : "are"} back` : "Reopened"),
+    reopened: "Reopened",
     leftTitle: (key: string) => `${key} is closed, but some things are left`,
     leftLede: "The ticket is closed. These were not closed or ended; the reason is under each one. You can retry them, or leave it.",
     leftPrs: (n: number) => (n === 1 ? "1 PR was not closed" : `${n} PRs were not closed`),
@@ -652,7 +651,6 @@ export const EN: UiStrings = {
   shipherdHome: "Shipherd data folder",
   claudeSettings: "Claude Code settings file",
   loading: "Loading…",
-  itemActions: { done: "Done", snooze: "Snooze until tomorrow", ignore: "Ignore" } as Record<string, string>,
   // The Now page (plan 14).
   nowNeedsYouBadge: (count: number) => `${count} ${count === 1 ? "needs" : "need"} you`,
   nowStuck: "Stuck",
@@ -692,15 +690,7 @@ export const EN: UiStrings = {
   },
   runHandoff: "Update status",
   handoffRunning: "Updating the status…",
-  noFollowups: "No open follow-ups.",
-  closedFollowups: (n: number) => `Done / ignored (${n})`,
-  reopen: "Reopen",
   noHandoffs: "No status yet. Click “Update status”, or type /handoff in a session.",
-  followupKind: { config: "Config", flag: "Flag", deploy: "Deploy", doc: "Docs", other: "Other" } as Record<FollowupKind, string>,
-  followupTrigger: { after_merge: "After merge", after_deploy: "After deploy", on_date: "On a date", none: "Any time" } as Record<FollowupTrigger, string>,
-  snoozedUntil: (d: string) => `Snoozed until ${d}`,
-  followupDone: "Done",
-  followupIgnored: "Ignored",
   handoffTrigger: { nightly: "Nightly", manual: "Manual", command: "/handoff", refresh: "Refresh" } as Record<HandoffTrigger, string>,
   handoffStored: "Status updated.",
   handoffDegraded: "Incomplete status: claude's output did not pass validation. The raw text was saved.",
@@ -784,16 +774,15 @@ export const EN: UiStrings = {
   savedPlain: "Saved.",
   policyNoChange: "Nothing changed.",
   policyBadValue: (key: string) => `The value for "${key}" isn't valid.`,
-  memoryHint: "In a new session for the same ticket, Claude reads these with recall: the latest status, decisions, open follow-ups and what it noted itself.",
+  memoryHint: "In a new session for the same ticket, Claude reads these with recall: the latest status, decisions and what it noted itself.",
   memoryOff: "Memory is off (Settings → Basics → Memory (StateCore)).",
-  memoryEmpty: "This ticket has no memory yet. Progress, decisions and open follow-ups appear once its status is updated.",
+  memoryEmpty: "This ticket has no memory yet. Progress and decisions appear once its status is updated.",
   memoryLoadFailed: (m: string) => `Could not read memory: ${m}`,
   memoryHandoff: "Latest status",
   memoryVersions: (count: number) => n(count, "version"),
   memoryWhy: "History",
   memoryWhyTitle: "Version history (oldest first)",
   memoryDecisions: "Decisions",
-  memoryFollowups: "Open follow-ups",
   memoryNotes: "Other notes",
   whyState: { current: "Current", replaced: "Replaced by a newer version", retired: "Removed" } as Record<string, string>,
   whyRetiredReason: (r: string) => `Reason: ${r}`,
@@ -821,7 +810,7 @@ export const EN: UiStrings = {
   sessionMemoryReserveAuto: "automatic",
   sessionMaxRunningHelp: "Only a safety net, off by default: memory decides how many can run.",
   memorySettings: "Memory (StateCore)",
-  memoryEnabled: "Write the progress, decisions, follow-ups and learnings to StateCore, and give the sessions Shipherd opens their memory",
+  memoryEnabled: "Write the progress, decisions and learnings to StateCore, and give the sessions Shipherd opens their memory",
   memoryDataDir: "Data folder",
   memoryMcp: "Memory MCP for claude",
   memoryMcpReady: "Ready",
@@ -1400,7 +1389,6 @@ export const EN: UiStrings = {
     prSecStages: "Stages",
     prSecReview: "CI · review · risk · readiness",
     prSecComments: "Unresolved comments",
-    logFollowups: "Follow-ups",
     logHandoffs: "Status history",
     logMemory: "Memory",
     convNoSession: "This ticket has no session yet.",

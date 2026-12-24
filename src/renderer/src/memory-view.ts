@@ -12,15 +12,15 @@ export interface MemorySection {
   rows: MemoryRow[];
 }
 
-/** 记忆标签的分区：决策、未完成的 follow-up（Shipherd 写的），然后按 StateCore 的分组列出其余的。空的分区不显示。 */
+/** 记忆标签的分区：决策（Shipherd 写的），然后按 StateCore 的分组列出其余的。空的分区不显示。 */
 export function memorySections(items: MemoryItem[]): MemorySection[] {
   const decisions: MemoryRow[] = [];
-  const followups: MemoryRow[] = [];
   const others = new Map<string, MemoryRow[]>();
   for (const item of items) {
     const p = parseNote(item.text);
     if (p?.kind === "decision") decisions.push({ item, text: p.body });
-    else if (p?.kind === "followup") followups.push({ item, text: p.body });
+    // 旧版本写的 [followup:…]：跟进功能去掉了（BTL-320），下次同步会 forget。
+    else if (p?.kind === "followup") continue;
     else {
       const title = item.group === "Notes" ? S.memoryNotes : item.group;
       others.set(title, [...(others.get(title) ?? []), { item, text: item.text }]);
@@ -28,7 +28,6 @@ export function memorySections(items: MemoryItem[]): MemorySection[] {
   }
   return [
     { title: S.memoryDecisions, rows: decisions },
-    { title: S.memoryFollowups, rows: followups },
     ...[...others].map(([title, rows]) => ({ title, rows })),
   ].filter((s) => s.rows.length > 0);
 }

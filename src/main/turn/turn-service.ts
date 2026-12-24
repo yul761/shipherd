@@ -489,7 +489,7 @@ export class TurnService {
       if (awaitsDecision(t.effectiveStatus, openPrs)) {
         bt.others.push({ turn: { owner: "you", kind: "stuck", source: "ticket_needs_decision", detail: null, sessionId: heads[0]?.id ?? null }, since: (heads[0] && this.d.lastReplyAt(heads[0].id)) ?? now });
       }
-      if (bt.prs.length === 0 && (t.effectiveStatus === "done" || t.effectiveStatus === "merged_pending_followup")) {
+      if (bt.prs.length === 0 && t.effectiveStatus === "done") {
         bt.others.push({ turn: { owner: "done", kind: "merged" }, since: now });
       }
     }

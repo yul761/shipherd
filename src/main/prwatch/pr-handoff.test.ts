@@ -117,10 +117,10 @@ describe("prHandoff", () => {
     const out = prHandoff("BTL-1", [row({ state: "merged", mergedAt: 5 })], { ...base(1, [pr({ state: "closed", review: null })]), status: "needs_decision" });
     expect(out?.status).toBe("done");
   });
-  // BTL-270 审查：合并过的（done / merged_pending_followup）PR 再被关不改状态，和 deriveStatus 一致。
-  it.each(["done", "merged_pending_followup"] as const)("a %s ticket keeps its status when its PRs close", (status) => {
-    const out = prHandoff("BTL-1", [row({ state: "closed", review: null })], { ...base(1, [pr()]), status });
-    expect(out?.status).toBe(status);
+  // BTL-270 审查：合并过的（done）PR 再被关不改状态，和 deriveStatus 一致。
+  it("a done ticket keeps its status when its PRs close", () => {
+    const out = prHandoff("BTL-1", [row({ state: "closed", review: null })], { ...base(1, [pr()]), status: "done" });
+    expect(out?.status).toBe("done");
     expect(out?.clearBlockers).toBe(false);
   });
 

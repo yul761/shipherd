@@ -8,7 +8,7 @@ import type { TurnItem } from "../../../shared/turn";
 import type { HandoffRecord, TicketView } from "../../../shared/types";
 import { api } from "../api";
 import { reportError } from "../errors";
-import { outcomeMessage } from "../followup-view";
+import { outcomeMessage } from "../handoff-view";
 import { cardActions, type CardAction } from "../home-view";
 import { usePrStages } from "../pr-stages-view";
 import type { TicketRow } from "../scope-view";

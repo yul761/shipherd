@@ -117,8 +117,6 @@ export const IPC = {
   inboxAnswer: "inbox:answer",
   /** 「总控已代答」提醒（BTL-269 A2）：改答案（当作更正送进 session）或者知道了。 */
   inboxBehalf: "inbox:behalf",
-  followupsList: "followups:list",
-  followupsSetStatus: "followups:setStatus",
   handoffsList: "handoffs:list",
   handoffsRun: "handoffs:run",
   jobsRunNightly: "jobs:runNightly",
@@ -215,7 +213,7 @@ export const INVOKE_CHANNELS: readonly string[] = [
 
 
   IPC.availabilityGet, IPC.ciResend, IPC.backgroundStatus, IPC.backgroundAct, IPC.sessionsSwitchModel, IPC.sessionsDismissLimit, IPC.sessionsLimits, IPC.nowView, IPC.turnBoard, IPC.turnSendToAgent, IPC.turnHomeOpened, IPC.viewsRefresh, IPC.inboxList, IPC.inboxAnswer, IPC.inboxBehalf,
-  IPC.followupsList, IPC.followupsSetStatus, IPC.handoffsList, IPC.handoffsRun, IPC.jobsRunNightly,
+  IPC.handoffsList, IPC.handoffsRun, IPC.jobsRunNightly,
   IPC.settingsGet, IPC.settingsSet, IPC.settingsReset, IPC.settingsDetectTrackerTools, IPC.settingsFeaturePolicy, IPC.settingsPolicyPatch,
   IPC.loopPolicyGet, IPC.loopPolicySet, IPC.loopCommentsList, IPC.loopCommentsAct, IPC.loopFlakyList, IPC.loopFlakyAct, IPC.loopEffect,
   IPC.interruptsState, IPC.interruptsAct, IPC.profilesGet, IPC.profilesScan,

@@ -4,7 +4,6 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { HookEnvelope } from "../../shared/hook-envelope";
 import { FeatureHandoffsRepo } from "../db/feature-handoffs-repo";
 import { FeaturesRepo } from "../db/features-repo";
-import { FollowupsRepo } from "../db/followups-repo";
 import { HandoffsRepo } from "../db/handoffs-repo";
 import { SessionsRepo } from "../db/sessions-repo";
 import { TicketsRepo } from "../db/tickets-repo";
@@ -25,9 +24,7 @@ function setup() {
   }
   const sessions = new SessionsRepo(db);
   const handoffs = new HandoffsRepo(db);
-  const followups = new FollowupsRepo(db);
-  let n = 0;
-  const ingest = (input: IngestInput) => ingestHandoff({ db, tickets, handoffs, followups, now: () => 100, newFollowupId: () => `f${++n}` }, input);
+  const ingest = (input: IngestInput) => ingestHandoff({ db, tickets, handoffs, now: () => 100 }, input);
   // feature 1..3；总控测试用 3（id 不是 1，免得和别的计数巧合对上）。
   const features = new FeaturesRepo(db);
   for (const name of ["a", "b", "c"]) features.insert({ name, workspaceDir: `/w/${name}`, createdAt: 1 });

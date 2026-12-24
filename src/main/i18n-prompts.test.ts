@@ -7,7 +7,7 @@ import { handoffCommandPath, handoffCommandStatus, installHandoffCommand } from 
 import { buildPrompt, retryPrompt } from "./handoff/prompt";
 import { DEFAULT_HANDOFF_PROMPT, defaultHandoffPrompt, defaultRefreshPrompt, handoffCommandBody } from "./handoff/templates";
 import { setLang } from "./i18n";
-import { followupNote, handoffSummaryFor } from "./memory/notes";
+import { handoffSummaryFor } from "./memory/notes";
 import { memDb, tempDir } from "./test-utils";
 
 // 汉字，加上全角标点（「」、：；，。 等）：英文提示里混进一个全角冒号也算漏翻（BTL-289）。
@@ -72,7 +72,7 @@ describe("prompts follow the language (design 2026-10-26 i18n)", () => {
   it("builds an English handoff prompt with no Chinese in it", () => {
     setLang("en");
     const ticket = { key: "DMS-1", title: null, repos: [], status: "active" as const, statusManual: null, createdAt: 1, archivedAt: null, featureId: null };
-    const p = buildPrompt(defaultHandoffPrompt("en"), { ticket, status: "active", previous: null, openFollowups: [], trackerTools: [] });
+    const p = buildPrompt(defaultHandoffPrompt("en"), { ticket, status: "active", previous: null, trackerTools: [] });
     expect(hasChinese(p)).toBe(false);
     expect(hasChinese(retryPrompt(p, "bad"))).toBe(false);
     expect(hasChinese(defaultRefreshPrompt("en"))).toBe(false);
@@ -90,14 +90,12 @@ describe("prompts follow the language (design 2026-10-26 i18n)", () => {
     expect(hasChinese(readFileSync(file, "utf8"))).toBe(false);
   });
 
-  it("writes the coordinator's task and memory notes in English", () => {
+  it("writes the coordinator's task and memory handoff summary in English", () => {
     expect(taskMessage("build it", "en", "feature")).toBe("Task from the coordinator session:\nbuild it\n\nRead the background and agreements from the epic memory (shipherd-feature) with recall before you start.");
     expect(taskMessage("build it", "en", "ticket")).toContain("(shipherd-memory)");
     expect(taskMessage("build it", "zh", "feature")).toBe("总控 session 交给你的任务：\nbuild it\n\n开始之前先用 recall 读一下 epic 记忆（shipherd-feature）里的背景和约定。");
     expect(taskMessage("build it", "zh", "ticket")).toContain("ticket 记忆（shipherd-memory）");
     setLang("en");
-    const f = { id: "f1", ticketKey: "A-1", kind: "config" as const, description: "raise the TTL", trigger: "after_merge" as const, dueDate: null, status: "open" as const, snoozedUntil: null, source: "session" as const, createdAt: 1, doneAt: null };
-    expect(followupNote(f).body).toBe("raise the TTL (config, after merge)");
     expect(handoffSummaryFor({ status: "done", done_today: ["a", "b"] })).toBe("Status: done. Done: a; b");
   });
 

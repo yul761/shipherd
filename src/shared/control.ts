@@ -93,16 +93,14 @@ export type StackControlOp =
   | { op: "stack_layer_mode"; stack: number; branch: string; mode: "draft" | "branch" };
 
 /**
- * ticket 的关闭和后续事项（BTL-270）：feature 总控和 Shipherd 总控都有。close_ticket 是不做了（和 done 做完了分开），
+ * ticket 的关闭和状态（BTL-270）：feature 总控和 Shipherd 总控都有。close_ticket 是不做了（和 done 做完了分开），
  * 可以顺便关掉开着的 PR、结束 ticket 的 session；reopen_ticket 撤销关闭。set_ticket_status 设手动状态，auto 是清掉手动状态，
- * closed 要给 reason（走 close_ticket）。list_followups 列没处理完的后续事项（all 连处理过的一起），resolve_followup 标成完成或忽略。
+ * closed 要给 reason（走 close_ticket）。
  */
 export type TicketStatusControlOp =
   | { op: "close_ticket"; ticket: string; reason: string; close_prs?: boolean; pr_urls?: string[]; end_sessions?: boolean }
   | { op: "reopen_ticket"; ticket: string }
-  | { op: "set_ticket_status"; ticket: string; status: ManualTicketStatus | "auto"; reason?: string }
-  | { op: "list_followups"; ticket?: string; all?: boolean }
-  | { op: "resolve_followup"; followup: string; status: "done" | "ignored"; reason: string };
+  | { op: "set_ticket_status"; ticket: string; status: ManualTicketStatus | "auto"; reason?: string };
 
 /** ticket 的 session 的请求（ticket 总控 BTL-246 起没有了，只剩 ask_user、report 和下面几个）。 */
 export type TicketControlRequest =
@@ -300,21 +298,12 @@ function stackOp<B extends object>(base: B, o: Record<string, unknown>): (B & St
 }
 
 export const isTicketStatusOp = (op: unknown): op is TicketStatusControlOp["op"] =>
-  op === "close_ticket" || op === "reopen_ticket" || op === "set_ticket_status" || op === "list_followups" || op === "resolve_followup";
+  op === "close_ticket" || op === "reopen_ticket" || op === "set_ticket_status";
 
 const optBool = (x: unknown): boolean => x === undefined || typeof x === "boolean";
 
-/** 两种总控共用的 ticket 关闭和后续事项请求；不合规返回 null。 */
+/** 两种总控共用的 ticket 关闭和状态请求；不合规返回 null。 */
 function ticketStatusOp<B extends object>(base: B, o: Record<string, unknown>): (B & TicketStatusControlOp) | null {
-  if (o.op === "list_followups") {
-    if (o.ticket !== undefined && !okName(o.ticket, 200)) return null;
-    if (!optBool(o.all)) return null;
-    return { ...base, op: "list_followups", ...(o.ticket !== undefined && { ticket: o.ticket as string }), ...(o.all === true && { all: true }) };
-  }
-  if (o.op === "resolve_followup") {
-    if (!okName(o.followup, 200) || (o.status !== "done" && o.status !== "ignored") || !okReason(o.reason)) return null;
-    return { ...base, op: "resolve_followup", followup: o.followup, status: o.status, reason: o.reason };
-  }
   if (!okName(o.ticket, 200)) return null;
   if (o.op === "reopen_ticket") return { ...base, op: "reopen_ticket", ticket: o.ticket };
   if (o.op === "close_ticket") {

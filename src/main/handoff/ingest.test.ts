@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { Handoff, HandoffFollowup } from "../../shared/handoff";
-import { FollowupsRepo } from "../db/followups-repo";
+import type { Handoff } from "../../shared/handoff";
 import { HandoffsRepo } from "../db/handoffs-repo";
 import { TicketsRepo } from "../db/tickets-repo";
 import { insertTicket, memDb } from "../test-utils";
@@ -12,17 +11,12 @@ function setup() {
   const tickets = new TicketsRepo(db);
   insertTicket(tickets, { key: "PROJ-1", title: null, repoPath: "/r", workMode: "branch", worktreePath: null, branch: "b", status: "active", statusManual: null, createdAt: 1, archivedAt: null });
   const handoffs = new HandoffsRepo(db);
-  const followups = new FollowupsRepo(db);
   let now = 1000;
-  let n = 0;
-  const deps = { db, tickets, handoffs, followups, now: () => now, newFollowupId: () => `f${++n}` };
-  return { deps, tickets, handoffs, followups, tick: (ms: number) => void (now += ms) };
+  const deps = { db, tickets, handoffs, now: () => now };
+  return { deps, tickets, handoffs, tick: (ms: number) => void (now += ms) };
 }
 
 const payload = (over: Partial<Handoff> = {}): Handoff => ({ ...emptyHandoff("WRONG-9"), ...over });
-const fu = (over: Partial<HandoffFollowup> = {}): HandoffFollowup => ({
-  id: null, kind: "config", description: "改 staging 配置", trigger: "after_merge", due_date: null, done: false, ...over,
-});
 const merged = { number: 7, url: "u", state: "merged" as const, review: "approved" as const };
 
 describe("ingestHandoff", () => {
@@ -76,35 +70,22 @@ describe("ingestHandoff", () => {
     expect(handoffs.listByTicket("PROJ-1")).toHaveLength(1);
   });
 
-  it("stores the handoff under the right ticket, creates followups and derives the status", () => {
-    const { deps, tickets, handoffs, followups } = setup();
+  it("stores the handoff under the right ticket and derives the status", () => {
+    const { deps, tickets, handoffs } = setup();
     const r = ingestHandoff(deps, {
       ticketKey: "PROJ-1", sessionId: "s1", trigger: "nightly", rawText: "{}",
-      payload: payload({ prs: [{ number: 7, url: "u", state: "open", review: "pending" }], followups: [fu(), fu({ description: "开 flag", kind: "flag" })] }),
+      payload: payload({ prs: [{ number: 7, url: "u", state: "open", review: "pending" }] }),
     });
     expect(r).toMatchObject({ stored: true, degraded: false, status: "in_review" });
     expect(handoffs.latest("PROJ-1")?.payload?.ticket).toBe("PROJ-1");
-    expect(followups.listByTicket("PROJ-1").map((f) => [f.id, f.status, f.source])).toEqual([
-      ["f1", "open", "session"],
-      ["f2", "open", "session"],
-    ]);
     expect(tickets.get("PROJ-1")?.status).toBe("in_review");
     expect(tickets.statusTimes("PROJ-1").changedAt).toBe(1000);
   });
 
-  it("applies done flags, never revives ignored items, and lands on done when nothing is left", () => {
-    const { deps, tickets, followups, tick } = setup();
-    ingestHandoff(deps, { ticketKey: "PROJ-1", sessionId: "s1", trigger: "nightly", rawText: null, payload: payload({ followups: [fu(), fu({ description: "开 flag" })] }) });
-    tick(10);
-    const second = ingestHandoff(deps, { ticketKey: "PROJ-1", sessionId: "s1", trigger: "nightly", rawText: null, payload: payload({ status: "in_review", prs: [merged], followups: [fu({ id: "f1", done: true })] }) });
-    expect(second).toMatchObject({ status: "merged_pending_followup" });
-    expect(followups.get("f1")).toMatchObject({ status: "done", doneAt: 1010 });
-    followups.setStatus("f2", "ignored", 1020);
-    tick(10);
-    const third = ingestHandoff(deps, { ticketKey: "PROJ-1", sessionId: "s1", trigger: "command", rawText: null, payload: payload({ status: "in_review", prs: [merged], followups: [fu({ description: "开 flag" })] }) });
-    expect(third).toMatchObject({ status: "done" });
-    expect(followups.get("f2")?.status).toBe("ignored");
-    expect(followups.listByTicket("PROJ-1")).toHaveLength(2);
+  it("lands on done as soon as the PRs are merged (BTL-320)", () => {
+    const { deps, tickets } = setup();
+    const r = ingestHandoff(deps, { ticketKey: "PROJ-1", sessionId: "s1", trigger: "nightly", rawText: null, payload: payload({ status: "in_review", prs: [merged] }) });
+    expect(r).toMatchObject({ status: "done" });
     expect(tickets.get("PROJ-1")?.status).toBe("done");
   });
 
@@ -128,15 +109,6 @@ describe("ingestHandoff", () => {
     expect(ingestHandoff(deps, input)).toEqual({ stored: false, reason: "duplicate" });
     expect(ingestHandoff(deps, { ...input, ticketKey: "NOPE-1", sourceRef: "uuid-2" })).toEqual({ stored: false, reason: "no_ticket" });
     expect(handoffs.listByTicket("PROJ-1")).toHaveLength(1);
-  });
-
-  it("re-derives the status after a followup is completed by hand", () => {
-    const { deps, tickets, followups } = setup();
-    ingestHandoff(deps, { ticketKey: "PROJ-1", sessionId: null, trigger: "nightly", rawText: null, payload: payload({ status: "in_review", prs: [merged], followups: [fu()] }) });
-    expect(tickets.get("PROJ-1")?.status).toBe("merged_pending_followup");
-    followups.setStatus("f1", "done", 2000);
-    expect(rederiveTicketStatus(deps, "PROJ-1")).toBe("done");
-    expect(tickets.get("PROJ-1")?.status).toBe("done");
   });
 
   it("ingest passes the model's own prs and the remembered ones separately", () => {
@@ -169,14 +141,15 @@ describe("ingestHandoff", () => {
     expect(rederiveTicketStatus(deps, "PROJ-1")).toBe("active");
   });
 
-  it("rederive keeps done/mpf in sync with followups and leaves active alone", () => {
-    const { deps, tickets, followups, tick } = setup();
-    ingestHandoff(deps, { ticketKey: "PROJ-1", sessionId: null, trigger: "nightly", rawText: null, payload: payload({ status: "done", followups: [fu()] }) });
-    expect(tickets.get("PROJ-1")?.status).toBe("merged_pending_followup");
-    followups.setStatus("f1", "done", 2000);
-    expect(rederiveTicketStatus(deps, "PROJ-1")).toBe("done");
-    followups.setStatus("f1", "open", 2001);
-    expect(rederiveTicketStatus(deps, "PROJ-1")).toBe("merged_pending_followup");
+  it("rederive keeps a done ticket done and leaves active alone", () => {
+    const { deps, tickets, tick } = setup();
+    // 没有完整 handoff：不动。
+    expect(rederiveTicketStatus(deps, "PROJ-1")).toBeNull();
+    ingestHandoff(deps, { ticketKey: "PROJ-1", sessionId: null, trigger: "nightly", rawText: null, payload: payload({ status: "done" }) });
+    tick(10);
+    // handoff 之后链接上了开着的 PR：已经 done 的还是 done。
+    expect(rederiveTicketStatus({ ...deps, linkedOpen: () => true }, "PROJ-1")).toBe("done");
+    expect(tickets.get("PROJ-1")?.status).toBe("done");
     tick(10);
     // 自动状态是 active 时，记着的已合并 PR 不会把它变成 done。
     const again = ingestHandoff(deps, { ticketKey: "PROJ-1", sessionId: null, trigger: "nightly", rawText: null, payload: payload({ status: "active", prs: [merged] }) });

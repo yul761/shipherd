@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { FeatureHandoffSchema, HandoffSchema, upgradeLegacyPr, type FeatureHandoff, type Handoff } from "../../shared/handoff";
+import { FeatureHandoffSchema, HandoffSchema, upgradeLegacyHandoff, type FeatureHandoff, type Handoff } from "../../shared/handoff";
 import { isHeadlessEnvelope, type HookEnvelope } from "../../shared/hook-envelope";
 import type { SessionsRepo } from "../db/sessions-repo";
 import type { TicketsRepo } from "../db/tickets-repo";
@@ -94,7 +94,7 @@ export async function captureCommandHandoff(d: CaptureDeps, stop: StopEvent): Pr
   const found = r.found;
   if (!found) return { stored: false, reason: "no_block" };
   // 旧版本的 /handoff 命令输出单个 pr：先换成 prs 再校验。
-  const checked = validate(HandoffSchema, upgradeLegacyPr(parseJsonLoose(found.block)));
+  const checked = validate(HandoffSchema, upgradeLegacyHandoff(parseJsonLoose(found.block)));
   const claimed = checked.ok ? checked.value.ticket.trim().toUpperCase() : null;
   const ticketKey = d.sessions.get(stop.sessionId)?.ticketKey ?? (claimed && d.tickets.get(claimed) ? claimed : null);
   if (!ticketKey) return { stored: false, reason: "no_ticket" };
@@ -108,7 +108,7 @@ export async function captureCommandHandoff(d: CaptureDeps, stop: StopEvent): Pr
  * 总控误写成 ticket handoff 时（BTL-267），按总控身份换成 feature 汇总：blockers、decisions、open_questions 原样搬过去；
  * next_steps 每条一项，ticket 填 null（代码块里的 ticket 号多半是总控所在 worktree 的 ticket，不能说明每一步属于谁）；
  * summary 用 done_today 拼成一段，没有就用 blockers，再没有就用 next_steps。
- * prs、jira、followups、learnings、status 汇总里没有对应的字段，丢掉（PR 汇总时由 Shipherd 实时读）。拼不出 summary（什么都没写）时返回 null。
+ * prs、jira、learnings、status 汇总里没有对应的字段，丢掉（PR 汇总时由 Shipherd 实时读）。拼不出 summary（什么都没写）时返回 null。
  */
 export function featureHandoffFromTicket(h: Handoff): FeatureHandoff | null {
   const clean = (xs: string[]) => xs.map((x) => x.trim()).filter((x) => x.length > 0);
@@ -147,7 +147,7 @@ async function captureFeatureHandoff(d: CaptureDeps, stop: StopEvent, featureId:
   const found = r.found?.feature;
   const ticketBlock = r.found?.ticket ?? null;
   if (!found && ticketBlock) {
-    const checked = validate(HandoffSchema, upgradeLegacyPr(parseJsonLoose(ticketBlock.block)));
+    const checked = validate(HandoffSchema, upgradeLegacyHandoff(parseJsonLoose(ticketBlock.block)));
     const payload = checked.ok ? featureHandoffFromTicket(checked.value) : null;
     if (payload) {
       const res = d.ingestFeature({

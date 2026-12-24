@@ -30,7 +30,7 @@ import type { MobileBridgeView, PairStartResult, SetRelayResult } from "../../sh
 import type { LongTaskTotals } from "./diag";
 import type { FeaturePolicyState, PolicyFamily } from "../../shared/feature-rows";
 import type {
-  AutostartState, CiItemRef, CreateTicketInput, Followup, FollowupStatus, HandoffOutcome, HandoffRecord, HealthReport, McpProbe, OpenSessionRequest,
+  AutostartState, CiItemRef, CreateTicketInput, HandoffOutcome, HandoffRecord, HealthReport, McpProbe, OpenSessionRequest,
   OpenSessionResult, Ticket, TicketRepo, TicketStatus, TicketView, UnclaimedSession, UpdateTicketInput, AddRepoInput, UpdateRepoInput,
   JobStateView, CreateFeatureInput, Feature, FeatureRepo, FeatureHandoffOutcome, FeatureView, OpenFeatureSessionRequest, OpenFixSessionRequest, ScanResult,
   OpenShipherdSessionRequest, ShipherdView, MessageScope, MessageView, DeliverNowResult, MergeEvent, NowView, UsageSummary, WatchedPr, RefreshSessionResult, InboxScope, InboxView, InboxItemView,
@@ -91,10 +91,10 @@ export const api = {
   /** 关闭框打开时：这个 ticket 开着的 PR 里能关的、关不了的和原因（BTL-270）。 */
   closePreview: (key: string) => call<ClosePreview>(IPC.ticketsClosePreview, key),
   closeTicket: (key: string, o: { reason: string; closePrs: boolean; endSessions: boolean; prUrls?: string[] }) =>
-    call<CloseLeftoversResult & { ignoredFollowups: number }>(IPC.ticketsClose, key, o),
+    call<CloseLeftoversResult>(IPC.ticketsClose, key, o),
   /** 关闭以后重试上次没关成的 PR、没结束的 session（BTL-270）。 */
   retryClose: (key: string, o: { prUrls: string[]; sessionIds: string[] }) => call<CloseLeftoversResult>(IPC.ticketsCloseRetry, key, o),
-  reopenTicket: (key: string) => call<{ restoredFollowups: number; status: TicketStatus }>(IPC.ticketsReopen, key),
+  reopenTicket: (key: string) => call<{ status: TicketStatus }>(IPC.ticketsReopen, key),
   archive: (key: string) => call<void>(IPC.ticketsArchive, key),
   switchBranch: (repoId: number) => call<void>(IPC.ticketsSwitchBranch, repoId),
   addRepo: (input: AddRepoInput) => call<TicketRepo>(IPC.ticketsAddRepo, input),
@@ -209,8 +209,6 @@ export const api = {
   answerInbox: (id: number, text: string) => call<boolean>(IPC.inboxAnswer, id, text),
   /** 「总控已代答」（BTL-269 A2）：改答案或者知道了；不能改了返回 false。 */
   inboxBehalf: (a: { op: "correct"; id: number; text: string } | { op: "dismiss"; id: number }) => call<boolean>(IPC.inboxBehalf, a),
-  followups: (ticketKey: string) => call<Followup[]>(IPC.followupsList, ticketKey),
-  setFollowupStatus: (id: string, status: FollowupStatus) => call<void>(IPC.followupsSetStatus, id, status),
   handoffs: (ticketKey: string) => call<HandoffRecord[]>(IPC.handoffsList, ticketKey),
   runHandoff: (ticketKey: string) => call<HandoffOutcome>(IPC.handoffsRun, ticketKey),
   runFeatureSummary: (featureId: number) => call<FeatureHandoffOutcome>(IPC.featuresSummaryRun, featureId),

@@ -4,7 +4,7 @@ import { execFile } from "node:child_process";
 import type { CoreHost } from "./host";
 import type { RendererHub } from "./renderer-hub";
 import { KeyedSecretBox } from "./keyed-secret-box";
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { existsSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { availableParallelism, cpus, freemem, homedir, hostname, release as osRelease, tmpdir, totalmem, userInfo } from "node:os";
@@ -58,8 +58,7 @@ import { probeMcpTools } from "../claude/mcp-probe";
 import { projectMcpApprovalSettings, projectMcpConfigs } from "../claude/project-mcp";
 import { MAILBOX_EVENT, mailboxHookCommand } from "../../shared/mailbox";
 import { headlessEnv } from "../claude/spawn";
-import { openDatabase, peekSetting, schemaVersion, withTransaction } from "../db/database";
-import { FollowupsRepo } from "../db/followups-repo";
+import { openDatabase, peekSetting, schemaVersion } from "../db/database";
 import { HandoffsRepo } from "../db/handoffs-repo";
 import { JobsRepo } from "../db/jobs-repo";
 import { MemorySyncRepo } from "../db/memory-sync-repo";
@@ -532,7 +531,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
   const applyLanguage = () => applyLangSetting(settings.get("language"));
   applyLanguage();
   const handoffs = new HandoffsRepo(db);
-  const followups = new FollowupsRepo(db);
   const jobs = new JobsRepo(db);
   const featureHandoffs = new FeatureHandoffsRepo(db);
   // PR 进度的原始事件：PR 监视和 hook 的 skill 事件共用这一个。
@@ -580,7 +578,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     dataDir: paths.statecore,
     tickets,
     handoffs,
-    followups,
     features,
     featureHandoffs,
     epicArchive,
@@ -1197,7 +1194,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
   }
   const ingest = (input: IngestInput) => {
     const r = ingestHandoff(
-      { db, tickets, handoffs, followups, now: Date.now, newFollowupId: () => `f_${randomBytes(4).toString("hex")}`, linkPrs: (k, prs) => void prLinker.linkHandoffPrs(k, prs), linkedOpen, givenUpPrs, shipherdClosedPrs, foreignPr },
+      { db, tickets, handoffs, now: Date.now, linkPrs: (k, prs) => void prLinker.linkHandoffPrs(k, prs), linkedOpen, givenUpPrs, shipherdClosedPrs, foreignPr },
       input,
     );
     // 设计文档 5.4：入库后同步写入 StateCore（异步，失败只记日志）。
@@ -1217,7 +1214,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
   /** 一个 session 存下的累计花费（BTL-239）：handoff、feature 汇总都是从开发 session 分出来的，记 T1 − 它。 */
   const costBase = (id: string) => transcriptCostBase(paths.claudeProjects, id);
   const runner = new HandoffRunner({
-    tickets, sessions, handoffs, followups, settings, ingest,
+    tickets, sessions, handoffs, settings, ingest,
     // ticketPrs 在后面才建；早间刷新时早就有了。
     ticketPrs: { byTicket: (key) => ticketPrs.byTicket(key) },
     dirs: (t) => ticketService.headlessDirs(t),
@@ -2187,11 +2184,11 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
       if (!base?.payload) return;
       const next = prHandoff(key, ticketPrs.byTicket(key), { id: base.id, createdAt: base.createdAt, status: base.payload.status, prs: base.payload.prs, blockers: base.payload.blockers });
       if (!next) return;
-      // 和早间刷新一样：done_today、followups、decisions、learnings 清空，免得重复计算、重复写进记忆。
+      // 和早间刷新一样：done_today、decisions、learnings 清空，免得重复计算、重复写进记忆。
       ingest({
         ticketKey: key, sessionId: null, trigger: "refresh",
         payload: {
-          ...base.payload, status: next.status, done_today: [], followups: [], decisions: [], learnings: [], prs: next.prs,
+          ...base.payload, status: next.status, done_today: [], decisions: [], learnings: [], prs: next.prs,
           ...(next.clearBlockers && { blockers: [] }),
         },
         rawText: null, sourceRef: next.sourceRef,
@@ -2859,8 +2856,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
   });
   // 关 ticket（BTL-270）：界面（IPC）和两级总控（close_ticket 等）共用这一份依赖。
   const ticketCloseDeps: TicketCloseDeps = {
-    tickets, followups,
-    transaction: (fn) => withTransaction(db, fn),
+    tickets,
     // 哪些开着的 PR 能关、怎么关、怎么结束 session：tickets/ticket-close-wiring.ts（单独测）。
     ...closeWiring({
       tickets, ticketPrs, branchOwners, ghDir: prGhDir, slugOf: (path) => repoIdentity.slugOfAsync(path), defaultBranch: (repo) => git.defaultBranch(repo), prHead, prClose, external: externalActions,
@@ -2885,7 +2881,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
         .map((s) => ({ id: s.id, termId: sessionService.termIdOf(s.id), hibernated: isHibernated(s.id) }))
         .filter((s) => s.termId !== null || s.hibernated),
     rederive: (key) => {
-      rederiveTicketStatus({ tickets, handoffs, followups, now: Date.now, linkedOpen, givenUpPrs, shipherdClosedPrs, foreignPr }, key);
+      rederiveTicketStatus({ tickets, handoffs, now: Date.now, linkedOpen, givenUpPrs, shipherdClosedPrs, foreignPr }, key);
       void memory.syncTicket(key);
     },
     // 总控、路由发起的不强制读放弃了的、认定不存在的 PR（BTL-261），用户发起的才强制；等决定的 ticket 连关掉的也读一次。
@@ -3025,7 +3021,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     },
     recheckCleanup: (key) => cleanupIfMerged(cleanupDeps, handoffs, key),
     autostart,
-    tickets, ticketService, featureService, sessionService, activity: activityMonitor, pty, health, followups, handoffs, settings, runner, featureRunner, scheduler, jobs, gateRepo,
+    tickets, ticketService, featureService, sessionService, activity: activityMonitor, pty, health, handoffs, settings, runner, featureRunner, scheduler, jobs, gateRepo,
     memory,
     messages: (scope) => mailbox.views(scope, sessions.listShipherd().map((x) => x.id)),
     deliverNow: (id) => mailbox.deliverNow(id),
@@ -3115,11 +3111,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     // 进视图缓存（BTL-275）：每种 notify 都作废它（view-scopes.ts），只省掉同一批变化之间重复的 now:view。
     nowView: currentNow,
     dailyBrief: (day) => dailyBriefs!.view(day),
-    rederive: (key) => {
-      rederiveTicketStatus({ tickets, handoffs, followups, now: Date.now, linkedOpen, givenUpPrs, shipherdClosedPrs, foreignPr }, key);
-      // followup 完成 / 忽略 / 恢复：StateCore 里对应的条目跟着 forget / 重写。
-      void memory.syncTicket(key);
-    },
     detectTrackerTools,
     featurePolicy: () => readFeaturePolicy(db, (id) => productsRepo.product(id)?.name ?? null),
     workflow: workflowHandlers({
@@ -3261,7 +3252,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
       capModel: capToDefault,
       admission,
       stacks: new StackControl({ service: stackService, tickets: () => tickets.list(), features }),
-      ticketOps: new TicketControl({ tickets, followups, ...ticketClose, rederive: ticketCloseDeps.rederive, notify: ticketCloseDeps.notify, now: Date.now, log: logger }),
+      ticketOps: new TicketControl({ tickets, ...ticketClose, notify: ticketCloseDeps.notify, now: Date.now, log: logger }),
       log: logger,
     }),
     log: logger,

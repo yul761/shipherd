@@ -97,7 +97,7 @@ export interface ControlHandlerDeps {
   admission?: AdmissionGate;
   /** 栈式 PR（工作流 K）：list_stacks、stack_define、stack_rebase、stack_layer_mode 和 create_ticket 的 stack_on。不给时这些都报「没开」。 */
   stacks?: StackControl;
-  /** ticket 的关闭和后续事项（BTL-270）：close_ticket、reopen_ticket、set_ticket_status、list_followups、resolve_followup。不给时报「用不了」。 */
+  /** ticket 的关闭和状态（BTL-270）：close_ticket、reopen_ticket、set_ticket_status。不给时报「用不了」。 */
   ticketOps?: TicketControl;
   /** 每日简报（BTL-319）：和全局总控页同一个入口；那一天没有存档时 brief 为 null。 */
   dailyBrief?: (day?: string) => DailyBriefView;
@@ -526,7 +526,7 @@ export function controlHandler(d: ControlHandlerDeps): (req: ControlRequest, met
     if (req.op === "list_stacks" || req.op === "stack_define" || req.op === "stack_rebase" || req.op === "stack_layer_mode") {
       return d.stacks ? d.stacks.handle({ kind: "feature", featureId: f.id }, req) : fail(M().ctlStacksOff);
     }
-    if (req.op === "close_ticket" || req.op === "reopen_ticket" || req.op === "set_ticket_status" || req.op === "list_followups" || req.op === "resolve_followup") {
+    if (req.op === "close_ticket" || req.op === "reopen_ticket" || req.op === "set_ticket_status") {
       if (!d.ticketOps) return fail(M().ctlTicketOpsOff);
       // 改东西的只认这个 epic 开着终端的总控（请求文件谁都能写）。
       const h = req.from ? d.sessions.head(req.from) : null;

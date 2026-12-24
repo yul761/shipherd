@@ -1,7 +1,7 @@
 // ticket 的「状态」（BTL-244）：最新一份 handoff 就是这个 ticket 现在的状态。概况里显示最新一份并能更新，「记录」里列出全部历史。
 // 界面上不再出现 handoff 这个概念；/handoff 命令照旧。
 import type { HandoffRecord } from "../../../shared/types";
-import { triggerLabel } from "../followup-view";
+import { triggerLabel } from "../handoff-view";
 import { S } from "../strings";
 import { shortTime } from "../time-text";
 

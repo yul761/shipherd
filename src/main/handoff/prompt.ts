@@ -1,6 +1,6 @@
 import { basename } from "node:path";
 import type { Handoff } from "../../shared/handoff";
-import type { Followup, Ticket, TicketStatus } from "../../shared/types";
+import type { Ticket, TicketStatus } from "../../shared/types";
 import { currentLang } from "../i18n";
 import { handoffExample, handoffSchemaDoc } from "./templates";
 
@@ -29,7 +29,6 @@ export interface PromptContext {
   ticket: Ticket;
   status: TicketStatus;
   previous: Handoff | null;
-  openFollowups: Followup[];
   trackerTools: string[];
 }
 
@@ -56,11 +55,6 @@ function vars(c: PromptContext): Record<string, string> {
     current_status: c.status,
     tracker_tools: c.trackerTools.length > 0 ? c.trackerTools.join(", ") : fill().noTracker,
     previous_handoff: c.previous ? JSON.stringify(c.previous, null, 2) : fill().firstHandoff,
-    open_followups: JSON.stringify(
-      c.openFollowups.map((f) => ({ id: f.id, kind: f.kind, description: f.description, trigger: f.trigger, due_date: f.dueDate })),
-      null,
-      2,
-    ),
     schema: handoffSchemaDoc(currentLang()),
     example: handoffExample(currentLang()),
   };

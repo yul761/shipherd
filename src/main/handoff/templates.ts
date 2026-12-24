@@ -8,7 +8,7 @@ const FENCE = "```";
 /** 给 claude 看的字段说明，和 src/shared/handoff.ts 的 zod schema 一一对应。 */
 export const HANDOFF_SCHEMA_DOC = `{
   ticket: string,                 // ticket 号，例如 "PROJ-123"
-  status: "active" | "in_review" | "blocked" | "merged_pending_followup" | "done",
+  status: "active" | "in_review" | "blocked" | "done",
   done_today: string[],           // 今天实际完成的事
   next_steps: string[],           // 接下来要做的事，第一条是明天最先做的一步
   blockers: string[],             // 卡住的原因，没有就是 []
@@ -21,14 +21,6 @@ export const HANDOFF_SCHEMA_DOC = `{
     status: string,
     subtasks: { key: string, status: string }[]
   },
-  followups: {                    // 合并或部署之后还要做的事
-    id: string | null,            // 已有的项填原来的 id；新项填 null
-    kind: "config" | "flag" | "deploy" | "doc" | "other",
-    description: string,
-    trigger: "after_merge" | "after_deploy" | "on_date" | "none",
-    due_date: string | null,      // YYYY-MM-DD，只有 trigger 是 on_date 时填写
-    done: boolean
-  }[],
   decisions: { key: string, statement: string }[],   // 做出的决定，key 用简短的英文标识
   learnings: string[],            // 以后别的 ticket 也用得上的经验
   open_questions: string[]
@@ -42,10 +34,6 @@ export const HANDOFF_EXAMPLE_VALUE: Handoff = {
   blockers: [],
   prs: [{ number: 456, url: "https://github.com/acme/web/pull/456", state: "open", review: "pending" }],
   jira: { status: "In Review", subtasks: [{ key: "PROJ-124", status: "Done" }] },
-  followups: [
-    { id: "f_1a2b3c4d", kind: "config", description: "改 staging 的 token TTL 为 15 分钟", trigger: "after_merge", due_date: null, done: false },
-    { id: null, kind: "flag", description: "全量打开 new_login 开关", trigger: "on_date", due_date: "2026-10-30", done: false },
-  ],
   decisions: [{ key: "token-storage", statement: "refresh token 只放 httpOnly cookie" }],
   learnings: ["本仓库的 e2e 需要先跑 pnpm seed"],
   open_questions: ["TTL 是否需要和移动端一致？"],
@@ -56,7 +44,7 @@ export const HANDOFF_EXAMPLE = JSON.stringify(HANDOFF_EXAMPLE_VALUE, null, 2);
 /** 英文版的字段说明和例子（设计文档 2026-10-26 中英文切换）：结构和中文版一样，只有说明和例子的文字不同。 */
 export const HANDOFF_SCHEMA_DOC_EN = `{
   ticket: string,                 // the ticket id, for example "PROJ-123"
-  status: "active" | "in_review" | "blocked" | "merged_pending_followup" | "done",
+  status: "active" | "in_review" | "blocked" | "done",
   done_today: string[],           // what was actually finished today
   next_steps: string[],           // what comes next; the first item is the first step tomorrow
   blockers: string[],             // what is in the way; [] if nothing
@@ -69,14 +57,6 @@ export const HANDOFF_SCHEMA_DOC_EN = `{
     status: string,
     subtasks: { key: string, status: string }[]
   },
-  followups: {                    // what still has to happen after the merge or deploy
-    id: string | null,            // keep the id of an existing item; null for a new one
-    kind: "config" | "flag" | "deploy" | "doc" | "other",
-    description: string,
-    trigger: "after_merge" | "after_deploy" | "on_date" | "none",
-    due_date: string | null,      // YYYY-MM-DD, only when trigger is on_date
-    done: boolean
-  }[],
   decisions: { key: string, statement: string }[],   // decisions made; key is a short English identifier
   learnings: string[],            // things other tickets can use later
   open_questions: string[]
@@ -86,10 +66,6 @@ export const HANDOFF_EXAMPLE_VALUE_EN: Handoff = {
   ...HANDOFF_EXAMPLE_VALUE,
   done_today: ["Moved the login page to the new token refresh logic", "Added unit tests for a failed refresh"],
   next_steps: ["Split AuthService as the review asked", "After the merge, change the token TTL config on staging"],
-  followups: [
-    { id: "f_1a2b3c4d", kind: "config", description: "Set the token TTL on staging to 15 minutes", trigger: "after_merge", due_date: null, done: false },
-    { id: null, kind: "flag", description: "Turn the new_login flag on for everyone", trigger: "on_date", due_date: "2026-10-30", done: false },
-  ],
   decisions: [{ key: "token-storage", statement: "The refresh token lives only in an httpOnly cookie" }],
   learnings: ["This repo's e2e tests need pnpm seed first"],
   open_questions: ["Should the TTL match the mobile app?"],
@@ -107,14 +83,10 @@ export const DEFAULT_HANDOFF_PROMPT = `你在为 Shipherd 生成 ticket {{ticket
 1. 用 tracker MCP 工具读取 ticket {{ticket}} 的描述、评论和子任务。可用的工具：{{tracker_tools}}。工具不可用或读取失败时 jira 填 null，不要编造。
 2. 用 \`gh pr view <分支>\` 和 \`gh pr checks <分支>\` 读取 PR 状态（分支：{{branch}}）。ticket 涉及几个仓库就在每个仓库的目录里各查一次，把找到的 PR 都放进 prs；一个都没有时 prs 填 []。PR 的 url 照 gh 输出的原样复制，不要自己拼或猜。
 3. 只读：不要修改任何文件，不要提交或推送。
-4. followups 是“合并或部署之后还要做的事”（改配置、开关 feature flag、部署、写文档等）。下面列出了已有的 followups：已有的项保留原来的 id；已经做完的 done 填 true；新发现的项 id 填 null。
-5. done_today 只写今天实际完成的事；next_steps 的第一条写明天最先要做的一步。
+4. done_today 只写今天实际完成的事；next_steps 的第一条写明天最先要做的一步。
 
 上一次 handoff：
 {{previous_handoff}}
-
-已有的 followups：
-{{open_followups}}
 
 输出一个 JSON 对象，字段如下：
 {{schema}}
@@ -128,7 +100,7 @@ export const DEFAULT_REFRESH_PROMPT = `只查询 ticket {{ticket}}（分支 {{br
 
 1. 用 \`gh pr view <分支>\` 查询 PR 的 state 和 review 状态（分支：{{branch}}）。几个仓库就在每个仓库的目录里各查一次，PR 都放进 prs；没有 PR 时 prs 填 []。PR 的 url 照 gh 输出的原样复制，不要自己拼或猜。
 2. 用 tracker MCP 工具查询 ticket {{ticket}} 的状态和子任务。可用的工具：{{tracker_tools}}。不可用时 jira 填 null。
-3. status：PR 都已合并填 merged_pending_followup；还有 PR 打开中填 in_review；其他情况沿用当前状态 {{current_status}}。
+3. status：PR 都已合并填 done；还有 PR 打开中填 in_review；其他情况沿用当前状态 {{current_status}}。
 
 只输出一个 JSON 对象，包含 status、prs、jira 三个字段，含义同下：
 {{schema}}
@@ -140,15 +112,11 @@ Requirements:
 1. Read ticket {{ticket}}'s description, comments and subtasks with the tracker MCP tools. Available tools: {{tracker_tools}}. If the tools are unavailable or fail, set jira to null; never make it up.
 2. Read the PR state with \`gh pr view <branch>\` and \`gh pr checks <branch>\` (branch: {{branch}}). If the ticket spans several repos, check in each repo's folder and put every PR you find into prs; if there is none, set prs to []. Copy each PR url exactly as gh prints it; never build or guess one.
 3. Read only: don't change any file, don't commit or push.
-4. followups are "what still has to happen after the merge or deploy" (config changes, feature flags, deploys, docs and so on). The existing followups are listed below: keep their ids; set done to true for the ones that are finished; use null as the id of a new item.
-5. done_today lists only what was actually finished today; the first item of next_steps is the first step tomorrow.
+4. done_today lists only what was actually finished today; the first item of next_steps is the first step tomorrow.
 6. Write every text field in English.
 
 Previous handoff:
 {{previous_handoff}}
-
-Existing followups:
-{{open_followups}}
 
 Output one JSON object with these fields:
 {{schema}}
@@ -161,7 +129,7 @@ export const DEFAULT_REFRESH_PROMPT_EN = `Only look up the latest state of ticke
 
 1. Look up the PR state and review state with \`gh pr view <branch>\` (branch: {{branch}}). With several repos, check in each repo's folder and put every PR into prs; if there is none, set prs to []. Copy each PR url exactly as gh prints it; never build or guess one.
 2. Look up ticket {{ticket}}'s status and subtasks with the tracker MCP tools. Available tools: {{tracker_tools}}. If they are unavailable, set jira to null.
-3. status: merged_pending_followup if all PRs are merged; in_review if a PR is still open; otherwise keep the current status {{current_status}}.
+3. status: done if all PRs are merged; in_review if a PR is still open; otherwise keep the current status {{current_status}}.
 
 Output only one JSON object with the three fields status, prs and jira, meaning the same as below:
 {{schema}}
@@ -281,7 +249,6 @@ ${FEATURE_COORDINATOR_SECTION}请为当前 session 对应的 ticket 生成一份
 - PR 的 url 照 gh 输出的原样复制，不要自己拼或猜。
 - 只读：不要修改文件，不要提交或推送。
 - ticket 填当前的 ticket 号（通常在分支名里，例如 PROJ-123）。
-- 已有的 followup 如果知道 id 就填 id，否则 id 填 null。
 - 最后输出一个 ${FENCE}shipherd-handoff 代码块，里面只有一个 JSON 对象；代码块之后不要再写任何内容。
 
 字段如下：
@@ -307,7 +274,6 @@ ${FEATURE_COORDINATOR_SECTION_EN}Write a handoff for the ticket of this session,
 - Copy each PR url exactly as gh prints it; never build or guess one.
 - Read only: don't change files, don't commit or push.
 - Set ticket to the current ticket id (usually in the branch name, for example PROJ-123).
-- For an existing followup, use its id if you know it; otherwise use null.
 - Write every text field in English.
 - Finish with one ${FENCE}shipherd-handoff code block that contains a single JSON object; write nothing after the code block.
 
