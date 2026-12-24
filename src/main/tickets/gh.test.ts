@@ -2,7 +2,7 @@ import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { tempDir } from "../test-utils";
-import { applyGhResolution, ghAuthState, ghAvailable, probeGh, branchRuns, checksOf, ciOf, failedLog, failedLogDetail, ghBinary, ghErrorSummary, ghLogGone, compareFiles, prInfo, reviewRequestedPrs, prRead, prStatus, prsForBranch, ghNotFound, ghPrNotFound, repoCurrentSlug, latestReviewers, reviewAuthors, issueCommentBots, reviewComments, reviewerKind, resetGhBinary, setGhBinary, resetGhEtags, ghApiGet, prBatch, prBatchable, PR_BATCH_CHUNK, prBatchQuery, prBatchResult, GH_NOT_FOUND, parsePrHead, prHead, aiReviewerOf } from "./gh";
+import { applyGhResolution, ghAuthState, ghAvailable, probeGh, branchRuns, checksOf, ciOf, failedLog, failedLogDetail, ghBinary, ghErrorSummary, ghLogGone, compareFiles, prInfo, prUrlOfNode, reviewRequestedPrs, prRead, prStatus, prsForBranch, ghNotFound, ghPrNotFound, repoCurrentSlug, latestReviewers, reviewAuthors, issueCommentBots, reviewComments, reviewerKind, resetGhBinary, setGhBinary, resetGhEtags, ghApiGet, prBatch, prBatchable, PR_BATCH_CHUNK, prBatchQuery, prBatchResult, GH_NOT_FOUND, parsePrHead, prHead, aiReviewerOf } from "./gh";
 
 const savedPath = process.env.PATH;
 afterEach(() => {
@@ -18,6 +18,24 @@ function fakeGh(script: string): string {
   process.env.PATH = `${dir}:${savedPath}`;
   return dir;
 }
+
+describe.skipIf(process.platform === "win32")("prUrlOfNode (BTL-326)", () => {
+  it("asks for the node's url, read-only", async () => {
+    const dir = fakeGh(`echo "$@" > "$(dirname "$0")/args.txt"\necho https://github.com/o/r/pull/7`);
+    expect(await prUrlOfNode(dir, "PR_7", 5000)).toBe("https://github.com/o/r/pull/7");
+    const args = readFileSync(join(dir, "args.txt"), "utf8");
+    expect(args).toContain("id=PR_7");
+    expect(args).not.toContain("mutation");
+    expect(args).not.toContain("--hostname");
+    await prUrlOfNode(dir, "PR_7", 5000, "ghe.corp");
+    expect(readFileSync(join(dir, "args.txt"), "utf8")).toContain("--hostname=ghe.corp");
+  });
+
+  it("is null when gh fails or the node isn't a pull request", async () => {
+    expect(await prUrlOfNode(fakeGh("exit 1"), "PR_7", 5000)).toBeNull();
+    expect(await prUrlOfNode(fakeGh("echo null"), "I_7", 5000)).toBeNull();
+  });
+});
 
 describe.skipIf(process.platform === "win32")("prInfo", () => {
   it("parses gh's JSON and passes the pr argument", async () => {
