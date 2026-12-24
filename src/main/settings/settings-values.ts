@@ -338,7 +338,7 @@ export function sessionAdmission(s: Pick<SettingsRepo, "get">): { reserveMb: num
 /** 开关读法：存成 "1" 才算开，其余（包括损坏的值）都按默认值。 */
 function flagOn(
   s: Pick<SettingsRepo, "get">,
-  key: "memoryMonitor" | "backgroundPriority" | "orphanCleanup" | "hibernateEnabled" | "hibernateEndWatchers" | "memoryPressureEnabled" | "sharedMcp" | "winBundledConpty",
+  key: "memoryMonitor" | "orphanCleanup" | "hibernateEnabled" | "hibernateEndWatchers" | "memoryPressureEnabled" | "sharedMcp",
 ): boolean {
   const v = s.get(key).trim();
   return v === "0" || v === "1" ? v === "1" : SETTING_DEFAULTS[key] === "1";
@@ -347,7 +347,6 @@ function flagOn(
 /** 内存采样（WS-M A）开着没有。 */
 export const memoryMonitorOn = (s: Pick<SettingsRepo, "get">): boolean => flagOn(s, "memoryMonitor");
 /** 后台优先级（WS-M E）开着没有。 */
-export const backgroundPriorityOn = (s: Pick<SettingsRepo, "get">): boolean => flagOn(s, "backgroundPriority");
 /** 孤儿进程清理（WS-M F）开着没有。 */
 export const orphanCleanupOn = (s: Pick<SettingsRepo, "get">): boolean => flagOn(s, "orphanCleanup");
 
@@ -359,8 +358,6 @@ export const hibernateEndWatchersOn = (s: Pick<SettingsRepo, "get">): boolean =>
 export const memoryPressureOn = (s: Pick<SettingsRepo, "get">): boolean => flagOn(s, "memoryPressureEnabled");
 /** 共享 MCP（WS-M H）开着没有。 */
 export const sharedMcpOn = (s: Pick<SettingsRepo, "get">): boolean => flagOn(s, "sharedMcp");
-/** Windows 终端用 node-pty 自带的 ConPTY（BTL-294）开着没有。只在 win32 上生效。 */
-export const winBundledConptyOn = (s: Pick<SettingsRepo, "get">): boolean => flagOn(s, "winBundledConpty");
 
 /** 休眠的分钟数：0 或者最多 5 位的整数。 */
 const HIBERNATE_MINUTES_RE = /^\d{1,5}$/;
@@ -390,17 +387,6 @@ export function memoryPressureFreePercent(s: Pick<SettingsRepo, "get">): number 
   return /^\d{1,2}$/.test(t) && n >= 1 && n <= MAX_PRESSURE_PERCENT ? n : Number(SETTING_DEFAULTS.memoryPressureFreePercent);
 }
 
-/** 内存阈值的 MB 数：0 或者最多 6 位的整数。 */
-const MEMORY_MB_RE = /^\d{1,6}$/;
-/** 按内存换新的最低阈值：再低的话刚开的 claude 就超了。 */
-const MIN_REFRESH_MEMORY_MB = 256;
-
-/** 按内存换新的阈值（refreshMemoryMb，WS-M G）：0 = 关（默认，工作流 R：什么都不配置时和 2.1.0 一样）；存的值不合法时用默认值。 */
-export function refreshMemoryMb(s: Pick<SettingsRepo, "get">): number {
-  const t = s.get("refreshMemoryMb").trim();
-  const n = Number(t);
-  return MEMORY_MB_RE.test(t) && (n === 0 || n >= MIN_REFRESH_MEMORY_MB) ? n : Number(SETTING_DEFAULTS.refreshMemoryMb);
-}
 
 /** Shipherd 总控每天巡检的时刻（shipherdPatrolTime，BTL-190 第 5 点）：关着或者存的值不合法时为 null（不猜一个时间）。 */
 export function shipherdPatrolTime(s: Pick<SettingsRepo, "get">): { h: number; m: number } | null {

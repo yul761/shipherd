@@ -204,7 +204,7 @@ import { turnCoordinators as turnCoordinatorsOf } from "../turn/coordinators";
 import { ReviewRequestsRepo } from "../db/review-requests-repo";
 import { REVIEW_AWAY_IDLE_SECONDS, ReviewRequestPoller, bindFocusCatchUp } from "../prwatch/review-requests";
 import {
-  hibernateEndWatchersOn, hibernateMinutes, hibernateOn, idleCloseMinutes, sharedMcpOn, winBundledConptyOn, auditRetentionDays, memoryOn,
+  hibernateEndWatchersOn, hibernateMinutes, hibernateOn, idleCloseMinutes, sharedMcpOn, auditRetentionDays, memoryOn,
   flowDailyAsks, memoryPressureFreePercent, memoryPressureOn, refreshThreshold, scheduleConfig, sessionAdmission, SettingError, trackerTools,
 } from "../settings/settings-values";
 import { AssessRepo } from "../db/assess-repo";
@@ -292,8 +292,6 @@ let shell!: CoreHost["shell"];
 let clipboard!: CoreHost["clipboard"];
 let powerMonitor!: CoreHost["powerMonitor"];
 let powerSaveBlocker!: CoreHost["powerSaveBlocker"];
-/** 窗口 show / restore 时调（bootstrap 里接到 WS-M 的优先级上）。 */
-let windowShownHook: () => void = () => undefined;
 /** 窗口又看得见了（show / restore / focus）：补发藏着时攒下的 state:changed（BTL-275，bootstrap 里接到 invalidator.resume）。 */
 let windowBackHook: () => void = () => undefined;
 /**
@@ -702,7 +700,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
   });
   /** will-quit 关数据库之前置位：之后才到的终端退出事件（killAll 是异步的）不再碰数据库。没处理的空 session 下次启动时清掉。 */
   let closing = false;
-  // 内存、优先级、孤儿（WS-M）：要等 refresher 建好才装，终端退出事件在那之前到就跳过。
+  // 内存、孤儿（WS-M）：要等 refresher 建好才装，终端退出事件在那之前到就跳过。
   let procs: ProcServices | null = null;
   // 休眠（WS-M B、C）：要等 procs 和下面的一堆服务建好才装，在那之前没有休眠这回事。
   let hibernator: Hibernator | null = null;
@@ -713,20 +711,15 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
   const hibernatedHeads = (): Session[] => sessions.listHibernated();
   /** 这条链休眠着（正在休眠、正在唤醒的也算）。 */
   const isHibernated = (id: string): boolean => hibernator?.isHibernated(id) ?? false;
-  /** 用户在终端里按了键（宿主节流过的通知）：恢复优先级、记对话框按键。下面的服务建好才接上。 */
-  let onTermInput: ((termId: string) => void) | null = null;
   /** 终端宿主崩了以后要 --resume 回来的终端（BTL-300，设计 §8.3）：库里的「终端开着」标记留到真的交出去恢复时才清。 */
   const lostToHostCrash = new LostTerminals(sessions);
   const pty = new PtyHostClient({
-    // 每次起终端时读（BTL-294），宿主照这个决定用不用自带的 conpty.dll。
-    bundledConpty: () => winBundledConptyOn(settings),
     // 宿主没在跑时开终端：请主进程起（BTL-310：宿主只能由主进程 fork）。主进程那边从没起来过就起；崩太多次放弃了的不越过保护，
     // 再问一次用户。起来以后 port 异步交过来，所以这一次开终端仍然失败（「终端宿主没在跑」），下一次就好了。
     revive: () => void H.call("termHost.revive", null).catch((e: unknown) => logger("asking main to start the terminal host failed", e)),
     now: Date.now,
     log: (m, e) => logger(m, e),
     events: {
-    input: (id) => onTermInput?.(id),
     opened: (id) => {
       procs?.terminalOpened(id);
       // 重启后自动恢复（BTL-256）：记下终端开着；Shipherd 运行时退出才清，退出 Shipherd 时留着，下次启动看得到。
@@ -2358,7 +2351,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
       // 同一个时机：用户在终端里回答了，这个 session 卡片上还没答的「待你决定」都算答过（换新、Shipherd 刚递回答时不算，BTL-190 第 2+3 点）。
       if (effect.kind === "waiting" && !effect.waiting) {
         pty.markSubmitted(env.shipherdSession ?? effect.sessionId);
-        procs?.terminalActive(env.shipherdSession ?? effect.sessionId);
         inboxService.promptSubmitted(env.shipherdSession ?? effect.sessionId);
         // 马上重读活动：实况窗口里它立刻算在干活（BTL-190 第 7 点）。
         void activityMonitor.promptSubmitted(env.shipherdSession ?? effect.sessionId).catch((e: unknown) => logger("re-reading the activity on prompt submit failed", e));
@@ -2390,21 +2382,14 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
   // before-quit 里先停换新再关终端：终端关掉时正在等的换新不再输入、不再读库（will-quit 里数据库就关了），也不当作失败。
   procs = createProcServices({
     settings, sessions, samples: new MemorySamplesRepo(db), pty,
-    activity: (id) => activityMonitor.get(id),
-    refresher,
     appMetrics: () => app.getAppMetrics().map((m) => ({ pid: m.pid, type: m.type, kb: m.memory.workingSetSize })),
-    windowShown: windowVisible,
     ownedFile: paths.procsOwned,
-    pinned: (head) => sessions.head(head)?.pinned === true,
-    restart: (head) => hibernator?.restart(head) ?? Promise.resolve(),
     onSample: (s) => hibernator?.onSample(s),
     sampleNeeded: () => memoryPressureOn(settings),
     log: logger,
     changed: () => notify("procs"),
   });
   const procServices = procs;
-  // 终端里的按键（宿主节流过的通知，BTL-300）：原来 pty:write 经主进程时在这里做的事。
-  onTermInput = (id) => procServices.terminalActive(id);
   // e2e（后台窗口模式下才算数）：SHIPHERD_HIBERNATE_AFTER_MS 把四种等待的分钟数都换成这么多毫秒，安静期也一起缩短。
   const hibernateAfterMs = BACKGROUND_WINDOWS ? Number(process.env.SHIPHERD_HIBERNATE_AFTER_MS) || 0 : 0;
   const shipherdTerminals = () =>
@@ -2602,7 +2587,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
       (e: unknown) => logger("resuming after the terminal host restarted failed", e),
     );
   };
-  windowShownHook = () => procServices.windowShown();
   shutdownSessions = () => {
     hibernator?.stop();
     resumer?.stop();
@@ -3372,9 +3356,9 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     db.close();
     flushLogSync();
   };
-  // 窗口事件（主进程推来）：看得见的终端恢复优先级、补发攒下的推送；渲染进程重新加载了就清掉挂着的终端。
-  host.onWindow("show", () => (windowShownHook(), windowBackHook()));
-  host.onWindow("restore", () => (windowShownHook(), windowBackHook()));
+  // 窗口事件（主进程推来）：补发攒下的推送；渲染进程重新加载了就清掉挂着的终端。
+  host.onWindow("show", () => windowBackHook());
+  host.onWindow("restore", () => windowBackHook());
   host.onWindow("focus", () => windowBackHook());
   // 主进程说终端宿主没了（BTL-300 / BTL-310）。
   host.onNotice("termHost.lost", () => termHostLost?.());

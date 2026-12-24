@@ -7,7 +7,7 @@ import { MAIN_STRINGS } from "../strings";
 import {
   auditRetentionDays, isLoopbackHost, checkBranchTemplateFits, normalizeBranchTemplate, normalizeFlag, normalizeSetting, normalizeTicketPattern, parseTime, parseToolList,
   parseWorkingDays, shipherdPatrolTime, idleCloseMinutes, sessionAdmission, refreshThreshold, scheduleConfig, SettingError, trackerTools,
-  flowDailyAsks, hibernateEndWatchersOn, hibernateMinutes, hibernateOn, memoryPressureFreePercent, memoryPressureOn, sharedMcpOn, winBundledConptyOn,
+  flowDailyAsks, hibernateEndWatchersOn, hibernateMinutes, hibernateOn, memoryPressureFreePercent, memoryPressureOn, sharedMcpOn,
 } from "./settings-values";
 
 describe("settings values", () => {
@@ -232,11 +232,6 @@ describe("hibernation settings (WS-M B, C)", () => {
     expect(sharedMcpOn(s)).toBe(true);
     s.set("sharedMcp", "junk");
     expect(sharedMcpOn(s)).toBe(false);
-    expect(winBundledConptyOn(s)).toBe(false);
-    s.set("winBundledConpty", "1");
-    expect(winBundledConptyOn(s)).toBe(true);
-    s.set("winBundledConpty", "junk");
-    expect(winBundledConptyOn(s)).toBe(false);
   });
 });
 

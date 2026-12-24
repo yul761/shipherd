@@ -8,7 +8,7 @@ export type { ProcReadOptions };
 export type { ProcClass, TopProc, TreeSummary };
 
 /**
- * 整张进程表（WS-M 设计 §1）：内存采样（A）、优先级（E）、孤儿清理（F）和 watcher 明细（I）共用。
+ * 整张进程表（WS-M 设计 §1）：内存采样（A）、孤儿清理（F）和 watcher 明细（I）共用。
  * macOS / Linux 用 ps；Windows 在 Shipherd 进程里直接调系统接口（win-native.ts，BTL-284），不行再起一次 PowerShell 读 Win32_Process。
  * start 只当作身份用（pid 会被复用），不解析成时间。
  */

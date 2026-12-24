@@ -22,7 +22,7 @@ const log = (msg: string, err?: unknown) => {
 };
 
 const core = new TermHostCore({
-  factory: (bundled) => createNodePtyFactory({ bundledConpty: () => bundled, log: (m, e) => log(m, e) }),
+  factory: createNodePtyFactory(),
   log,
   interval: (fn, ms) => {
     const h = setInterval(() => perfTick("termHost.tick", fn), ms);

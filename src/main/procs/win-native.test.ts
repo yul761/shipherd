@@ -110,14 +110,8 @@ describe("fallbackLog (BTL-284)", () => {
   });
 });
 
-// CI 的 Windows job 上真跑：系统接口加载得起来，EcoQoS 开得了也关得掉（读进程表的比对在 proc-table.test.ts）。
+// CI 的 Windows job 上真跑：系统接口加载得起来（读进程表的比对在 proc-table.test.ts）。
 describe.runIf(process.platform === "win32")("winNative on this machine (BTL-284)", () => {
-  it("switches EcoQoS on and back off for this process", () => {
-    const native = winNative();
-    expect(native.setEcoQos(process.pid, true)).toBe(true);
-    expect(native.setEcoQos(process.pid, false)).toBe(true);
-  });
-
   it("counts as ready, so Windows samples every minute like macOS", () => {
     expect(winNativeReady()).toBe(true);
   });

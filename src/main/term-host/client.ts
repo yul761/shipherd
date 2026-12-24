@@ -47,14 +47,10 @@ export interface PtyHostClientEvents {
   opened?(termId: string): void;
   /** reason：终端起不来时（TERM_OPEN_FAILED_EXIT）宿主说的原因。 */
   exit(termId: string, code: number, reason?: string): void;
-  /** 用户在终端里按了键（宿主节流过的通知）：key 只在是对话框键时有。 */
-  input?(termId: string, at: number): void;
 }
 
 export interface PtyHostClientOptions {
   events: PtyHostClientEvents;
-  /** 每次 open 时读的设置（winBundledConpty，BTL-294）。 */
-  bundledConpty?: () => boolean;
   /** open 时宿主没连着（崩太多次不再自动重启了，或者正在退避等重启）：先试着马上把它拉起来、接上（TermHostSupervisor.restartNow）。 */
   revive?: () => void;
   now?: () => number;
@@ -202,11 +198,6 @@ export class PtyHostClient implements PtyApi {
         const p = payload as BackendEvents["input"];
         const t = this.terms.get(p.id);
         if (t && p.at > t.lastUserInputAt) t.lastUserInputAt = p.at;
-        try {
-          this.o.events.input?.(p.id, p.at);
-        } catch (e) {
-          this.log(`pty ${p.id}: input handler failed`, e);
-        }
         return;
       }
       case "log": {
@@ -233,7 +224,6 @@ export class PtyHostClient implements PtyApi {
       env: opts.env,
       ...(opts.cols !== undefined && { cols: opts.cols }),
       ...(opts.rows !== undefined && { rows: opts.rows }),
-      bundledConpty: this.o.bundledConpty?.() ?? false,
     };
     this.terms.set(termId, blankState(termId, this.now()));
     this.send("open", p);

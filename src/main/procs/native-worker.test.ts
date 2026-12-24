@@ -24,7 +24,7 @@ const fakeWorker = (procTable: (o: ProcReadOptions) => ProcTable, opts: { answer
     },
     () => {
       if (opts.loadError) throw new Error(opts.loadError);
-      return { procTable: procTable, setEcoQos: () => false } as WinNative;
+      return { procTable: procTable } as WinNative;
     },
   );
   const w: TableWorkerLike & { fire: typeof fire; requests: TableRequest[]; terminated: number } = {

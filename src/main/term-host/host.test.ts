@@ -23,13 +23,13 @@ class PausablePty extends FakePty {
 
 function setup(o: { pausable?: boolean } = {}) {
   let now = 1_000_000;
-  const spawned: { pty: FakePty; bundled: boolean; file: string; args: string[] }[] = [];
+  const spawned: { pty: FakePty; file: string; args: string[] }[] = [];
   const { factory: plain } = fakePtyFactory();
   void plain;
   const core = new TermHostCore({
-    factory: (bundled) => (file, args) => {
+    factory: (file, args) => {
       const pty = o.pausable ? new PausablePty() : new FakePty();
-      spawned.push({ pty, bundled, file, args });
+      spawned.push({ pty, file, args });
       return pty;
     },
     now: () => now,
@@ -40,11 +40,9 @@ function setup(o: { pausable?: boolean } = {}) {
   core.connectBackend(hostSide);
   const exits: [string, number][] = [];
   const opened: string[] = [];
-  const inputs: [string, number][] = [];
   const client = new PtyHostClient({
-    events: { exit: (id, code) => exits.push([id, code]), opened: (id) => opened.push(id), input: (id, at) => inputs.push([id, at]) },
+    events: { exit: (id, code) => exits.push([id, code]), opened: (id) => opened.push(id) },
     now: () => now,
-    bundledConpty: () => true,
   });
   client.connect(backendSide);
   const renderer = () => {
@@ -61,7 +59,7 @@ function setup(o: { pausable?: boolean } = {}) {
     await drain();
     return spawned[spawned.length - 1].pty;
   };
-  return { core, client, exits, opened, inputs, spawned, renderer, open, tick: (ms: number) => (now += ms), nowOf: () => now };
+  return { core, client, exits, opened, spawned, renderer, open, tick: (ms: number) => (now += ms), nowOf: () => now };
 }
 
 describe("终端宿主（BTL-300）", () => {
@@ -72,7 +70,7 @@ describe("终端宿主（BTL-300）", () => {
     expect(s.opened).toEqual(["t1"]);
     await drain();
     expect(s.spawned).toHaveLength(1);
-    expect(s.spawned[0]).toMatchObject({ bundled: true, file: "claude", args: ["--x"] });
+    expect(s.spawned[0]).toMatchObject({ file: "claude", args: ["--x"] });
     expect(s.client.pid("t1")).toBe(4242);
   });
 
@@ -108,7 +106,6 @@ describe("终端宿主（BTL-300）", () => {
     r.ep.emit("write", { id: "t1", data: "1" });
     await drain();
     expect(pty.written).toEqual(["a", "b", "1"]);
-    expect(s.inputs).toHaveLength(1);
     expect(s.client.lastUserInputAt("t1")).toBe(s.nowOf());
   });
 
@@ -118,7 +115,6 @@ describe("终端宿主（BTL-300）", () => {
     const r = s.renderer();
     r.ep.emit("write", { id: "t1", data: "\x1b[I" });
     await drain();
-    expect(s.inputs).toEqual([]);
   });
 
   it("状态按定时推给后端：输出时间、草稿、屏幕；内容没变不重复推", async () => {
@@ -154,7 +150,7 @@ describe("终端宿主（BTL-300）", () => {
   it("起不来（node-pty 抛错）：后端当成退出", async () => {
     const s = setup();
     const core = s.core as unknown as { d: { factory: unknown } };
-    core.d.factory = () => () => {
+    core.d.factory = () => {
       throw new Error("posix_spawnp failed");
     };
     s.client.open("t1", { file: "nope", args: [] }, { cwd: "/w", env: {} });

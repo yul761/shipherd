@@ -46,7 +46,7 @@ export interface TermSample extends MonitorTerm {
   summary: TreeSummary;
 }
 
-/** 一次采样：给 E（优先级）、F（孤儿）、G（内存换新）以及 PR 2 的休眠和内存压力用。 */
+/** 一次采样：给 F（孤儿）以及休眠和内存压力用。 */
 export interface MonitorSample {
   at: number;
   table: ProcTable;
@@ -94,7 +94,7 @@ const emptyParts = (): Record<ShipherdPart, number> => Object.fromEntries(SHIPHE
 
 /**
  * 内存监控（WS-M A，设计 §2）：每分钟读一次整张进程表，算每个开着的 session 的整棵树和 Shipherd 自己的进程，读系统可用内存。
- * 最近一次的结果给「现在」页，每 5 次写一次历史；采样结果再交给注册的 hook（优先级、孤儿、换新……）。一次采样没结束不起下一次。
+ * 最近一次的结果给「现在」页，每 5 次写一次历史；采样结果再交给注册的 hook（孤儿……）。一次采样没结束不起下一次。
  */
 export class MemoryMonitor {
   private latest = new Map<string, SessionMemory>();

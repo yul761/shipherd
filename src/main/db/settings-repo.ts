@@ -57,12 +57,8 @@ export const SETTING_DEFAULTS = {
   routingAutoSwitch: "1",
   /** 每分钟采样一次每个 session 的进程树内存（WS-M A）：1 开 0 关。只读，不改任何进程。 */
   memoryMonitor: "1",
-  /** 看不见又停着的 session 的进程树降到后台优先级（WS-M E）：1 开 0 关（默认关，先观察）。 */
-  backgroundPriority: "0",
   /** 定时清理 Shipherd 自己的 session 留下的孤儿进程（WS-M F）：1 开 0 关。 */
   orphanCleanup: "1",
-  /** claude 进程的内存超过这么多 MB 就在下一个空闲点换新（WS-M G）；0 = 关。 */
-  refreshMemoryMb: "0",
   /** 停着的 session 过一阵就休眠（WS-M B）：结束 claude 进程，有事要递时再 --resume。1 开 0 关（默认关）。 */
   hibernateEnabled: "0",
   /** 在等你（需要你、有没回答的 ask_user）多少分钟后休眠；0 = 这种不休眠。 */
@@ -81,8 +77,6 @@ export const SETTING_DEFAULTS = {
   memoryPressureFreePercent: "10",
   /** 共享 MCP（WS-M H）：所有 session 的 Shipherd 记忆和 shipherd-sessions 由一个 hub 进程经本机回环 HTTP 提供，不再每个 session 各起一组。1 开 0 关（默认关）。 */
   sharedMcp: "0",
-  /** Windows 终端用 node-pty 自带的 ConPTY（BTL-294，实验性）：1 开 0 关（默认关）。只在 win32 上生效；conpty.dll 不在或加载失败时退回系统 ConPTY。 */
-  winBundledConpty: "0",
   /** 对外动作（契约 4.8，ws-b）：每种一个开关，1 开 0 关，默认全关。见 src/main/external/actions.ts。 */
   externalCommentReply: "0",
   externalCommentResolve: "0",

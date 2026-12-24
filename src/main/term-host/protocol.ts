@@ -7,7 +7,7 @@ import type { DeliverOptions, DeliverResult, PtySnapshot } from "../sessions/pty
 export const STATE_PUSH_MS = 250;
 /** 宿主粘贴前回问后端复查，等这么久没回复算不行（后端卡住、断了；设计 §4.4）：信箱下一轮再试。 */
 export const RECHECK_TIMEOUT_MS = 2000;
-/** 用户按键的通知（给后端恢复优先级）每个终端最多这么久一条。 */
+/** 用户按键的通知（后端记下最近一次按键）每个终端最多这么久一条。 */
 export const INPUT_NOTIFY_MS = 250;
 
 /** 宿主算好的一个终端的状态：后端照原来 PtyManager 的同步接口读它（PtyHostClient）。 */
@@ -37,8 +37,6 @@ export interface OpenParams {
   env: Record<string, string>;
   cols?: number;
   rows?: number;
-  /** 设置 winBundledConpty（BTL-294）：每次起终端时由后端读好带过来。 */
-  bundledConpty: boolean;
 }
 
 /** deliver 的选项去掉 recheck（函数传不过去）：hasRecheck 时宿主粘贴前回问后端（method "recheck"）。 */
