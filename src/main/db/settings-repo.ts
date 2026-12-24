@@ -85,16 +85,6 @@ export const SETTING_DEFAULTS = {
   externalIssuePost: "0",
   /** BTL-273：工作流程里 Shipherd 替 session 请 Copilot / Codex review。关着时提醒 session 自己请。 */
   externalPrReviewRequest: "0",
-  /** 后台任务（工作流 L）什么时候跑：anytime（随时，默认）、idle（只在空闲时）、hours（只在 bgHours 里）、idle_or_hours。 */
-  bgWindow: "anytime",
-  /** 后台任务可以跑的小时（本地时间，可以跨午夜，逗号分开写几段）。 */
-  bgHours: "22:00-07:00",
-  /** 系统多少分钟没有键鼠输入算空闲（锁屏马上算）。 */
-  bgIdleMinutes: "10",
-  /** 该让路时：finish（跑着的跑完）或 interrupt（可打断的马上停、放回队列）。 */
-  bgYield: "finish",
-  /** 每种后台任务的优先级、时段、停用：JSON 对象 { "backtest": { "priority": "low", "window": "idle", "paused": true } }。 */
-  bgKinds: "",
   /** 工作流 J：确认过的权限档案规则写进 session 的 --settings：1 开 0 关。没确认过规则时和 2.1.0 一样。 */
   permissionProfiles: "1",
   /** 工作流 J：session 说明里加「没特别理由就选推荐项，用 report(kind: choice) 记下」：1 开 0 关。 */

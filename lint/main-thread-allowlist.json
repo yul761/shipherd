@@ -1,5 +1,4 @@
 {
-  "src/main/background/scheduler.ts": {"interval":1},
   "src/main/brain/brain-db.ts": {"fsSync":1},
   "src/main/brain/brain-digest.ts": {"interval":1},
   "src/main/brain/brain-reader.ts": {"fsSync":1},

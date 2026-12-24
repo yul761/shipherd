@@ -1,6 +1,6 @@
 import { EventEmitter } from "node:events";
 import { describe, expect, it, vi } from "vitest";
-import { COMMON_IDLE_EVENTS, electronIdleSignal, fakeIdleSignal, MAC_IDLE_EVENTS, userIdle, type PowerMonitorLike } from "./idle";
+import { COMMON_IDLE_EVENTS, electronIdleSignal, MAC_IDLE_EVENTS, type PowerMonitorLike } from "./idle";
 
 function fakePm(idle = 0, state: "active" | "idle" | "locked" | "unknown" = "active") {
   const em = new EventEmitter();
@@ -63,16 +63,5 @@ describe("electron idle signal", () => {
     expect(s.locked()).toBe(true);
     pm.emit("user-did-become-active");
     expect(s.locked()).toBe(false);
-  });
-});
-
-describe("userIdle", () => {
-  it("is idle when locked or after the threshold", () => {
-    const s = fakeIdleSignal({ idleSeconds: 599 });
-    expect(userIdle(s, 10)).toBe(false);
-    s.set({ idleSeconds: 600 });
-    expect(userIdle(s, 10)).toBe(true);
-    s.set({ idleSeconds: 0, locked: true });
-    expect(userIdle(s, 10)).toBe(true);
   });
 });

@@ -42,11 +42,7 @@ import { IPC } from "../../shared/ipc";
 import type { LimitHit } from "../../shared/availability";
 import { ClaudeAvailability } from "../claude/availability";
 import { buildNotices, ciNotices, collectNotices, commentNotices, stackNotices } from "../now/notices";
-import { BackgroundRepo } from "../db/background-repo";
-import { readBgSettings } from "../background/bg-settings";
 import { electronIdleSignal } from "../background/idle";
-import { BackgroundQueue } from "../background/queue";
-import { BackgroundScheduler } from "../background/scheduler";
 import type { AutostartState, MergeEvent, NowNotice, NowTarget, NowView } from "../../shared/types";
 import { AvailabilityRepo } from "../db/availability-repo";
 import type { Session, TicketCloseSource, TicketRepo, WatchedPr } from "../../shared/types";
@@ -273,7 +269,6 @@ const HOOK_DISCOVERY_DEBOUNCE_MS = 3000;
 /** 系统空闲超过这么多秒就不算“正在用电脑”（用于 tick 触发早间任务）。 */
 const ACTIVE_IDLE_SECONDS = 120;
 /** 结束了的后台任务留多久（工作流 L）。启动时清一次。 */
-const BG_FINISHED_RETENTION_MS = 30 * 24 * 3600_000;
 
 /** 主进程（host-api.ts）：核心进程拿不到的 Electron 能力都经它代办。bootstrapCore 一开始就填上。 */
 let H!: CoreHost;
@@ -807,28 +802,8 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     run: runHeadless, ready: () => healthReady, claude: () => health.claude(), baseEnv: process.env, sessions, now: Date.now, newRunId: randomUUID,
     signal: headlessAbort.signal, onUsage: recordHeadlessUsage, ...availabilityHooks, modelFlag, capModel: capToDefault, log: logger,
   };
-  // 后台调度（工作流 L，设计 addendum 第 3 节）：交互 session 优先；后台任务按优先级、时段（空闲 / 这些小时）跑。
+  // 用户在不在（review 通知用）：只看键鼠和锁屏。
   const idleSignal = electronIdleSignal(powerMonitor, process.platform);
-  const bgScheduler = new BackgroundScheduler({
-    settings: () => readBgSettings(settings),
-    setSetting: (key, value) => settings.set(key, value),
-    idle: idleSignal,
-    now: Date.now,
-    onEvent: (kind, r) => logger(`background: ${kind} ${r.kind}${r.reason ? ` (${r.reason})` : ""}`),
-    log: logger,
-  });
-  bgScheduler.subscribe(() => notify());
-  // 通用后台队列：D、F、G 的任务在这里登记处理函数。
-  const bgRepo = new BackgroundRepo(db);
-  try {
-    const n = bgRepo.pruneFinished(Date.now() - BG_FINISHED_RETENTION_MS);
-    if (n > 0) logger(`background: pruned ${n} finished job(s)`);
-  } catch (e) {
-    logger("background: pruning finished jobs failed", e);
-  }
-  const bgQueue = new BackgroundQueue({
-    repo: bgRepo, scheduler: bgScheduler, now: Date.now, isHibernated, onChange: () => notify(), log: logger,
-  });
   const productsRepo = new ProductsRepo(db);
   const registerRepos = () => registerKnownRepos({ db, products: productsRepo, identity: repoIdentity, now: Date.now });
   // 对外动作（契约 4.8，ws-b）：开关和审计的框架；接入的 workstream 用 externalActions.attempt（现在是导出成 lint 的推送分支和开 PR）。
@@ -2635,8 +2610,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
   });
   // 设置变了以后该跑的：设置页保存走这里。
   const onSettingChanged = (key: EditableSettingKey): void => {
-    // 后台调度的设置（工作流 L）：马上按新的时段、空闲、额度重算，该让路的让路。
-    if (key.startsWith("bg")) bgScheduler.tick();
     // 打开「显示 Shipherd 之外开的 session」：马上扫一次，不等 5 分钟的定时（BTL-244）。
     if (key === "showOutsideSessions") void runDiscovery();
     // 关掉「自动抽要点」：马上跑一遍，把还在排队的要点撤回（BTL-272）。
@@ -3110,8 +3083,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
   infoflow.start(Number(process.env.SHIPHERD_FLOW_TICK_MS) || undefined);
   procServices.start();
   usageScanner.start(usageScanMs(process.env));
-  bgScheduler.start();
-  bgQueue.start();
   void runDiscovery();
   // 启动时补齐记忆：老数据、上次退出时没写完的。
   // 补齐以后回填大脑账本（各 scope 现在的笔记、epic 存档），再算一次范围目录。都在后台，不挡启动。
@@ -3195,8 +3166,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     infoflow.stop();
     void procServices.stop();
     usageScanner.stop();
-    bgQueue.dispose();
-    bgScheduler.dispose();
+    idleSignal.dispose?.();
     memory.stop();
     brain.stop();
     brainDigest.stop();

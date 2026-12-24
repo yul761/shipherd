@@ -1,5 +1,5 @@
 /**
- * 用户在不在（工作流 L，设计 addendum 第 2 节）。只看人：系统多久没有键鼠输入、屏幕锁没锁、机器睡没睡。
+ * 用户在不在（工作流 L）。只看人：系统多久没有键鼠输入、屏幕锁没锁、机器睡没睡。
  * Claude session 在不在干活、休眠没有，都不算「用户活跃」。
  */
 export interface IdleSignal {
@@ -69,31 +69,6 @@ export function electronIdleSignal(pm: PowerMonitorLike, platform: NodeJS.Platfo
     dispose: () => {
       for (const e of events) pm.removeListener(e, handlers[e]);
       listeners.clear();
-    },
-  };
-}
-
-/** 用户空闲：锁屏，或者 minutes 分钟没有输入。 */
-export function userIdle(s: IdleSignal, minutes: number): boolean {
-  return s.locked() || s.idleSeconds() >= minutes * 60;
-}
-
-/** 测试和 e2e 用：空闲秒数、锁屏状态都可以设。 */
-export function fakeIdleSignal(init: { idleSeconds?: number; locked?: boolean } = {}): IdleSignal & { set(v: { idleSeconds?: number; locked?: boolean }): void } {
-  let idle = init.idleSeconds ?? 0;
-  let lock = init.locked ?? false;
-  const listeners = new Set<() => void>();
-  return {
-    idleSeconds: () => idle,
-    locked: () => lock,
-    subscribe: (fn) => {
-      listeners.add(fn);
-      return () => listeners.delete(fn);
-    },
-    set: (v) => {
-      if (v.idleSeconds !== undefined) idle = v.idleSeconds;
-      if (v.locked !== undefined) lock = v.locked;
-      for (const fn of [...listeners]) fn();
     },
   };
 }
