@@ -176,7 +176,7 @@ export interface Session {
   featureId: number | null;
   /** 修复 session：为了解决哪个卡住的 session 开的（null：不是修复 session）。 */
   fixesSession: string | null;
-  /** 开出来时用的模型（别名或模型路由里的名字；换模型后是新的那个）；null：没指定，恢复时也不传 --model。 */
+  /** 开出来时用的模型（别名或完整模型名；换模型后是新的那个）；null：没指定，恢复时也不传 --model。 */
   model: string | null;
   /** model 是用户自己选的（/model、换模型）：默认模型的上限不压它（BTL-311）。缺省 false。 */
   modelByUser?: boolean;
@@ -706,8 +706,6 @@ export type NowNotice =
   /** 终端停在权限确认上（第 1 层的 you/shipherd 用）。 */
   /** startup：等的是启动对话框（信任文件夹、新的 MCP server），不是权限确认（BTL-262 审查）。 */
   | { kind: "approval"; target: NowTarget; title: string | null; startup?: boolean }
-  /** 模型路由（3.0）：有模型撞限或不可用，或最近一小时有任务降级。只在配置了路由时出现。 */
-  | { kind: "routing"; limited: string[]; fallbacks: number }
   /** CI 结论超过半小时没递出去（工作流 W）：可以重发、打开 ticket。 */
   | { kind: "ci_undelivered"; ci: CiUndelivered; target: NowTarget; title: string | null }
   /** 评论闭环（工作流 I）：有评论等你看分类，或该送进 session 的评论超过 30 分钟没送出去。每个 PR 一条。 */

@@ -56,7 +56,7 @@ async function sameContent(a: string, b: string): Promise<boolean> {
 export class HealthService {
   private state: { path: string | null; pathValue: string } = { path: null, pathValue: "" };
   /** 最近一次探测到的可选参数；探测失败或还没探测时按 2.1.0 的假设：认 --model，不认 --effort。 */
-  private optional: { model: boolean; effort: boolean } = { model: true, effort: false };
+  private optional: { model: boolean } = { model: true };
   /** 装着的 shipherd-hook 和随 app 分发的一样（认得 gate）。只有这时才给 session 挂合并总控的 gate hook。 */
   private binCurrent = false;
   /** 进行中的 syncHookBinary：安装要等它做完，两边写的是同一个临时文件。 */
@@ -73,8 +73,8 @@ export class HealthService {
     return this.state;
   }
 
-  /** claude 认不认 --model / --effort（模型路由用）。 */
-  claudeFlags(): { model: boolean; effort: boolean } {
+  /** claude 认不认 --model。 */
+  claudeFlags(): { model: boolean } {
     return this.optional;
   }
 
@@ -295,7 +295,7 @@ export class HealthService {
       : null;
     this.state = { path: claudePath, pathValue };
     this.lastClaudeVersion = claude.version ?? null;
-    this.optional = claude.error === null ? { model: claude.flags["--model"] === true, effort: claude.flags["--effort"] === true } : { model: true, effort: false };
+    this.optional = claude.error === null ? { model: claude.flags["--model"] === true } : { model: true };
 
     let hooks: HookStatus;
     let statecorePlugin = false;

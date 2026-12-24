@@ -53,17 +53,7 @@ export const SETTING_DEFAULTS = {
   language: "auto",
   /** 请你 review 的查询：all = 账号能看到的所有仓库，registered = 只看 Shipherd 登记过的（UI 重做第 1 层）。 */
   reviewRequestScope: "all",
-  /** 模型路由（3.0）：每月配额，JSON 数组 [{ target: "tier:high" | "model:<名字>", unit: "usd" | "tokens", monthly }]；空 = 不限。 */
-  routingQuotas: "",
-  /** 配额的两个软阈值（百分比，逗号分隔）：到第一个时低价值任务降档，到第二个时只有关键任务用高档。 */
-  routingThresholds: "70,90",
-  /** 配额周期从每月几号开始（1–28，本地时间）。 */
-  routingPeriodStartDay: "1",
-  /** 推理强度：JSON 对象，键是任务 id 或档位（high / mid / low），值是 low / medium / high / xhigh / max；空 = 用 CLI 默认。 */
-  routingEffort: "",
-  /** 每档同时最多几个后台调用：JSON 对象 { "high": 1 }；空 = 不限。 */
-  routingMaxConcurrent: "",
-  /** 交互 session 撞限时自动切到下一档并继续：1 开 0 关（默认关，只在 session 行上给按钮）。 */
+  /** session 撞限时自动换到下一个模型并继续：1 开 0 关（默认开；关了只在 session 行上给按钮）。 */
   routingAutoSwitch: "1",
   /** 每分钟采样一次每个 session 的进程树内存（WS-M A）：1 开 0 关。只读，不改任何进程。 */
   memoryMonitor: "1",
@@ -115,10 +105,6 @@ export const SETTING_DEFAULTS = {
   bgIdleMinutes: "10",
   /** 该让路时：finish（跑着的跑完）或 interrupt（可打断的马上停、放回队列）。 */
   bgYield: "finish",
-  /** 额度紧张时：pause_first（先停低优先级后台任务）或 downgrade_first（先交给路由器降档）。 */
-  bgQuotaOrder: "pause_first",
-  /** 每个配额都用了不到百分之几时算额度充裕，后台任务不看时段；空 = 不用。 */
-  bgPlentifulPercent: "",
   /** 每种后台任务的优先级、时段、停用：JSON 对象 { "backtest": { "priority": "low", "window": "idle", "paused": true } }。 */
   bgKinds: "",
   /** 工作流 J：确认过的权限档案规则写进 session 的 --settings：1 开 0 关。没确认过规则时和 2.1.0 一样。 */

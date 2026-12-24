@@ -20,7 +20,7 @@ import type { PrPolicyOverrides, PrPolicyView, PrScope } from "../../shared/pr-p
 import type { ReviewQueueItem, TicketAssessmentView } from "../../shared/assess";
 import type { CommentAction, CommentItemView, FlakyAction, FlakyEntry, LoopEffect, PrCommentsView } from "../../shared/loop";
 import type { MemoryView, WhyEntry } from "../../shared/memory";
-import type { RoutingAction, RoutingView, SessionLimitView, SwitchModelResult } from "../../shared/model-routing";
+import type { SessionLimitView, SwitchModelResult } from "../../shared/model-routing";
 import type { BackgroundAction, BackgroundStatusView } from "../../shared/background";
 import type { InterruptsAction, InterruptsActResult, InterruptsState, ProfileScan } from "../../shared/interrupts";
 import type { StackActionResult, StackLayerMode, StackPolicyLayer, StackPolicyOverrides, StackPolicySetResult, StackPolicyView, StacksFilter, StacksView } from "../../shared/stacks";
@@ -188,9 +188,6 @@ export const api = {
   policyLayers: () => call<{ products: { id: number; name: string }[]; repos: { slug: string }[] }>(IPC.policyLayers),
   reviewQueue: () => call<ReviewQueueItem[]>(IPC.reviewQueue),
   availability: () => call<AvailabilityView>(IPC.availabilityGet),
-  /** 模型路由（3.0）：act 返回错误文字，成功为 null。 */
-  routingView: () => call<RoutingView>(IPC.routingView),
-  routingAct: (a: RoutingAction) => call<string | null>(IPC.routingAct, a),
   /** 后台调度（工作流 L）。 */
   backgroundStatus: () => call<BackgroundStatusView>(IPC.backgroundStatus),
   backgroundAct: (a: BackgroundAction) => call<void>(IPC.backgroundAct, a),

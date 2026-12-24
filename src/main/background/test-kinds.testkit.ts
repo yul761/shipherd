@@ -7,7 +7,7 @@ import { BACKGROUND_KINDS, BG_KINDS, type BgKind, type BgKindDef } from "../../s
 const add = (name: string, o: Partial<BgKindDef>): BgKind => {
   const kind = name as BgKind;
   (BG_KINDS as unknown as BgKind[]).push(kind);
-  BACKGROUND_KINDS[kind] = { kind, owner: "test", priority: "low", idleEligible: true, interruptible: true, resumable: true, concurrency: 1, task: null, listed: true, ...o };
+  BACKGROUND_KINDS[kind] = { kind, owner: "test", priority: "low", idleEligible: true, interruptible: true, resumable: true, concurrency: 1, listed: true, ...o };
   return kind;
 };
 

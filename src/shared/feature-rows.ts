@@ -25,7 +25,7 @@ export const FEATURES: Record<FeatureId, { switches: readonly FeatureSwitch[]; g
   // interruptChoiceDefaults（按你设的默认答案替你答）不进这一行，留在高级。
   fewer_interrupts: { switches: [set("interruptChoiceRule"), set("interruptSelfServe")], group: "interrupts" },
   hibernate: { switches: [set("hibernateEnabled")], group: "sessions" },
-  routing_switch: { switches: [set("routingAutoSwitch")], group: "routing" },
+  routing_switch: { switches: [set("routingAutoSwitch")], group: "sessions" },
   mem_relief: { switches: [set("backgroundPriority"), set("memoryPressureEnabled")], group: "sessions" },
   shared_mcp: { switches: [set("sharedMcp")], group: "sessions" },
 };

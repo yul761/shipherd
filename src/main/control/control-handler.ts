@@ -13,7 +13,7 @@ import { currentLang } from "../i18n";
 import { M } from "../strings";
 import { endSessionRefusal } from "./end-guard";
 import type { SessionsRepo } from "../db/sessions-repo";
-import type { SessionModelChoice } from "../routing/routing-service";
+import type { SessionModelChoice } from "../routing/model-fallback";
 import type { TicketsRepo } from "../db/tickets-repo";
 import { admitOrRefuse, type AdmissionGate } from "./admission";
 import type { StackControl } from "./stack-control";
@@ -84,7 +84,7 @@ export interface ControlHandlerDeps {
   /** 设置里的 ticket 号格式：create_ticket 的号不对时告诉总控（不给用默认格式）。 */
   ticketPattern?: () => string;
   /**
-   * start_session 的 model（档位或名字）→ 实际用的模型（RoutingService.sessionModel）。
+   * start_session 的 model → 传给 --model 的（sessionModelChoice）。
    * 不给时原样传（2.1.0 的行为）。
    */
   sessionModel?: (requested: string) => SessionModelChoice;
@@ -156,7 +156,7 @@ export function controlHandler(d: ControlHandlerDeps): (req: ControlRequest, met
   const start = async (t: Ticket, repo: TicketRepo, rawTask: string, spawnedBy: string | null, model: StartModel | undefined, memory: "feature" | "ticket", extra: object = {}): Promise<ControlResult> => {
     const task = sanitizeTask(rawTask);
     if (!task) return fail(M().ctlEmptyTask);
-    // 档位或名字 → 实际的模型；不认识的名字在开终端之前就拒绝。
+    // 不认的名字在开终端之前就拒绝。
     let actual: string | null | undefined = model;
     if (model !== undefined && d.sessionModel) {
       const c = d.sessionModel(model);

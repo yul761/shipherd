@@ -38,17 +38,16 @@ describe("background settings", () => {
 
   it("defaults to running any time, like 2.1.0", () => {
     const s = readBgSettings(get({}));
-    expect(s).toMatchObject({ window: "anytime", idleMinutes: 10, yieldMode: "finish", quotaOrder: "pause_first", plentifulPercent: null, kinds: {} });
+    expect(s).toMatchObject({ window: "anytime", idleMinutes: 10, yieldMode: "finish", kinds: {} });
     expect(s.hours).toEqual([{ from: 1320, to: 420 }]);
   });
 
   it("falls back to defaults on broken stored values", () => {
-    const s = readBgSettings(get({ bgWindow: "never", bgIdleMinutes: "x", bgHours: "nope", bgKinds: "{", bgPlentifulPercent: "500" }));
+    const s = readBgSettings(get({ bgWindow: "never", bgIdleMinutes: "x", bgHours: "nope", bgKinds: "{" }));
     expect(s.window).toBe("anytime");
     expect(s.idleMinutes).toBe(10);
     expect(s.hours).toEqual([{ from: 1320, to: 420 }]);
     expect(s.kinds).toEqual({});
-    expect(s.plentifulPercent).toBeNull();
   });
 
   it("normalizes and rejects", () => {
@@ -58,11 +57,7 @@ describe("background settings", () => {
     expect(() => normalizeBgSetting("bgHours", "9-17")).toThrow(BgSettingError);
     expect(normalizeBgSetting("bgIdleMinutes", "05")).toBe("5");
     expect(() => normalizeBgSetting("bgIdleMinutes", "0")).toThrow(BgSettingError);
-    expect(normalizeBgSetting("bgPlentifulPercent", "")).toBe("");
-    expect(normalizeBgSetting("bgPlentifulPercent", "30")).toBe("30");
-    expect(() => normalizeBgSetting("bgPlentifulPercent", "0")).toThrow(BgSettingError);
     expect(normalizeBgSetting("bgYield", "interrupt")).toBe("interrupt");
-    expect(normalizeBgSetting("bgQuotaOrder", "downgrade_first")).toBe("downgrade_first");
     expect(normalizeBgSetting("bgKinds", "")).toBe("");
     expect(normalizeBgSetting("bgKinds", `{"${LOW}":{"priority":"high","window":"idle"},"${LOW_PAIR}":{"paused":true}}`)).toBe(
       `{"${LOW}":{"priority":"high","window":"idle"},"${LOW_PAIR}":{"paused":true}}`,

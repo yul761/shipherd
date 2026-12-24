@@ -423,7 +423,7 @@ button.danger { border-color: var(--danger); color: var(--danger); }
 
 /* 检查（工作流 E1） */
 
-/* 设置页的 tab（常规 / 模型路由）和模型路由页（3.0）。 */
+/* 设置页的 tab。 */
 .settings-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); margin-bottom: 12px; }
 /* 设置 › 高级：默认收起的分组。 */
 .adv-groups > .muted { margin-bottom: 8px; }
@@ -464,12 +464,6 @@ button.danger { border-color: var(--danger); color: var(--danger); }
 .first-run-defaults { font-size: 13px; }
 .first-run-defaults button.link { color: var(--accent); }
 .wizard-stuck button.link { color: var(--accent); }
-.routing-settings section { margin: 14px 0; }
-.routing-settings th { text-align: left; font-weight: 500; color: var(--muted); font-size: 12px; padding: 4px 6px; }
-.routing-settings .ticket-table tr { cursor: default; }
-.routing-settings .row-actions { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
-.routing-settings pre.sample { margin: 0 0 2px; max-height: 6em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11.5px; }
-.routing-settings label.check { display: inline-flex; gap: 4px; align-items: center; }
 .session-limit { display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .session-limit[data-testid="session-switched"] { flex-wrap: nowrap; white-space: nowrap; flex: none; font-size: 12px; }
 .perf-tips { margin: 4px 0 0; padding-left: 18px; color: var(--muted); font-size: 12.5px; }

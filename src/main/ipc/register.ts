@@ -53,11 +53,11 @@ import { featurePolicyHandlers, featurePolicyLayers } from "./feature-policy-han
 import type { FeaturePolicyState } from "../../shared/feature-rows";
 import { interruptsActionArg, type InterruptsFacade } from "../interrupts/facade";
 import type { InterruptsActResult, InterruptsState, ProfileScan } from "../../shared/interrupts";
-import { addRepoArg, closeRetryArg, closeTicketArg, backgroundActionArg, commentActionArg, flakyActionArg, loopSetArg, routingActionArg, switchModelArg, boolArg, ciItemArg, turnFilterArg, turnSendArg, createFeatureArg, createTicketArg, dirArg, featureIdArg, featureNameArg, inboxAnswerArg, inboxBehalfArg, inboxIdArg, inboxScopeArg, messageScopeArg, prStagesScopeArg, prUrlArg, openShipherdArg, openFeatureArg, openFixArg, repoIdArg, sessionIdArg, sessionIdsArg, ticketKeyArg, updateRepoArg, updateTicketArg, policyScopeArg, versionArg, relayUrlArg, stacksFilterArg, stackIdArg, stackLayerModeArg, stackPolicySetArg, prPolicySetArg, reportsPageArg, feedbackOpenArg, linkUrlArg, messageIdArg, flowIdArg, flowActArg } from "./validate";
+import { addRepoArg, closeRetryArg, closeTicketArg, backgroundActionArg, commentActionArg, flakyActionArg, loopSetArg, switchModelArg, boolArg, ciItemArg, turnFilterArg, turnSendArg, createFeatureArg, createTicketArg, dirArg, featureIdArg, featureNameArg, inboxAnswerArg, inboxBehalfArg, inboxIdArg, inboxScopeArg, messageScopeArg, prStagesScopeArg, prUrlArg, openShipherdArg, openFeatureArg, openFixArg, repoIdArg, sessionIdArg, sessionIdsArg, ticketKeyArg, updateRepoArg, updateTicketArg, policyScopeArg, versionArg, relayUrlArg, stacksFilterArg, stackIdArg, stackLayerModeArg, stackPolicySetArg, prPolicySetArg, reportsPageArg, feedbackOpenArg, linkUrlArg, messageIdArg, flowIdArg, flowActArg } from "./validate";
 import { M } from "../strings";
 import type { ClaudeAvailability } from "../claude/availability";
 import type { AvailabilityView } from "../../shared/availability";
-import type { RoutingAction, RoutingView, SessionLimitView } from "../../shared/model-routing";
+import type { SessionLimitView } from "../../shared/model-routing";
 import type { SwitchResult } from "../routing/session-switch";
 import type { DiagService } from "../diag/diag-service";
 import type { FeedbackService } from "../feedback/feedback-service";
@@ -125,8 +125,6 @@ export interface IpcDeps {
   };
   /** Claude 可用状态。 */
   availability: Pick<ClaudeAvailability, "view">;
-  /** 模型路由（3.0）：设置页的整份数据和操作；act 返回错误文字，成功为 null。 */
-  routing: { view(): RoutingView; act(a: RoutingAction): Promise<string | null> };
   /** 后台调度（工作流 L）。 */
   background: { status(): BackgroundStatusView; act(a: BackgroundAction): void };
   /** session 撞限后换模型（SessionModelSwitcher）。 */
@@ -588,12 +586,6 @@ export function registerIpc(d: IpcDeps): void {
   handle(IPC.policyLayers, () => d.review.policyLayers());
   handle(IPC.reviewQueue, (): ReviewQueueItem[] => d.review.queue());
   handle(IPC.availabilityGet, (): AvailabilityView => d.availability.view());
-  handle(IPC.routingView, (): RoutingView => d.routing.view());
-  handle(IPC.routingAct, async (raw: unknown): Promise<string | null> => {
-    const r = await d.routing.act(routingActionArg(raw));
-    d.notify();
-    return r;
-  });
   handle(IPC.backgroundStatus, (): BackgroundStatusView => d.background.status());
   handle(IPC.backgroundAct, (raw: unknown): void => {
     d.background.act(backgroundActionArg(raw));

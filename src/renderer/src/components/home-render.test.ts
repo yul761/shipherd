@@ -73,7 +73,7 @@ describe("Sidebar", () => {
 
 describe("Notice (moved out of the Now page)", () => {
   it("keeps the notice keys", () => {
-    expect(noticeKey({ kind: "routing", limited: [], fallbacks: 1 })).toBe("routing");
+    expect(noticeKey({ kind: "shared_mcp_failed", error: "x" })).toBe("shared_mcp_failed");
   });
 
   it("an approval notice has a Take-a-look button", () => {

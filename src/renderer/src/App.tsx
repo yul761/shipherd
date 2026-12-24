@@ -38,7 +38,7 @@ export type Route =
   | { page: "all"; section?: "stacks" }
   | { page: "unclaimed" }
   | { page: "archived" }
-  /** section：要看的那个 tab 或高级里的分组（首页的提醒跳来时用 health / routing）。 */
+  /** section：要看的那个 tab 或高级里的分组（首页的提醒跳来时用 health）。 */
   | { page: "settings"; section?: SettingsSection; /** 每次从菜单打开都换一个：已经在设置页别的 tab 上也切过去。 */ nonce?: number }
 
 export function App() {

@@ -55,10 +55,6 @@ describe("shipherd-sessions MCP server", () => {
     const call = server.handle({ jsonrpc: "2.0", id: 21, method: "tools/call", params: { name: "start_session", arguments: { ticket: "A-1", task: "t", model: "sonnet" } } });
     expect(await answer({ v: 1, ok: true, value: {} })).toMatchObject({ op: "start_session", model: "sonnet" });
     await call;
-    const tier = setup();
-    const tierCall = tier.server.handle({ jsonrpc: "2.0", id: 24, method: "tools/call", params: { name: "start_session", arguments: { ticket: "A-1", task: "t", model: "mid" } } });
-    expect(await tier.answer({ v: 1, ok: true, value: {} })).toMatchObject({ op: "start_session", model: "mid" });
-    await tierCall;
     const bad = setup(200);
     expect(await bad.server.handle({ jsonrpc: "2.0", id: 22, method: "tools/call", params: { name: "start_session", arguments: { ticket: "A-1", task: "t", model: "bad name!" } } })).toMatchObject({ result: { isError: true } });
     const badFeature = setup(200, { featureId: 7 });
@@ -79,7 +75,8 @@ describe("shipherd-sessions MCP server", () => {
       const start = tools.find((t) => t.name === "start_session")!;
       const model = (start.inputSchema.properties as Record<string, { enum?: readonly string[]; description: string }>).model;
       expect(model.enum).toBeUndefined();
-      expect(model.description).toMatch(/high \/ mid \/ low/);
+      expect(model.description).not.toMatch(/\bmid\b|high \//);
+      expect(model.description).toMatch(/sonnet/);
       expect(model.description).toMatch(/opus/);
       expect("required" in start.inputSchema && start.inputSchema.required).not.toContain("model");
     }

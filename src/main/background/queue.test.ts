@@ -17,7 +17,7 @@ function setup(o: { db?: Db; settings?: Record<string, string>; idleSeconds?: nu
   const now = 1_000_000;
   const scheduler = new BackgroundScheduler({
     settings: () => readBgSettings({ get: (k) => settings[k] ?? "" }), setSetting: (k, v) => { settings[k] = v; },
-    idle, quota: () => null, now: () => now, setInterval: () => 1, clearInterval: () => undefined,
+    idle, now: () => now, setInterval: () => 1, clearInterval: () => undefined,
   });
   scheduler.start();
   const repo = new BackgroundRepo(db);

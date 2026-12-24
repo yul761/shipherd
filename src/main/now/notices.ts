@@ -3,17 +3,15 @@ import type { CiUndelivered, NowNotice } from "../../shared/types";
 import type { CommentsWaiting } from "../../shared/loop";
 import type { StackNoticeInfo } from "../../shared/stacks";
 
-/** 「现在」页顶上的提醒：Claude 限额、模型路由的撞限和降级、共享 MCP 起不来。 */
+/** 「现在」页顶上的提醒：Claude 限额、共享 MCP 起不来。 */
 export function buildNotices(i: {
   availability: AvailabilityView;
-  routing?: { limited: string[]; fallbacks: number } | null;
   sharedMcpError?: string | null;
 }): NowNotice[] {
   const { current, retryAt } = i.availability;
   const out: NowNotice[] = [];
   // 只有撞限出这条；模型不可用（state 是 model_unavailable）不算撞限。
   if (current !== null && i.availability.state === "limited") out.push({ kind: "claude_limited", hit: current, retryAt });
-  if (i.routing) out.push({ kind: "routing", limited: i.routing.limited, fallbacks: i.routing.fallbacks });
   if (i.sharedMcpError) out.push({ kind: "shared_mcp_failed", error: i.sharedMcpError });
   return out;
 }

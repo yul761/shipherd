@@ -97,13 +97,11 @@ describe("claude spawn helpers", () => {
 });
 
 describe("storedModel", () => {
-  it("keeps aliases and names the registry has (even disabled ones), drops the rest like 2.1.0", () => {
-    const registered = (m: string) => m === "claude-fake-high";
+  it("keeps aliases and full model names, drops anything that is not one", () => {
     expect(storedModel({ model: "opus" })).toBe("opus");
-    expect(storedModel({ model: "claude-fake-high" }, registered)).toBe("claude-fake-high");
-    expect(storedModel({ model: "claude-fake-high" })).toBeNull();
-    expect(storedModel({ model: "gpt" }, registered)).toBeNull();
-    expect(storedModel({ model: null }, registered)).toBeNull();
+    expect(storedModel({ model: "claude-sonnet-5-6" })).toBe("claude-sonnet-5-6");
+    expect(storedModel({ model: "--help" })).toBeNull();
+    expect(storedModel({ model: null })).toBeNull();
   });
 });
 

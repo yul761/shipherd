@@ -47,7 +47,6 @@ import { BackgroundRepo } from "../db/background-repo";
 import { readBgSettings } from "../background/bg-settings";
 import { electronIdleSignal } from "../background/idle";
 import { BackgroundQueue } from "../background/queue";
-import { routingQuota } from "../background/routing-quota";
 import { BackgroundScheduler } from "../background/scheduler";
 import type { AutostartState, MergeEvent, NowNotice, NowTarget, NowView } from "../../shared/types";
 import { AvailabilityRepo } from "../db/availability-repo";
@@ -271,13 +270,8 @@ import { RepoIdentity } from "../util/repo-identity";
 import type { HeadlessExecDeps, UsageReport } from "../handoff/headless-exec";
 import * as git from "../tickets/git";
 import { KeepAwake } from "../keep-awake";
-import { RoutingRepo } from "../db/routing-repo";
-import { ModelDiscovery } from "../routing/discovery";
-import { DISCOVERY_USAGE_WINDOW_MS, MODEL_PROBE_TIMEOUT_MS, probeWithHeadless, readClaudeSettingsModel } from "../routing/probe";
-import { RoutingService } from "../routing/routing-service";
+import { ModelFallback, sessionModelChoice } from "../routing/model-fallback";
 import { SessionModelSwitcher } from "../routing/session-switch";
-import { routingSettings } from "../routing/routing-settings";
-import type { DiscoveryView } from "../../shared/model-routing";
 import { WorkflowRepo } from "../db/workflow-repo";
 import { requestBotReview, requestBotReviewGuarded, reviewCommentCount } from "../workflow/bot-review";
 import { workflowControl } from "../workflow/workflow-control";
@@ -871,48 +865,22 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     onLimit: (hit: LimitHit, job: string) => availability.report({ ...hit, source: "headless", job, sessionId: null }),
     onSuccess: (startedAt: number) => availability.noteSuccess(startedAt),
   };
-  /** 没走路由的 headless 设置（模型探测用：只用指定的模型、不回报健康）。 */
-  const probeDeps: HeadlessExecDeps = {
-    run: runHeadless, ready: () => healthReady, claude: () => health.claude(), baseEnv: process.env, sessions, now: Date.now, newRunId: randomUUID,
-    signal: headlessAbort.signal, onUsage: recordHeadlessUsage, timeoutMs: MODEL_PROBE_TIMEOUT_MS, log: logger,
-  };
-  const probeModel = (model: string) => probeWithHeadless(probeDeps, model);
-  // 默认模型（BTL-311）：每次现读设置。模型探测不过它（要探的就是指定的那个模型）。
+  // 默认模型（BTL-311）：每次现读设置。
   const capToDefault = (model: string | null): string | null => capModel(model, settings.get("defaultModel"));
-  // 模型路由（3.0）：没有登记任何模型时每个调用点照旧用 2.1.0 的模型。
-  const routingRepo = new RoutingRepo(db);
-  const routing: RoutingService = new RoutingService({
-    repo: routingRepo, usage: usageRepo, settings: () => routingSettings(settings), flags: () => health.claudeFlags(), now: Date.now,
-    probe: probeModel,
-    discovery: { view: (): DiscoveryView | null => discovery.view(), run: (): Promise<void> => discovery.run() },
-    onChange: () => notify(), log: logger,
-  });
-  const discovery: ModelDiscovery = new ModelDiscovery({
-    env: process.env,
-    settingsModel: () => readClaudeSettingsModel(paths.claudeSettings),
-    recentModels: () => usageRepo.modelsSince(Date.now() - DISCOVERY_USAGE_WINDOW_MS),
-    registry: (): string[] => routing.config().registry.map((m) => m.name),
-    probe: probeModel,
-    onResult: (name, from, r) => {
-      // 登记了却不存在 / 在限额里的：记到健康状态，路由跳过它。
-      if (from !== "registry") return;
-      if (r.ok) routing.health.probeResult(name, { ok: true });
-      else if (r.hit) routing.onLimit(name, r.hit, { task: "model_probe", accountLevel: false });
-    },
-    now: Date.now, onChange: () => notify(), log: logger,
-  });
+  // 撞限换模型（BTL-312）：哪些模型正在限额里只记在内存里。
+  const fallback = new ModelFallback(Date.now);
+  const modelFlag = () => health.claudeFlags().model;
   /** 卡住判断和「需要你」判断共用的 headless 设置。 */
   const judgeDeps: HeadlessExecDeps = {
     run: runHeadless, ready: () => healthReady, claude: () => health.claude(), baseEnv: process.env, sessions, now: Date.now, newRunId: randomUUID,
-    signal: headlessAbort.signal, onUsage: recordHeadlessUsage, ...availabilityHooks, routing, capModel: capToDefault, log: logger,
+    signal: headlessAbort.signal, onUsage: recordHeadlessUsage, ...availabilityHooks, modelFlag, capModel: capToDefault, log: logger,
   };
-  // 后台调度（工作流 L，设计 addendum 第 3 节）：交互 session 优先；后台任务按优先级、时段（空闲 / 这些小时）、额度跑。
+  // 后台调度（工作流 L，设计 addendum 第 3 节）：交互 session 优先；后台任务按优先级、时段（空闲 / 这些小时）跑。
   const idleSignal = electronIdleSignal(powerMonitor, process.platform);
   const bgScheduler = new BackgroundScheduler({
     settings: () => readBgSettings(settings),
     setSetting: (key, value) => settings.set(key, value),
     idle: idleSignal,
-    quota: () => routingQuota(routing),
     now: Date.now,
     onEvent: (kind, r) => logger(`background: ${kind} ${r.kind}${r.reason ? ` (${r.reason})` : ""}`),
     log: logger,
@@ -1046,7 +1014,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
         const head = sessions.head(id);
         // 对话记录里没读到模型时，按它实际跑的算：库里存的是当初要的，可能被默认模型压下来了。
         const ran = transcriptModel ?? (head ? sessionService.modelFor(head) : null);
-        routing.onSessionLimit(switcher.hitModel(id, hit.message, ran), hit, account);
+        fallback.onSessionLimit(switcher.hitModel(id, hit.message, ran), hit, account);
         // 复盘之类的后台 session 重开不了，不换。
         if (!head || !(head.shipherd || head.ticketKey || head.featureId !== null)) return;
         void switcher.noteLimit(id, hit, at, ran)
@@ -1076,7 +1044,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
   /** 这个 session 有 transcript（SessionService 判断能不能 --resume）。 */
   const transcriptExists = (id: string): boolean => transcriptLocator.state(id) !== "absent";
   const sessionService = new SessionService({
-    knownModel: routing.registered,
     actualModel: (id) => activityMonitor.get(id)?.model ?? null,
     tickets, sessions, settings, ticketService, pty, blocks,
     activity: (id) => activityMonitor.get(id),
@@ -1141,7 +1108,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     },
     log: logger,
   });
-  // 交互 session 撞限后「换下一档继续」（3.0 模型路由）：按 session 的种类用 --resume 重新打开。
+  // 交互 session 撞限后「换下一个模型继续」（BTL-312）：按 session 的种类用 --resume 重新打开。
   const switcher = new SessionModelSwitcher({
     head: (id) => sessions.head(id),
     setModel: (id, model, byUser) => sessions.setModel(id, model, byUser),
@@ -1154,14 +1121,11 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
       if (h.featureId !== null) return sessionService.openFeature({ featureId: h.featureId, sessionId: h.id });
       return Promise.resolve({ ok: false, reason: "no_session" } as const);
     },
-    // 没记模型的 session 跑的是默认模型，下一档从它往下找。
-    nextModel: (m) => nextUnderDefault(m, (x) => routing.nextModel(x), settings.get("defaultModel")),
-    autoSwitch: () => routing.autoSwitch(),
+    // 没记模型的 session 跑的是默认模型，下一个模型从它往下找。
+    nextModel: (m) => nextUnderDefault(m, (x) => fallback.nextModel(x), settings.get("defaultModel")),
+    autoSwitch: () => settings.get("routingAutoSwitch") === "1",
     now: Date.now, onChange: () => notify(), log: logger,
-    onSwitched: (id, from, to) => {
-      routing.event("session_switch", { model: from, toModel: to, detail: id });
-      limits.resolved(id);
-    },
+    onSwitched: (id) => limits.resolved(id),
     continueWork: (termId, from, to) => {
       submitTask(termId, M().limit.carryOn(from, to)).catch((e: unknown) => logger("routing: asking the switched session to carry on failed", e));
     },
@@ -1268,7 +1232,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     signal: headlessAbort.signal,
     onUsage: recordHeadlessUsage,
     ...availabilityHooks,
-    routing,
+    modelFlag,
     capModel: capToDefault,
     costBase,
     log: logger,
@@ -1299,7 +1263,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     signal: headlessAbort.signal,
     onUsage: recordHeadlessUsage,
     ...availabilityHooks,
-    routing,
+    modelFlag,
     capModel: capToDefault,
     costBase,
     log: logger,
@@ -2714,7 +2678,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     withLimitNotices(limits.card(), switcher.switches(), (id) => limits.session(id), collectNotices({
       built: buildNotices({
         availability: availability.view(),
-        routing: routing.attention(),
         sharedMcpError: sharedMcpOn(settings) && mcpHub.status().state === "failed" ? mcpHub.status().error : null,
       }),
       ci: ciNotices(ciDelivery.undelivered(), (key) => tickets.get(key)?.title ?? null),
@@ -3111,7 +3074,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
       },
     },
     availability,
-    routing,
     // 点了知道了：那张卡片里也去掉。
     switcher: { switch: (id, model) => switcher.switch(id, model), views: () => switcher.views(), dismiss: (id) => { switcher.dismiss(id); limits.resolved(id); } },
     background: {
@@ -3295,7 +3257,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
       submit: submitTask,
       memoryEnabled: () => memoryOn(settings),
       ticketPattern: () => settings.get("ticketPattern"),
-      sessionModel: (m) => routing.sessionModel(m),
+      sessionModel: (m) => sessionModelChoice(m, health.claudeFlags().model),
       capModel: capToDefault,
       admission,
       stacks: new StackControl({ service: stackService, tickets: () => tickets.list(), features }),
@@ -3435,7 +3397,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     if (stacksTimer) clearInterval(stacksTimer);
     availability.dispose();
     notifier?.dispose();
-    routing.dispose();
     clearTimeout(renameScan);
     clearInterval(renameVerify);
     if (hookDiscoveryTimer) clearTimeout(hookDiscoveryTimer);

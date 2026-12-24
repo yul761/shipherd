@@ -16,6 +16,7 @@ import { fakePtyFactory, makeRepo, memDb, tempDir } from "../test-utils";
 import { FeatureService } from "../tickets/feature-service";
 import { TicketService } from "../tickets/ticket-service";
 import { controlHandler, type ControlHandlerDeps } from "./control-handler";
+import { sessionModelChoice } from "../routing/model-fallback";
 
 /** 内存准入（工作流 W）：可用内存可以改，设置是保留 2048 MB、每个 1024 MB。 */
 function fakeAdmission(o: { availableMb: number; now?: () => number }) {
@@ -162,32 +163,25 @@ describe("controlHandler", () => {
     expect(spawned[1].args).toEqual(expect.arrayContaining(["--model", "sonnet"]));
   });
 
-  it("resolves a tier through model routing, returns the actual model, refuses an unknown name", async () => {
-    const choices: string[] = [];
-    const { handle, sessionService, sessions, spawned } = await setup({
-      sessionModel: (req: string) => {
-        choices.push(req);
-        if (req === "high") return { ok: true, model: "corp-big", requested: req, tier: "high", note: "routed" };
-        if (req === "nope") return { ok: false, error: "unknown model nope" };
-        return { ok: true, model: null, requested: req, tier: null, note: "no_flag" };
-      },
-    });
+  it("passes the model of start_session to --model, refuses a bad one, and drops it when claude has no --model", async () => {
+    let modelFlag = true;
+    const { handle, sessionService, sessions, spawned } = await setup({ sessionModel: (req: string) => sessionModelChoice(req, modelFlag) });
     await sessionService.openFeature({ featureId: 1 });
     const open = { ...base, from: "s-1", op: "start_session" as const, ...start, repo: "api" };
-    const r = await handle({ ...open, task: "查原因", model: "high" });
-    expect(r).toMatchObject({ ok: true, value: { sessionId: "s-2", model: "corp-big", requestedModel: "high" } });
-    expect(sessions.get("s-2")).toMatchObject({ model: "corp-big" });
-    expect(spawned[1].args).toEqual(expect.arrayContaining(["--model", "corp-big"]));
+    const r = await handle({ ...open, task: "查原因", model: "claude-sonnet-5-6" });
+    expect(r).toMatchObject({ ok: true, value: { sessionId: "s-2", model: "claude-sonnet-5-6" } });
+    expect(sessions.get("s-2")).toMatchObject({ model: "claude-sonnet-5-6" });
+    expect(spawned[1].args).toEqual(expect.arrayContaining(["--model", "claude-sonnet-5-6"]));
 
-    const bad = await handle({ ...open, task: "x", model: "nope" });
-    expect(bad).toEqual({ v: 1, ok: false, error: "unknown model nope" });
+    const bad = await handle({ ...open, task: "x", model: "high" });
+    expect(bad).toMatchObject({ v: 1, ok: false, error: expect.stringContaining("high") });
     expect(spawned).toHaveLength(2);
 
     // CLI 不支持 --model：照常开，不传 --model，结果里 model 为 null。
-    const noFlag = await handle({ ...open, task: "y", model: "mid" });
-    expect(noFlag).toMatchObject({ ok: true, value: { model: null, requestedModel: "mid" } });
+    modelFlag = false;
+    const noFlag = await handle({ ...open, task: "y", model: "sonnet" });
+    expect(noFlag).toMatchObject({ ok: true, value: { model: null, requestedModel: "sonnet" } });
     expect(spawned[2].args).not.toContain("--model");
-    expect(choices).toEqual(["high", "nope", "mid"]);
   });
 
   it("accepts the repo's working directory, and does not trust a spawner that is not the feature's coordinator", async () => {

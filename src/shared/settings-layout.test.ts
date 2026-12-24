@@ -37,7 +37,6 @@ describe("settings layout", () => {
   it("maps old and new sections to a tab and group", () => {
     expect(sectionTarget(undefined)).toEqual({ tab: "basic", group: null });
     expect(sectionTarget("health")).toEqual({ tab: "health", group: null });
-    expect(sectionTarget("routing")).toEqual({ tab: "advanced", group: "routing" });
     expect(sectionTarget("cost")).toEqual({ tab: "advanced", group: "cost" });
     expect(sectionTarget("features")).toEqual({ tab: "features", group: null });
     expect(sectionTarget("advanced")).toEqual({ tab: "advanced", group: null });

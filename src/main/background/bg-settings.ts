@@ -1,14 +1,14 @@
 import {
-  BG_PRIORITIES, BG_QUOTA_ORDERS, BG_WINDOWS, BG_YIELDS, RETIRED_BG_KINDS, isBgKind,
-  type BgKind, type BgKindOverride, type BgQuotaOrder, type BgWindow, type BgYield,
+  BG_PRIORITIES, BG_WINDOWS, BG_YIELDS, RETIRED_BG_KINDS, isBgKind,
+  type BgKind, type BgKindOverride, type BgWindow, type BgYield,
 } from "../../shared/background";
 import { M } from "../strings";
 
 export class BgSettingError extends Error {}
 
-export type BgSettingKey = "bgWindow" | "bgHours" | "bgIdleMinutes" | "bgYield" | "bgQuotaOrder" | "bgPlentifulPercent" | "bgKinds";
+export type BgSettingKey = "bgWindow" | "bgHours" | "bgIdleMinutes" | "bgYield" | "bgKinds";
 
-export const BG_SETTING_KEYS: readonly BgSettingKey[] = ["bgWindow", "bgHours", "bgIdleMinutes", "bgYield", "bgQuotaOrder", "bgPlentifulPercent", "bgKinds"];
+export const BG_SETTING_KEYS: readonly BgSettingKey[] = ["bgWindow", "bgHours", "bgIdleMinutes", "bgYield", "bgKinds"];
 
 export const DEFAULT_BG_HOURS = "22:00-07:00";
 export const DEFAULT_BG_IDLE_MINUTES = 10;
@@ -24,9 +24,6 @@ export interface BgSettings {
   hoursText: string;
   idleMinutes: number;
   yieldMode: BgYield;
-  quotaOrder: BgQuotaOrder;
-  /** 每个配额都用了不到这个百分比就算额度充裕；null = 不用。 */
-  plentifulPercent: number | null;
   kinds: Partial<Record<BgKind, BgKindOverride>>;
 }
 
@@ -151,8 +148,6 @@ export function readBgSettings(s: { get(key: string): string }): BgSettings {
     hoursText: hours.map((r) => `${fmt(r.from)}-${fmt(r.to)}`).join(", "),
     idleMinutes: intIn(s.get("bgIdleMinutes"), 1, MAX_BG_IDLE_MINUTES) ?? DEFAULT_BG_IDLE_MINUTES,
     yieldMode: pick(BG_YIELDS, s.get("bgYield"), "finish"),
-    quotaOrder: pick(BG_QUOTA_ORDERS, s.get("bgQuotaOrder"), "pause_first"),
-    plentifulPercent: intIn(s.get("bgPlentifulPercent"), 1, 99),
     kinds: s.get("bgKinds").trim() ? parseKinds(s.get("bgKinds")) : {},
   };
 }
@@ -168,9 +163,6 @@ export function normalizeBgSetting(key: BgSettingKey, value: string): string {
     case "bgYield":
       if (!(BG_YIELDS as readonly string[]).includes(t)) throw new BgSettingError(s.badYield);
       return t;
-    case "bgQuotaOrder":
-      if (!(BG_QUOTA_ORDERS as readonly string[]).includes(t)) throw new BgSettingError(s.badQuotaOrder);
-      return t;
     case "bgHours": {
       const r = parseHours(t);
       if (r === null || r.length === 0) throw new BgSettingError(s.badHours);
@@ -179,12 +171,6 @@ export function normalizeBgSetting(key: BgSettingKey, value: string): string {
     case "bgIdleMinutes": {
       const n = intIn(t, 1, MAX_BG_IDLE_MINUTES);
       if (n === null) throw new BgSettingError(s.badIdleMinutes(MAX_BG_IDLE_MINUTES));
-      return String(n);
-    }
-    case "bgPlentifulPercent": {
-      if (!t) return "";
-      const n = intIn(t, 1, 99);
-      if (n === null) throw new BgSettingError(s.badPlentiful);
       return String(n);
     }
     case "bgKinds": {

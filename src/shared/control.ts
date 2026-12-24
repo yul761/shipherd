@@ -1,7 +1,7 @@
 import { isWorkflowCoordinatorOp, parseWorkflowCoordinatorOp, parseWorkflowTicketOp, type WorkflowCoordinatorOp, type WorkflowTicketOp } from "./workflow-control";
 import type { Lang } from "./i18n";
 import { BRAIN_REMEMBER_MAX, BRAIN_SCOPE_REF_MAX, isBrainRememberKind, type BrainKind } from "./brain";
-import { isModelName, isTier } from "./model-routing";
+import { isModelName } from "./model-routing";
 import { MANUAL_TICKET_STATUSES, type ManualTicketStatus } from "./types";
 
 /**
@@ -43,13 +43,12 @@ export const LAST_REPLY_LIMIT = 500;
 export const CONTROL_ID_RE = /^[A-Za-z0-9-]{8,64}$/;
 
 /**
- * start_session 的模型（3.0 模型路由）：档位 high / mid / low，或模型名（旧的 opus / sonnet 照旧能用）。
- * 名字是不是真的存在由主进程按模型路由判断，这里只查格式。
+ * start_session 的模型：opus / sonnet / haiku / fable 或完整模型名。能不能用由主进程判断（model-fallback.ts），这里只查格式。
  */
 export type StartModel = string;
-/** model 省略（undefined）、是档位或像个模型名才算合法；别的值整个请求当作坏请求。 */
+/** model 省略（undefined）或像个模型名才算合法；别的值整个请求当作坏请求。 */
 function okModel(v: unknown): boolean {
-  return v === undefined || isTier(v) || isModelName(v);
+  return v === undefined || isModelName(v);
 }
 
 /**

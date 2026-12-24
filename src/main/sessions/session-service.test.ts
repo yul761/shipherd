@@ -125,10 +125,10 @@ describe("SessionService.open", () => {
     expect(spawned[1].args).toEqual(["--resume", "old", "--model", "opus"]);
   });
 
-  it("does not pass --model for sessions without one or with an unknown one", async () => {
+  it("does not pass --model for sessions without one or with a stored value that is not a model name", async () => {
     const { service, spawned, sessions } = await setup();
     sessions.insertIfAbsent({ id: "old", ticketKey: "PROJ-1", cwd: "/elsewhere", origin: "shipherd", createdAt: 1 });
-    sessions.insertIfAbsent({ id: "odd", ticketKey: "PROJ-1", cwd: "/elsewhere", origin: "shipherd", createdAt: 2, model: "gpt" });
+    sessions.insertIfAbsent({ id: "odd", ticketKey: "PROJ-1", cwd: "/elsewhere", origin: "shipherd", createdAt: 2, model: "not a model" });
     await service.open({ ticketKey: "PROJ-1", sessionId: "old" });
     await service.open({ ticketKey: "PROJ-1", sessionId: "odd" });
     await service.open({ ticketKey: "PROJ-1", force: true });

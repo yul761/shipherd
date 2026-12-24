@@ -36,7 +36,6 @@ export interface CommentLoopDeps {
   prs: Pick<TicketPrsRepo, "get" | "byTicket" | "byUrl">;
   /** 栈式 PR（工作流 K）：这个 PR 是栈的一层时补一段话，追加在送进 session 的正文后面；不是就返回 null。 */
   stackNote?(row: TicketPr): string | null;
-  /** ticketKey：它所在 epic 自己选了自动化档位时盖在三层策略上（BTL-247）。 */
   policy(slug: string | null): LoopPolicy;
   /** PR 行在哪个目录跑 gh（用户在界面上点「再回复一次」时用；observe 时用 PrWatcher 给的）。 */
   cwdOf(pr: TicketPr): string | null;

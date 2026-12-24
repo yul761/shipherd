@@ -6,7 +6,6 @@ import { ExternalActionSettings } from "./ExternalActionSettings";
 import { InterruptSettings } from "./InterruptSettings";
 import { LoopSettings } from "./LoopSettings";
 import { ReviewSettings } from "./ReviewSettings";
-import { RoutingSettings } from "./RoutingSettings";
 import { ScheduleSettings } from "./ScheduleSettings";
 import { SessionPerfSettings } from "./SessionPerfSettings";
 import { StackSettings } from "./StacksPanel";
@@ -15,7 +14,6 @@ import { useCollapsed } from "./useCollapsed";
 const GROUP_BODY: Record<AdvancedGroupId, ComponentType> = {
   schedule: ScheduleSettings,
   sessions: SessionPerfSettings,
-  routing: RoutingSettings,
   cost: BackgroundSettings,
   loop: LoopSettings,
   review: ReviewSettings,

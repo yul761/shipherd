@@ -54,7 +54,7 @@ export const IPC = {
   /** 唤醒一个休眠的 session（--resume），等到它起来或者失败；返回 WakeResult。 */
   sessionsWake: "sessions:wake",
   sessionOpenFix: "sessions:openFix",
-  /** session 撞限后「换下一档继续」（3.0 模型路由）：结束终端，用 --resume + --model 接着。 */
+  /** session 撞限后「换下一个模型继续」（BTL-312）：结束终端，用 --resume + --model 接着。 */
   sessionsSwitchModel: "sessions:switchModel",
   sessionsDismissLimit: "sessions:dismissLimit",
   /** 撞限的交互 session（session 行上的提示）。 */
@@ -106,10 +106,7 @@ export const IPC = {
   linkOpen: "link:open",
   /** Claude 可用状态（限流、模型不可用）。 */
   availabilityGet: "availability:get",
-  /** 设置页「模型路由」（3.0）。 */
-  routingView: "routing:view",
-  routingAct: "routing:act",
-  /** 后台调度的现状（空闲、时段、额度、每种任务）；手动停 / 恢复一种任务。 */
+  /** 后台调度的现状（空闲、时段、每种任务）；手动停 / 恢复一种任务。 */
   backgroundStatus: "background:status",
   backgroundAct: "background:act",
   /** 重发一条递不出去的 CI 结论（工作流 W）：马上再试一次，返回结果（sent 或没递的原因）。 */
@@ -217,7 +214,7 @@ export const INVOKE_CHANNELS: readonly string[] = [
   IPC.mergeEvents, IPC.prWatchList, IPC.prStages, IPC.prOpen, IPC.linkOpen,
 
 
-  IPC.availabilityGet, IPC.ciResend, IPC.routingView, IPC.routingAct, IPC.backgroundStatus, IPC.backgroundAct, IPC.sessionsSwitchModel, IPC.sessionsDismissLimit, IPC.sessionsLimits, IPC.nowView, IPC.turnBoard, IPC.turnSendToAgent, IPC.turnHomeOpened, IPC.viewsRefresh, IPC.inboxList, IPC.inboxAnswer, IPC.inboxBehalf,
+  IPC.availabilityGet, IPC.ciResend, IPC.backgroundStatus, IPC.backgroundAct, IPC.sessionsSwitchModel, IPC.sessionsDismissLimit, IPC.sessionsLimits, IPC.nowView, IPC.turnBoard, IPC.turnSendToAgent, IPC.turnHomeOpened, IPC.viewsRefresh, IPC.inboxList, IPC.inboxAnswer, IPC.inboxBehalf,
   IPC.followupsList, IPC.followupsSetStatus, IPC.handoffsList, IPC.handoffsRun, IPC.jobsRunNightly,
   IPC.settingsGet, IPC.settingsSet, IPC.settingsReset, IPC.settingsDetectTrackerTools, IPC.settingsFeaturePolicy, IPC.settingsPolicyPatch,
   IPC.loopPolicyGet, IPC.loopPolicySet, IPC.loopCommentsList, IPC.loopCommentsAct, IPC.loopFlakyList, IPC.loopFlakyAct, IPC.loopEffect,

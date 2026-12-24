@@ -9,7 +9,7 @@ import {
 import type { Lang } from "../src/shared/i18n";
 import { MANUAL_TICKET_STATUSES } from "../src/shared/types";
 import { EVIDENCE_CATEGORIES, EVIDENCE_LIMITS, parseSubmitEvidence } from "../src/shared/evidence";
-import { isModelName, isTier } from "../src/shared/model-routing";
+import { isModelName } from "../src/shared/model-routing";
 import { WORKFLOW_STEPS } from "../src/shared/workflow";
 import { WORKFLOW_STEP_NOTE_LIMIT, isWorkflowCoordinatorOp, parseWorkflowCoordinatorOp, parseWorkflowTicketOp } from "../src/shared/workflow-control";
 import { BRAIN_KINDS, BRAIN_REMEMBER_KINDS, BRAIN_REMEMBER_MAX, BRAIN_SCOPE_REF_MAX, isBrainKind, isBrainRememberKind, type BrainKind } from "../src/shared/brain";
@@ -453,19 +453,19 @@ export const BRAIN_CHANGES_TOOL_EN = {
 export const BRAIN_TOOLS = [BRAIN_SEARCH_TOOL, BRAIN_WHY_TOOL, BRAIN_REMEMBER_TOOL, BRAIN_CHANGES_TOOL] as const;
 export const BRAIN_TOOLS_EN = [BRAIN_SEARCH_TOOL_EN, BRAIN_WHY_TOOL_EN, BRAIN_REMEMBER_TOOL_EN, BRAIN_CHANGES_TOOL_EN] as const;
 
-/** start_session 的 model 参数（两种总控共用）：档位或模型名，主进程按模型路由选实际的模型。 */
+/** start_session 的 model 参数（两种总控共用）：模型名，原样传给 --model。 */
 const MODEL_PROP = {
   type: "string",
   description:
-    "这个 session 用哪个档位或模型：high / mid / low，或者一个模型名（旧的 opus、sonnet 照旧能用）。" +
-    "一般省略：用 Shipherd 设置里的默认模型（没设就跟 Claude Code 的默认）。范围小、目标明确的活（修 CI、处理 rebase 冲突、补测试）可以传 mid。" +
+    "这个 session 用哪个模型：opus / sonnet / haiku / fable，或完整模型名。" +
+    "一般省略：用 Shipherd 设置里的默认模型（没设就跟 Claude Code 的默认）。范围小、目标明确的活（修 CI、处理 rebase 冲突、补测试）可以传 sonnet。" +
     "比设置的默认模型高的会压到默认模型，结果里的 model 是实际用的。",
 } as const;
 const MODEL_PROP_EN = {
   ...MODEL_PROP,
   description:
-    "Which tier or model this session uses: high / mid / low, or a model name (the old opus and sonnet still work). " +
-    "Usually leave it out: the session then uses the default model from Shipherd's Settings (Claude Code's own default when none is set). Small, well-defined work (fixing CI, resolving rebase conflicts, adding tests) can take mid. " +
+    "Which model this session uses: opus, sonnet, haiku, fable, or a full model name. " +
+    "Usually leave it out: the session then uses the default model from Shipherd's Settings (Claude Code's own default when none is set). Small, well-defined work (fixing CI, resolving rebase conflicts, adding tests) can take sonnet. " +
     "A model higher than the default in Settings is lowered to it; model in the result is the one actually used.",
 } as const;
 
@@ -1432,7 +1432,7 @@ const TEXT = {
     needRepoTask: "start_session 需要 repo 和 task 两个字符串参数",
     needTicketTask: "start_session 需要 ticket 和 task 两个字符串参数",
     repoString: "repo 必须是字符串",
-    badModel: "model 只能是 high / mid / low 或一个模型名",
+    badModel: "model 要是一个模型名（opus / sonnet / haiku / fable 或完整名字）",
     needSession: "session_activity 需要字符串参数 session",
     needEnd: `end_session 需要字符串参数 session 和 reason（reason 不能为空，最多 ${REASON_LIMIT} 字符）`,
     needRefresh: "refresh_session 需要字符串参数 session",
@@ -1484,7 +1484,7 @@ const TEXT = {
     needRepoTask: "start_session needs two string arguments, repo and task",
     needTicketTask: "start_session needs two string arguments, ticket and task",
     repoString: "repo must be a string",
-    badModel: "model must be high / mid / low or a model name",
+    badModel: "model must be a model name (opus, sonnet, haiku, fable or a full name)",
     needSession: "session_activity needs a string argument, session",
     needEnd: `end_session needs string arguments, session and reason (reason must not be empty and is at most ${REASON_LIMIT} characters)`,
     needRefresh: "refresh_session needs a string argument, session",
@@ -1858,7 +1858,7 @@ export class SessionsServer {
         if (typeof args.ticket !== "string" || typeof args.task !== "string") return toolError(this.text.needTicketTask);
         if (args.repo !== undefined && typeof args.repo !== "string") return toolError(this.text.repoString);
         if (args.task.length > TASK_LIMIT) return toolError(this.text.taskTooLong);
-        if (args.model !== undefined && !isTier(args.model) && !isModelName(args.model)) return toolError(this.text.badModel);
+        if (args.model !== undefined && !isModelName(args.model)) return toolError(this.text.badModel);
         return {
           ...base, op: "start_session", ticket: args.ticket, ...(typeof args.repo === "string" && { repo: args.repo }), task: args.task,
           ...(args.model !== undefined && { model: args.model }),

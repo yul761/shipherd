@@ -11,7 +11,7 @@ The Settings page has six tabs:
 1. **Basics**: [General](#general) and [Memory (StateCore)](#memory-statecore), which includes the switches for picking decisions out of conversations.
 2. **Automation**: the on/off switches for optional features.
 3. **Workflow**: see [Workflow](#workflow).
-4. **Advanced**: ten groups, each collapsed until you open it: **Schedule & status**, **Sessions & memory**, **Model routing**, **Background work**, **Comments & CI**, **Readiness & risk**, **Stacks**, **Interruptions & notifications** and **Outward actions**. The sections below describe their settings.
+4. **Advanced**: nine groups, each collapsed until you open it: **Schedule & status**, **Sessions & memory**, **Background work**, **Comments & CI**, **Readiness & risk**, **Stacks**, **Interruptions & notifications** and **Outward actions**. The sections below describe their settings.
 5. **Health check**: see [Health check](#health-check); you also install or uninstall the hooks there.
 6. **About**: the version, the update check and sending feedback.
 
@@ -268,48 +268,17 @@ Writing code, committing, testing and pushing your own branch never reach the co
 
 **What it doesn't do.** It only judges conflicts that git can see. Whether the merged code compiles or behaves correctly, such as one side renaming a field the other still uses, is left to CI. It doesn't rebase or resolve conflicts for you, and it ignores git you run in your own terminal.
 
-## Model routing
+## Models and limits
 
-Shipherd runs some work in the background with `claude -p`: needs-you and stuck checks, handoffs and epic summaries. **Settings → Advanced → Model routing** decides which model each of those calls uses, and what happens when a model hits a limit.
+**Which model.** Background work that runs `claude -p` uses a fixed model per kind: haiku for the needs-you and stuck checks, sonnet for the handoff refresh, the session's own model for handoffs and epic summaries, and your default model for the rest. The **Default model** setting caps all of them.
 
-**With nothing registered, nothing changes.** Until you register at least one enabled model, every call uses the same model as Shipherd 2.1.0 (haiku for the needs-you and stuck checks, sonnet for the handoff refresh, your default model for the rest). Limits are handled as before: the whole account pauses. Generic signals (below) are only recorded on the page.
+**`start_session`.** A coordinator can pass `model`: `opus`, `sonnet`, `haiku`, `fable` or a full model name. The **Default model** cap applies, and the reply names the model actually used. Anything else (including the old `high`, `mid` and `low`) is refused before any terminal opens. If your `claude` doesn't support `--model`, sessions open without it.
 
-**Tiers and chains.** Each model you register has a tier: `high`, `mid` or `low`. A model name can be an alias (`opus`), a full name (`claude-opus-5-5`) or a name your gateway knows; Shipherd passes it to `--model` as it is. Each tier has a chain, the order to try its models in. By default the chain is the tier's models in the order you registered them. Models with the same **account** label share a subscription or gateway: an account-wide limit on one marks the others of the same or a higher tier too.
-
-**First-time setup.** **Discover models** collects candidate names from `ANTHROPIC_MODEL` and related variables, the `model` in Claude Code's `settings.json`, models seen in recent usage and the CLI aliases, then sends each one a tiny test call. Only the ones that answer are offered, each with a suggested tier. Shipherd never assumes that opus, sonnet or haiku exist. A registered model that doesn't exist is marked unavailable and skipped.
-
-### Tasks and limits
-
-Every background call names its task. The table on the page shows each task's tier, its lowest allowed tier, what it does at a limit and whether it is critical. You can change any of these per task.
-
-- **fallback**: try the next model in the chain, then the tiers below, down to the lowest allowed tier.
-- **wait**: try the other models of the same tier, then wait until one recovers. Nothing is dropped.
-- **escalate**: stop after the first limit and report it.
-
-Handoffs and epic summaries keep the session's own model (switching would throw away the prompt cache).
-
-A result from a lower tier than the task asked for is marked as a fallback in usage and in the event log.
-
-**Recognising limits.** Limits are recognised by rules: the built-in ones, rules you add (a regex, an HTTP status or a reset-time pattern) and rules learned from your confirmations. On top of those, Shipherd treats as a *suspected* limit an HTTP 429, 529 or 402, an error mentioning limit, quota, billing or credit, and a model that failed three times in a row while another model succeeded. A suspected limit is attributed to that model (or to the account, if the rule says so). If no reset time is known, Shipherd backs off and then probes the model with a tiny call. Errors it couldn't classify are listed under **Unrecognised errors**. **Is this a limit?** turns one into a learned rule, so the same error is recognised next time. **Not a limit** clears the suspicion.
-
-### Interactive sessions
-
-A coordinator's `start_session` takes a tier (`high`, `mid`, `low`) or a model name, and the old `opus` and `sonnet` still work. Shipherd picks a healthy model of that tier and returns the model it actually used. An unknown name is refused before any terminal opens. If your `claude` doesn't support `--model`, sessions open without it.
-
-When a session hits a limit on one model (Fable, Opus, Sonnet or Haiku named in the message, or a spend or credit limit), Shipherd ends the terminal, resumes the same conversation on the next model with `--resume` and `--model`, and tells it to carry on. This works without a model registry (fable → opus → sonnet → haiku), and the session keeps the new model when reopened. A limit that names no model steps down once. An account-wide limit (5-hour, weekly) is not switched: you get one system notification and one card on **Your turn**, and the epic coordinator gets a message about its ticket sessions. With `routingAutoSwitch` off, the row shows a **Switch to next tier and continue** button instead.
-
-### Spending
+**At a limit.** When a session hits a limit on one model (Fable, Opus, Sonnet or Haiku named in the message, or a spend or credit limit), Shipherd ends the terminal, resumes the same conversation on the next model (fable → opus → sonnet → haiku) with `--resume` and `--model`, and tells it to carry on. The session keeps the new model when reopened. A limit that names no model steps down once. An account-wide limit (5-hour, weekly) is not switched: you get one system notification and one card on **Your turn**, and the epic coordinator gets a message about its ticket sessions. Which models are limited is kept in memory, so restarting Shipherd forgets it.
 
 | Setting | Key | Default | Accepted values and notes |
 |---------|-----|---------|---------------------------|
-| Monthly quotas | `routingQuotas` | empty | A JSON list of `{"target": "tier:high" or "model:<name>", "unit": "usd" or "tokens", "monthly": <number>}`. Money comes from the cost Claude Code reports, or tokens × the model's registered prices. Empty means no quotas. |
-| Soft thresholds (%) | `routingThresholds` | `70,90` | Two whole numbers, the first lower than the second. Past the first threshold, tasks whose policy is fallback skip the model and drop to a lower tier. Past the second, only critical tasks still use it. Quotas never block a critical task. |
-| Period start day | `routingPeriodStartDay` | `1` | 1 to 28, the day of the month a quota period begins (local time). |
-| Effort | `routingEffort` | empty | A JSON object from a task id or a tier to `low`, `medium`, `high`, `xhigh` or `max`, passed as `--effort` when your `claude` supports it. A task entry wins over its tier's. |
-| Concurrency caps | `routingMaxConcurrent` | empty | A JSON object from a tier to a whole number of background calls that may run on it at once, for example `{"high": 1}`. |
-| Auto-switch sessions | `routingAutoSwitch` | `1` (on) | `1` or `0`. When on, a session that hits a model limit switches to the next tier at once instead of showing the button. |
-
-Spend by model and by task, health per model and the fallback event log are on the same page. The **Your turn** page shows a model limit or a fallback while it lasts.
+| Switch models at a usage limit | `routingAutoSwitch` | `1` (on) | `1` or `0`, in **Advanced → Sessions & memory**. When off, the session row shows a **Continue on …** button instead. |
 
 ## Background work
 
@@ -323,11 +292,9 @@ No feature queues background work at present. Background work comes after the se
 | These hours | `bgHours` | `22:00-07:00` | Comma-separated `HH:MM-HH:MM` ranges in local time; a range may cross midnight. |
 | Idle after (minutes) | `bgIdleMinutes` | `10` | 1 to 240. Minutes without keyboard or mouse input on macOS or Windows before you count as idle. A locked screen counts as idle at once. |
 | When it has to yield | `bgYield` | `finish` | `finish`: work already running finishes, nothing new starts. `interrupt`: work that can be stopped stops now and is requeued. |
-| When quota is tight | `bgQuotaOrder` | `pause_first` | `pause_first`: past the first soft threshold low-priority background work pauses, and past the second normal-priority work pauses too. `downgrade_first`: background work keeps running on the lower tier model routing picks, and only low-priority work pauses, past the second threshold. `high` priority keeps running either way. Model routing still moves fallback tasks to a lower tier past the first threshold. |
-| Plentiful quota (%) | `bgPlentifulPercent` | empty | 1 to 99. While every quota is below this share, background work runs outside its hours and while you are active too. Empty turns it off. |
 | Per-kind changes | `bgKinds` | empty | A JSON object from a kind to `{"priority": ..., "window": ..., "paused": true}`. The table on the page writes it for you. |
 
-The table on the page shows each kind, whether it may run now and why not (paused by you, quota, yielding to you, outside the hours), and how many items are queued and running. A kind that opens a session also asks the memory admission check first and waits while it refuses. **Pause** stops one kind until you resume it.
+The table on the page shows each kind, whether it may run now and why not (paused by you, yielding to you, outside the hours), and how many items are queued and running. A kind that opens a session also asks the memory admission check first and waits while it refuses. **Pause** stops one kind until you resume it.
 
 ## Readiness and risk
 
@@ -500,7 +467,7 @@ The **Stacks and review queue** fold at the bottom of the **All work** page show
 
 Anyone who can write a ticket in the source can shape what an automatic session is asked to do. Shipherd hands the ticket text to the session fenced off as a description, not as instructions, but turn intake on only for sources whose authors you trust, and keep `maxRisk` low where that is not certain.
 - **Risk.** Paths mentioned in the ticket are matched against the repository's [risk paths](#readiness-and-risk); keywords such as migration, auth or payment and the ticket type floors raise it; docs and chore types, or paths that are all low-risk, lower it.
-A ticket that is complete and within the limits is queued as background work of kind `intake`. When it comes up, Shipherd checks in order: the cost breaker, the parallel limit (only tickets intake started and whose session is still open count; your own sessions never do), paths shared with work in progress in the same repository, and memory. When all pass it creates the ticket in a worktree, opens a session with the model the tier maps to through [model routing](#model-routing), and sends the task. When a session ends, waiting tickets are tried again at once. Held tickets are decided again when you change the policy, or the intake settings.
+A ticket that is complete and within the limits is queued as background work of kind `intake`. When it comes up, Shipherd checks in order: the cost breaker, the parallel limit (only tickets intake started and whose session is still open count; your own sessions never do), paths shared with work in progress in the same repository, and memory. When all pass it creates the ticket in a worktree, opens a session, and sends the task. When a session ends, waiting tickets are tried again at once. Held tickets are decided again when you change the policy, or the intake settings.
 The policy has global and repository layers, like the other policies.
 ## Several companies or profiles
 

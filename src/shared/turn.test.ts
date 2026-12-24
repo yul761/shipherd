@@ -51,7 +51,6 @@ describe("mostUrgent", () => {
 describe("noticeNeedsYou", () => {
   it("action notices count, info notices do not", () => {
     expect(noticeNeedsYou({ kind: "shared_mcp_failed", error: "x" })).toBe(false);
-    expect(noticeNeedsYou({ kind: "routing", limited: [], fallbacks: 0 })).toBe(false);
     expect(noticeNeedsYou({ kind: "approval", target: { page: "shipherd", sessionId: null }, title: null })).toBe(true);
     const stack = (reason: string) => ({ kind: "stack", stack: { reason }, target: null }) as unknown as NowNotice;
     expect(noticeNeedsYou(stack("conflict"))).toBe(true);

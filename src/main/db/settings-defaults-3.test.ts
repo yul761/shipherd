@@ -20,7 +20,6 @@ describe("3.0.0 defaults: nothing new acts on its own", () => {
       "interruptChoiceRule", "interruptChoiceDefaults", "interruptSelfServe", "notifyDetails",
       "sessionMaxRunning", "showOutsideSessions", "autoResumeAfterRestart",
     ] as const) expect(SETTING_DEFAULTS[key], key).toBe("0");
-    expect(SETTING_DEFAULTS.routingQuotas).toBe("");
     expect(SETTING_DEFAULTS.bgWindow).toBe("anytime");
     // 4.0（BTL-247）：全局档位默认手动。
     // 唯一的例外（BTL-253，计划 BTL-250 第 2 条）：更新检查默认开。它只读（gh api …/releases/latest），不在 GitHub 上留下任何东西。

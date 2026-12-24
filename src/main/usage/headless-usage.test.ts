@@ -18,16 +18,16 @@ describe("headlessUsageRow", () => {
   });
 
   it("有 task 的路径结果不变", () => {
-    expect(headlessUsageRow({ runId: "r2", label: "handoff BTL-7", at: 9, model: "m", usage, task: "handoff", requestedTier: "high", fallbackFrom: "x", costUsd: 0.1 })).toEqual({
+    expect(headlessUsageRow({ runId: "r2", label: "handoff BTL-7", at: 9, model: "m", usage, task: "handoff", costUsd: 0.1 })).toEqual({
       messageId: "headless:r2", sessionId: null, agentId: null, source: "headless", job: "handoff", at: 9, model: "m", ...usage, ticketKey: null, context: 113,
-      task: "handoff", requestedTier: "high", fallbackFrom: "x", costUsd: 0.1,
+      task: "handoff", costUsd: 0.1,
     });
-    // 有 task 但没给金额、档位：照旧补 null。
-    expect(headlessUsageRow({ runId: "r3", label: "handoff BTL-7", at: 9, model: "m", usage, task: "handoff" })).toMatchObject({ task: "handoff", requestedTier: null, fallbackFrom: null, costUsd: null });
+    // 有 task 但没给金额：照旧补 null。
+    expect(headlessUsageRow({ runId: "r3", label: "handoff BTL-7", at: 9, model: "m", usage, task: "handoff" })).toMatchObject({ task: "handoff", costUsd: null });
   });
 
   it("没有 task 也没有 costUsd：跟原来一样不带这几项", () => {
     const row = headlessUsageRow({ runId: "r4", label: "stuck check", at: 1, model: null, usage });
-    expect("task" in row || "costUsd" in row || "requestedTier" in row).toBe(false);
+    expect("task" in row || "costUsd" in row).toBe(false);
   });
 });

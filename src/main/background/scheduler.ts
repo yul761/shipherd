@@ -2,7 +2,6 @@ import {
   BACKGROUND_KINDS, BG_KINDS,
   type BackgroundStatusView, type BgGate, type BgKind, type BgKindOverride, type BgKindStatus, type BgPriority, type BgWindow,
 } from "../../shared/background";
-import type { SpendLevel, TaskId } from "../../shared/model-routing";
 import { inHours, nextHoursStart, type BgSettings } from "./bg-settings";
 import { userIdle, type IdleSignal } from "./idle";
 import { perfTick } from "../diag/perf-stats";
@@ -10,14 +9,7 @@ import { perfTick } from "../diag/perf-stats";
 /** 30 秒看一次空闲和时段（没有「空闲满 N 分钟」这种事件）。 */
 export const BG_POLL_MS = 30_000;
 
-/** 额度（A 的配额）：某个路由任务现在的级别、所有配额里用得最多的比例（没配配额为 null）、配额周期什么时候结束。 */
-export interface BgQuota {
-  level(task: TaskId | null): SpendLevel;
-  maxRatio(): number | null;
-  until(): number | null;
-}
-
-/** 该让路了：这些种类（时段 / 额度变了）。 */
+/** 该让路了：这些种类（时段变了）。 */
 export type BgYieldSignal = { kinds: BgKind[] };
 
 export type BgEventKind = "yield" | "resume";
@@ -27,8 +19,6 @@ export interface BackgroundSchedulerDeps {
   /** 存设置（手动停一种任务时改 bgKinds）。 */
   setSetting: (key: "bgKinds", value: string) => void;
   idle: IdleSignal;
-  /** 没配模型路由时为 null（额度永远 ok）。 */
-  quota: () => BgQuota | null;
   now: () => number;
   setInterval?: (fn: () => void, ms: number) => unknown;
   clearInterval?: (h: unknown) => void;
@@ -40,10 +30,8 @@ export interface BackgroundSchedulerDeps {
 /** 已登记的后台队列报告自己每种任务有几个在等、几个在跑。 */
 export type BgCounts = Partial<Record<BgKind, { queued: number; running: number }>>;
 
-const rank = (l: SpendLevel) => (l === "hard" ? 2 : l === "soft" ? 1 : 0);
-
 /**
- * 后台调度（工作流 L，设计 addendum 第 3 节）：交互 session 优先，后台任务按优先级和时段跑，额度紧张时让路。
+ * 后台调度（工作流 L，设计 addendum 第 3 节）：交互 session 优先，后台任务按优先级和时段跑。
  * 本身不跑任务，只回答「现在能不能跑」，状态一变就通知；自己有队列的和通用队列（BackgroundQueue）都问它。
  */
 export class BackgroundScheduler {
@@ -91,19 +79,8 @@ export class BackgroundScheduler {
     const ov = this.override(kind, s);
     if (ov.paused) return { run: false, reason: "manual", until: null };
     const priority = this.priorityOf(kind, s);
-    const quota = this.d.quota();
-    if (quota) {
-      const level = rank(quota.level(def.task));
-      // pause_first：soft 停 low，hard 停 low 和 normal；downgrade_first：soft 交给路由器降档，hard 才停 low。high 不受额度限制。
-      const stopAt: Record<BgPriority, number> = s.quotaOrder === "pause_first" ? { low: 1, normal: 2, high: 3 } : { low: 2, normal: 3, high: 3 };
-      if (level >= stopAt[priority]) return { run: false, reason: "quota", until: quota.until() };
-    }
     const window = this.windowOf(kind, s);
     if (window === "anytime" || priority === "high" || !def.idleEligible) return { run: true };
-    if (s.plentifulPercent !== null && quota) {
-      const r = quota.maxRatio();
-      if (r !== null && r < s.plentifulPercent / 100) return { run: true };
-    }
     const now = this.d.now();
     const idle = userIdle(this.d.idle, s.idleMinutes);
     const hours = inHours(s.hours, now);
@@ -112,7 +89,7 @@ export class BackgroundScheduler {
     return idle || hours ? { run: true } : { run: false, reason: "user_active", until: nextHoursStart(s.hours, now) };
   }
 
-  /** 状态变了的回调（空闲、时段、设置、额度）：队列重新取。 */
+  /** 状态变了的回调（空闲、时段、设置）：队列重新取。 */
   subscribe(fn: () => void): () => void {
     this.listeners.add(fn);
     return () => this.listeners.delete(fn);
@@ -214,10 +191,6 @@ export class BackgroundScheduler {
         this.d.log?.("background: counting a queue failed", e);
       }
     }
-    const quota = this.d.quota();
-    const ratio = quota?.maxRatio() ?? null;
-    let level: SpendLevel = "ok";
-    if (quota) for (const k of BG_KINDS) if (rank(quota.level(BACKGROUND_KINDS[k].task)) > rank(level)) level = quota.level(BACKGROUND_KINDS[k].task);
     const kinds: BgKindStatus[] = BG_KINDS.filter((k) => BACKGROUND_KINDS[k].listed).map((k) => {
       const def = BACKGROUND_KINDS[k];
       return {
@@ -227,10 +200,9 @@ export class BackgroundScheduler {
       };
     });
     return {
-      window: s.window, hours: s.hoursText, idleMinutes: s.idleMinutes, yieldMode: s.yieldMode, quotaOrder: s.quotaOrder, plentifulPercent: s.plentifulPercent,
+      window: s.window, hours: s.hoursText, idleMinutes: s.idleMinutes, yieldMode: s.yieldMode,
       idle: { idle: userIdle(this.d.idle, s.idleMinutes), idleSeconds: this.d.idle.idleSeconds(), locked: this.d.idle.locked() },
       inHours: inHours(s.hours, this.d.now()),
-      quota: { level, plentiful: s.plentifulPercent !== null && ratio !== null && ratio < s.plentifulPercent / 100 },
       kinds,
     };
   }

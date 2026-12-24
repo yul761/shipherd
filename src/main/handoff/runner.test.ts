@@ -222,12 +222,12 @@ describe("HandoffRunner", () => {
     expect(args.slice(args.indexOf("--model"), args.indexOf("--model") + 2)).toEqual(["--model", "sonnet"]);
   });
 
-  it("forks without --model when the session has none or an unknown one", async () => {
+  it("forks without --model when the session has none or a stored value that is not a model name", async () => {
     const { runner, addTicket, sessions, calls, mtimes } = setup();
     addTicket("A-1", NOW + 10);
     await runner.runManual("A-1");
     expect(calls[0].args).not.toContain("--model");
-    sessions.insertIfAbsent({ id: "s-A-2", ticketKey: "A-1", cwd: "/w/A-1", origin: "shipherd", lastActivityAt: 2, createdAt: 2, model: "gpt-9" });
+    sessions.insertIfAbsent({ id: "s-A-2", ticketKey: "A-1", cwd: "/w/A-1", origin: "shipherd", lastActivityAt: 2, createdAt: 2, model: "not a model" });
     mtimes["s-A-2"] = NOW + 10;
     sessions.setReplacedBy("s-A-1", "s-A-2");
     await runner.runManual("A-1");

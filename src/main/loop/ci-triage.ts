@@ -35,7 +35,6 @@ export interface TriageWhere {
 
 export interface CiTriageDeps {
   repo: CiTriageRepo;
-  /** ticketKey：它所在 epic 自己选了自动化档位时盖在三层策略上（BTL-247）。 */
   policy(slug: string | null): LoopPolicy;
   external: Pick<ExternalActions, "attempt">;
   gh: {
