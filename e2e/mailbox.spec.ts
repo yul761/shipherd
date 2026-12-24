@@ -169,6 +169,10 @@ test("a coordinator messages its ticket session; a convention it saves to the ep
   // 不是自己管的：Shipherd 总控的 session 不行。
   const refused = await callTool(page, s, "send_message", { session: coordinator, text: "x" });
   expect(refused.error).toBe(true);
+  // 默认流程接着给它发第 1 步的提醒，那一轮停下后还要判断是不是在问用户，这期间消息进不去（judging）。
+  // 等提醒送到、判断完，它才算停着（Windows CI 上会撞进这个窗口）。
+  await expect.poll(childGot, { timeout: 30_000 }).toContain("PAY-1 的工作流程");
+  await page.waitForTimeout(3000);
   const sent = await callTool(page, s, "send_message", { session: child, text: "表单用 v2 接口" });
   expect(sent.error).toBe(false);
   // 子 session 停着：等这一次尝试，如实说送进去了（BTL-269）。

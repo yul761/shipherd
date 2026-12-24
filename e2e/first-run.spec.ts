@@ -64,7 +64,7 @@ test("first run on a fresh machine: wizard, a ticket with no repo, the first ses
   await expect(first.getByText(S.lay.firstSessionNoRepo, { exact: true })).toBeVisible();
   await first.getByRole("button", { name: `+ ${S.lay.addRepoFirst}`, exact: true }).click();
   await page.getByRole("textbox", { name: `${S.repo} ${S.pick}`, exact: true }).fill(s.repo);
-  await page.getByRole("button", { name: S.add, exact: true }).click();
+  await page.locator(".modal").getByRole("button", { name: S.add, exact: true }).click();
   await expect(page.locator(".modal")).toHaveCount(0);
 
   // 5. 有了仓库：「开第一个 session」，切到终端页签，假 claude 起来。

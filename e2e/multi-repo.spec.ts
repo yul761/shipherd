@@ -28,7 +28,7 @@ test("a ticket over two repos: a session per repo, and no ticket coordinator", a
     await page.getByRole("button", { name: `+ ${S.addRepo}`, exact: true }).click();
     await page.getByRole("textbox", { name: `${S.repo} ${S.pick}`, exact: true }).fill(path);
     await page.getByRole("radio", { name: mode, exact: true }).check();
-    await page.getByRole("button", { name: S.add, exact: true }).click();
+    await page.locator(".modal").getByRole("button", { name: S.add, exact: true }).click();
     await expect(page.locator(".modal")).toHaveCount(0);
   };
   await addRepo(s.repo, S.worktree);

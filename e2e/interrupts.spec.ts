@@ -67,7 +67,7 @@ test("the permission profile offers read-only commands from history and confirme
   await page.getByRole("button", { name: `+ ${S.addRepo}`, exact: true }).click();
   await page.getByRole("textbox", { name: `${S.repo} ${S.pick}`, exact: true }).fill(s.repo);
   await page.getByRole("radio", { name: S.branch, exact: true }).check();
-  await page.getByRole("button", { name: S.add, exact: true }).click();
+  await page.locator(".modal").getByRole("button", { name: S.add, exact: true }).click();
   await expect(page.locator(".modal")).toHaveCount(0);
   await openTicketTab(page, "terminal");
   await page.getByRole("button", { name: `+ ${S.newSession}`, exact: true }).click();
