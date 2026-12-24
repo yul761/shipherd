@@ -1,10 +1,10 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { M } from "../src/main/strings";
 import { S } from "../src/renderer/src/strings";
-import { completeWizard, expect, FAKE_GH_ORIGIN, ghCalls, makeGitRepo, terminalText, test, unsupportedGhCalls, type FakeGhFixture, newButton, openTicketTab, auditKinds } from "./fixtures";
+import { completeWizard, expect, FAKE_GH_ORIGIN, ghCalls, makeGitRepo, terminalText, test, unsupportedGhCalls, type FakeGhFixture, newButton, openHome, openTicketTab, auditKinds } from "./fixtures";
 
 const url = "https://github.com/acme/app/pull/43";
 const SHA = "dddd4444dddd";
@@ -102,4 +102,73 @@ test("a fresh install passes CI failures and review comments to the session and 
   } finally {
     db.close();
   }
+});
+
+/** 设了就把界面截图存到这里（PR 里的前后对比用）。 */
+const SHOTS = process.env.SHIPHERD_SHOTS;
+const person = (id: number, line: number, body: string) => ({
+  id: `PRRT_${id}`, isResolved: false, isOutdated: false, path: "src/a.ts", line, originalLine: line,
+  comments: {
+    nodes: [{
+      databaseId: id, author: { __typename: "User", login: "alice" }, body,
+      createdAt: "2026-11-18T08:05:00Z", url: `${url}#discussion_r${id}`, path: "src/a.ts", line, originalLine: line, commit: { oid: SHA },
+    }],
+  },
+});
+
+/**
+ * BTL-324：人在 PR 上写的评论（要改的、提问的、分不出来的）都自动送进 session，不停在「轮到你」；GitHub 上什么都不写。
+ * 分类走真实路径：带 suggestion 的由规则判，其余交给（假的）模型：问号结尾的是提问，别的它不给结果。
+ */
+test("comments people write on a PR go to the session by themselves", async ({ makeSandbox, launch }) => {
+  test.skip(process.platform === "win32", "the fake gh is an sh wrapper; resolveGh only accepts gh.exe on Windows");
+  const bodies = ["Use a const.\n```suggestion\nconst total = 1;\n```", "Why is this a map?", "Hmm, not sure about this approach."];
+  const s = makeSandbox({
+    gh: {
+      ...fixture, runs: {}, logs: {},
+      prs: { [url]: { ...fixture.prs![url], statusCheckRollup: [] } },
+      threads: { "43": bodies.map((b, n) => person(701 + n, 3 + n * 10, b)) },
+    },
+  });
+  const repo = makeGitRepo(join(s.dir, "proj", "app"), FAKE_GH_ORIGIN);
+  execFileSync("git", ["-C", repo, "checkout", "-q", "-b", "feature/E2E-10"]);
+
+  const { page } = await launch(s);
+  await completeWizard(page, s);
+  await (await newButton(page, "newTicket")).click();
+  await page.getByLabel(S.ticketKey, { exact: true }).fill("E2E-10");
+  await page.getByRole("textbox", { name: `${S.repoOptional} ${S.pick}`, exact: true }).fill(repo);
+  await page.getByRole("radio", { name: S.branch, exact: true }).check();
+  await page.getByRole("button", { name: S.create, exact: true }).click();
+  await expect(page.getByRole("heading", { name: "E2E-10", exact: true })).toBeVisible();
+  await openTicketTab(page, "terminal");
+  await page.getByRole("button", { name: `+ ${S.newSession}`, exact: true }).click();
+  await expect.poll(() => terminalText(page)).toContain("fake claude ready");
+
+  // 三条都分好类（规则一条、模型一条、没分出来一条）。
+  await openTicketTab(page, "overview");
+  const rows = page.getByTestId("comment-row");
+  await expect(rows).toHaveCount(3, { timeout: 90_000 });
+  await expect(rows.filter({ hasText: S.lp.uncategorized })).toHaveCount(0, { timeout: 30_000 });
+  if (SHOTS) {
+    mkdirSync(SHOTS, { recursive: true });
+    await rows.first().scrollIntoViewIfNeeded();
+    await page.waitForTimeout(3000);
+    await page.screenshot({ path: join(SHOTS, "comments.png") });
+    await openHome(page);
+    await page.waitForTimeout(1000);
+    await page.screenshot({ path: join(SHOTS, "your-turn.png") });
+  }
+
+  const prompts = () => [...readFileSync(s.fakeLog, "utf8").matchAll(/ prompt (.+)$/gm)].map((m) => JSON.parse(m[1]) as string).join("\n");
+  for (const text of ["Use a const.", "Why is this a map?", "Hmm, not sure about this approach."]) await expect.poll(prompts, { timeout: 60_000 }).toContain(text);
+  expect(prompts()).toContain("ask_user");
+
+  // 三条都记成送到了，没有一条停在等你看。
+  await openTicketTab(page, "overview");
+  await expect(page.locator('[data-testid="comment-row"][data-state="delivered"]')).toHaveCount(3, { timeout: 30_000 });
+  await openHome(page);
+  await expect(page.getByTestId("now-notice-comments_waiting")).toHaveCount(0);
+  expect(writes(ghCalls(s))).toEqual([]);
+  expect(unsupportedGhCalls(s)).toEqual([]);
 });

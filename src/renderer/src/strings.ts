@@ -288,7 +288,7 @@ const ZH = {
       limit_blocked: "额度用完，停住了",
       model_switched: "额度用完，已经换了模型",
       ci_undelivered: "CI 结论没送到 session",
-      commentsReview: (n: number) => `有 ${n} 条评论等你分类`,
+      commentsReview: (n: number) => `有 ${n} 条评论等你看`,
       commentsUndelivered: (n: number) => `有 ${n} 条评论没送到 session`,
       stackConflict: "栈里有冲突没交给 session",
       stackStuck: "栈的 rebase 卡住了",
@@ -880,7 +880,7 @@ const ZH = {
     commentsNone: "还没有读到评论。",
     pr: (n: number) => `PR #${n}`,
     who: { copilot: "Copilot", human: "人", bot: "机器人", author: "你" } as Record<CommentWho, string>,
-    category: { fix: "要改", question: "提问", ignore: "可忽略", human: "需要人判断" } as Record<CommentCategory, string>,
+    category: { fix: "要改", question: "提问", ignore: "可忽略", human: "要拿主意" } as Record<CommentCategory, string>,
     uncategorized: "未分类",
     state: {
       pending: "等分类", review: "等你看", queued: "等送进 session", delivered: "已送进 session", addressed: "已处理",

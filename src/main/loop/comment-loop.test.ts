@@ -27,18 +27,21 @@ function setup(over: Partial<LoopPolicy> = {}, o: { verdicts?: (ids: string[]) =
   const items = new CommentItemsRepo(db);
   let t = 1000;
   let threads: ReviewThread[] = [thread()];
+  let botIds = new Set<string>();
   let patch = "@@ -10,5 +10,6 @@\n-x\n+y";
   const calls = {
     threads: 0, compares: 0, replies: [] as string[], prComments: [] as string[], resolves: [] as string[], model: [] as string[][], audits: [] as string[],
   };
   const deliver = vi.fn<(term: string, text: string) => Promise<"sent">>(async () => "sent");
   const guard = { ok: o.guardOk ?? true };
+  /** ticket 有没有开着的 session。 */
+  const session = { open: true };
   const mailbox = fakeMailbox({ canDeliver: () => guard.ok, deliver: (_to, body) => void deliver("t1", body), now: () => t });
   const policy = { ...LOOP_POLICY_DEFAULTS, ...over };
   const d: CommentLoopDeps = {
     items, prs, policy: () => policy, cwdOf: () => "/r",
     gh: {
-      reviewThreads: async () => (calls.threads++, threads),
+      reviewThreads: async () => (calls.threads++, { threads, botIds }),
       compareFiles: async () => (calls.compares++, [{ filename: "src/a.ts", patch }]),
       replyToReviewComment: async (_c, _n, id, body) => (calls.replies.push(`${id}:${body}`), { ok: true, url: null }),
       commentOnPr: async (_c, _n, body) => (calls.prComments.push(body), { ok: true, url: null }),
@@ -57,7 +60,7 @@ function setup(over: Partial<LoopPolicy> = {}, o: { verdicts?: (ids: string[]) =
         return { ran: true, value, auditId: 1 };
       }) as CommentLoopDeps["external"]["attempt"],
     },
-    recipient: () => ({ ok: true, sessionId: "h1", via: "owner" }),
+    recipient: () => (session.open ? { ok: true, sessionId: "h1", via: "owner" } : { ok: false, reason: "no_session" }),
     mailbox,
     changed: () => undefined, now: () => t, log: () => undefined, headOf: (id) => (id === "old-h1" ? "h1" : id),
   };
@@ -73,9 +76,10 @@ function setup(over: Partial<LoopPolicy> = {}, o: { verdicts?: (ids: string[]) =
     await loop.observe([prs.get(row0.id)!], s, { cwd: "/r", slug: "o/r" });
   };
   return {
-    loop, items, prs, tickets, row: row0, calls, deliver, guard, observe, status, mailbox,
+    loop, items, prs, tickets, row: row0, calls, deliver, guard, session, observe, status, mailbox,
     advance: (ms: number) => void (t += ms),
     setThreads: (x: ReviewThread[]) => void (threads = x),
+    setBotIds: (x: string[]) => void (botIds = new Set(x)),
     setPatch: (p: string) => void (patch = p),
   };
 }
@@ -187,8 +191,142 @@ describe("CommentLoop", () => {
     expect(s.loop.awaitingCheck(9999)).toBe(false);
   });
 
-  it("shows people's comments to you first; send puts them into the session", async () => {
+  const verdict = (category: "fix" | "question" | "ignore" | "human") => (ids: string[]): CommentVerdicts => new Map(ids.map((id) => [id, { category, reason: "r" }]));
+  const textOf = (s: ReturnType<typeof setup>): string => (s.deliver.mock.calls[0] as unknown as [string, string])[1];
+
+  it.each(["fix", "question", "human"] as const)("sends a person's comment (%s) to the session by itself, with nothing left waiting for you (BTL-324)", async (category) => {
+    const s = setup({}, { verdicts: verdict(category) });
+    s.setThreads([thread({ author: "alice", type: "User", body: "Can we split this function?" })]);
+    await s.observe();
+    expect(s.deliver).toHaveBeenCalledTimes(1);
+    expect(textOf(s)).toContain("Can we split this function?");
+    expect(textOf(s)).toContain("ask_user");
+    expect(s.items.byPr(s.row.id)[0]).toMatchObject({ state: "delivered", who: "human", category });
+    expect(s.loop.waiting()).toEqual([]);
+  });
+
+  it("sends a person's comment nothing could classify to the session; Copilot's stays with you and other bots are still skipped (BTL-324)", async () => {
+    const s = setup({}, { verdicts: () => null });
+    s.setThreads([
+      thread({ id: "T1", dbId: 1, author: "alice", type: "User", body: "Hmm, not sure about this." }),
+      thread({ id: "T2", dbId: 2, body: "Hmm, not sure about that." }),
+      thread({ id: "T3", dbId: 3, author: "lint-bot", type: "Bot", body: "Coverage dropped." }),
+    ]);
+    await s.observe();
+    expect(Object.fromEntries(s.items.byPr(s.row.id).map((i) => [i.key, [i.state, i.category, i.reason]]))).toEqual({
+      1: ["delivered", "human", "model_failed"], 2: ["review", "human", "model_failed"],
+    });
+    expect(textOf(s)).toContain("Hmm, not sure about this.");
+    expect(textOf(s)).not.toContain("Hmm, not sure about that.");
+  });
+
+  it("keeps a person's comment while the ticket has no session and sends it once there is one (BTL-324)", async () => {
+    const s = setup({}, { verdicts: verdict("question") });
+    s.session.open = false;
+    s.setThreads([thread({ author: "alice", type: "User", body: "Why a map here?" })]);
+    await s.observe();
+    expect(s.deliver).not.toHaveBeenCalled();
+    expect(s.items.byPr(s.row.id)[0].state).toBe("queued");
+    s.advance(COMMENT_UNDELIVERED_MS);
+    expect(s.loop.waiting()).toMatchObject([{ reason: "undelivered", count: 1 }]);
+    s.session.open = true;
+    await s.loop.flush();
+    expect(s.deliver).toHaveBeenCalledTimes(1);
+    expect(textOf(s)).toContain("Why a map here?");
+    expect(s.items.byPr(s.row.id)[0].state).toBe("delivered");
+    expect(s.loop.waiting()).toEqual([]);
+  });
+
+  it.each(["question", "human"] as const)("never tells a person their comment (%s) was addressed just because something was pushed (BTL-324)", async (category) => {
+    const s = setup({}, { verdicts: verdict(category) });
+    s.setThreads([]);
+    const comments = [{ id: "IC1", author: "bob", body: "Why not reuse the old helper?", createdAt: 1, url: "https://example.test/ic1", path: null, line: null, reviewId: null }];
+    await s.observe({ comments });
+    expect(s.deliver).toHaveBeenCalledTimes(1);
+    await s.observe({ headSha: "bbb2222", comments });
+    expect(s.items.byPr(s.row.id)[0]).toMatchObject({ state: "addressed", repliedAt: null });
+    expect(s.calls.audits).toEqual([]);
+  });
+
+  it.each([
+    ["resolved on GitHub", { isResolved: true }],
+    ["answered on GitHub by the PR's author", { answered: true }],
+  ] as const)("closes a person's question that was %s, without waiting for a push (BTL-324)", async (_how, o) => {
+    const s = setup({}, { verdicts: verdict("question") });
+    const asked = thread({ author: "alice", type: "User", body: "Why a map here?" });
+    s.setThreads([asked]);
+    await s.observe();
+    expect(s.items.byPr(s.row.id)[0].state).toBe("delivered");
+    s.setThreads([{ ...asked, isResolved: "isResolved" in o, comments: "answered" in o ? [...asked.comments, { ...asked.comments[0], databaseId: 102, author: "me", body: "Order matters." }] : asked.comments }]);
+    await s.observe();
+    expect(s.items.byPr(s.row.id)[0].state).toBe("closed");
+  });
+
+  it("doesn't send a waiting question the PR's author has answered meanwhile, unless you send it yourself (BTL-324)", async () => {
+    const s = setup({}, { verdicts: verdict("question") });
+    s.session.open = false;
+    const asked = thread({ author: "alice", type: "User", body: "Why a map here?" });
+    s.setThreads([asked]);
+    await s.observe();
+    const answered = { ...asked, comments: [...asked.comments, { ...asked.comments[0], databaseId: 102, author: "me", body: "Order matters." }] };
+    s.setThreads([answered]);
+    await s.observe({ reviews: [{ id: "R9", author: "me", state: "COMMENTED", body: "", submittedAt: 5 }] });
+    const item = s.items.byPr(s.row.id)[0];
+    expect(item).toMatchObject({ state: "ignored", reason: "answered" });
+    await s.loop.act({ op: "send", id: item.id });
+    await s.observe({ reviews: [] });
+    expect(s.items.get(item.id)!.state).toBe("queued");
+  });
+
+  it("a question sent to the session doesn't hold a stack back, and you can dismiss a sent comment (BTL-324)", async () => {
+    const q = setup({}, { verdicts: verdict("question") });
+    q.setThreads([thread({ author: "alice", type: "User", body: "Why a map here?" })]);
+    await q.observe();
+    expect(q.loop.awaitingCheck(q.row.id)).toBe(false);
+    const f = setup();
+    await f.observe();
+    expect(f.loop.awaitingCheck(f.row.id)).toBe(true);
+    await f.loop.act({ op: "dismiss", id: f.items.byPr(f.row.id)[0].id });
+    expect(f.items.byPr(f.row.id)[0].state).toBe("dismissed");
+    expect(f.loop.awaitingCheck(f.row.id)).toBe(false);
+  });
+
+  it("skips the reviews and PR comments of a bot it doesn't know by name (BTL-324)", async () => {
     const s = setup();
+    s.setThreads([]);
+    s.setBotIds(["IC1", "R1"]);
+    await s.observe({
+      comments: [{ id: "IC1", author: "greptile-apps", body: "Summary: 3 files changed.", createdAt: 1, url: null, path: null, line: null, reviewId: null }],
+      reviews: [{ id: "R1", author: "greptile-apps", state: "COMMENTED", body: "Confidence 4/5.", submittedAt: 1 }],
+    });
+    expect(s.items.byPr(s.row.id)).toEqual([]);
+    expect(s.deliver).not.toHaveBeenCalled();
+  });
+
+  it("links the original when a long comment is cut, tells the session to answer in the terminal only, and promises no reply (BTL-324)", async () => {
+    const s = setup({}, { verdicts: verdict("question") });
+    s.setThreads([thread({ author: "alice", type: "User", body: `Why? ${"x".repeat(2000)}` })]);
+    await s.observe();
+    expect(textOf(s)).toContain("https://example.test/c/101");
+    expect(textOf(s)).toContain("不要自己去 GitHub 上回复");
+    expect(textOf(s)).not.toContain("并回复评论");
+  });
+
+  it("only says a comment is unclear when nothing could classify it (BTL-324)", async () => {
+    const tag = "要不要改没说清";
+    const a = setup({}, { verdicts: () => null });
+    a.setThreads([thread({ author: "alice", type: "User", body: "Hmm." })]);
+    await a.observe();
+    expect(textOf(a)).toContain(tag);
+    const b = setup({}, { verdicts: verdict("human") });
+    b.setThreads([thread({ author: "alice", type: "User", body: "Should this be a setting?" })]);
+    await b.observe();
+    expect(textOf(b)).not.toContain(tag);
+    expect(textOf(b)).toContain("要拿主意");
+  });
+
+  it("send puts a comment waiting for you into the session", async () => {
+    const s = setup({ "comments.human": "review" });
     s.setThreads([thread({ author: "alice", type: "User", body: "Can we split this function?" })]);
     await s.observe();
     expect(s.deliver).not.toHaveBeenCalled();
@@ -203,7 +341,7 @@ describe("CommentLoop", () => {
   });
 
   it("sendAll queues every comment waiting for you and delivers them; sendable says whether there is any (UI redesign layer 1)", async () => {
-    const s = setup();
+    const s = setup({ "comments.human": "review" });
     s.setThreads([
       thread({ id: "T1", dbId: 101, author: "alice", type: "User", body: "Split this." }),
       thread({ id: "T2", dbId: 102, author: "bob", type: "User", body: "Rename that.", path: "src/b.ts" }),
@@ -270,7 +408,7 @@ describe("CommentLoop", () => {
   });
 
   it("replies to a PR-level comment with a quote after any new commit, without resolving", async () => {
-    const s = setup({ "comments.human": "auto" });
+    const s = setup();
     s.setThreads([]);
     await s.observe({ comments: [{ id: "IC1", author: "bob", body: "Please add a changelog entry.", createdAt: 1, url: "https://example.test/ic1", path: null, line: null, reviewId: null }] });
     expect(s.deliver).toHaveBeenCalledTimes(1);

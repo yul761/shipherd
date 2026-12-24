@@ -7,7 +7,7 @@ export const commentWhere = (c: Pick<CommentItemView, "path" | "line">, wholePr:
 export function commentActions(c: Pick<CommentItemView, "state" | "repliedAt">): ("send" | "dismiss" | "reply")[] {
   const out: ("send" | "dismiss" | "reply")[] = [];
   if (c.state === "pending" || c.state === "review" || c.state === "ignored" || c.state === "dismissed") out.push("send");
-  if (c.state === "pending" || c.state === "review" || c.state === "queued" || c.state === "ignored") out.push("dismiss");
+  if (c.state === "pending" || c.state === "review" || c.state === "queued" || c.state === "delivered" || c.state === "ignored") out.push("dismiss");
   if (c.state === "addressed" && c.repliedAt === null) out.push("reply");
   return out;
 }

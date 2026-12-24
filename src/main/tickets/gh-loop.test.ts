@@ -14,14 +14,17 @@ describe("parseReviewThreads", () => {
         },
         { id: "T2", comments: { nodes: [] } },
         { nope: 1 },
-      ] } } } },
+      ] },
+      comments: { nodes: [{ id: "IC1", author: { __typename: "Bot" } }, { id: "IC2", author: { __typename: "User" } }, { id: "IC3", author: null }] },
+      reviews: { nodes: [{ id: "PRR1", author: { __typename: "Bot" } }] },
+      } } },
     });
-    expect(parseReviewThreads(text)).toEqual([
+    expect(parseReviewThreads(text)).toEqual({ botIds: new Set(["IC1", "PRR1"]), threads: [
       {
         id: "T1", isResolved: false, isOutdated: true, path: "src/a.ts", line: null, originalLine: 12,
         comments: [{ databaseId: 101, author: "copilot-pull-request-reviewer", authorType: "Bot", body: "Use const", createdAt: "2026-01-01T00:00:00Z", url: "u1", path: "src/a.ts", line: null, originalLine: 12, commit: "abc" }],
       },
-    ]);
+    ] });
   });
 
   it("returns null for errors and bad output", () => {

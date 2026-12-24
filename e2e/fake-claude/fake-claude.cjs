@@ -228,6 +228,13 @@ function headless() {
       reply("flow", out);
       return;
     }
+    // PR 评论分类（comment_classify）：items 的每一项有 category。原文以问号结尾的算提问，别的不给结果（Shipherd 当作没分出来）。
+    if (flowItem && flowItem.category) {
+      const items = [...input.matchAll(/^### id=(\S+) .*\n(.+)$/gm)].filter((m) => /[?？]$/.test(m[2].trim())).map((m) => ({ id: m[1], category: "question", reason: "asks something" }));
+      log(`comment classify ${items.length}`);
+      reply("comments", { items });
+      return;
+    }
     // prompt 的第一行有中文就当中文，否则英文（Shipherd 按界面语言出 prompt）。
     const lang = /[\u4e00-\u9fff]/.test(input.split("\n")[0]) ? "zh" : "en";
     const judge = !!props.stuck;

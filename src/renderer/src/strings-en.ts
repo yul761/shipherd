@@ -282,7 +282,7 @@ export const EN: UiStrings = {
       limit_blocked: "Stopped: usage limit reached",
       model_switched: "Switched models after a usage limit",
       ci_undelivered: "The CI result wasn't delivered",
-      commentsReview: (count: number) => `${n(count, "comment")} to triage`,
+      commentsReview: (count: number) => `${n(count, "comment")} to look at`,
       commentsUndelivered: (count: number) => `${n(count, "comment")} not delivered`,
       stackConflict: "A stack conflict wasn't handed to a session",
       stackStuck: "The stack rebase is stuck",
@@ -869,7 +869,7 @@ export const EN: UiStrings = {
     commentsNone: "No comments read yet.",
     pr: (n: number) => `PR #${n}`,
     who: { copilot: "Copilot", human: "Person", bot: "Bot", author: "You" } as Record<CommentWho, string>,
-    category: { fix: "Fix", question: "Question", ignore: "Ignorable", human: "Needs a person" } as Record<CommentCategory, string>,
+    category: { fix: "Fix", question: "Question", ignore: "Ignorable", human: "Needs a decision" } as Record<CommentCategory, string>,
     uncategorized: "Not classified",
     state: {
       pending: "Classifying", review: "Waiting for you", queued: "Waiting to send", delivered: "Sent to the session", addressed: "Addressed",

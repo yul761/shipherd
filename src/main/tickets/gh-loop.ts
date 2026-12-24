@@ -32,12 +32,21 @@ export interface ReviewThread {
   comments: ThreadComment[];
 }
 
+/** 一次读到的 review thread，和谁是机器人：gh pr view 给的 review、PR 评论的作者没有类型，按 GraphQL 节点 id 对（BTL-324）。 */
+export interface ReviewThreads {
+  threads: ReviewThread[];
+  /** 作者是 Bot 的 review 和 PR 级评论的节点 id（各取最近 100 条，更早的按名字认）。 */
+  botIds: Set<string>;
+}
+
 const THREADS_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) { pullRequest(number: $number) {
     reviewThreads(first: 100) { nodes {
       id isResolved isOutdated path line originalLine
       comments(first: 50) { nodes { databaseId author { __typename login } body createdAt url path line originalLine commit { oid } } }
     } }
+    comments(last: 100) { nodes { id author { __typename } } }
+    reviews(last: 100) { nodes { id author { __typename } } }
   } }
 }`;
 
@@ -54,8 +63,8 @@ const nodes = (v: unknown): unknown[] => {
   return Array.isArray(n) ? n : [];
 };
 
-/** graphql 的 reviewThreads 输出 → 线程列表；形状不对返回 null。 */
-export function parseReviewThreads(text: string | null): ReviewThread[] | null {
+/** graphql 的 reviewThreads 输出 → 线程列表和机器人写的 id；形状不对返回 null。 */
+export function parseReviewThreads(text: string | null): ReviewThreads | null {
   if (text === null) return null;
   let j: unknown;
   try {
@@ -85,11 +94,16 @@ export function parseReviewThreads(text: string | null): ReviewThread[] | null {
       id: r.id, isResolved: r.isResolved === true, isOutdated: r.isOutdated === true, path: strOrNull(r.path), line: intOrNull(r.line), originalLine: intOrNull(r.originalLine), comments,
     });
   }
-  return out;
+  const botIds = new Set<string>();
+  for (const n of [...nodes(pr.comments), ...nodes(pr.reviews)]) {
+    const x = obj(n);
+    if (x && typeof x.id === "string" && obj(x.author)?.__typename === "Bot") botIds.add(x.id);
+  }
+  return { threads: out, botIds };
 }
 
 /** 一个 PR 的 review thread（GraphQL）。失败返回 null。 */
-export async function reviewThreads(cwd: string, number: number, timeoutMs: number, repo?: string | null): Promise<ReviewThread[] | null> {
+export async function reviewThreads(cwd: string, number: number, timeoutMs: number, repo?: string | null): Promise<ReviewThreads | null> {
   const r = await runGhDetail(
     cwd,
     ["api", "graphql", "-F", "owner={owner}", "-F", "name={repo}", "-F", `number=${number}`, "-f", `query=${THREADS_QUERY}`],

@@ -32,6 +32,8 @@ export interface PrForComments {
   author: string;
   reviews: PrReview[];
   comments: PrComment[];
+  /** 作者是 Bot 的 review 和 PR 级评论的 id（gh pr view 不给作者类型）；没有就按名字认。 */
+  botIds?: ReadonlySet<string>;
 }
 
 const time = (s: string): number | null => {
@@ -47,6 +49,7 @@ export function whoOf(login: string, prAuthor: string, authorType = ""): Comment
 
 export function candidates(pr: PrForComments, threads: readonly ReviewThread[]): Candidate[] {
   const out: Candidate[] = [];
+  const typeOf = (id: string): string => (pr.botIds?.has(id) ? "Bot" : "");
   for (const t of threads) {
     const [root, ...rest] = t.comments;
     if (!root) continue;
@@ -60,14 +63,14 @@ export function candidates(pr: PrForComments, threads: readonly ReviewThread[]):
   for (const r of pr.reviews) {
     if (r.state === "PENDING" || r.state === "DISMISSED" || r.body.trim() === "") continue;
     out.push({
-      key: `review:${r.id}`, kind: "review", threadId: null, databaseId: null, author: r.author, who: whoOf(r.author, pr.author), path: null, line: null, body: r.body,
+      key: `review:${r.id}`, kind: "review", threadId: null, databaseId: null, author: r.author, who: whoOf(r.author, pr.author, typeOf(r.id)), path: null, line: null, body: r.body,
       url: null, commentedAt: r.submittedAt || null, isResolved: false, isOutdated: false, followUps: [],
     });
   }
   for (const c of pr.comments) {
     if (c.path !== null) continue;
     out.push({
-      key: `issue:${c.id}`, kind: "issue", threadId: null, databaseId: null, author: c.author, who: whoOf(c.author, pr.author), path: null, line: null, body: c.body,
+      key: `issue:${c.id}`, kind: "issue", threadId: null, databaseId: null, author: c.author, who: whoOf(c.author, pr.author, typeOf(c.id)), path: null, line: null, body: c.body,
       url: c.url, commentedAt: c.createdAt || null, isResolved: false, isOutdated: false, followUps: [],
     });
   }
@@ -89,14 +92,16 @@ export function isAck(body: string): boolean {
   return t === "" || EMOJI_ONLY.test(t) || SHORTCODES.test(t) || ACK.test(t);
 }
 
+/** thread 里最后说话的是 PR 作者：已经在 GitHub 上答过了。 */
+export const answeredByAuthor = (c: Candidate): boolean => c.followUps[c.followUps.length - 1]?.who === "author";
+
 /** 确定性预筛。null = 规则判断不了，交给模型。 */
 export function classifyCommentByRule(c: Candidate, ignorePatterns: readonly string[]): RuleOutcome {
   if (c.isResolved) return { skip: true, reason: "resolved" };
   if (c.who === "author") return { skip: true, reason: "own" };
   if (c.who === "bot") return { skip: true, reason: "bot" };
   if (c.kind === "inline" && (c.isOutdated || c.line === null)) return { skip: false, category: "ignore", reason: "outdated" };
-  const last = c.followUps[c.followUps.length - 1];
-  if (last && last.who === "author") return { skip: false, category: "ignore", reason: "answered" };
+  if (answeredByAuthor(c)) return { skip: false, category: "ignore", reason: "answered" };
   if (isAck(c.body)) return { skip: false, category: "ignore", reason: "ack" };
   if (c.kind === "review" && c.who === "copilot" && COPILOT_OVERVIEW.test(c.body)) return { skip: false, category: "ignore", reason: "overview" };
   for (const p of ignorePatterns) if (compilePattern(p)?.(c.body)) return { skip: false, category: "ignore", reason: "pattern" };

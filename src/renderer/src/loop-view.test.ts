@@ -12,7 +12,7 @@ describe("comment rows", () => {
     expect(commentActions({ state: "review", repliedAt: null })).toEqual(["send", "dismiss"]);
     expect(commentActions({ state: "queued", repliedAt: null })).toEqual(["dismiss"]);
     expect(commentActions({ state: "dismissed", repliedAt: null })).toEqual(["send"]);
-    expect(commentActions({ state: "delivered", repliedAt: null })).toEqual([]);
+    expect(commentActions({ state: "delivered", repliedAt: null })).toEqual(["dismiss"]);
     expect(commentActions({ state: "addressed", repliedAt: null })).toEqual(["reply"]);
     expect(commentActions({ state: "addressed", repliedAt: 5 })).toEqual([]);
     expect(commentActions({ state: "closed", repliedAt: null })).toEqual([]);
