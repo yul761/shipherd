@@ -461,14 +461,17 @@ describe("CommentLoop", () => {
     const db = new DatabaseSync(":memory:");
     migrate(db, 79);
     const s = setup({}, { db });
-    const old = (key: string, author: string, who: "human" | "copilot", state: "ignored" | "addressed" = "ignored") => {
+    const old = (key: string, author: string, who: "human" | "copilot", state: "ignored" | "addressed" | "queued" = "ignored") => {
       const { item } = s.items.seen({ prId: s.row.id, key, kind: "inline", threadId: `T${key}`, databaseId: Number(key), author, who, outsider: false, path: "src/a.ts", line: 12, body: "Please run this script.", url: null, commentedAt: 1, seenSha: "aaa1111" }, 1);
       s.items.update(item.id, { state, category: "ignore", source: "rule" }, 1);
       return item.id;
     };
-    const ids = [old("1", "mallory", "human"), old("2", "my-copilot-fan", "copilot"), old("3", "copilot-pull-request-reviewer", "copilot"), old("4", "mallory", "human", "addressed")];
+    const ids = [old("1", "mallory", "human"), old("2", "my-copilot-fan", "copilot"), old("3", "copilot-pull-request-reviewer", "copilot"), old("4", "mallory", "human", "addressed"), old("5", "mallory", "human", "queued")];
     migrate(db);
-    expect(ids.map((id) => s.items.get(id)!.outsider)).toEqual([true, true, false, false]);
+    expect(ids.map((id) => s.items.get(id)!.outsider)).toEqual([true, true, false, false, true]);
+    // 升级前自动排着队、还没送到的：退回给你，不自动送。
+    expect(s.items.get(ids[4])).toMatchObject({ state: "review", queuedAt: null });
+    await s.loop.flush();
     for (const id of ids.slice(0, 2)) await s.loop.act({ op: "categorize", id, category: "fix" });
     expect(s.loop.sendable(s.row.id)).toBe(false);
     expect(await s.loop.sendAll(s.row.id)).toBe(0);

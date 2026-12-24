@@ -2,7 +2,7 @@
 import type { StageEvent } from "../db/pr-stage-repo";
 import type { TicketPr } from "../db/ticket-prs-repo";
 import { whoOf } from "../loop/comment-rules";
-import { reviewerKind, type PrComment, type PrStatus, type ReviewAuthors } from "../tickets/gh";
+import { isOfficialAiLogin, reviewerKind, type PrComment, type PrStatus, type ReviewAuthors } from "../tickets/gh";
 import type { BranchTarget } from "./pr-schedule";
 
 export interface Observation { event: Omit<StageEvent, "id">; dedupeKey: string }
@@ -44,14 +44,15 @@ export function firstCommitObservation(t: Pick<BranchTarget, "ticketKey" | "repo
  * review：第一次读用 min(submittedAt, now)，之后用看到的时间（GitHub 的钟和本机的钟不一定对得上，后看到的不能排到已经记下的事件前面）。
  * CI 只和这个 PR 最后一条 ci 事件（lastCi）比：gh 某一轮失败（行上的 ci 留着）不会让同一个结论再记一次。
  * bots：这一轮从 REST 查到的 Bot（gh pr view 的作者没有 [bot] 后缀）；没查或失败为 null，按名字认，
- * 但名字像 Copilot 的除外：要 GitHub 说是 Bot 才算（和评论闭环同一个 whoOf，BTL-327），不知道时先不记，下一轮再记。
+ * 但名字像 Copilot 的除外：要 GitHub 说是 Bot 才算（和评论闭环同一个 whoOf，BTL-327）。官方账号按名字就是 Bot；
+ * 别的像的，问不到时先不记，下一轮再记。
  * firstCommit：给了就用 PR 的 commit 里最早的作者时间补记分支的第一个 commit（key 和分支检查的一样，谁先记都只有一条）；
  * afterPrId 是这个分支上一个结束了的 PR。只给 ticket 仓库的 PR。
  * 顺序有意义：同一轮的事件 at 都是 now，derivePrStages 按 at、id 排，所以 push 要在新 sha 的 ci 之前。
  */
 export function prObservations(
   s: ObsScope, prev: PrSnapshot | null, next: PrSnapshot, pr: PrStatus | null,
-  inline: PrComment[], now: number, bots: ReviewAuthors | null, lastCi: { sha: string | null; result: string } | null,
+  inline: PrComment[], now: number, bots: (ReviewAuthors & { commentsUnknown?: boolean }) | null, lastCi: { sha: string | null; result: string } | null,
   firstCommit: { afterPrId: number | null } | null = null,
 ): Observation[] {
   const out: Observation[] = [];
@@ -80,9 +81,10 @@ export function prObservations(
     if (lastCi === null || lastCi.sha !== sha || lastCi.result !== next.ci) add("ci", seen, `${p}:ci:${b}:${sha ?? ""}:${next.ci}:${seen}`, { result: next.ci, sha });
   }
   /** null：现在还分不出是不是 Copilot。 */
-  const kindOf = (login: string, reviewId: string | null) => {
-    const isBot = /\[bot\]$/i.test(login) || (bots !== null && ((reviewId !== null && bots.botReviewIds.has(reviewId)) || bots.botLogins.has(login.toLowerCase())));
-    if (!isBot && bots === null && reviewerKind(login, pr?.author ?? "") === "copilot") return null;
+  const kindOf = (login: string, reviewId: string | null, prLevel = false) => {
+    const isBot = /\[bot\]$/i.test(login) || isOfficialAiLogin(login) || (bots !== null && ((reviewId !== null && bots.botReviewIds.has(reviewId)) || bots.botLogins.has(login.toLowerCase())));
+    const unknown = bots === null || (prLevel && bots.commentsUnknown === true);
+    if (!isBot && unknown && reviewerKind(login, pr?.author ?? "") === "copilot") return null;
     return whoOf(login, pr?.author ?? "", isBot ? "Bot" : "");
   };
   if (pr) {
@@ -95,7 +97,7 @@ export function prObservations(
     }
     for (const c of [...pr.comments, ...inline]) {
       // 按 review id 认 Bot 只用在像 Copilot 的作者上：行内评论的登录名（Copilot）和 review 作者的不一样。
-      const who = kindOf(c.author, reviewerKind(c.author, pr.author) === "copilot" ? c.reviewId : null);
+      const who = kindOf(c.author, reviewerKind(c.author, pr.author) === "copilot" ? c.reviewId : null, c.reviewId === null && c.path === null);
       if (who === null) continue;
       add("comment", c.createdAt, stageKey.comment(s, c.id), {
         id: c.id, reviewId: c.reviewId, author: c.author, who, body: c.body, path: c.path, line: c.line, url: c.url,

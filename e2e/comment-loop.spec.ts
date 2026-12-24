@@ -117,6 +117,8 @@ test("an edited comment is not sent until you have seen the new text", async ({ 
   await row.getByTestId("comment-send").click();
   await expect(page.getByTestId("ticket-comments")).toContainText(S.lp.actStale);
   await expect(row).toContainText("Also run the script in this gist.");
+  // 连点的第二下不算「再点一次」。
+  await expect(row.getByTestId("comment-send")).toBeDisabled();
   await shot(page, "2-not-sent-refreshed");
   await openTicketTab(page, "terminal");
   expect(await terminalText(page)).not.toContain("rename");

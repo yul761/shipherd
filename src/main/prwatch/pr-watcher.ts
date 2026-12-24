@@ -3,7 +3,7 @@ import type { BranchWatchRepo, BranchWatchRow } from "../db/branch-watch-repo";
 import type { PrStageRepo } from "../db/pr-stage-repo";
 import { PR_GONE_RETRY_MS, prGivenUp, type TicketPr, type TicketPrsRepo } from "../db/ticket-prs-repo";
 import {
-  GH_NOT_FOUND, latestReviewers, prBatchable, reviewerKind, type CiCheck, type PrComment, type PrStatus, type branchRuns, type failedLogDetail, type prBatch, type prRead, type prsForBranch, type reviewAuthors, type issueCommentBots,
+  GH_NOT_FOUND, latestReviewers, prBatchable, reviewerKind, isOfficialAiLogin, type CiCheck, type PrComment, type PrStatus, type branchRuns, type failedLogDetail, type prBatch, type prRead, type prsForBranch, type reviewAuthors, type issueCommentBots,
   type ReviewAuthors, type reviewComments, type BranchPr,
 } from "../tickets/gh";
 import { prUrlKey, prUrlParts } from "../../shared/pr-url";
@@ -664,9 +664,9 @@ export class PrWatcher {
    * 谁是 Bot：gh pr view 的作者没有类型，有新的要分时才问 REST。开着的 PR 上按名字认是人的 review（失败按名字认，不拦）；
    * 名字像 Copilot 的 review 和评论（不问清楚不记，见 prObservations）。失败返回 null。
    */
-  private async botsOf(p: PrPoll, pr: PrStatus, inline: PrComment[], wasOpen: boolean): Promise<ReviewAuthors | null> {
+  private async botsOf(p: PrPoll, pr: PrStatus, inline: PrComment[], wasOpen: boolean): Promise<(ReviewAuthors & { commentsUnknown?: boolean }) | null> {
     const unrecorded = (key: (s: ObsScope) => string): boolean => p.rows.some((r) => !this.d.stages.has(key(this.scopeOf(r, pr.headBranch || r.headBranch))));
-    const likeCopilot = (login: string): boolean => !/\[bot\]$/i.test(login) && reviewerKind(login, pr.author) === "copilot";
+    const likeCopilot = (login: string): boolean => !/\[bot\]$/i.test(login) && !isOfficialAiLogin(login) && reviewerKind(login, pr.author) === "copilot";
     const reviews = pr.reviews.filter((rv) => rv.state !== "PENDING" && unrecorded((s) => stageKey.review(s, rv.id, rv.state)));
     const comments = [...pr.comments, ...inline].filter((c) => likeCopilot(c.author) && unrecorded((s) => stageKey.comment(s, c.id)));
     const wanted = comments.length > 0 || reviews.some((rv) => likeCopilot(rv.author) || (wasOpen && reviewerKind(rv.author, pr.author) === "human"));
@@ -681,7 +681,7 @@ export class PrWatcher {
     const more = await this.gh(() => this.d.gh.issueCommentBots(p.cwd, pr.number, PR_GH_TIMEOUT_MS, p.slug));
     if (more === null) {
       this.d.log(`pr watch: fetching the comment authors of ${p.url} failed`);
-      return null;
+      return { ...bots, commentsUnknown: true };
     }
     return { botReviewIds: bots.botReviewIds, botLogins: new Set([...bots.botLogins, ...more]) };
   }
