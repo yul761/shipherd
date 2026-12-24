@@ -4,7 +4,7 @@ import type { Route } from "../App";
 import { api, ShipherdError } from "../api";
 import { summaryOutcomeIsError, summaryOutcomeMessage } from "../feature-summary-view";
 import type { NameCtx } from "../home-view";
-import { blockGroups, scopeBoardView, scopeTotal, ticketRows, ticketsWithPr } from "../scope-view";
+import { blockGroups, scopeBoardView, scopeTotal, ticketRows } from "../scope-view";
 import { S } from "../strings";
 import { conversationSessions, defaultConvRoot } from "../ticket-view";
 import { ControlConversation } from "./ControlConversation";
@@ -121,14 +121,12 @@ export function FeaturePage({ feature, onOpenTicket, onTicketCreated, focusSessi
                   return (
                     <>
                       <ScopeOverview
-                        rows={b.scopes.filter((r) => r.kind === "ticket")}
+                        hasTickets={feature.tickets.length > 0}
                         total={scopeTotal(b.scopes, "feature", feature.id)}
                         youItems={youItems}
-                        ticketsWithPr={ticketsWithPr(b.items)}
                         kind="feature"
                         emptyText={S.noFeatureTickets}
                         cards={{ ctx, now, onFix, onOpen: openTarget, onGo, onChanged: turn.reload }}
-                        onOpenRow={(id) => onOpenTicket(String(id))}
                         blocks={groups}
                         onOpenTicket={onOpenTicket}
                         onCreate={() => setNewTicket(true)}
@@ -142,7 +140,8 @@ export function FeaturePage({ feature, onOpenTicket, onTicketCreated, focusSessi
                           <ScopeRunning rows={running ?? []} onOpenTicket={onOpenTicket} />
                         </section>
                       )}
-                      {feature.tickets.length > 0 && (
+                      {/* 分了 feature 时上面按 feature 列过一遍了。 */}
+                      {feature.tickets.length > 0 && !groups.some((g) => g.id !== null) && (
                         <section className="scope-all">
                           <h3>{S.lay.ticketsHeading}<span>{feature.tickets.length}</span></h3>
                           <ScopeTicketTable groups={groups} onOpenTicket={onOpenTicket} emptyText={S.noFeatureTickets} />

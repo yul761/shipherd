@@ -17,22 +17,21 @@ const noop = () => {};
 const ctx: NameCtx = { features: new Map(), tickets: new Map([["T-1", "one"]]) };
 const bar = { done: 9, agent: 2, you: 2, external: 1, idle: 1 };
 const total: ScopeTurnRow = { kind: "feature", id: 3, name: "F", total: 15, merged: 9, closed: 0, bar, youCount: 2, slowest: "收尾 R/X" };
-const tk: ScopeTurnRow = { kind: "ticket", id: "T-2", name: "工作流 J–N", total: 8, merged: 6, closed: 0, bar: { ...bar, done: 6 }, youCount: 0, slowest: null };
 const youItem: TurnItem = { ticketKey: "T-1", pr: { repo: "r", number: 5, title: "t", url: "u" }, featureId: 3, turn: { owner: "you", kind: "merge", risk: null }, since: 0, others: 0 };
 const cards = { ctx, now: 1000, onFix: noop, onOpen: noop, onGo: noop, onChanged: noop };
-const overview = (o: Partial<Parameters<typeof ScopeOverview>[0]> = {}) => renderToStaticMarkup(createElement(ScopeOverview, { rows: [tk], total, youItems: [youItem], kind: "feature", emptyText: "EMPTY", cards, ...o }));
+const overview = (o: Partial<Parameters<typeof ScopeOverview>[0]> = {}) => renderToStaticMarkup(createElement(ScopeOverview, { hasTickets: true, total, youItems: [youItem], kind: "feature", emptyText: "EMPTY", cards, ...o }));
 
 describe("ScopeOverview", () => {
-  it("shows progress, slowest, you cards and ticket rows", () => {
+  it("shows progress, slowest and you cards; the tickets are listed once, by the ticket table", () => {
     const html = overview();
     expect(html).toContain("15 个里合了 9 个 · 2 件轮到你");
     expect(html).toContain("最慢的是「收尾 R/X」");
     expect(html).toContain('data-testid="turn-card"');
-    expect(html).toContain("6/8 合了");
-    expect(html).toContain("turn-bar");
+    expect(html).not.toContain("scope-row");
+    expect(html).not.toContain("turn-bar");
   });
   it("empty scope shows emptyText and create button, no NaN or bar", () => {
-    const html = overview({ rows: [], total: { ...total, total: 0, merged: 0, closed: 0, youCount: 0, bar: { done: 0, agent: 0, you: 0, external: 0, idle: 0 }, slowest: null }, youItems: [], onCreate: noop });
+    const html = overview({ hasTickets: false, total: { ...total, total: 0, merged: 0, closed: 0, youCount: 0, bar: { done: 0, agent: 0, you: 0, external: 0, idle: 0 }, slowest: null }, youItems: [], onCreate: noop });
     expect(html).toContain("EMPTY");
     expect(html).toContain(`>${S.newTicket}</button>`);
     expect(html).not.toContain("NaN");
@@ -40,32 +39,19 @@ describe("ScopeOverview", () => {
   });
   it("empty scope still shows the cards that are your turn (a coordinator's question before any ticket)", () => {
     const zero = { done: 0, agent: 0, you: 0, external: 0, idle: 0 };
-    const html = overview({ rows: [], total: { ...total, total: 0, merged: 0, closed: 0, youCount: 0, bar: zero, slowest: null }, onCreate: noop });
+    const html = overview({ hasTickets: false, total: { ...total, total: 0, merged: 0, closed: 0, youCount: 0, bar: zero, slowest: null }, onCreate: noop });
     expect(html).toContain("EMPTY");
     expect(html).toContain('class="scope-you"');
     expect(html).toContain('data-testid="turn-card"');
     expect(html).not.toContain("NaN");
-    const none = overview({ rows: [], total: null, onCreate: noop });
+    const none = overview({ hasTickets: false, total: null, onCreate: noop });
     expect(none).toContain('data-testid="turn-card"');
   });
-  it("rows with nothing counted yet are still listed, with no headline count", () => {
+  it("tickets with nothing counted yet: no empty text", () => {
     const zero = { done: 0, agent: 0, you: 0, external: 0, idle: 0 };
-    const html = overview({
-      rows: [{ ...tk, name: "空 ticket", total: 0, merged: 0, closed: 0, bar: zero }],
-      total: { ...total, total: 0, merged: 0, closed: 0, youCount: 0, bar: zero, slowest: null }, youItems: [],
-    });
-    expect(html).toContain("空 ticket");
-    expect(html).toContain("0/0 合了");
+    const html = overview({ total: { ...total, total: 0, merged: 0, closed: 0, youCount: 0, bar: zero, slowest: null }, youItems: [] });
     expect(html).not.toContain("NaN");
     expect(html).not.toContain("EMPTY");
-    expect(html).not.toContain("turn-bar");
-  });
-  it("a feature's ticket rows: a ticket with no PR says so instead of 0/1 merged", () => {
-    const tRow = (id: string, merged: number): ScopeTurnRow => ({ kind: "ticket", id, name: id, total: 1, merged, closed: 0, bar: { ...bar, done: merged }, youCount: 0, slowest: null });
-    const html = overview({ rows: [tRow("K-1", 0), tRow("K-2", 0)], ticketsWithPr: new Set(["K-2"]) });
-    const line = (key: string) => new RegExp(`title="${key}">${key}</button><span class="line muted">([^<]*)</span>`).exec(html)?.[1];
-    expect(line("K-1")).toBe("还没开 PR");
-    expect(line("K-2")).toBe("0/1 合了");
   });
   it("no you items says so", () => {
     expect(overview({ youItems: [] })).toContain("这里没有事轮到你");
@@ -95,7 +81,7 @@ describe("ScopeOverview with the epic's features (blocks, BTL-246)", () => {
     { id: 2, name: "Shipping", description: null, merged: 0, closed: 0, total: 2, rows: [row("A-2"), row("A-3")] },
     { id: null, name: S.lay.notInAFeature, description: null, merged: 0, closed: 0, total: 1, rows: [row("A-4")] },
   ];
-  it("shows one collapsible row per feature in order with merged/total, its tickets in the ticket table, instead of the ticket rows", () => {
+  it("shows one collapsible row per feature in order with merged/total, its tickets in the ticket table", () => {
     const html = overview({ blocks, onOpenTicket: noop });
     expect(html).toContain('class="scope-blocks"');
     expect((html.match(/<details class="scope-block"/g) ?? []).length).toBe(3);
@@ -111,10 +97,8 @@ describe("ScopeOverview with the epic's features (blocks, BTL-246)", () => {
     expect(html).not.toContain("工作流 J–N");
     expect(html).toContain(S.lay.featuresHint);
   });
-  it("keeps the ticket rows when the epic has no features", () => {
-    const html = overview({ blocks: [], onOpenTicket: noop });
-    expect(html).not.toContain("scope-blocks");
-    expect(html).toContain("工作流 J–N");
+  it("adds no list of its own when the epic has no features", () => {
+    expect(overview({ blocks: [blocks[2]!] })).not.toContain("scope-blocks");
   });
 });
 

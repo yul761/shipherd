@@ -167,8 +167,8 @@ test("a feature over a parent directory: tickets' worktrees in its workspace, a 
   await expect(blockRows.nth(1).locator(".ticket-table")).toBeHidden();
   await blockRows.nth(1).locator("summary").click();
   await expect(blockRows.nth(1).locator(".ticket-table button.key")).toHaveText(["DMS-3"]);
-  // 同一页下面的「全部 ticket」也按 feature 分组。
-  await expect(page.locator(".feature-page .scope-all .ticket-table .group-row")).toHaveText([S.lay.groupHeader("Cart", 0, 1), S.lay.groupHeader("Payment", 0, 1), S.lay.groupHeader(S.lay.notInAFeature, 0, 1)]);
+  // 分了 feature 就不在下面再列一遍「全部 ticket」。
+  await expect(page.locator(".feature-page .scope-all")).toHaveCount(0);
   await openTab(page, S.lay.tabControl);
   // 子 session 是 DMS-1 的普通 session：在它的 worktree 里，挂 ticket 记忆和 feature 记忆，没有 shipherd-sessions。
   await expect.poll(fakeLog).toContain(`interactive new ${started.sessionId} mcp=shipherd-memory,shipherd-workspace,shipherd-feature,shipherd-sessions cwd=${feWorktree} adddirs= guide=`);
