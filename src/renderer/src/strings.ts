@@ -204,8 +204,8 @@ const ZH = {
   },
   home: "轮到你",
   allWork: "全部工作",
-  selfGroup: "Shipherd 自己",
-  /** 首页「轮到你」和全部工作页（UI 重做第 2 层）。 */
+  workTree: "工作树",
+  /** 「轮到你」页。 */
   hm: {
     title: (n: number) => `${n} 件事轮到你`,
     titleZero: "没有事轮到你",
@@ -229,11 +229,9 @@ const ZH = {
     ago: (d: string) => `${d}前`,
     reviewAgo: (d: string) => `请你 ${d} 了`,
     reviewNow: "刚刚请你",
-    scopesHeading: "各个 epic",
     scopeLine: (total: number, merged: number, slowest: string | null, closed = 0) =>
       `${total} 个里合了 ${merged} 个${closed > 0 ? `、关了 ${closed} 个` : ""}${slowest === null ? "" : ` · 最慢的是「${slowest}」`}`,
     scopeEmpty: "还没有 ticket",
-    scopeMore: (n: number) => `全部工作里看全部 ${n} 个`,
     whoYou: (n: number) => `你 ${n}`,
     whoAgent: "agent",
     whoCi: "CI",
@@ -244,21 +242,19 @@ const ZH = {
     whoClosed: "关了",
     whoIdle: "没开始",
     running: (n: number) => `进行中 ${n}`,
-    moreHeading: "运行情况",
+    moreHeading: "更多",
     infoNotices: "Shipherd 的其他提醒",
     showAll: (n: number) => `显示全部 ${n} 件`,
     boardFailed: "取不到「轮到你」的数据",
     boardStale: "数据可能不是最新的",
     retry: "重试",
     all: {
-      lede: (features: number, loose: number) => `${features} 个 epic、${loose} 个单独的 ticket。`,
       colName: "名字",
       colWho: "谁该动",
       colNow: "现在怎么样",
       colProgress: "进度",
       empty: "还没有任何工作，先新建一个。",
       unclaimedBtn: (n: number) => (n > 0 ? `未认领 session · ${n}` : "未认领 session"),
-      moreHeading: "栈和待 review",
     },
     dotTitle: { ask: "要你回答或 review", merge: "可以合并", stuck: "卡住了或没人推进", shipherd: "Shipherd 要你点一下", agent: "agent 在处理", external: "在等 CI 或别人", done: "合了", idle: "没开始" } as Record<TurnTone, string>,
   },
@@ -454,9 +450,6 @@ const ZH = {
   fixSessionFor: (ticket: string | null) => (ticket ? `修复 ${ticket}` : "修复"),
   unclaimed: "未认领 session",
   settings: "设置",
-  keepAwake: "防止休眠",
-  keepAwakeOn: "防休眠中",
-  keepAwakeHint: "开着的时候电脑不会因为闲置而睡眠，屏幕也不熄，适合开着盖子让 session 自己跑。合上盖子或退出 Shipherd 时自动关掉。",
   ticketKey: "Ticket 号",
   /** custom：设置里改过的 ticket 号格式（正则）；用默认格式时为 null。 */
   ticketKeyHint: (example: string | null, suggested: "feature" | "all" | null, custom: string | null) =>
@@ -812,7 +805,7 @@ const ZH = {
   showOutsideSessions: "显示 Shipherd 之外开的 session",
   autoResumeAfterRestart: "重启后自动恢复之前在工作的 session",
   autoResumeAfterRestartHelp: "打开后，Shipherd 启动时把上次退出时还开着终端（在工作或在等回复）、由总控管的 session 在后台接着原来的对话恢复回来：有未读消息的最先，然后是有 PR 在等的。每开一个都先看内存够不够，不够就停下，剩下的等有消息来再恢复。你自己点 × 结束的不会恢复。不管开没开，总控给关着的 session 发消息时 Shipherd 都会在后台恢复它。",
-  showOutsideSessionsHelp: "打开后，Shipherd 每 5 分钟看一遍 ~/.claude/projects，把最近 7 天你在 Shipherd 之外开的 Claude Code session 列在 全部工作 → 未认领 session 下，可以认领到 ticket。关着时不去那里找它们。",
+  showOutsideSessionsHelp: "打开后，Shipherd 每 5 分钟看一遍 ~/.claude/projects，把最近 7 天你在 Shipherd 之外开的 Claude Code session 列在「轮到你」页的「未认领 session」里，可以认领到 ticket。关着时不去那里找它们。",
   sessionSettings: "同时开几个 session",
   sessionMemoryReserveMb: "开新 session 后至少留给系统的内存（MB）",
   sessionMemoryReserveMbHelp: "开新 session 前，Shipherd 用现在可用的内存减去一个新 session 的预估占用，剩下的还要不少于这个数才开。留空是自动：物理内存的 10%，最少 512 MB、最多 2048 MB（8 GB 的电脑留 819 MB）。不够时 start_session 和 send_message 会告诉总控还剩多少、要多少。macOS 上按 vm_stat 算可用内存（文件缓存和可清除的内存都算可用），系统内存压力已经是「严重」时也不开。",
@@ -896,7 +889,7 @@ const ZH = {
     autoSwitchHelp: "session 用的模型撞限时，自动换到下一个模型接着做。关掉后只在 session 那一行给你一个按钮。",
     section: "内存与性能",
     memoryMonitor: "记录每个 session 用了多少内存",
-    memoryMonitorHelp: "每分钟读一次进程表，把每个 session 的整棵进程树（claude、MCP、shell、watcher、dev server）和 Shipherd 自己的内存加起来，显示在首页「运行情况」里，并保留 14 天的历史。只读，不动任何进程。",
+    memoryMonitorHelp: "每分钟读一次进程表，把每个 session 的整棵进程树（claude、MCP、shell、watcher、dev server）和 Shipherd 自己的内存加起来，显示在「轮到你」页的「更多」里，并保留 14 天的历史。只读，不动任何进程。",
     backgroundPriority: "降低看不见又停着的 session 的优先级",
     backgroundPriorityHelp: {
       darwin: "你看不见、又停着的 session，它的整棵进程树会被设成后台（taskpolicy -b），切回来或者它开始干活就恢复。正在干活的 session 不降：后台优先级会把编译和测试拖得很慢。钉住的 session 不降。",
@@ -1017,7 +1010,7 @@ const ZH = {
   externalAuditRetention: "审计保留天数",
   externalAuditRetentionHelp: "对外动作记录和外部通知记录保留多少天，1 到 3650，默认 90。更早的记录在启动时和有新记录写入时清掉。",
   externalIntro: "Shipherd 代你在 GitHub 或别的外部服务上留下东西的动作，每种一个开关，默认全关。关着时 Shipherd 不会做，只记一笔“跳过”。每个开关管哪件事，写在用到它的那一组设置里（评论与 CI、栈等）。",
-  /** 栈式 PR（工作流 K）：全部工作页的「栈」区块、设置页「栈」标签、「现在」页的栈提醒。 */
+  /** 栈式 PR（工作流 K）：首页「更多」的「栈」区块、设置页「栈」标签、「现在」页的栈提醒。 */
   sk: {
     title: "栈",
     intro: "Shipherd 管的栈：只有栈底的 PR 给人 review，上面的层先是分支；栈底合并或 trunk 更新时 Shipherd 把整栈 rebase 到新的父层上，冲突交给那一层的 session。",

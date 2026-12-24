@@ -21,10 +21,11 @@ import { onboardingReducer } from "./wizard";
 import type { SettingsSection } from "../../shared/settings-layout";
 import type { Turn } from "../../shared/turn";
 import { createLiveStore, LiveStoreContext, selectAllTickets } from "./live-store";
-import { LiveAllWorkPage, LiveFeatureRoute, LiveHomePage, LiveNewTicketDialog, LiveSidebar, LiveTicketRoute, LiveUnclaimedPage } from "./components/live-pages";
+import { LiveFeatureRoute, LiveHomePage, LiveNewTicketDialog, LiveSidebar, LiveTicketRoute, LiveUnclaimedPage } from "./components/live-pages";
 
 export type Route =
-  | { page: "home" }
+  /** section：从提醒跳来时要展开的那一块（「更多」里的栈）。 */
+  | { page: "home"; section?: "stacks" }
   /** landing：从卡片的「去看看」进来时那张卡片的轮次，TicketPage 按它落到对应的页签（landingTab）。 */
   | { page: "ticket"; key: string; landing?: Turn }
   /**
@@ -34,8 +35,6 @@ export type Route =
   | { page: "feature"; id: number; focusSession?: string | null; landing?: "control"; focusTerm?: string | null; landingSeq?: number }
   /** Shipherd 总控（BTL-190 第 5 点）。 */
   | { page: "shipherd"; focusSession?: string | null }
-  /** 全部工作（UI 重做第 2 层）；section：从提醒跳来时要展开的那一块。 */
-  | { page: "all"; section?: "stacks" }
   | { page: "unclaimed" }
   | { page: "archived" }
   /** section：要看的那个 tab 或高级里的分组（首页的提醒跳来时用 health）。 */
@@ -57,14 +56,13 @@ export function App() {
   const routeRef = useRef(route);
   routeRef.current = route;
   const [showNewFeature, setShowNewFeature] = useState(false);
-  const [keepAwake, setKeepAwake] = useState(false);
   const [showNew, setShowNew] = useState(false);
   const [error, setError] = useState<string | null>(null);
   /** 跳到 ticket 页时要在那里执行的打开请求（执行一次后清空）。 */
   const [pendingOpen, setPendingOpen] = useState<OpenSessionRequest | null>(null);
 
   const [onboarding, dispatchOnboarding] = useReducer(onboardingReducer, null);
-  /** 首页、侧栏、全部工作共用的一份「谁该动」（第 1 层的 turn:board）。 */
+  /** 首页和侧栏共用的一份「谁该动」（第 1 层的 turn:board）。 */
   const turn = useTurnBoard();
   // 换了页面（BTL-298）：主进程作废缓存的视图，作废完重取全局的 store；新页面挂上时自己取一次（后续 4：不再取两遍）。
   // useLayoutEffect：作废的请求要赶在新页面的 useEffect 取数之前发出去。失败（主进程在退出）不提示。
@@ -75,11 +73,6 @@ export function App() {
   }, [page]);
 
   useEffect(() => onError(setError), []);
-  // 防休眠开关：托盘菜单里改了、或者合上盖子自动关掉，主进程都会通知。
-  useEffect(() => {
-    api.keepAwake().then(setKeepAwake, reportError);
-    return api.onKeepAwakeChanged(setKeepAwake);
-  }, []);
   /**
    * 发送反馈（BTL-254）：菜单、设置「关于」、向导失败的步骤都打开这一个对话框。
    * 应用菜单（BTL-253 / 254）：「检查更新…」在主进程查，这里打开设置 › 关于看结果；「发送反馈…」打开反馈对话框。
@@ -168,7 +161,6 @@ export function App() {
     if (lastDots.current && sameDots(lastDots.current, next)) return lastDots.current;
     return (lastDots.current = next);
   }, [turn.board]);
-  const onKeepAwake = useCallback((on: boolean) => void api.setKeepAwake(on).then(setKeepAwake, reportError), []);
   /** 「开修复 session」（首页、ticket 页、feature 页的卡片）：开好了去 feature 页的「总控」看它的终端（修复 session 在那里），失败报到全局错误条。 */
   const fixSeq = useRef(0);
   const openFix = useCallback((featureId: number, stuckSessionId: string) => {
@@ -185,10 +177,7 @@ export function App() {
   return (
     <LiveStoreContext.Provider value={live}>
     <div className="app">
-      <LiveSidebar
-        youCount={turn.board?.counts.you ?? null} dots={dots} route={route} onNavigate={setRoute}
-        keepAwake={keepAwake} onKeepAwake={onKeepAwake}
-      />
+      <LiveSidebar youCount={turn.board?.counts.you ?? null} dots={dots} route={route} onNavigate={setRoute} />
       <main className="main">
         {error && (
           <div className="error-banner">
@@ -208,6 +197,7 @@ export function App() {
           <>
             {route.page === "home" && (
               <LiveHomePage
+                key={route.section ?? ""} focusMore={route.section} onNewTicket={onNewTicket} onNewFeature={onNewFeature}
                 state={turn} firstRun={firstRun}
                 onFix={openFix} onOpen={openTarget} onGo={go} onOpenTicket={openTicketOnly} onChanged={turn.reload}
                 onResumeSetup={onResumeSetup}
@@ -241,17 +231,6 @@ export function App() {
               />
             )}
             {route.page === "shipherd" && <ShipherdPage key={route.focusSession ?? ""} focusSession={route.focusSession} onOpen={openTarget} />}
-            {route.page === "all" && (
-              <LiveAllWorkPage
-                key={route.section ?? ""}
-                board={turn.board}
-                focusMore={route.section}
-                onNewTicket={onNewTicket}
-                onNewFeature={onNewFeature}
-                onGo={go}
-                onOpenTicket={openTicketOnly}
-              />
-            )}
             {route.page === "unclaimed" && <LiveUnclaimedPage />}
             {route.page === "archived" && <ArchivedPage onRestored={showRestored} onFeatureRestored={goFeature} />}
             {route.page === "settings" && <SettingsPage section={route.section} nonce={route.nonce} onRerunWizard={() => dispatchOnboarding({ type: "rerun" })} onOpenShipherd={(id) => setRoute({ page: "shipherd", focusSession: id })} />}

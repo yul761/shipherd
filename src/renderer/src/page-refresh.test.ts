@@ -18,7 +18,7 @@ describe("pageChangedSignal (BTL-298: refresh at once on a page change)", () => 
     expect(pageIdentity({ page: "feature", id: 3, landingSeq: 1 })).toBe(pageIdentity({ page: "feature", id: 3, landingSeq: 2 }));
     expect(pageIdentity({ page: "feature", id: 3 })).not.toBe(pageIdentity({ page: "feature", id: 4 }));
     expect(pageIdentity({ page: "settings", nonce: 1 })).toBe(pageIdentity({ page: "settings", nonce: 2 }));
-    expect(pageIdentity({ page: "home" })).not.toBe(pageIdentity({ page: "all" }));
+    expect(pageIdentity({ page: "home" })).not.toBe(pageIdentity({ page: "shipherd" }));
   });
 });
 

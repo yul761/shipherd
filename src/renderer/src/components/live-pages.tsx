@@ -4,12 +4,10 @@ import type { ComponentProps } from "react";
 import type { FeatureView, TicketView } from "../../../shared/types";
 import { isNoWork } from "../home-view";
 import { selectAllTickets, selectLiveTickets, selectNameCtx, useLive, type LiveState } from "../live-store";
-import { AllWorkPage } from "./AllWorkPage";
 import { FeaturePage } from "./FeaturePage";
 import { HomePage } from "./HomePage";
 import { NewTicketDialog } from "./NewTicketDialog";
 import { Sidebar, type SidebarFeature, type SidebarTicket } from "./Sidebar";
-import { useNow } from "./TicketActivity";
 import { TicketPage } from "./TicketPage";
 import { UnclaimedPage } from "./UnclaimedPage";
 
@@ -27,14 +25,16 @@ export function LiveSidebar(p: Omit<ComponentProps<typeof Sidebar>, "tickets" | 
 
 type HomeProps = ComponentProps<typeof HomePage>;
 
-export function LiveHomePage(p: Omit<HomeProps, "ctx" | "nowView" | "liveTickets" | "noWork">) {
+export function LiveHomePage(p: Omit<HomeProps, "ctx" | "nowView" | "liveTickets" | "noWork" | "features" | "tickets" | "unclaimedCount">) {
   const ctx = useLive(selectNameCtx);
+  const names = useLive(selectNames);
+  const unclaimedCount = useLive((s) => s.unclaimedCount);
   const nowView = useLive((s) => s.nowView);
   const liveTickets = useLive(selectLiveTickets);
   const workCount = useLive((s) => selectAllTickets(s).length + s.features.length);
   const noticeCount = useLive((s) => s.nowView?.notices.length ?? 0);
   const noWork = isNoWork(workCount, p.state.board?.items ?? null, noticeCount);
-  return <HomePage {...p} ctx={ctx} nowView={nowView} liveTickets={liveTickets} noWork={noWork} />;
+  return <HomePage {...p} ctx={ctx} nowView={nowView} liveTickets={liveTickets} noWork={noWork} features={names.features} tickets={names.tickets} unclaimedCount={unclaimedCount} />;
 }
 
 export function LiveTicketRoute({ ticketKey, ...p }: Omit<ComponentProps<typeof TicketPage>, "ticket" | "feature"> & { ticketKey: string }) {
@@ -50,14 +50,6 @@ export function LiveFeatureRoute({ featureId, ...p }: Omit<ComponentProps<typeof
   const ctx = useLive(selectNameCtx);
   if (!feature) return null;
   return <FeaturePage {...p} feature={feature} ctx={ctx} />;
-}
-
-export function LiveAllWorkPage(p: Omit<ComponentProps<typeof AllWorkPage>, "features" | "tickets" | "unclaimedCount" | "now">) {
-  const names = useLive(selectNames);
-  const unclaimedCount = useLive((s) => s.unclaimedCount);
-  // 定时走：这一页不再跟着 App 每次刷新重画（BTL-277）。
-  const now = useNow();
-  return <AllWorkPage {...p} features={names.features} tickets={names.tickets} unclaimedCount={unclaimedCount} now={now} />;
 }
 
 export function LiveUnclaimedPage() {

@@ -20,7 +20,7 @@ describe("routeGone", () => {
   });
 
   it("never sends the user away from a page that has no target", () => {
-    for (const page of ["home", "unclaimed", "archived", "settings", "all", "shipherd"] as const) {
+    for (const page of ["home", "unclaimed", "archived", "settings", "shipherd"] as const) {
       expect(routeGone({ page }, [], [])).toBe(false);
     }
   });
@@ -56,8 +56,8 @@ describe("App wiring: every way into a ticket page checks the ticket is still th
   const app = readFileSync(join(__dirname, "App.tsx"), "utf8");
   const props = [...app.matchAll(/\bon(OpenTicket|Go)(?:=\{|:\s*)([^}\n,]*(?:\([^)]*\)[^}\n,]*)?)/g)].map((m) => `on${m[1]} ${m[2].trim()}`);
   it("finds the page props it checks", () => {
-    expect(props.filter((p) => p.startsWith("onOpenTicket")).length).toBeGreaterThanOrEqual(3);
-    expect(props.filter((p) => p.startsWith("onGo")).length).toBeGreaterThanOrEqual(4);
+    expect(props.filter((p) => p.startsWith("onOpenTicket")).length).toBeGreaterThanOrEqual(2);
+    expect(props.filter((p) => p.startsWith("onGo")).length).toBeGreaterThanOrEqual(3);
   });
   it("no onOpenTicket or onGo goes straight to setRoute", () => {
     expect(props.filter((p) => p.includes("setRoute"))).toEqual([]);

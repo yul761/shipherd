@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { CSP_VIOLATION_LOG_PREFIX, isCspViolationMessage } from "../src/main/csp-log";
 import { S } from "../src/renderer/src/strings";
-import { completeWizard, expect, terminalText, test, newButton, openAllWork, openTicketTab } from "./fixtures";
+import { completeWizard, expect, terminalText, test, newButton, openHome, openTicketTab } from "./fixtures";
 
 /**
  * 设计文档 11 节的主流程（计划 5 任务 9）：真实的主进程、preload、React 界面、node-pty、shipherd-hook（经 shell 执行）、
@@ -74,7 +74,7 @@ test("new ticket → session → hook → handoff → memory → Now page → ba
     await page.getByRole("button", { name: S.home, exact: true }).click();
     await expect(page.locator(".home-top h2")).toHaveText(S.hm.titleZero);
     await expect(page.getByTestId("turn-card")).toHaveCount(0);
-    await openAllWork(page);
+    await openHome(page);
     await page.getByTestId("all-work-row-ticket-E2E-1").locator(".row-name").click();
     await expect(page.getByRole("heading", { name: "E2E-1", exact: true })).toBeVisible();
     // 页签记着上次停在「记录」：回到「终端」。

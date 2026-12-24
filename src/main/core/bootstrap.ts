@@ -314,7 +314,7 @@ const applyLangSetting = (setting: string | null | undefined): void => {
 const windowVisible = (): boolean => H.windowVisible();
 /** e2e 设 SHIPHERD_BACKGROUND_WINDOWS=1：窗口不激活、macOS 上不进 Dock，测试跑起来不把焦点从别的程序抢过来。 */
 const BACKGROUND_WINDOWS = process.env.SHIPHERD_BACKGROUND_WINDOWS === "1";
-/** 防休眠开关（托盘菜单和侧边栏都能开关）；bootstrap 里建好。 */
+/** 防休眠开关（托盘菜单里开关）；bootstrap 里建好。 */
 let keepAwake: KeepAwake | null = null;
 /** 退出开始了（主进程推 quit.begin）：不再发起新任务、终端关掉不算用户关的。 */
 const quitState = { quitting: false };
@@ -2660,13 +2660,10 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
       inboxService.dismissScope({ ticketKey: key });
     },
   });
-  // 防休眠：只在内存里，启动时是关的。状态一变，托盘菜单、提示文字和界面都跟着更新。
+  // 防休眠：只在内存里，启动时是关的。状态一变，托盘菜单和提示文字跟着更新。
   keepAwake = new KeepAwake({
     blocker: powerSaveBlocker,
-    onChange: (on) => {
-      pushTray();
-      safeSend(IPC.appKeepAwakeChanged, on);
-    },
+    onChange: () => pushTray(),
     log: logger,
   });
   /** 「现在」页和「谁该动」看板共用的一份 Shipherd 提醒。 */
@@ -2993,7 +2990,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     views,
     conv,
     devSend: devSender,
-    keepAwake: keepAwakeSwitch,
     mobile: mobileHost,
     update: {
       view: () => updateChecker.view(),

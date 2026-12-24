@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { EXTERNAL_ACTION_SETTINGS } from "../../../shared/external";
 import type { EditableSettings } from "../../../shared/settings";
 import type { PolicyScope } from "../../../shared/policy-scope";
@@ -12,12 +12,18 @@ import { useStateRefetch } from "./useStateRefetch";
 
 const STATE_PILL: Record<string, string> = { branch_only: "none", draft: "pending", ready: "approved", merged: "merged" };
 
-/** 全部工作页「更多」里的「栈」区块（工作流 K）：Shipherd 管的栈，从下到上每一层，最近一次 rebase，和几个按钮。 */
-export function ManagedStacks({ filter, onOpenTicket }: { filter: StacksFilter; onOpenTicket: (key: string) => void }) {
+/** 首页「更多」里的「栈」区块（工作流 K）：Shipherd 管的栈，从下到上每一层，最近一次 rebase，和几个按钮。 */
+export function ManagedStacks({ filter, onOpenTicket, focus = false }: { filter: StacksFilter; onOpenTicket: (key: string) => void; focus?: boolean }) {
   const view = useStateRefetch(`stacks:${filter.featureId ?? ""}`, () => api.stacks(filter));
+  // 从栈提醒跳来：内容到了以后滚到这一块。
+  const section = useRef<HTMLElement>(null);
+  const ready = view !== null;
+  useEffect(() => {
+    if (focus && ready) section.current?.scrollIntoView({ block: "start" });
+  }, [focus, ready]);
   if (!view) return null;
   return (
-    <section className="managed-stacks" data-testid="managed-stacks">
+    <section ref={section} className="managed-stacks" data-testid="managed-stacks">
       <h3>{S.sk.title}</h3>
       <p className="muted">{S.sk.intro}</p>
       {view.updateRefs === false && <p className="muted" data-testid="stacks-no-update-refs">{S.sk.noUpdateRefs}</p>}

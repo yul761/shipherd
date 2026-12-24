@@ -1,4 +1,4 @@
-import { createElement } from "react";
+import { createElement, type ComponentProps } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { FeatureView, NowNotice, NowView, TicketView } from "../../../shared/types";
@@ -9,14 +9,14 @@ import { whoLabel } from "../scope-view";
 import { turnSentence } from "../turn-text";
 import { dotKey, type Dot } from "../sidebar-view";
 import { S } from "../strings";
-import { AllWorkBody, type AllWorkBodyProps } from "./AllWorkPage";
 import { HomeMore } from "./HomeMore";
 import { HomeBody, type HomeBodyProps } from "./HomePage";
 import { Notice, noticeKey } from "./Notice";
 import { Sidebar } from "./Sidebar";
 import { TurnCard } from "./TurnCard";
+import { WorkTable, type WorkTableProps } from "./WorkTable";
 
-// UI 重做第 2 层：侧栏、卡片、首页、全部工作的渲染测试（renderToStaticMarkup，不调 api）。
+// 侧栏、卡片、首页、全部工作表的渲染测试（renderToStaticMarkup，不调 api）。
 
 const ticket = (key: string, o: Partial<TicketView> = {}): TicketView =>
   ({ key, title: `${key} title`, featureId: null, effectiveStatus: "active", status: "active", sessions: [], hiddenSessions: [], waiting: false, ...o }) as TicketView;
@@ -27,24 +27,30 @@ describe("Sidebar", () => {
   const features = [feature(11, [ticket("BTL-11", { featureId: 11 })]), feature(12, [ticket("BTL-12", { featureId: 12 })])];
   const long = "x".repeat(200);
   const tickets = [ticket("BTL-9", { title: long })];
-  const render = (youCount: number | null, dots = new Map<string, Dot>()) =>
+  const render = (youCount: number | null, dots = new Map<string, Dot>(), route: ComponentProps<typeof Sidebar>["route"] = { page: "home" }) =>
     renderToStaticMarkup(createElement(Sidebar, {
-      tickets, features, youCount, dots, route: { page: "home" }, onNavigate: () => {}, keepAwake: false, onKeepAwake: () => {},
+      tickets, features, youCount, dots, route, onNavigate: () => {},
     }));
 
-  it("lists the entries in order and drops the old ones", () => {
+  it("has exactly four entries: your turn, the work tree, the coordinator and settings", () => {
     const html = render(null);
-    const order = [S.home, S.allWork, "Feature 11", "BTL-11", "Feature 12", "BTL-12", "BTL-9", S.shipherdNav, S.selfGroup, S.settings, S.keepAwake];
+    const order = [S.home, S.workTree, "Feature 11", "BTL-11", "Feature 12", "BTL-12", "BTL-9", S.shipherdNav, S.settings];
     let at = -1;
     for (const s of order) {
       const i = html.indexOf(s, at + 1);
       expect(i, s).toBeGreaterThan(at);
       at = i;
     }
-    for (const gone of [S.newTicket, "进度", S.unclaimed, S.archived]) expect(html).not.toContain(gone);
+    for (const gone of [S.newTicket, S.allWork, S.unclaimed, S.archived]) expect(html).not.toContain(gone);
+    expect(html).not.toContain('type="checkbox"');
     // 没有 feature 上面的一层了：每个 feature 直接列在树的第一层。
     expect(html).not.toContain("epic-group");
     expect(html.split('class="feature-group"').length - 1).toBe(2);
+  });
+
+  it("keeps your turn highlighted on the archived and unclaimed pages", () => {
+    for (const page of ["home", "archived", "unclaimed"] as const) expect(render(null, new Map(), { page })).toContain("nav home active");
+    expect(render(null, new Map(), { page: "settings" })).not.toContain("nav home active");
   });
 
   it("shows the your-turn badge only above zero, with the count described for screen readers", () => {
@@ -118,7 +124,7 @@ describe("HomeMore (the old Now page's run-status blocks)", () => {
   });
 });
 
-describe("AllWorkBody", () => {
+describe("WorkTable", () => {
   const scope = (kind: ScopeTurnRow["kind"], id: number | string, o: Partial<ScopeTurnRow> = {}): ScopeTurnRow => ({
     kind, id, name: String(id), total: 4, merged: 1, closed: 0, bar: { done: 1, agent: 1, you: 2, external: 0, idle: 0 }, youCount: 0, slowest: null, ...o,
   });
@@ -127,23 +133,14 @@ describe("AllWorkBody", () => {
     features: [feature(1), feature(2)], tickets: [ticket("BTL-9")], unclaimedCount: 0, now: 1000,
     onNewTicket: () => {}, onNewFeature: () => {}, onGo: () => {}, onOpenTicket: () => {},
   };
-  const render = (o: Partial<AllWorkBodyProps> = {}) => renderToStaticMarkup(createElement(AllWorkBody, { board: null, ...base, ...o }));
+  const render = (o: Partial<WorkTableProps> = {}) => renderToStaticMarkup(createElement(WorkTable, { board: null, ...base, ...o }));
 
-  it("has the create buttons, the two entries and the four columns", () => {
+  it("has the four columns and puts what needs you first", () => {
     const html = render({ board: board([scope("feature", 1, { youCount: 2 }), scope("feature", 2), scope("ticket", "BTL-9", { total: 1, merged: 0, closed: 0 })]) });
-    for (const t of [`+ ${S.newTicket}`, `+ ${S.newFeature}`, S.archived]) expect(html).toContain(t);
-    // 「显示 Shipherd 之外开的 session」默认关：没有未认领入口（BTL-244）。
-    expect(html).not.toContain(S.hm.all.unclaimedBtn(0));
-    expect(render({ showUnclaimed: true, unclaimedCount: 3 })).toContain(S.hm.all.unclaimedBtn(3));
-    // 只有两个新建按钮（ticket、feature）和「已归档」入口（BTL-246 去掉了新建 epic）。
-    const actions = /<div class="actions all-work-actions">((?:(?!<\/div>).)*)<\/div>/.exec(html)![1];
-    expect(actions.split("<button").length - 1).toBe(3);
     for (const c of [S.hm.all.colName, S.hm.all.colWho, S.hm.all.colNow, S.hm.all.colProgress]) expect(html).toContain(`>${c}</th>`);
-    expect(html).toContain(S.hm.all.lede(2, 1));
     expect(html).toContain(S.hm.whoYou(2));
     expect(html).toContain(S.hm.scopeLine(4, 1, null));
     expect(html).toContain('class="turn-bar"');
-    // 轮到你多的在前。
     expect(html.indexOf("Feature 1")).toBeLessThan(html.indexOf("Feature 2"));
   });
 
@@ -154,11 +151,6 @@ describe("AllWorkBody", () => {
     expect(html).toContain('title="BTL-9 BTL-9 title"');
     expect(html).toContain(`<td>${S.turn.done}</td>`);
     expect(html).not.toContain(S.hm.scopeLine(1, 1, null));
-  });
-
-  it("counts unclaimed sessions on the button", () => {
-    expect(S.hm.all.unclaimedBtn(0)).not.toMatch(/\d/);
-    expect(render({ showUnclaimed: true, unclaimedCount: 1 })).toContain(S.hm.all.unclaimedBtn(1));
   });
 
   it("still draws the rows without a board, and a row with no stats shows a dash", () => {
@@ -207,10 +199,9 @@ describe("AllWorkBody", () => {
     });
   });
 
-  it("says so when there is no work, keeping the create buttons", () => {
+  it("says so when there is no work", () => {
     const html = render({ features: [], tickets: [] });
     expect(html).toContain(S.hm.all.empty);
-    expect(html).toContain(`+ ${S.newFeature}`);
     expect(html).not.toContain("<table");
   });
 
@@ -219,11 +210,6 @@ describe("AllWorkBody", () => {
     expect(render({ features: [{ ...feature(1), name: long }] })).toContain(`title="${long}"`);
   });
 
-  it("opens the stacks fold only when a notice sent you here", () => {
-    const fold = (open: boolean) => new RegExp(`aria-expanded="${open}"[^>]*>(?:(?!</button>).)*${S.hm.all.moreHeading}`);
-    expect(render({ focusMore: "stacks" })).toMatch(fold(true));
-    expect(render()).toMatch(fold(false));
-  });
 });
 
 describe("TurnCard", () => {
@@ -308,35 +294,40 @@ describe("HomeBody", () => {
   const nowView: NowView = { notices: [], features: [], shipherd: null, running: 0, memory: [], merges: [], mem: { lines: [], updatedAt: 1 } as unknown as NowView["mem"] };
   const render = (o: Partial<HomeBodyProps> = {}) => renderToStaticMarkup(createElement(HomeBody, {
     board: null, error: null, noWork: false, firstRun: createElement("div", { "data-testid": "first-run" }), ctx, now: 10_000, nowView,
+    features: [], tickets: [], unclaimedCount: 0, onNewTicket: () => {}, onNewFeature: () => {},
     liveTickets: new Set<string>(), onRetry: () => {}, onFix: () => {}, onOpen: () => {}, onGo: () => {}, onOpenTicket: () => {}, onChanged: () => {}, onResumeSetup: () => {}, ...o,
   }));
   const cards = (html: string) => html.split('data-testid="turn-card"').length - 1;
 
-  it("shows the title, lede, cards, the scope table and a folded running list", () => {
-    const html = render({ board: board([you(1), you(2), you(3), busy(1), busy(2)]) });
+  const one = [feature(1)];
+
+  it("shows the title, cards, the create buttons, the whole work table and a folded running list, in that order", () => {
+    const html = render({ board: board([you(1), you(2), you(3), busy(1), busy(2)]), features: one });
     expect(html).toContain(S.hm.title(3));
     expect(html).toContain(S.hm.lede(2, 1, 3));
     expect(cards(html)).toBe(3);
     expect(html).toContain(S.hm.scopeLine(4, 1, null));
-    expect(html).toContain('<div class="turn-bar">');
-    expect(html).toContain(S.hm.whoYou(2));
+    expect(html).toContain('class="turn-bar"');
     expect(html).toContain(S.hm.running(2));
     expect(html).not.toContain("RUN-1");
+    const order = [S.hm.title(3), 'data-testid="turn-card"', `+ ${S.newTicket}`, `+ ${S.newFeature}`, S.archived, "all-work-table", S.hm.running(2), S.hm.moreHeading];
+    const at = order.map((t) => html.indexOf(t));
+    expect(at).toEqual([...at].sort((a, b) => a - b));
+    expect(at[0]).toBeGreaterThan(-1);
   });
 
-  it("with nothing for you still shows the scope table", () => {
-    const html = render({ board: board([busy(1)]) });
-    expect(html).toContain(S.hm.titleZero);
-    expect(cards(html)).toBe(0);
-    expect(html).toContain(S.hm.scopesHeading);
-  });
-
-  it("caps the cards at 20 and the scopes at 8", () => {
-    const html = render({ board: board(Array.from({ length: 25 }, (_, i) => you(i)), Array.from({ length: 12 }, (_, i) => scope(i))) });
+  it("caps the cards at 20 and lists every piece of work", () => {
+    const many = Array.from({ length: 12 }, (_, i) => feature(i));
+    const html = render({ board: board(Array.from({ length: 25 }, (_, i) => you(i))), features: many });
     expect(cards(html)).toBe(20);
     expect(html).toContain(S.hm.showAll(25));
-    expect(html.split('class="home-scope"').length - 1).toBe(8);
-    expect(html).toContain(S.hm.scopeMore(12));
+    expect(html.split('data-testid="all-work-row-feature-').length - 1).toBe(12);
+  });
+
+  it("offers the unclaimed entry only with sessions from outside Shipherd turned on", () => {
+    expect(render({ board: board([]) })).not.toContain(S.hm.all.unclaimedBtn(0));
+    expect(render({ board: board([]), showUnclaimed: true, unclaimedCount: 3 })).toContain(S.hm.all.unclaimedBtn(3));
+    expect(S.hm.all.unclaimedBtn(0)).not.toMatch(/\d/);
   });
 
   it("shows a failure with retry, a stale note, or loading", () => {
@@ -344,6 +335,9 @@ describe("HomeBody", () => {
     expect(failed).toContain(S.hm.boardFailed);
     expect(failed).toContain(S.hm.retry);
     expect(failed).not.toContain(S.hm.titleZero);
+    // 看板读不到时，新建和入口照样能用。
+    expect(failed).toContain(`+ ${S.newFeature}`);
+    expect(failed).toContain(S.archived);
     const stale = render({ board: board([you(1)]), error: "boom" });
     expect(stale).toContain(S.hm.boardStale);
     expect(cards(stale)).toBe(1);
@@ -354,14 +348,21 @@ describe("HomeBody", () => {
     const html = render({ board: board([you(1)]), noWork: true });
     expect(html).toContain('data-testid="first-run"');
     expect(html).not.toContain(S.hm.title(1));
+    expect(html).not.toContain(`>${S.archived}</button>`);
   });
 
-  it("puts a long scope name in a title and keeps run status folded", () => {
-    const long = "y".repeat(200);
-    const html = render({ board: board([], [scope(1, { name: long })]) });
-    expect(html).toContain(`title="${long}"`);
-    expect(html).toContain(S.hm.moreHeading);
-    expect(html).not.toContain("now-mem-card");
-    expect(html).not.toContain(S.liveTitle);
+  it("first run still leads to the archive when something is in it", () => {
+    expect(render({ noWork: true, hasArchived: true })).toContain(`>${S.archived}</button>`);
   });
+
+  it("keeps the more fold shut, and opens it when a stack notice sent you here", () => {
+    const fold = (open: boolean) => new RegExp(`aria-expanded="${open}"[^>]*>(?:(?!</button>).)*${S.hm.moreHeading}`);
+    const shut = render({ board: board([]) });
+    expect(shut).toMatch(fold(false));
+    expect(shut).not.toContain(S.liveTitle);
+    const open = render({ board: board([]), focusMore: "stacks" });
+    expect(open).toMatch(fold(true));
+    expect(open).toContain(S.liveTitle);
+  });
+
 });

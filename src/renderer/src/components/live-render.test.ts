@@ -65,10 +65,10 @@ describe("live store + memo: only what changed re-renders (BTL-277)", () => {
   const dots = new Map();
   const tree = (b: TurnBoard) =>
     createElement(LiveStoreContext.Provider, { value: store },
-      createElement(LiveSidebar, { youCount: 2, dots, route: { page: "home" }, onNavigate: noop, keepAwake: false, onKeepAwake: noop }),
+      createElement(LiveSidebar, { youCount: 2, dots, route: { page: "home" }, onNavigate: noop }),
       createElement(LiveHomePage, {
         state: { board: b, error: null, reload: noop }, firstRun: null,
-        onFix: noop, onOpen: noop, onGo: noop, onOpenTicket: noop, onChanged: noop, onResumeSetup: noop,
+        onFix: noop, onOpen: noop, onNewTicket: noop, onNewFeature: noop, onGo: noop, onOpenTicket: noop, onChanged: noop, onResumeSetup: noop,
       }));
   const count = (name: string) => renders.get(name) ?? 0;
   const total = () => [...renders.values()].reduce((a, b) => a + b, 0);
@@ -114,7 +114,7 @@ describe("live store + memo: only what changed re-renders (BTL-277)", () => {
     const b2 = keepSame(b1, board("换了一个问题？"));
     await act(async () => root.render(tree(b2)));
     expect(count("TurnCard")).toBe(1);
-    expect(count("ScopeRow")).toBe(0);
+    expect(count("WorkRow")).toBe(0);
     expect(count("FeatureGroup")).toBe(0);
     expect(count("TicketButton")).toBe(0);
     expect(container.textContent).toContain("换了一个问题？");

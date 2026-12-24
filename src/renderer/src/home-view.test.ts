@@ -7,7 +7,7 @@ import {
   homeOpenedSignal,
   ticketNowText,
   HOME_CARD_CAP, YOU_KIND_ORDER, barSegments, capCards, cardActions, cardKey, homeLede, homeTitle, isNoWork, locationOf, lookTarget, noticeKey, prUrl,
-  runningRows, scopeLine, scopeRoute, scopeWho, ticketItem, turnTone, visibleScopes, youCards, type NameCtx,
+  runningRows, scopeLine, scopeRoute, scopeWho, ticketItem, turnTone, youCards, type NameCtx,
 } from "./home-view";
 import { formatDuration } from "./components/TicketActivity";
 import { turnSentence } from "./turn-text";
@@ -165,21 +165,6 @@ describe("locationOf", () => {
   });
 });
 
-describe("visibleScopes", () => {
-  it("puts more of your turns first, all-merged last, and caps at 8", () => {
-    const rows = Array.from({ length: 10 }, (_, i) => scope({ id: i, youCount: i % 3 }));
-    rows[0] = scope({ id: 0, youCount: 5, total: 4, merged: 4, closed: 0 });
-    const copy = [...rows];
-    const { shown, hidden } = visibleScopes(rows);
-    expect(shown).toHaveLength(8);
-    expect(hidden).toBe(2);
-    expect(shown[0].youCount).toBe(2);
-    expect(shown.map((r) => r.id)).not.toContain(0);
-    expect(rows).toEqual(copy);
-    for (let i = 1; i < shown.length; i++) expect(shown[i - 1].youCount).toBeGreaterThanOrEqual(shown[i].youCount);
-  });
-});
-
 describe("barSegments", () => {
   it("orders done, agent, you, external, idle and drops empty ones", () => {
     expect(barSegments({ done: 6, agent: 2, you: 1, external: 1, idle: 0 }, 10)).toEqual([
@@ -301,7 +286,7 @@ describe("homeOpenedSignal (layer 1's turn:home-opened contract)", () => {
     // 停在首页时又看到一次 home（turn:changed 重取、StrictMode 再跑一次 effect）都不算再打开。
     expect(sig.observe("home")).toBe(false);
     expect(sig.observe("ticket")).toBe(false);
-    expect(sig.observe("all")).toBe(false);
+    expect(sig.observe("settings")).toBe(false);
     expect(sig.observe("home")).toBe(true);
     expect(sig.observe("home")).toBe(false);
   });

@@ -1,6 +1,6 @@
 import { EXTERNAL_ACTIONS } from "../src/shared/external";
 import { S } from "../src/renderer/src/strings";
-import { completeWizard, expect, openAllWork, openSettingsGroup, test, auditKinds } from "./fixtures";
+import { completeWizard, expect, openHome, openSettingsGroup, test, auditKinds } from "./fixtures";
 
 /**
  * 设置里的「对外动作」十个开关默认全关、改了能存住；全局总控页右栏有折起的「消息」。
@@ -19,7 +19,7 @@ test("outward actions are off by default; Shipherd replies are there", async ({ 
   for (const kind of EXTERNAL_ACTIONS) await expect(block.getByTestId(`external-${kind}`)).not.toBeChecked();
   await block.getByTestId("external-ci_rerun").click();
   await expect(block.getByTestId("external-ci_rerun")).toBeChecked();
-  await openAllWork(page);
+  await openHome(page);
   await openSettingsGroup(page, "external");
   await expect(page.getByTestId("external-ci_rerun")).toBeChecked();
 

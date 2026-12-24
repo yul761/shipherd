@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { ReviewQueueItem } from "../../../shared/assess";
 import { S } from "../strings";
-import { AllWorkBody } from "./AllWorkPage";
+import { HomeBody } from "./HomePage";
 import { ReviewQueueList } from "./ReviewQueue";
 
 const noop = () => {};
@@ -13,7 +13,7 @@ const q = (prId: number, o: Partial<ReviewQueueItem> = {}): ReviewQueueItem => (
 });
 const html = (items: ReviewQueueItem[] | null) => renderToStaticMarkup(createElement(ReviewQueueList, { items, onOpenTicket: noop }));
 
-describe("ReviewQueueList (待 review，全部工作页的「更多」里)", () => {
+describe("ReviewQueueList (待 review，首页的「更多」里)", () => {
   it("one row per PR with repo#number, ticket, risk and readiness badges, missing conditions", () => {
     const h = html([q(51, { ready: true, missing: [] }), q(52)]);
     expect(h).toContain('data-testid="review-queue"');
@@ -39,11 +39,14 @@ describe("ReviewQueueList (待 review，全部工作页的「更多」里)", () 
   });
 });
 
-describe("AllWorkBody more section", () => {
-  const props = { board: null, features: [], tickets: [], unclaimedCount: 0, now: 0, onNewTicket: noop, onNewFeature: noop, onGo: noop, onOpenTicket: noop };
+describe("the home page's more section", () => {
+  const props = {
+    board: null, error: null, noWork: false, firstRun: null, ctx: { features: new Map(), tickets: new Map() }, now: 0, nowView: null, liveTickets: new Set<string>(),
+    features: [], tickets: [], unclaimedCount: 0, onRetry: noop, onFix: noop, onOpen: noop, onGo: noop, onOpenTicket: noop, onChanged: noop, onResumeSetup: noop, onNewTicket: noop, onNewFeature: noop,
+  };
   it("has the review queue next to stacks when opened", () => {
     // focusMore 打开「更多」；静态渲染里队列还没取到数据，只有标题。
-    const h = renderToStaticMarkup(createElement(AllWorkBody, { ...props, focusMore: "stacks" }));
+    const h = renderToStaticMarkup(createElement(HomeBody, { ...props, focusMore: "stacks" }));
     expect(h).toContain('data-testid="review-queue"');
     expect(h).toContain(S.rv.queueTitle);
   });

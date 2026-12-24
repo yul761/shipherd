@@ -554,30 +554,31 @@ export async function terminalText(page: Page): Promise<string> {
   return page.locator(".terminal-wrap:visible .xterm-rows").innerText();
 }
 
-/** 点侧栏「全部工作」，等页面出来（UI 重做第 2 层：新建按钮、已归档、未认领 session 都在这一页上）。 */
-export async function openAllWork(page: Page, T: UiStrings = S): Promise<void> {
-  await page.locator(".sidebar").getByRole("button", { name: T.allWork, exact: true }).click();
-  await expect(page.locator(".all-work").getByRole("heading", { name: T.allWork, exact: true })).toBeVisible();
+/** 点侧栏「轮到你」，等首页出来（新建按钮、已归档、未认领 session、全部工作的表都在这一页上）。 */
+export async function openHome(page: Page, T: UiStrings = S): Promise<void> {
+  await page.locator(".sidebar").getByRole("button", { name: T.home, exact: true }).click();
+  await expect(page.locator(".home-page")).toBeVisible();
 }
 
-/** 先去全部工作页，再返回「+ 新建 ticket / feature」按钮（给 create() 用，或者直接 click）。 */
+/** 先去首页，再返回新建 ticket / feature 按钮（给 create() 用，或者直接 click）；一件工作都没有时是首次使用首页上的那个。 */
 export async function newButton(page: Page, which: "newTicket" | "newFeature", T: UiStrings = S): Promise<Locator> {
-  await openAllWork(page, T);
-  return page.locator(".all-work").getByRole("button", { name: `+ ${T[which]}`, exact: true });
+  await openHome(page, T);
+  return page.locator(".home-page").getByRole("button", { name: `+ ${T[which]}`, exact: true })
+    .or(page.getByTestId(`first-run-new-${which === "newTicket" ? "ticket" : "feature"}`));
 }
 
-/** 去全部工作页，展开下面的「栈和待 review」（原来在进度页上的托管栈和待 review）。 */
-export async function openAllWorkMore(page: Page, T: UiStrings = S): Promise<void> {
-  await openAllWork(page, T);
-  const fold = page.locator(".all-work-more").getByRole("button", { name: T.hm.all.moreHeading });
+/** 去首页，展开下面的「更多」（运行情况、托管栈和待 review）。 */
+export async function openHomeMore(page: Page, T: UiStrings = S): Promise<void> {
+  await openHome(page, T);
+  const fold = page.locator(".home-more-fold > h3 .section-toggle");
   if ((await fold.getAttribute("aria-expanded")) !== "true") await fold.click();
   await expect(fold).toHaveAttribute("aria-expanded", "true");
 }
 
-/** 去全部工作页点「已归档」。 */
+/** 去首页点「已归档」。 */
 export async function openArchived(page: Page, T: UiStrings = S): Promise<void> {
-  await openAllWork(page, T);
-  await page.locator(".all-work").getByRole("button", { name: T.archived, exact: true }).click();
+  await openHome(page, T);
+  await page.locator(".home-page").getByRole("button", { name: T.archived, exact: true }).click();
 }
 
 /** 点 open 打开新建 feature 的对话框，选上一层目录，下面的两个仓库都用。建好后停在新页面上。 */

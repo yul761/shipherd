@@ -73,8 +73,6 @@ input, select { background: var(--bg); border: 1px solid var(--border); border-r
 .sidebar .nav, .sidebar .ticket, .sidebar .new-ticket { text-align: left; border-color: transparent; background: transparent; }
 .sidebar .active { background: var(--bg); border-color: var(--border); }
 .sidebar .ticket-groups { flex: 1; overflow-y: auto; }
-.sidebar .keep-awake { display: flex; align-items: center; gap: 6px; padding: 6px 8px; margin-top: 4px; border-top: 1px solid var(--border); color: var(--muted); font-size: 12px; cursor: pointer; }
-.sidebar .keep-awake.active { color: var(--accent); background: transparent; border-color: var(--border); font-weight: 600; }
 .sidebar h3 { margin: 12px 4px 4px; font-size: 11px; font-weight: 600; color: var(--muted); }
 .sidebar .ticket { display: flex; width: 100%; gap: 6px; align-items: baseline; }
 .sidebar .ticket .title { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -540,11 +538,10 @@ ul.plain > li { margin: 6px 0; overflow-wrap: anywhere; }
 .sidebar .ticket.feature .key { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sidebar .ticket .turn-dot { margin-left: auto; align-self: center; }
 .sidebar .ticket .cnt { flex-shrink: 0; font-size: 11px; font-weight: 600; color: var(--turn-ask); }
-.sidebar h3.nav-group { margin: 10px 4px 2px; }
 
-/* 全部工作（UI 重做第 2 层）：名字单行省略，完整的在 title 里；进度条占满一格。 */
-.all-work-actions { margin: 8px 0 12px; }
-.all-work-actions .spacer { flex: 1; }
+/* 首页的入口和全部工作表：名字单行省略，完整的在 title 里；进度条占满一格。 */
+.home-actions { margin: 8px 0 12px; }
+.home-actions .spacer { flex: 1; }
 .all-work-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
 .all-work-table th { text-align: left; font-weight: 600; font-size: 12px; color: var(--muted); padding: 4px 8px; border-bottom: 1px solid var(--border); }
 .all-work-table td { padding: 6px 8px; border-bottom: 1px solid var(--border); vertical-align: middle; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -556,7 +553,6 @@ ul.plain > li { margin: 6px 0; overflow-wrap: anywhere; }
 .all-work-table .row-name .title { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .all-work-table .row-name { display: flex; gap: 0.4em; max-width: 100%; overflow: hidden; white-space: nowrap; border: none; background: transparent; padding: 0; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .all-work-table .row-name:hover { text-decoration: underline; }
-.all-work-more { margin-top: 20px; }
 
 /* 首页卡片（UI 重做第 2 层）：标签、一句话和位置、按钮一行排开；位置单行省略，窄窗口时按钮换到下一行。 */
 .turn-card { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 12px; min-width: 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); margin-bottom: 8px; }
@@ -576,13 +572,9 @@ ul.plain > li { margin: 6px 0; overflow-wrap: anywhere; }
 .home-top p { margin-top: 0; }
 .home-failed { padding: 12px; border: 1px solid var(--border); border-radius: 8px; }
 .home-cards { margin: 12px 0 20px; }
-.home-scopes, .home-running, .home-more-fold { margin-top: 16px; }
-.home-scope { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.6fr) minmax(80px, 1fr) auto; align-items: center; gap: 12px; padding: 6px 8px; border-bottom: 1px solid var(--border); }
-.home-scope > button.name { background: transparent; border: none; padding: 0; text-align: left; font-weight: 600; cursor: pointer; }
-.home-scope .name, .home-scope .line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.home-work, .home-running, .home-more-fold { margin-top: 16px; }
 .home-run { display: grid; grid-template-columns: 90px auto minmax(0, 1fr) auto; align-items: center; gap: 10px; width: 100%; text-align: left; padding: 4px 8px; background: transparent; border: none; border-radius: 0; }
 .home-run .sentence { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-@media (max-width: 640px) { .home-scope { grid-template-columns: minmax(0, 1fr) 80px; } .home-scope .line, .home-scope .who { display: none; } }
 .ticket-home { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .ticket-home-state { display: flex; align-items: baseline; gap: 8px; margin: 0; }
 .ticket-home h3 { margin: 0 0 4px; font-size: 12px; color: var(--muted); }

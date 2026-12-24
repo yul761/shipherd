@@ -2,7 +2,7 @@ import type { Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { S } from "../src/renderer/src/strings";
-import { completeWizard, expect, type FakeGhFixture, ghCalls, ghReadPr, makeGitRepo, newButton, openAllWorkMore, openSettingsGroup, setGlobalFastWorkflow, type PrViewFixture, terminalText, test, unsupportedGhCalls, openTicketTab } from "./fixtures";
+import { completeWizard, expect, type FakeGhFixture, ghCalls, ghReadPr, makeGitRepo, newButton, openHomeMore, openSettingsGroup, setGlobalFastWorkflow, type PrViewFixture, terminalText, test, unsupportedGhCalls, openTicketTab } from "./fixtures";
 
 const git = (cwd: string, ...a: string[]): string =>
   execFileSync("git", ["-c", "user.name=e2e", "-c", "user.email=e2e@example.com", "-c", "commit.gpgsign=false", ...a], { cwd, encoding: "utf8" }).trim();
@@ -97,7 +97,7 @@ test("when the bottom of a stack merges, the stack is rebased and the next layer
   await expect.poll(() => terminalText(page)).toContain("fake claude ready");
   await enableStacks(page, ["force_push", "pr_open"]);
 
-  await openAllWorkMore(page);
+  await openHomeMore(page);
   const stacks = page.getByTestId("managed-stacks");
   await expect(stacks.getByTestId(`stack-layer-${B1}-state`)).toHaveText(S.sk.state.ready, { timeout: 60_000 });
   await expect(stacks.getByTestId(`stack-layer-${B2}-state`)).toHaveText(S.sk.state.draft);
@@ -117,7 +117,7 @@ test("when the bottom of a stack merges, the stack is rebased and the next layer
   await page.locator(".terminal-wrap:visible .xterm").click();
   await page.keyboard.type("merged?");
   await page.keyboard.press("Enter");
-  await openAllWorkMore(page);
+  await openHomeMore(page);
 
   // E2E-2 rebase 到新的 main 上（只剩自己的一个提交），推上去了。
   await expect.poll(() => git(bare, "rev-parse", `${B2}~1`), { timeout: 60_000 }).toBe(main);

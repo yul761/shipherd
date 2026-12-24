@@ -1,4 +1,4 @@
-// 首页（轮到你）和全部工作页的纯函数（UI 重做第 2 层，spec §5.3）。
+// 首页（轮到你）的纯函数（UI 重做第 2 层，spec §5.3）。
 // 状态由第 1 层的 turn:board 给出，这里只排序、截断、取位置和按钮，不自己算状态，也不拼状态文案。
 import type { NowNotice, NowTarget } from "../../shared/types";
 import { YOU_KIND_RANK, type ScopeTurnRow, type Turn, type TurnBoard, type TurnItem, type YouKind } from "../../shared/turn";
@@ -14,7 +14,6 @@ export { turnTone, type TurnTone } from "./turn-tone";
 /** 「你」这一类的顺序，和第 1 层 mostUrgent 用的是同一份（YOU_KIND_RANK），不另起一套。 */
 export const YOU_KIND_ORDER: readonly YouKind[] = (Object.keys(YOU_KIND_RANK) as YouKind[]).sort((a, b) => YOU_KIND_RANK[a] - YOU_KIND_RANK[b]);
 export const HOME_CARD_CAP = 20;
-export const HOME_SCOPE_CAP = 8;
 
 const youRank = (t: Turn) => (t.owner === "you" ? YOU_KIND_RANK[t.kind] : 99);
 
@@ -156,14 +155,6 @@ export function locationOf(item: TurnItem, ctx: NameCtx, now: number, S: UiStrin
 /** 都结束了：合了的加关掉不做的（BTL-270）。 */
 const allMerged = (r: ScopeTurnRow) => r.total > 0 && r.merged + r.closed === r.total;
 
-/** 首页小表：轮到你多的在前，全合了的排最后，最多 8 行。 */
-export function visibleScopes(rows: ScopeTurnRow[]): { shown: ScopeTurnRow[]; hidden: number } {
-  const sorted = rows.map((r, i) => ({ r, i }))
-    .sort((a, b) => Number(allMerged(a.r)) - Number(allMerged(b.r)) || b.r.youCount - a.r.youCount || a.i - b.i)
-    .map((x) => x.r);
-  return { shown: sorted.slice(0, HOME_SCOPE_CAP), hidden: Math.max(0, sorted.length - HOME_SCOPE_CAP) };
-}
-
 const BAR_ORDER: [keyof ScopeTurnRow["bar"], TurnTone][] = [["done", "done"], ["agent", "agent"], ["you", "ask"], ["external", "external"], ["idle", "idle"]];
 
 export function barSegments(bar: ScopeTurnRow["bar"], total: number): { tone: TurnTone; pct: number }[] {
@@ -198,7 +189,7 @@ export function ticketItem(items: TurnItem[], ticketKey: string): TurnItem | nul
 }
 
 /**
- * 全部工作里一个单独 ticket 的「谁该动」：ticket 自己的轮次（同首页「进行中」、范围页的表格，用 whoLabel 说）；
+ * 首页表里一个单独 ticket 的「谁该动」：ticket 自己的轮次（同首页「进行中」、范围页的表格，用 whoLabel 说）；
  * 不在板上时按它自己的 scope 行是合了还是没开始；什么都不知道为 null（写「—」）。
  */
 export function ticketWhoTurn(items: TurnItem[], scope: ScopeTurnRow | null, ticketKey: string): Turn | null {
@@ -210,7 +201,7 @@ export function ticketWhoTurn(items: TurnItem[], scope: ScopeTurnRow | null, tic
 }
 
 /**
- * 全部工作里一个单独 ticket 的「现在怎么样」：板上有它自己的那一项就写那一项的一句话；
+ * 首页表里一个单独 ticket 的「现在怎么样」：板上有它自己的那一项就写那一项的一句话；
  * 没有（合了、还没开始的不在不带 filter 的板上）就按它自己的 scope 行说「合了」「还没开始」，什么都不知道写「—」。
  * 不写 scope 级的「1 个里合了 1 个」。
  */

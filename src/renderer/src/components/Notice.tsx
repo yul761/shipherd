@@ -58,7 +58,7 @@ export function Notice({ notice: n, now, onOpen, onGo }: { notice: NowNotice; no
       setResult(null);
       const what = a === "flowApply" ? "apply" : a === "flowReject" ? "reject" : a === "flowRetry" ? "retry" : a === "flowAccept" ? "accept" : a === "undo" ? "undo" : "dismiss";
       void api.infoflowAct(n.actionId, what).then((ok) => ok || setResult(S.infoflow.actFailed), reportError);
-    } else if (a === "stacks") onGo({ page: "all", section: "stacks" });
+    } else if (a === "stacks") onGo({ page: "home", section: "stacks" });
     else if (n.kind === "session_limited" || n.kind === "ci_undelivered" || n.kind === "approval") onOpen(n.target);
     else if (n.kind === "stack" && n.target) onOpen(n.target);
   };
