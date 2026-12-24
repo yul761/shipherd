@@ -101,6 +101,19 @@ describe("session guide", () => {
     for (const kind of ["ticket", "coordinator"] as const) expect(sessionGuide("zh", kind)).not.toContain("你是全局总控");
   });
 
+  it("默认流程下两级总控：用户明确说可以合某个 PR 才合，不催（BTL-322）", () => {
+    for (const kind of ["coordinator", "shipherd"] as const) {
+      const zh = sessionGuide("zh", kind);
+      expect(zh, kind).toContain("只有用户明确说可以合某个 PR 时才合");
+      expect(zh, kind).toContain("不催");
+      const en = sessionGuide("en", kind);
+      expect(en, kind).toContain("only when the user explicitly says that a PR can be merged");
+      expect(en, kind).toContain("don't remind");
+    }
+    // ticket session 的默认流程说明在流程段里，不在这里。
+    expect(sessionGuide("zh", "ticket")).not.toContain("只有用户明确说可以合某个 PR 时才合");
+  });
+
   it("有 shipherd-sessions 的 session 都知道做决定前先查大脑账本、约定记进对应的层（BTL-280）", () => {
     for (const lang of ["zh", "en"] as const) {
       for (const kind of ["ticket", "coordinator", "shipherd"] as const) {

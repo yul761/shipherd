@@ -6,7 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { M } from "../src/main/strings";
 import { WF } from "../src/main/workflow/strings";
 import { S } from "../src/renderer/src/strings";
-import { completeWizard, expect, FAKE_GH_ORIGIN, makeGitRepo, openTab, setGlobalFastWorkflow, terminalText, test, unsupportedGhCalls, type Sandbox, newButton, openTicketTab } from "./fixtures";
+import { completeWizard, create, expect, FAKE_GH_ORIGIN, ghCalls, makeGitRepo, openTab, setGlobalFastWorkflow, terminalText, test, unsupportedGhCalls, type Sandbox, newButton, openTicketTab } from "./fixtures";
 
 /** 在当前显示的终端里输入一行并回车。 */
 async function typeLine(page: Page, line: string): Promise<void> {
@@ -37,7 +37,7 @@ function db(s: Sandbox): DatabaseSync {
 const squash = (t: string) => t.replace(/\s+/g, "");
 
 /**
- * 设计文档 2026-11-04（合并总控）：两个 ticket 在同一个仓库里改了同一行 → 默认流程下 DMS-1 的 session 自己合被拦（BTL-320：用户合）
+ * 设计文档 2026-11-04（合并总控）：两个 ticket 在同一个仓库里改了同一行 → 默认流程下 DMS-1 的 session 自己合被拦（BTL-322：等用户或总控来合）
  * → 工作流程设成总控合（「快速」），DMS-1 的 PR CI 绿 → DMS-2 占着合并 → epic 总控合 DMS-1 被 gate 拦下（等 DMS-2）
  * → 「现在」页的“最近合并”有这条 → DMS-2 真的合进 main 后，停着的总控收到“已经合完” → 再合是 rebase 提醒
  * → 不审核的命令不发请求 → Shipherd 不在时立即放行。
@@ -101,14 +101,14 @@ test("merge coordinator: a conflicting merge waits for the holder, is told when 
       })
       .toContain(squash(part));
 
-  // 3. 默认流程下 ticket session 自己合：被拦（合并由用户来），main 没动。
+  // 3. 默认流程下 ticket session 自己合：被拦（等用户或总控来合），main 没动。
   await page.locator(".sidebar .feature-tickets .ticket").filter({ hasText: "DMS-1" }).click();
   await openTicketTab(page, "terminal");
   await page.getByRole("button", { name: `+ ${S.newSession}`, exact: true }).click();
   await expect.poll(() => terminalText(page)).toContain("fake claude ready");
   await typeLine(page, `/fake-run ${merge}`);
   await expect.poll(() => denies().length).toBe(1);
-  expect(denies()[0]).toContain(WF().mergeByUser);
+  expect(denies()[0]).toContain(WF().mergeDefaultWait);
   expect(git(backend, "rev-parse", "main")).toBe(mainBefore);
 
   // 4. 流程改成总控合，DMS-1 开了 PR、CI 绿：epic 总控被叫醒「可以合」（合并前的步骤都过了）。DMS-2 拿着合并占位（本地合并进 main）。
@@ -198,5 +198,86 @@ test("merge coordinator: a conflicting merge waits for the holder, is told when 
     return Date.parse(l.split(" ")[0]);
   };
   expect(at(` gate allow ${merge}`) - at(` fake-run ${merge}`)).toBeLessThan(2000);
+  expect(unsupportedGhCalls(s)).toEqual([]);
+});
+
+/**
+ * BTL-322：什么都不设的默认流程。PR 走到等用户看（CI 绿、bot review 和意见都过了），epic 总控收不到任何催合并的消息；
+ * ticket session 跑 gh pr merge 被拦、提示等用户或总控来合；epic 总控跑 gh pr merge 和本地合并都放行。
+ */
+test("default workflow: nobody is told to merge, a ticket session is stopped, the epic coordinator can merge", async ({ makeSandbox, launch }) => {
+  test.skip(process.platform === "win32", "the fake gh is an sh wrapper, and /fake-run passes Windows paths through Git Bash");
+  test.setTimeout(120_000);
+  const s = makeSandbox({ gh: { branches: {}, prs: {} } });
+  const fakeLog = () => (existsSync(s.fakeLog) ? readFileSync(s.fakeLog, "utf8") : "");
+  const denies = () => fakeLog().split("\n").filter((l) => l.includes(" gate deny "));
+  const prompts = () => [...fakeLog().matchAll(/ prompt (.+)$/gm)].map((m) => JSON.parse(m[1]) as string);
+  const mergeCalls = () => ghCalls(s).filter((a) => a[0] === "pr" && a[1] === "merge");
+  const { page } = await launch(s);
+  await completeWizard(page, s);
+  const shop = join(s.dir, "shop");
+  makeGitRepo(join(shop, "frontend"));
+  makeGitRepo(join(shop, "backend"), FAKE_GH_ORIGIN);
+  await create(page, await newButton(page, "newFeature"), S.featureName, "checkout", shop);
+
+  // 1. 先开总控，后面它该收的都收得到。
+  await openTab(page, S.lay.tabControl);
+  await page.locator(".feature-page").getByRole("button", { name: `+ ${S.newCoordinator}`, exact: true }).click();
+  await expect.poll(() => terminalText(page)).toContain("fake claude ready");
+  await newBackendTicket(page, "DMS-1");
+  const d = db(s);
+  const one = d.prepare("SELECT repo_path, branch, worktree_path FROM ticket_repos WHERE ticket_key = 'DMS-1'").get() as { repo_path: string; branch: string; worktree_path: string };
+  const backend = one.repo_path;
+  writeFileSync(join(one.worktree_path, "README.md"), "DMS-1 was here\n");
+  git(one.worktree_path, "commit", "-q", "-am", "DMS-1 edits the readme");
+
+  // 2. session 标的和 bot 的步骤直接记成做完；开了 PR、CI 绿：流程停在「人工 review」。
+  for (const step of ["implement", "self_review", "bot_review", "address_comments"]) {
+    d.prepare("INSERT OR IGNORE INTO workflow_progress (ticket_key, step, done_at, detail, source) VALUES ('DMS-1', ?, ?, NULL, 'session')").run(step, Date.now());
+  }
+  const url = "https://github.com/acme/app/pull/71";
+  const row = { number: 71, url, state: "OPEN" as const, headRefName: one.branch, createdAt: new Date().toISOString(), mergedAt: null, closedAt: null };
+  s.setGh({
+    branches: { [one.branch]: [row] },
+    prs: {
+      [url]: {
+        ...row, baseRefName: "main", isDraft: false, reviewDecision: "", headRefOid: git(backend, "rev-parse", one.branch), author: { login: "dev" },
+        reviews: [], comments: [], commits: [], statusCheckRollup: [{ __typename: "StatusContext", context: "test", state: "SUCCESS", targetUrl: "" }],
+      },
+    },
+  });
+  await expect.poll(() => (d.prepare("SELECT ci FROM ticket_prs WHERE number = 71").get() as { ci: string } | undefined)?.ci, { timeout: 60_000 }).toBe("passing");
+  await openTicketTab(page, "overview");
+  await expect(page.getByTestId("ticket-workflow").locator('[data-state="current"]')).toHaveAttribute("data-step", "human_review");
+  // 再过几轮轮询（e2e 里 2 秒一轮）：谁都没收到催合并的消息。
+  await page.waitForTimeout(6000);
+  expect(prompts()).toEqual([]);
+  expect((d.prepare("SELECT body FROM session_messages").all() as { body: string }[]).filter((m) => m.body.includes("可以合"))).toEqual([]);
+  d.close();
+
+  // 3. ticket session 合：gh pr merge 被拦，提示等用户或总控，不提设流程。
+  const ghMerge = "gh pr merge 71 -R acme/app --squash";
+  await openTicketTab(page, "terminal");
+  await page.getByRole("button", { name: `+ ${S.newSession}`, exact: true }).click();
+  await expect.poll(() => terminalText(page)).toContain("fake claude ready");
+  await typeLine(page, `/fake-run ${ghMerge}`);
+  await expect.poll(() => denies().length).toBe(1);
+  expect(denies()[0]).toContain(WF().mergeDefaultWait);
+  expect(mergeCalls()).toEqual([]);
+
+  // 4. epic 总控合：gh pr merge 放行。
+  await page.locator(".feature-link").getByRole("button", { name: "checkout", exact: true }).click();
+  await openTab(page, S.lay.tabControl);
+  await expect.poll(() => terminalText(page)).toContain("fake claude ready");
+  await typeLine(page, `/fake-run ${ghMerge}`);
+  await expect.poll(fakeLog).toContain(` gate allow ${ghMerge}\n`);
+  expect(mergeCalls()).toHaveLength(1);
+
+  // 5. 本地合进 main 也放行，真的合进去了。
+  const merge = `git -C ${backend} merge -q ${one.branch}`;
+  await typeLine(page, `/fake-run ${merge}`);
+  await expect.poll(fakeLog).toContain(` gate allow ${merge}\n`);
+  expect(git(backend, "rev-parse", "main")).toBe(git(backend, "rev-parse", one.branch));
+  expect(denies()).toHaveLength(1);
   expect(unsupportedGhCalls(s)).toEqual([]);
 });

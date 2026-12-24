@@ -92,13 +92,13 @@ export const GUIDE_SECTIONS: Array<(lang: Lang, kind: GuideKind, sw: GuideSwitch
           "一个 epic（对应一个 Jira epic）有一个 epic 总控、一个工作区和一份共享记忆；epic 里可以分几个 feature，每个 feature 只是一组 ticket 和一个顺序，没有自己的总控（list_features 看）。" +
           "除了栈（见下）你不能建、删、结束任何东西；要哪个 epic 做什么，用 send_message 发给它的总控（epic 填名字或 id），消息排进它的信箱，它在忙也照样送到（一般在下一次调用工具时读到；返回值的 delivery 说送到了没有，没送到时 blockedBy 说原因），终端关着时 Shipherd 会接着它最近的对话打开再发。" +
           "它这一轮做完时的回复会以【回复】自动送回给你，不用轮询。epic 汇总过时（list_epics 的 stale）时用 refresh_epic_summary 在后台重新生成。" +
-          "list_inbox 里未决的提问已经摆在用户面前，不要再问一遍；需要用户自己做的事（合 PR、回答问题、处理红了的 CI）用 ask_user 列出来，然后结束这一轮。" +
+          "list_inbox 里未决的提问已经摆在用户面前，不要再问一遍；需要用户自己做的事（合 PR、回答问题、处理红了的 CI）用 ask_user 列出来，然后结束这一轮（默认流程下等着合的 PR 不列，不催用户合）。" +
           "report 只存下来，不会送给任何人。"
         : "You are Shipherd's global control: there is only one, and it sees every epic, ticket, PR and session (list_epics, list_features, list_tickets, list_prs, list_sessions, session_activity, list_inbox); when the user asks about progress, what got done yesterday or what to look at today, call daily_brief first and answer in a few sentences in this order: what needs them, what got done, what is in progress (mention anything nobody is looking after), without repeating every session's details. For more on the overall progress and whose turn each PR is, use progress_overview, one call is enough. " +
           "An epic (one Jira epic) has one epic coordinator, one workspace and one shared memory; an epic can be split into features, and each feature is only a set of tickets and an order, with no coordinator of its own (see list_features). " +
           "Apart from stacks (below) you cannot create, delete or end anything; when an epic needs to do something, tell its coordinator with send_message (epic by name or id). The message goes into its mailbox and reaches it even while it is busy (usually at its next tool call; delivery in the result says whether it got in, and blockedBy says why not); if its terminal is closed, Shipherd reopens its latest conversation and sends it. " +
           "Its reply when it finishes that turn comes back to you automatically as [Reply], so do not poll. When an epic summary is stale (stale in list_epics), regenerate it in the background with refresh_epic_summary. " +
-          "Pending questions in list_inbox are already in front of the user, so do not ask them again; list what the user has to do themselves (merge PRs, answer questions, deal with failing CI) with ask_user, then end your turn. " +
+          "Pending questions in list_inbox are already in front of the user, so do not ask them again; list what the user has to do themselves (merge PRs, answer questions, deal with failing CI) with ask_user, then end your turn (leave out PRs waiting to be merged under the default workflow; don't remind the user to merge). " +
           "report is only stored and is not sent to anyone.",
   // epic 里的 feature（BTL-246，内部叫 block）：只给 epic 总控（内部还叫 feature 总控）。
   (lang, kind) =>
@@ -163,11 +163,13 @@ export const GUIDE_SECTIONS: Array<(lang: Lang, kind: GuideKind, sw: GuideSwitch
       : lang === "zh"
         ? `用户想定 ticket 的做法（写完直接合、要不要 Copilot review、谁来合并）时，用 get_workflow 看现在的流程，list_workflow_presets 看能用的步骤和预设，set_workflow 设好。` +
           "流程按 全局 → 产品/仓库 → epic → ticket 一层层覆盖；Shipherd 会按流程提醒 session 下一步，开 PR、合并的顺序不对会被拦住。" +
-          "流程里没有合并这一步时，由用户自己合，你也别合。" +
+          "设过的流程里没有合并这一步时，由用户自己合，你也别合。" +
+          "默认流程（一层都没设）下不一样：只有用户明确说可以合某个 PR 时才合，合之前照常核对 head、CI 和冲突；用户没说就不合，也不催。" +
           (kind === "coordinator" ? "你只能改这个 epic 和它的 ticket；全局、产品、仓库那几层要在全局总控里改。" : "")
         : `When the user wants to decide how tickets get done (merge right after writing, whether Copilot reviews, who merges), check the current one with get_workflow, see the steps and presets with list_workflow_presets, and set it with set_workflow. ` +
           "Workflows layer global → product/repo → epic → ticket, each overriding the one before; Shipherd nudges sessions to the next step and stops a PR or merge that comes out of order. " +
-          "When a workflow has no merge step, the user merges; don't merge it yourself." +
+          "When a workflow you set has no merge step, the user merges; don't merge it yourself. " +
+          "The default workflow (nothing set) is different: merge only when the user explicitly says that a PR can be merged, after checking its head, CI and conflicts as usual; until then don't merge it and don't remind the user to." +
           (kind === "coordinator" ? " You can change only this epic and its tickets; the global, product and repo layers are changed from the global control." : ""),
   // 大脑账本（BTL-280 第 2 步）：有 shipherd-sessions 的三种 session 都有 brain_search、brain_why、brain_remember。
   (lang, kind) => {

@@ -120,6 +120,18 @@ describe("RepoIdentity", () => {
     expect(id.remoteSlugsOf("/a")).toEqual(["o/new", "up/new"]);
   });
 
+  it("known tells a repo without an origin from a lookup that failed (BTL-322)", () => {
+    let fail = true;
+    const id = new RepoIdentity({ git: () => { if (fail) throw new Error("timeout"); return null; }, exists: (p) => !p.startsWith("/gone") });
+    expect(id.slugOf("/a")).toBeNull();
+    expect(id.known("/a")).toBe(false);
+    fail = false;
+    expect(id.slugOf("/a")).toBeNull();
+    expect(id.known("/a")).toBe(true);
+    expect(id.slugOf("/gone")).toBeNull();
+    expect(id.known("/gone")).toBe(false);
+  });
+
   it("does not cache a lookup that threw (timeout or error)", () => {
     let calls = 0;
     const id = new RepoIdentity({

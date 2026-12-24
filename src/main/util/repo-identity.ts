@@ -89,6 +89,11 @@ export class RepoIdentity {
     return s === null ? null : this.canonical(s);
   }
 
+  /** 这个路径查出过结果没有（包括「确定没有 origin」）：slugOf 给 null 时，false 说明是这次没查出来。 */
+  known(path: string): boolean {
+    return this.cache.has(path);
+  }
+
   /** origin remote 原样的 slug（不换成改名后的）。 */
   rawSlugOf(path: string): string | null {
     return this.remoteSlug(path, this.cache, this.git);

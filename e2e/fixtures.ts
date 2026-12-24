@@ -479,7 +479,7 @@ export { expect };
 
 /**
  * 设置 › 工作流程：全局一层设成「快速」预设（写完 → 开 PR → CI 绿 → 总控合并，没有自审）。
- * 什么都不设时是默认流程（BTL-320），由用户合；要总控合、或不要求自审的测试先调这个。
+ * 什么都不设时是默认流程（BTL-320、BTL-322）：总控能合，但 Shipherd 不叫它合；要总控收到「可以合」、或不要求自审的测试先调这个。
  */
 export async function setGlobalFastWorkflow(page: Page): Promise<void> {
   await openSettingsTab(page, "workflow");

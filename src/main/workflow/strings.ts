@@ -70,6 +70,9 @@ const ZH = {
   prDraft: "这个工作流程要先开 draft：加上 --draft 再开。",
   mergeByUser: "别合并：这个 ticket 的工作流程定了由用户自己合。停下等用户。",
   mergeNotCoordinator: "别合并：这个 ticket 的工作流程由总控来合。做完了就停下，等总控。",
+  mergeDefaultWait: "别合并：默认流程下合并归总控或用户。做完了就停下，等用户或总控来合。",
+  mergeNotCurrent: "别合并：你不是这个 epic 的现任总控，用户现在用的是另一个总控。要合由现任总控或用户来合。",
+  mergeWorkflowMissed: "先别合并：这个 ticket 可能设过工作流程，但 Shipherd 没用上（读不出来，或者设在它的另一个仓库、仓库的别的名字上），定不了该谁来合。过一会儿再试；还是不行就告诉用户，给这个 ticket 或 epic 单独设一份，或者由用户自己合。",
   mergePending: (ids: WorkflowStepId[]) => `还不能合：工作流程里合并之前还有${ZH.list(ids)}没做完。`,
   // 工具
   stepDone: (step: WorkflowStepId, next: WorkflowStepId | null) => (next ? `记下了：「${ZH_STEPS[step]}」做完了。下一步是「${ZH_STEPS[next]}」。` : `记下了：「${ZH_STEPS[step]}」做完了，流程走完了。`),
@@ -110,6 +113,7 @@ const ZH = {
   guideCurrent: (step: WorkflowStepId | null) => (step ? `现在是「${ZH_STEPS[step]}」。` : "流程已经走完了。"),
   guideTool: "写代码、自我 review、处理意见、再请 review 这几步做完后调 workflow_step_done（step 写步骤名）；别的步骤 Shipherd 自己会判断。",
   noMergeStep: "没有合并这一步：由用户自己合，session 和总控都别合。",
+  noMergeStepDefault: "合并不归你：做完了就停下，等用户或总控来合。",
   // 总控工具
   ctlOff: "工作流程没开（Shipherd 版本太旧）。",
   ctlBadScope: (ref: string) => `认不出 ${ref}：scope 写 global、product:<名字>、repo:<owner/repo>、epic:<名字> 或 ticket:<号>。`,
@@ -122,7 +126,7 @@ const ZH = {
   ctlCleared: (scope: string) => `${scope} 的工作流程清掉了，改用上一层的（都没有就按默认流程）。`,
   ctlUnchanged: "和现在的一样，没改。",
   uiBadScope: "认不出这一层。",
-  ctlPresetsNote: "steps 可以直接用这里的 id，也可以写成 { id, note, draft, bot, maxRounds, mergeBy }。merge 不写 mergeBy 是总控来合；流程里没有 merge 就是用户自己合。",
+  ctlPresetsNote: "steps 可以直接用这里的 id，也可以写成 { id, note, draft, bot, maxRounds, mergeBy }。merge 不写 mergeBy 是总控来合；设过的流程里没有 merge 就是用户自己合；默认流程（一层都没设）下，用户说可以合了总控就能合。",
   stepHelp: {
     implement: "写代码（session 标）",
     self_review: "自我 review（用了 review 类 skill 自动算，或 session 标）",
@@ -185,6 +189,9 @@ const EN: WorkflowStrings = {
   prDraft: "This workflow opens a draft first: add --draft.",
   mergeByUser: "Don't merge: this ticket's workflow leaves the merge to the user. Stop and wait.",
   mergeNotCoordinator: "Don't merge: in this ticket's workflow the coordinator merges. Stop when you're done and wait.",
+  mergeDefaultWait: "Don't merge: under the default workflow only the coordinator or the user merges. Stop when you're done and wait for the user or the coordinator to merge.",
+  mergeNotCurrent: "Don't merge: you aren't this epic's current coordinator; the user is now using another one. The current coordinator or the user merges.",
+  mergeWorkflowMissed: "Don't merge yet: a workflow may be set for this ticket, but Shipherd isn't using it (it can't be read, or it is set on another of its repos or under another name of the repo), so it isn't clear who merges. Try again in a moment; if that doesn't help, tell the user to set one for this ticket or epic, or to merge it themselves.",
   mergePending: (ids) => `Can't merge yet: the workflow still has ${EN.list(ids)} before the merge.`,
   stepDone: (step, next) => (next ? `Noted: "${EN_STEPS[step]}" is done. Next is "${EN_STEPS[next]}".` : `Noted: "${EN_STEPS[step]}" is done, and the workflow is complete.`),
   stepNotInWorkflow: (step) => `This ticket's workflow has no "${EN_STEPS[step]}" step.`,
@@ -224,6 +231,7 @@ const EN: WorkflowStrings = {
   guideCurrent: (step) => (step ? `The current step is "${EN_STEPS[step]}".` : "The workflow is complete."),
   guideTool: "After implement, self-review, address comments or review again, call workflow_step_done (step is the step name); Shipherd tells the other steps from the facts.",
   noMergeStep: "There's no merge step: the user merges. Neither the session nor the coordinator merges.",
+  noMergeStepDefault: "Merging isn't your job: stop when you're done and wait for the user or the coordinator to merge.",
   ctlOff: "Workflows aren't available (this Shipherd is too old).",
   ctlBadScope: (ref) => `Can't read ${ref}: scope is global, product:<name>, repo:<owner/repo>, epic:<name> or ticket:<key>.`,
   ctlNoProduct: (ref, names) => `No product named ${ref}. Products: ${names || "(none)"}`,
@@ -235,7 +243,7 @@ const EN: WorkflowStrings = {
   ctlCleared: (scope) => `The workflow for ${scope} is cleared; the layer above applies (or the default workflow if none is set).`,
   ctlUnchanged: "Same as now; nothing changed.",
   uiBadScope: "That layer isn't recognized.",
-  ctlPresetsNote: "steps can use these ids directly, or objects { id, note, draft, bot, maxRounds, mergeBy }. A merge without mergeBy is done by the coordinator; a workflow without merge leaves it to the user.",
+  ctlPresetsNote: "steps can use these ids directly, or objects { id, note, draft, bot, maxRounds, mergeBy }. A merge without mergeBy is done by the coordinator; a workflow you set without merge leaves it to the user; under the default workflow (nothing set) the coordinator can merge once the user says so.",
   stepHelp: {
     implement: "write the code (the session marks it)",
     self_review: "self-review (counts when a review skill runs, or the session marks it)",
