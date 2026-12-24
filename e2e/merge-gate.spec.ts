@@ -246,27 +246,35 @@ test("default workflow: nobody is told to merge, a ticket session is stopped, th
       },
     },
   });
+  // 开 ticket session：它收到流程提醒、停下来，Shipherd 就马上重查这个 ticket 的 PR。只等轮询的话，轮询可能在假 PR 写好之前先查过一次，
+  // 没开 session 的分支半小时后才再查。
+  await openTicketTab(page, "terminal");
+  await page.getByRole("button", { name: `+ ${S.newSession}`, exact: true }).click();
+  await expect.poll(() => terminalText(page)).toContain("fake claude ready");
   await expect.poll(() => (d.prepare("SELECT ci FROM ticket_prs WHERE number = 71").get() as { ci: string } | undefined)?.ci, { timeout: 60_000 }).toBe("passing");
   await openTicketTab(page, "overview");
   const strip = page.getByTestId("ticket-workflow");
   await expect(strip.locator('[data-state="current"]')).toHaveAttribute("data-step", "bot_review");
   await expect.poll(() => (d.prepare("SELECT status FROM workflow_bot_requests WHERE ticket_key = 'DMS-1'").get() as { status: string } | undefined)?.status).toBe("asked_session");
-  // session 请不动，写明原因跳过（记进库的样子和 workflow_step_done 一样）：流程停在「人工 review」，条上写着原因。
-  d.prepare("INSERT INTO workflow_progress (ticket_key, step, done_at, detail, source) VALUES ('DMS-1', 'bot_review', ?, 'no Copilot on this repo', 'session')").run(Date.now());
+  // session 收到「自己去请」的提醒，请不动，用 workflow_step_done 写明原因跳过：流程停在「人工 review」，条上写着原因。
+  await expect.poll(() => prompts().some((p) => p.includes(WF().botSkipHint)), { timeout: 30_000 }).toBe(true);
+  await openTicketTab(page, "terminal");
+  await typeLine(page, `/fake-mcp workflow_step_done ${JSON.stringify({ step: "bot_review", note: "no Copilot on this repo" })}`);
+  await openTicketTab(page, "overview");
   await expect(strip.locator('[data-state="current"]')).toHaveAttribute("data-step", "human_review", { timeout: 20_000 });
   await expect(strip.locator('[data-step="bot_review"]')).toHaveAttribute("data-state", "skipped");
   await expect(strip.getByTestId("workflow-skipped")).toContainText("no Copilot on this repo");
   // 再过几轮轮询（e2e 里 2 秒一轮）：谁都没收到催合并的消息。
   await page.waitForTimeout(6000);
-  expect(prompts()).toEqual([]);
+  expect(prompts().filter((p) => p.includes("可以合"))).toEqual([]);
   expect((d.prepare("SELECT body FROM session_messages").all() as { body: string }[]).filter((m) => m.body.includes("可以合"))).toEqual([]);
+  const coordinator = d.prepare("SELECT id FROM sessions WHERE coordinator = 1").get() as { id: string };
+  expect(d.prepare("SELECT body FROM session_messages WHERE to_session = ?").all(coordinator.id)).toEqual([]);
   d.close();
 
   // 3. ticket session 合：gh pr merge 被拦，提示等用户或总控，不提设流程。
   const ghMerge = "gh pr merge 71 -R acme/app --squash";
   await openTicketTab(page, "terminal");
-  await page.getByRole("button", { name: `+ ${S.newSession}`, exact: true }).click();
-  await expect.poll(() => terminalText(page)).toContain("fake claude ready");
   await typeLine(page, `/fake-run ${ghMerge}`);
   await expect.poll(() => denies().length).toBe(1);
   expect(denies()[0]).toContain(WF().mergeDefaultWait);
