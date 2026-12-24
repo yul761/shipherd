@@ -48,7 +48,9 @@ describe("reviewer launch arguments (BTL-325)", () => {
   });
 
   it("does not deny a folder the repository itself is in", () => {
-    expect(reviewArgs({ denyRead: ["/w"], cwd: "/w/repo" }).join(" ")).not.toContain("Read(//w/**)");
+    const denies = (cwd: string) => reviewArgs({ denyRead: [join("/w")], cwd }).includes("Read(//w/**)");
+    expect(denies(join("/w", "repo"))).toBe(false);
+    expect(denies(join("/other", "repo"))).toBe(true);
   });
 });
 
