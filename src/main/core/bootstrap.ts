@@ -88,7 +88,6 @@ import { MobileHost } from "../mobile/mobile-host";
 import { spawnMobileWorker } from "../mobile/mobile-worker-host";
 import { mobileUiEnabled } from "../../shared/mobile-flag";
 import { buildMobileState, openQuestions } from "../mobile/mobile-state";
-import { sendWebhook } from "../notify/webhook";
 import { auditCutoff } from "../external/retention";
 import { captureCommandHandoff, stopFromEnvelope } from "../handoff/capture";
 import { handoffCommandPath, handoffCommandUsable } from "../handoff/command";
@@ -142,12 +141,10 @@ import { stageEventFromHook } from "../hooks/stage-hook";
 import { InboxRepo } from "../db/inbox-repo";
 import { PrStagesService } from "../prwatch/pr-stages-service";
 import { InboxService } from "../inbox/inbox-service";
-import { AutoChoicesRepo, NotificationLogRepo, PermissionProfileRepo } from "../db/interrupts-repo";
+import { AutoChoicesRepo, PermissionProfileRepo } from "../db/interrupts-repo";
 import { ChoiceService } from "../interrupts/choices";
 import { InterruptsFacade } from "../interrupts/facade";
 import { prSignal } from "../notify/claims";
-import { Notifier } from "../notify/notifier";
-import { WebhookStore } from "../notify/webhook-store";
 import { PermissionProfileService } from "../permissions/profile-service";
 import { registerIpc } from "../ipc/register";
 import { prWatchListHandler } from "../ipc/prwatch-handlers";
@@ -668,13 +665,11 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     },
   );
   const usageRepo = new UsageRepo(db);
-  // 外部通知（ws-j 设计 7）和手机桥（BTL-302）：后面建好；之前为 null，手机开关关着时它不起线程，notify / changed 什么都不做。
-  let notifier: Notifier | null = null;
+  // 手机桥（BTL-302）：后面建好；之前为 null，手机开关关着时它不起线程，notify / changed 什么都不做。
   let mobileHost: MobileHost | null = null;
-  // 高风险 / 就绪的 PR（G）：按 head 去重后推。
+  // 就绪的 PR（G）：按 head 去重后推给手机。
   const signal = prSignal({
     db, now: Date.now, log: logger,
-    emit: (event, ref) => notifier?.emit(event, ref),
     mergeable: () => mobileHost?.notify("mergeable"),
   });
   /** 某个 session（取 head）最近一轮的上下文大小：计划 16 的自动换新看它。 */
@@ -1250,27 +1245,17 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     }
     featureFollowup(featureId, handoffId, sessionId);
   };
-  // 外部通知（ws-j 设计 7）：开关是对外动作 push_notification，默认关；地址加密存，只有 notify/webhook.ts 发。
   // 加密存储（BTL-310）：主进程给的数据密钥；旧版 safeStorage 写的密文先请主进程一次解开放进内存。
   const secretBox = new KeyedSecretBox(H.init.secretKeyB64);
   await secretBox
     .warm(new SecretsRepo(db).values(), async (cipherB64) => H.call("secrets.decryptLegacy", { cipherB64 }))
     .catch((e: unknown) => logger("secrets: decrypting the older safeStorage values failed", e));
-  const webhookStore = new WebhookStore({ secrets: new SecretsRepo(db), box: secretBox, now: Date.now, log: logger });
-  const notificationLog = new NotificationLogRepo(db);
-  // 两张审计表的启动收尾：按保留期各清理一次（之后有新记录写入时也会清理）。
+  // 对外动作审计的启动收尾：按保留期清理一次（之后有新记录写入时也会清理）。
   try {
-    const cutoff = auditCutoff(Date.now(), auditRetentionDays(settings));
-    externalAudit.prune(cutoff);
-    notificationLog.prune(cutoff);
+    externalAudit.prune(auditCutoff(Date.now(), auditRetentionDays(settings)));
   } catch (e) {
     logger("audit housekeeping at startup failed", e);
   }
-  notifier = new Notifier({
-    actions: externalActions, log: notificationLog, webhook: webhookStore, post: (r) => sendWebhook(r),
-    setting: (k) => settings.get(k), now: Date.now, cutoff: (now) => auditCutoff(now, auditRetentionDays(settings)),
-    changed: notify, logError: logger,
-  });
   // 选择（ws-j 设计 3）：session 自己做的选择存着等你事后看。
   const choices = new ChoiceService({
     choices: new AutoChoicesRepo(db), now: Date.now,
@@ -1699,8 +1684,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     // 换新输入的 /handoff 和接着做的话也会触发 UserPromptSubmit：那不是用户在终端里回答。
     refreshing: (id) => refresher.isRefreshing(id),
     choices,
-    onAsked: (q) => {
-      notifier?.emit("decision_needed", { ticketKey: q.ticketKey });
+    onAsked: () => {
       mobileHost?.notify("ask");
     },
     notify,
@@ -2132,9 +2116,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
       void assessment.observe(rows, pr).catch((e: unknown) => logger("assess: observing a PR failed", e));
       for (const key of new Set(rows.map((r) => r.ticketKey))) workflowSoon(key);
       return commentLoop.observe(rows, pr, where);
-    },
-    onHumanComment: (ticketKey, prNumber, count) => {
-      for (let i = 0; i < count; i++) notifier?.emit("review_comment", { ticketKey, prNumber });
     },
     notify,
     // 每轮之后再递一遍：session 停着但当时用户在打字、有草稿的，安静下来之后在这里递出去。
@@ -3253,7 +3234,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     clearInterval(backstopTimer);
     if (stacksTimer) clearInterval(stacksTimer);
     availability.dispose();
-    notifier?.dispose();
     clearTimeout(renameScan);
     clearInterval(renameVerify);
     if (hookDiscoveryTimer) clearTimeout(hookDiscoveryTimer);

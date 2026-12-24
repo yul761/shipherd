@@ -5,7 +5,7 @@ import { memDb } from "../test-utils";
 import { FLOW_DAILY_ASKS } from "../../shared/infoflow";
 import { MAIN_STRINGS } from "../strings";
 import {
-  auditRetentionDays, isLoopbackHost, checkBranchTemplateFits, normalizeBranchTemplate, normalizeFlag, normalizeSetting, normalizeTicketPattern, parseTime,
+  auditRetentionDays, checkBranchTemplateFits, normalizeBranchTemplate, normalizeFlag, normalizeSetting, normalizeTicketPattern, parseTime,
   parseWorkingDays, idleCloseMinutes, sessionAdmission, refreshThreshold, scheduleConfig, SettingError,
   flowDailyAsks, hibernateEndWatchersOn, hibernateMinutes, hibernateOn, memoryPressureFreePercent, memoryPressureOn, sharedMcpOn,
 } from "./settings-values";
@@ -58,11 +58,6 @@ describe("audit retention (BTL-243: the outward-action audit keeps it)", () => {
   });
 
 
-  it("treats only this machine as loopback (webhooks may use http there)", () => {
-    expect(isLoopbackHost("[::1]")).toBe(true);
-    expect(isLoopbackHost("LOCALHOST")).toBe(true);
-    expect(isLoopbackHost("localhost.evil.com")).toBe(false);
-  });
 });
 
 describe("general settings (design 9, 12)", () => {

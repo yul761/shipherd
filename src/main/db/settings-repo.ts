@@ -84,7 +84,6 @@ export const SETTING_DEFAULTS = {
   externalForcePush: "0",
   externalCiRerun: "0",
   externalIssuePost: "0",
-  externalPushNotification: "0",
   /** BTL-273：工作流程里 Shipherd 替 session 请 Copilot / Codex review。关着时提醒 session 自己请。 */
   externalPrReviewRequest: "0",
   /** 后台任务（工作流 L）什么时候跑：anytime（随时，默认）、idle（只在空闲时）、hours（只在 bgHours 里）、idle_or_hours。 */
@@ -102,14 +101,6 @@ export const SETTING_DEFAULTS = {
   /** 工作流 J：session 说明里加「没特别理由就选推荐项，用 report(kind: choice) 记下」：1 开 0 关。 */
   /** 工作流 J：选择题按用户设的默认答案自动答：1 开 0 关。 */
   /** 工作流 J：session 说明里加「缺信息先自己查（ticket、代码、记忆、总控），查不到再问」：1 开 0 关。 */
-  /** 工作流 J：外部通知的格式：json（聊天工具的 webhook）或 ntfy。开关是 externalPushNotification。 */
-  notifyFormat: "json",
-  /** 工作流 J：推哪些事件，逗号分隔。 */
-  notifyEvents: "decision_needed,pr_high_risk,pr_ready,review_comment",
-  /** 工作流 J：通知里带上 ticket 号和 PR 号：1 开 0 关（默认只有事件种类和数量）。 */
-  notifyDetails: "0",
-  /** 工作流 J：安静时段 HH:MM-HH:MM（本地时间，可以跨午夜）；空 = 没有。这段时间里的事件不推。 */
-  notifyQuietHours: "",
   /** 4.0（BTL-244）：显示 Shipherd 之外开的 session（未认领）。默认关：关着时完全不扫描 ~/.claude/projects 去发现它们。 */
   showOutsideSessions: "0",
   /** BTL-253：每天最多一次经你的 gh 查 GitHub 上有没有新版本，有就在顶部提示（只提示，不下载）。只读，默认开（「新行为默认关」的例外）。 */

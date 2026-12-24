@@ -1,5 +1,5 @@
 import type {
-  AutoChoice, AutoChoiceSource, NotificationLogEntry, NotifyEvent, NotifyStatus, ProfileRule, ProfileSource, ProfileStatus,
+  AutoChoice, AutoChoiceSource, ProfileRule, ProfileSource, ProfileStatus,
 } from "../../shared/interrupts";
 import type { Db } from "./database";
 
@@ -100,37 +100,5 @@ export class AutoChoicesRepo {
     const st = this.db.prepare(`UPDATE auto_choices SET reviewed_at = ? WHERE id = ? AND reviewed_at IS NULL`);
     for (const id of ids) n += Number(st.run(at, id).changes);
     return n;
-  }
-}
-
-interface LogRow {
-  id: number;
-  ts: number;
-  event: NotifyEvent;
-  count: number;
-  status: NotifyStatus;
-  host: string | null;
-  payload: string | null;
-  error: string | null;
-}
-
-/** 外部通知的记录（ws-j 设计 7）：每次决定发、不发都记。 */
-export class NotificationLogRepo {
-  constructor(private readonly db: Db) {}
-
-  insert(e: Omit<NotificationLogEntry, "id">): number {
-    return Number(
-      this.db
-        .prepare(`INSERT INTO notification_log (ts, event, count, status, host, payload, error) VALUES (?, ?, ?, ?, ?, ?, ?)`)
-        .run(e.ts, e.event, e.count, e.status, e.host, e.payload?.slice(0, 2000) ?? null, e.error?.slice(0, 500) ?? null).lastInsertRowid,
-    );
-  }
-
-  recent(limit = 100): NotificationLogEntry[] {
-    return this.db.prepare(`SELECT * FROM notification_log ORDER BY ts DESC, id DESC LIMIT ?`).all(limit) as unknown as LogRow[];
-  }
-
-  prune(before: number): number {
-    return Number(this.db.prepare(`DELETE FROM notification_log WHERE ts < ?`).run(before).changes);
   }
 }

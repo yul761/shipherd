@@ -6,7 +6,6 @@ import vm from "node:vm";
 import type { EditableSettingKey } from "../../shared/settings";
 import { SETTING_DEFAULTS, type SettingsRepo } from "../db/settings-repo";
 import { M } from "../strings";
-import { NOTIFY_EVENTS } from "../../shared/interrupts";
 
 export class SettingError extends Error {
   readonly code = "invalid_setting";
@@ -30,40 +29,11 @@ export function parseWorkingDays(v: string): Set<number> {
   return new Set(v.split(/[\s,]+/).filter((t) => /^[0-6]$/.test(t)).map(Number));
 }
 
-/** 删掉了的事件（BTL-315 的 intake_decision、cost_breaker）：老设置、导出的配置里还有，忽略。 */
-const RETIRED_NOTIFY_EVENTS: readonly string[] = ["intake_decision", "cost_breaker"];
-
-/** 外部通知的事件（ws-j）：逗号分隔，去重，按固定顺序；空 = 一个都不推。 */
-export function normalizeNotifyEvents(value: string): string {
-  const parts = value.split(",").map((p) => p.trim()).filter((p) => p && !RETIRED_NOTIFY_EVENTS.includes(p));
-  if (parts.some((p) => !(NOTIFY_EVENTS as readonly string[]).includes(p))) throw new SettingError(M().interrupts.notifyEvents);
-  return NOTIFY_EVENTS.filter((e) => parts.includes(e)).join(",");
-}
-
-/** 安静时段（ws-j）：HH:MM-HH:MM，可以跨午夜；空 = 没有。开始和结束一样也不算（不会全天安静）。 */
-export function normalizeQuietHours(value: string): string {
-  const t = value.trim();
-  if (!t) return "";
-  const m = /^(\S+)\s*-\s*(\S+)$/.exec(t);
-  const a = m ? parseTime(m[1]!) : null;
-  const b = m ? parseTime(m[2]!) : null;
-  if (!a || !b || (a.h === b.h && a.m === b.m)) throw new SettingError(M().interrupts.quietHours);
-  const f = (x: { h: number; m: number }) => `${String(x.h).padStart(2, "0")}:${String(x.m).padStart(2, "0")}`;
-  return `${f(a)}-${f(b)}`;
-}
-
 /** 开关类设置：只接受 0 / 1。 */
 export function normalizeFlag(value: string): string {
   const t = value.trim();
   if (t !== "0" && t !== "1") throw new SettingError(M().flagValue);
   return t;
-}
-
-const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
-
-/** URL.hostname 是不是本机（webhook 只有发往本机时可以用 http）。 */
-export function isLoopbackHost(hostname: string): boolean {
-  return LOOPBACK_HOSTS.has(hostname.toLowerCase());
 }
 
 function branchNameBad(name: string): boolean {

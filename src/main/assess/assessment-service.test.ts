@@ -85,14 +85,6 @@ describe("AssessmentService", () => {
     await s.service.assess(s.pr.id);
     expect(s.assess.readiness(s.pr.id)!.missing.map((m) => [m.key, m.state])).toEqual([["comments", "unknown"], ["description", "unknown"]]);
   });
-  it("pr_risk_high fires once when the level becomes high", async () => {
-    const s = setup();
-    s.files.splice(0, 1, { path: "db/migrations/001.sql", added: 3, deleted: 0, binary: false });
-    await s.service.observe([s.pr], s.status);
-    await s.service.assess(s.pr.id);
-    expect(s.assess.risk(s.pr.id)!.level).toBe("high");
-    expect(s.events.filter((e) => e.kind === "pr_risk_high")).toEqual([{ kind: "pr_risk_high", key: `${s.pr.id}:${SHA}` }]);
-  });
   it("closed PRs keep their last result", async () => {
     const s = setup();
     await s.service.observe([s.pr], s.status);

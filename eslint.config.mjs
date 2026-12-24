@@ -5,10 +5,10 @@ import { MAIN_THREAD_FILES, MAIN_THREAD_IGNORES, plugin as shipherdPlugin, readA
 /**
  * Shipherd 自己不往外发网络请求（BTL-243 拿掉了个人 LLM API 和 PrivacyGateway）。
  * 所有源码都不能用浏览器 / Node 的网络 API，也不能 import 网络模块、HTTP 客户端、LLM SDK 或 Electron 的 net。没有目录例外，
- * 只有四个文件各放开一小块（见 ALLOWANCES）。src/main/egress-lint.test.ts 用一段违规代码验证这些规则真的生效。
+ * 只有三个文件各放开一小块（见 ALLOWANCES）。src/main/egress-lint.test.ts 用一段违规代码验证这些规则真的生效。
  */
 const EGRESS_MESSAGE =
-  "Shipherd 不往外发网络请求（BTL-243）。出口只有两个：src/main/notify/webhook.ts（对外动作 push_notification）和 src/main/mobile/relay-link.ts（手机桥，BTL-302）。";
+  "Shipherd 不往外发网络请求（BTL-243）。出口只有一个：src/main/mobile/relay-link.ts（手机桥，BTL-302）。";
 const NETWORK_BUILTINS = ["http", "https", "http2", "net", "tls", "dgram", "dns"];
 /** 能绕过静态检查去拿到任意模块的入口，同样禁止。 */
 const LOADER_BUILTINS = ["module"];
@@ -165,10 +165,8 @@ function allowing(rules, { http = [], electron = [], globals = [] }) {
   };
 }
 
-/** 唯一的三处放行。每一处为什么需要见文件头的注释；改这里要同时改 egress-lint.test.ts。 */
+/** 唯一的几处放行。每一处为什么需要见文件头的注释；改这里要同时改 egress-lint.test.ts。 */
 const ALLOWANCES = [
-  // 对外动作 push_notification 的 webhook：Electron 的 net.fetch（单元测试里退回全局 fetch）。开关默认关，每次都记审计。
-  { files: ["src/main/notify/webhook.ts"], allow: { electron: ["net"], globals: ["fetch"] } },
   // 手机桥连中转（BTL-302）：全局 WebSocket 和 fetch。开关默认关；关着时这个文件不加载（只在手机桥的 worker 里跑），每次往外发都记审计。
   { files: ["src/main/mobile/relay-link.ts"], allow: { globals: ["WebSocket", "fetch"] } },
   // 共享 MCP 在 127.0.0.1 上的监听：只收本机 claude 的请求，不往外发。

@@ -11,5 +11,5 @@ export const PINNED_SETTINGS: ReadonlySet<SettingKey> = new Set<SettingKey>([
   "hibernateEnabled", "hibernateYouMinutes", "hibernateCiMinutes", "hibernateReviewMinutes", "hibernateIdleMinutes", "hibernateEndWatchers",
   "memoryPressureEnabled", "memoryPressureFreePercent", "sharedMcp",
   "routingAutoSwitch", "bgWindow", "bgHours", "bgIdleMinutes", "bgYield", "bgKinds", "reviewRequestScope", "permissionProfiles",
-  "externalPushNotification", "notifyFormat", "notifyEvents", "notifyDetails", "notifyQuietHours", "auditRetentionDays",
+  "auditRetentionDays",
 ]);

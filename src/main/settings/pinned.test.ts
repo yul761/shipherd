@@ -25,7 +25,7 @@ describe("PINNED_SETTINGS", () => {
     expect(EDITABLE_SETTINGS.filter((k) => PINNED_SETTINGS.has(k))).toEqual([]);
   });
 
-  it("keeps every outward-action switch except push notifications editable", () => {
-    for (const [kind, key] of Object.entries(EXTERNAL_ACTION_SETTINGS)) expect(PINNED_SETTINGS.has(key), kind).toBe(kind === "push_notification");
+  it("keeps every outward-action switch editable", () => {
+    for (const [kind, key] of Object.entries(EXTERNAL_ACTION_SETTINGS)) expect(PINNED_SETTINGS.has(key), kind).toBe(false);
   });
 });

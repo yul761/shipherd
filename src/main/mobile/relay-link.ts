@@ -1,4 +1,4 @@
-// 手机桥和中转之间的网络（BTL-302）：Shipherd 里除了 notify/webhook.ts 之外唯一往外发东西的文件（eslint 的 ALLOWANCES 只放开这里的
+// 手机桥和中转之间的网络（BTL-302）：Shipherd 里唯一往外发东西的文件（eslint 的 ALLOWANCES 只放开这里的
 // 全局 WebSocket 和 fetch）。只在手机桥的 worker 线程里跑；开关关着时这个文件不会被加载。
 // 规则见 docs/mobile/protocol.md 第 6–8 节：连接、hello、心跳、按关连接的 code 退避重连；HTTP 请求有超时、不跟随重定向、不带 cookie。
 import {

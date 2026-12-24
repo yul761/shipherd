@@ -63,7 +63,7 @@ describe("sqlTables against what SQLite opens (BTL-298)", () => {
     db.close();
     expect(missed).toEqual([]);
     // 真的对过一大批（读的、写的都有），不是全被跳过了。
-    expect(checked).toBeGreaterThan(450);
+    expect(checked).toBeGreaterThan(420);
     expect(writes).toBeGreaterThan(200);
   });
 });

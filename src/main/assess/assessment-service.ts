@@ -31,7 +31,7 @@ export interface AssessmentDeps {
   waitingOnGate(pr: TicketPr): boolean;
   /** 改动文件（worktree 里算，不行就走 GitHub compare）；拿不到为 null。 */
   files(pr: TicketPr): Promise<DiffFile[] | null>;
-  /** PR 刚变成可以合并 / 高风险：通知用（claims 按 head 去重）。 */
+  /** PR 刚变成可以合并：手机通知用（claims 按 head 去重）。 */
   signal(n: PrNotify): void;
   lang(): Lang;
   changed(): void;
@@ -175,9 +175,6 @@ export class AssessmentService {
       };
       const r2 = this.d.repo.setRisk(pr.id, pr.headSha, { level: risk.level, reasons: risk.reasons }, inputs, RISK_RULES_VERSION, now);
       changed ||= r2.changed;
-      if (r2.changed && risk.level === "high" && r2.before !== "high" && !pr.isDraft && pr.headSha) {
-        this.d.signal({ kind: "pr_risk_high", pr: { id: pr.id, ticketKey: pr.ticketKey, slug: pr.slug, number: pr.number, headSha: pr.headSha } });
-      }
     }
     if (changed) this.d.changed();
   }

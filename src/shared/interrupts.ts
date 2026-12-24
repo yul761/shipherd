@@ -56,32 +56,6 @@ export interface AutoChoice {
   reviewedAt: number | null;
 }
 
-export const NOTIFY_EVENTS = ["decision_needed", "pr_high_risk", "pr_ready", "review_comment"] as const;
-export type NotifyEvent = (typeof NOTIFY_EVENTS)[number];
-export const NOTIFY_FORMATS = ["json", "ntfy"] as const;
-export type NotifyFormat = (typeof NOTIFY_FORMATS)[number];
-export const NOTIFY_STATUSES = ["sent", "failed", "quiet", "filtered"] as const;
-export type NotifyStatus = (typeof NOTIFY_STATUSES)[number];
-
-export interface NotificationLogEntry {
-  id: number;
-  ts: number;
-  event: NotifyEvent;
-  count: number;
-  status: NotifyStatus;
-  host: string | null;
-  payload: string | null;
-  error: string | null;
-}
-
-/** webhook 地址的状态：界面只看得到 host，完整地址保存后不回渲染进程。 */
-export interface WebhookState {
-  saved: boolean;
-  host: string | null;
-  unreadable: boolean;
-  encryptionAvailable: boolean;
-}
-
 /** 「权限档案」和「替你做的选择」两处界面要的数据。 */
 export interface InterruptsState {
   profiles: ProfileRule[];

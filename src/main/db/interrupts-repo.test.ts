@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { memDb } from "../test-utils";
-import { AutoChoicesRepo, NotificationLogRepo, PermissionProfileRepo } from "./interrupts-repo";
+import { AutoChoicesRepo, PermissionProfileRepo } from "./interrupts-repo";
 
 describe("PermissionProfileRepo", () => {
   it("stores one decision per repository and rule, and returns confirmed rules for several repositories", () => {
@@ -32,16 +32,5 @@ describe("AutoChoicesRepo", () => {
     expect(r.unreviewed()).toBe(1);
     expect(r.review(null, 6)).toBe(1);
     expect(r.unreviewed()).toBe(0);
-  });
-});
-
-describe("NotificationLogRepo", () => {
-  it("keeps the newest first and prunes old rows", () => {
-    const r = new NotificationLogRepo(memDb());
-    r.insert({ ts: 1, event: "decision_needed", count: 2, status: "sent", host: "ntfy.example", payload: "Shipherd: 2", error: null });
-    r.insert({ ts: 5, event: "pr_ready", count: 1, status: "quiet", host: null, payload: null, error: null });
-    expect(r.recent().map((e) => e.event)).toEqual(["pr_ready", "decision_needed"]);
-    expect(r.prune(3)).toBe(1);
-    expect(r.recent()).toHaveLength(1);
   });
 });

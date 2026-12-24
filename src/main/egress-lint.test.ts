@@ -35,9 +35,8 @@ describe("egress lint rule (BTL-243: Shipherd sends nothing out on its own)", ()
     }
   }, 60_000);
 
-  it("gives the four allowed files only what each one needs", async () => {
-    // webhook.ts：Electron net（第 3 行）和全局 fetch（第 7 行）；relay-link.ts：全局 fetch（第 7 行）；loopback-http.ts、loopback-recorder.ts：都没有。
-    expect(new Set((await egressMessages("src/main/notify/webhook.ts")).map((m) => m.line))).toEqual(new Set([1, 2, 4, 5, 8, 9]));
+  it("gives the three allowed files only what each one needs", async () => {
+    // relay-link.ts：全局 fetch（第 7 行）；loopback-http.ts、loopback-recorder.ts：都没有。
     expect(new Set((await egressMessages("src/main/mobile/relay-link.ts")).map((m) => m.line))).toEqual(new Set([1, 2, 3, 4, 5, 8, 9]));
     for (const file of ["memory-mcp/loopback-http.ts", "src/main/testing/loopback-recorder.ts"]) {
       expect(new Set((await egressMessages(file)).map((m) => m.line)), file).toEqual(new Set([1, 2, 3, 4, 5, 7, 8, 9]));
@@ -130,10 +129,9 @@ async function egressCount(source: string, filePath: string): Promise<number> {
 
 describe("egress lint rule: every form", () => {
   for (const [name, source] of Object.entries(FORMS)) {
-    it(`${name}: flagged in src/main, src/main/gateway and the four allowed files`, async () => {
-      for (const file of ["src/main/brief/probe.ts", "src/main/gateway/probe.ts", "src/main/notify/webhook.ts", "src/main/mobile/relay-link.ts", "memory-mcp/loopback-http.ts", "src/main/testing/loopback-recorder.ts"]) {
-        // webhook.ts 唯一放行的就是 electron 的具名 net；relay-link.ts 唯一放行的是全局 WebSocket（和裸 fetch，FORMS 里没有）。
-        if (name === "electron net" && file.endsWith("webhook.ts")) continue;
+    it(`${name}: flagged in src/main, src/main/gateway and the three allowed files`, async () => {
+      for (const file of ["src/main/brief/probe.ts", "src/main/gateway/probe.ts", "src/main/mobile/relay-link.ts", "memory-mcp/loopback-http.ts", "src/main/testing/loopback-recorder.ts"]) {
+        // relay-link.ts 唯一放行的是全局 WebSocket（和裸 fetch，FORMS 里没有）。
         if (name === "WebSocket" && file.endsWith("relay-link.ts")) continue;
         expect(await egressCount(source, file), file).toBeGreaterThan(0);
       }
@@ -167,24 +165,9 @@ describe("egress lint rule: every source extension", () => {
   }
 });
 
-/** BTL-243：只有四个文件各有一小块放行，别的写法照样被拦。 */
+/** BTL-243：只有三个文件各有一小块放行，别的写法照样被拦。 */
 describe("egress lint rule: the per-file allowances stay narrow", () => {
   const lint = (source: string, file: string) => egressCount(source, file);
-
-  it("webhook.ts may use Electron net and the global fetch, nothing else", async () => {
-    const file = "src/main/notify/webhook.ts";
-    expect(await lint('import { net } from "electron";\nexport const f = (u: string) => (net?.fetch ? net.fetch(u) : fetch(u));', file)).toBe(0);
-    expect(await lint('import { dialog } from "electron";\nexport default dialog;', file)).toBe(0);
-    for (const bad of [
-      'import { session } from "electron"; export default session;',
-      'import { autoUpdater } from "electron"; export default autoUpdater;',
-      'import electron from "electron"; export default electron.net;',
-      'import { createServer } from "node:http"; export default createServer;',
-      'import https from "node:https"; export default https;',
-      'export const x = new WebSocket("wss://x");',
-      'navigator.sendBeacon("https://x");',
-    ]) expect(await lint(bad, file), bad).toBeGreaterThan(0);
-  }, 60_000);
 
   it("relay-link.ts (the phone bridge, BTL-302) may use the global WebSocket and fetch, nothing else", async () => {
     const file = "src/main/mobile/relay-link.ts";
@@ -239,7 +222,7 @@ describe("egress lint rule: the per-file allowances stay narrow", () => {
   }, 60_000);
 
   it("other files get none of it, and only tests may import the recorder", async () => {
-    for (const file of ["src/main/notify/notifier.ts", "memory-mcp/hub.ts", "src/main/testing/fake-secret-box.ts"]) {
+    for (const file of ["src/main/notify/claims.ts", "memory-mcp/hub.ts", "src/main/testing/fake-secret-box.ts"]) {
       expect(await lint('import { createServer } from "node:http"; export default createServer;', file), file).toBeGreaterThan(0);
       expect(await lint('import { net } from "electron"; export default net;', file), file).toBeGreaterThan(0);
     }
@@ -253,8 +236,8 @@ describe("egress lint rule: the per-file allowances stay narrow", () => {
       'export * from "../testing/loopback-recorder";',
       'import { fakeSecretBox } from "../testing/fake-secret-box"; export default fakeSecretBox;',
     ]) {
-      expect(await lint(source, "src/main/notify/notifier.ts"), source).toBeGreaterThan(0);
-      expect(await lint(source, "src/main/notify/notifier.test.ts"), source).toBe(0);
+      expect(await lint(source, "src/main/notify/claims.ts"), source).toBeGreaterThan(0);
+      expect(await lint(source, "src/main/notify/claims.test.ts"), source).toBe(0);
     }
     // testing/ 里的其他文件也不能把记录器转出去给生产代码用。
     for (const source of [
@@ -278,12 +261,12 @@ describe("StateCore is reachable only through its two entry points (plan 4 R1)",
   }
 
   it("flags statecore-mcp everywhere else, in every import form", async () => {
-    for (const file of ["src/main/brief/x.ts", "src/main/memory/memory-service.ts", "src/renderer/src/x.tsx", "hook/x.ts", "memory-mcp/clean-env.ts", "memory-mcp/loopback-http.ts", "src/main/brief/x.test.ts", "src/main/notify/webhook.ts"]) {
+    for (const file of ["src/main/brief/x.ts", "src/main/memory/memory-service.ts", "src/renderer/src/x.tsx", "hook/x.ts", "memory-mcp/clean-env.ts", "memory-mcp/loopback-http.ts", "src/main/brief/x.test.ts", "src/main/notify/claims.ts"]) {
       expect((await statecoreMessages(file)).length, file).toBeGreaterThan(0);
     }
     expect((await statecoreMessages("src/main/brief/x.ts", 'import "statecore-mcp";\n')).length).toBeGreaterThan(0);
     expect((await statecoreMessages("src/main/brief/x.ts", 'export const m = import("statecore-mcp/lib");\n')).length).toBeGreaterThan(0);
-    for (const file of ["src/main/brief/x.ts", "src/main/notify/webhook.ts", "src/main/memory/statecore.ts"]) {
+    for (const file of ["src/main/brief/x.ts", "src/main/notify/claims.ts", "src/main/memory/statecore.ts"]) {
       for (const text of [
         'export const m = import("statecore-mcp/lib");\n',
         'const m = require("statecore-mcp");\n',
@@ -304,7 +287,7 @@ describe("StateCore is reachable only through its two entry points (plan 4 R1)",
       'const n = "statecore-mcp/lib";\nexport const m = require(n);\n',
       'export const m = require(`statecore-mcp`);\n',
     ]) {
-      expect((await statecoreMessages("src/main/notify/webhook.ts", text)).length, text).toBeGreaterThan(0);
+      expect((await statecoreMessages("src/main/notify/claims.ts", text)).length, text).toBeGreaterThan(0);
     }
     for (const text of ['export const m = import(`statecore-mcp/lib`);\n', 'export const m = require(`statecore-mcp`);\n']) {
       const messages = await statecoreMessages("src/main/brief/x.ts", text);
@@ -331,7 +314,7 @@ describe("no eval or Function constructor anywhere (plan 3 residual)", () => {
   for (const [name, code] of Object.entries(FORMS)) {
     it(`${name}: flagged in main, renderer, hook and MCP code`, async () => {
       const eslint = new ESLint({ cwd: root });
-      for (const file of ["src/main/brief/x.ts", "src/main/notify/webhook.ts", "src/renderer/src/x.tsx", "hook/x.ts", "memory-mcp/loopback-http.ts"]) {
+      for (const file of ["src/main/brief/x.ts", "src/main/notify/claims.ts", "src/renderer/src/x.tsx", "hook/x.ts", "memory-mcp/loopback-http.ts"]) {
         const [r] = await eslint.lintText(code, { filePath: file });
         expect(r.messages.filter((m) => RULES.includes(m.ruleId ?? "")).length, `${name} ${file}`).toBeGreaterThan(0);
       }

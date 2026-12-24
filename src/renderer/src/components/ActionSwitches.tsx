@@ -5,7 +5,7 @@ import { S } from "../strings";
 import { useSettingsForm } from "./useSettingsForm";
 import { useStateRefetch } from "./useStateRefetch";
 
-/** issue_post 和栈总览合成一个开关（下面）；push_notification 定死为关。 */
+/** issue_post 和栈总览合成一个开关（下面）。 */
 const GITHUB_ACTIONS = [
   "comment_reply", "comment_resolve", "pr_review_request", "ci_rerun",
   "branch_push", "force_push", "pr_open", "pr_title_edit", "pr_description_edit", "pr_label",
