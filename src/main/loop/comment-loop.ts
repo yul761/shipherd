@@ -12,7 +12,7 @@ import type { AttributionMode, LoopPolicy } from "../../shared/loop-policy";
 import { M, type CommentTag } from "../strings";
 import { answeredByAuthor, candidates, classifyCommentByRule, type Candidate } from "./comment-rules";
 import { COMMENT_MODEL_BATCH, type CommentModelItem, type CommentVerdicts } from "./comment-model";
-import { commentView } from "../db/comment-items-repo";
+import { COMMENT_BODY_MAX, commentView } from "../db/comment-items-repo";
 
 /**
  * 评论闭环（工作流 I，设计补充第 2 节）：PrWatcher 读完一个开着的 PR 调 observe；拉 review thread、分类、按归属策略排队，
@@ -97,8 +97,9 @@ const mayEndWithoutPush = (i: CommentItem): boolean => i.category === "question"
 
 type Where = { cwd: string; slug: string | null };
 
-/** 「发给 agent」一键送出的：等你看的和该送还没送的。 */
+/** 「发给 agent」一键送出的：等你看的和该送还没送的。仓库外的人写的不算，要你在那一条上点（BTL-324）。 */
 const SENDABLE: readonly CommentItem["state"][] = ["review", "pending"];
+const bulkSendable = (i: CommentItem): boolean => SENDABLE.includes(i.state) && !i.outsider;
 
 /** 送进 session 时标在作者后面的：在提问、要拿主意、没分出来；要改的和 push 两次没改到的不标。 */
 const tagOf = (i: CommentItem): CommentTag | null => {
@@ -156,9 +157,9 @@ export class CommentLoop {
       this.d.log(`comment loop: reading the review threads of ${url} failed`);
       return;
     }
-    const { threads, botIds } = read;
+    const { threads, authors } = read;
     this.lastSig.set(url, sig);
-    const cands = candidates({ author: pr.author, reviews: pr.reviews, comments: pr.comments, botIds }, threads);
+    const cands = candidates({ author: pr.author, reviews: pr.reviews, comments: pr.comments, authors }, threads);
     // 几个 ticket 链接同一个 PR：评论只记在 id 最小的那一行上（只分类、回复、resolve 一次），送给能送到的那个 session。
     const primary = primaryRow(rows);
     let changed = false;
@@ -189,13 +190,19 @@ export class CommentLoop {
         continue;
       }
       if (!existing && this.modeOf(c.who, policy) === "off") continue;
+      // 你点了送、还没送到，仓库外的作者又改了正文：你看过的不是这一版，退回给你。
+      if (existing?.state === "queued" && existing.outsider && existing.body !== c.body.slice(0, COMMENT_BODY_MAX)) {
+        this.d.items.update(existing.id, { state: "review", queuedAt: null }, now);
+        changed = true;
+      }
       const { item, created } = this.d.items.seen({
-        prId: row.id, key: c.key, kind: c.kind, threadId: c.threadId, databaseId: c.databaseId, author: c.author, who: c.who, path: c.path, line: c.line,
+        prId: row.id, key: c.key, kind: c.kind, threadId: c.threadId, databaseId: c.databaseId, author: c.author, who: c.who, outsider: c.outsider, path: c.path, line: c.line,
         body: c.body, url: c.url, commentedAt: c.commentedAt, seenSha: pr.headSha,
       }, now);
-      if (created) changed = true;
-      // 你已经在 GitHub 上答了：送进去的提问就此了结；还在排队的不再送（你看过以后自己点「送进 session」的除外）。
-      if (answeredByAuthor(c) && ((item.state === "delivered" && mayEndWithoutPush(item)) || (item.state === "queued" && item.reason !== "answered"))) {
+      // 正文改了也要刷新界面：不然你点「送进 session」时看到的还是旧的那一版。
+      if (created || existing?.body !== item.body) changed = true;
+      // 你已经在 GitHub 上答了：送进去的提问就此了结；还在排队的不再送（你看过以后自己点「送进 session」的除外；仓库外的人写的排着队，一定是你点的）。
+      if (answeredByAuthor(c) && ((item.state === "delivered" && mayEndWithoutPush(item)) || (item.state === "queued" && item.reason !== "answered" && !item.outsider))) {
         this.d.items.update(item.id, { state: item.state === "delivered" ? "closed" : "ignored", reason: "answered", queuedAt: null }, now);
         changed = true;
         continue;
@@ -240,11 +247,12 @@ export class CommentLoop {
   /**
    * 分好类以后去哪：ignore 收起来，fix（和设成 session 的 question）按归属策略 auto 排队、review 等你看。
    * human（要拿主意的、没分出来的）：人写的照样按归属策略送，由 session 看着办、该用户定的用 ask_user 问（BTL-324）；Copilot 的等你看。
+   * 仓库外的人写的一律等你看。
    */
   private route(item: CommentItem, category: CommentCategory, source: "rule" | "model", reason: string, policy: LoopPolicy, now: number): void {
     const auto = this.modeOf(item.who, policy) === "auto";
     const sendable = category === "fix" || (category === "question" && policy["comments.questions"] === "session") || (category === "human" && item.who === "human");
-    const state = category === "ignore" ? "ignored" : sendable && auto ? "queued" : "review";
+    const state = category === "ignore" ? "ignored" : sendable && auto && !item.outsider ? "queued" : "review";
     this.d.items.update(item.id, { category, source, reason, state, queuedAt: state === "queued" ? now : null }, now);
   }
 
@@ -473,10 +481,10 @@ export class CommentLoop {
     return best;
   }
 
-  /** 有没有可以一键送出的评论：state 是 review 或 pending。 */
+  /** 有没有可以一键送出的评论：state 是 review 或 pending，不是仓库外的人写的。 */
   sendable(prId: number): boolean {
     const id = this.primaryId(prId);
-    return id !== null && this.d.items.byPr(id).some((i) => SENDABLE.includes(i.state));
+    return id !== null && this.d.items.byPr(id).some(bulkSendable);
   }
 
   /** 首页「发给 agent」：review / pending 的条目都按 send 的规则改成 queued，再 flush 一次；返回排上的条数。 */
@@ -485,7 +493,7 @@ export class CommentLoop {
     if (id === null) return 0;
     const now = this.d.now();
     let n = 0;
-    for (const i of this.d.items.byPr(id)) if (this.queueForSend(i, SENDABLE, now)) n++;
+    for (const i of this.d.items.byPr(id)) if (bulkSendable(i) && this.queueForSend(i, SENDABLE, now)) n++;
     if (n === 0) return 0;
     this.d.changed();
     await this.flush();
@@ -548,7 +556,7 @@ export class CommentLoop {
       for (const [prId, list] of by) {
         const row = this.d.prs.get(prId);
         if (!row || row.state !== "open") continue;
-        out.push({ reason, ticketKey: row.ticketKey, prId, number: row.number, count: list.length, since: Math.min(...list.map(since)) });
+        out.push({ reason, ticketKey: row.ticketKey, prId, number: row.number, count: list.length, outside: reason === "review" ? list.filter((i) => i.outsider).length : 0, since: Math.min(...list.map(since)) });
       }
     };
     group(this.d.items.withState(["review"]), "review", (i) => i.updatedAt);

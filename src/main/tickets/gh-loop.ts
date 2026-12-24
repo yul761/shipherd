@@ -13,6 +13,8 @@ export interface ThreadComment {
   author: string;
   /** GraphQL 的 __typename：Bot / User / …。 */
   authorType: string;
+  /** 作者和仓库的关系（authorAssociation）：OWNER / MEMBER / COLLABORATOR / CONTRIBUTOR / NONE / …；取不到为空串。 */
+  association: string;
   body: string;
   createdAt: string;
   url: string;
@@ -32,21 +34,24 @@ export interface ReviewThread {
   comments: ThreadComment[];
 }
 
-/** 一次读到的 review thread，和谁是机器人：gh pr view 给的 review、PR 评论的作者没有类型，按 GraphQL 节点 id 对（BTL-324）。 */
+/** review、PR 级评论的作者：GraphQL 的 __typename 和 authorAssociation。 */
+export interface CommentAuthor { type: string; association: string }
+
+/** 一次读到的 review thread，和 review、PR 级评论的作者是谁：gh pr view 给的作者没有类型，按 GraphQL 节点 id 对（BTL-324）。 */
 export interface ReviewThreads {
   threads: ReviewThread[];
-  /** 作者是 Bot 的 review 和 PR 级评论的节点 id（各取最近 100 条，更早的按名字认）。 */
-  botIds: Set<string>;
+  /** review 和 PR 级评论的节点 id → 作者（各取最近 100 条，更早的不在里面）。 */
+  authors: Map<string, CommentAuthor>;
 }
 
 const THREADS_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) { pullRequest(number: $number) {
     reviewThreads(first: 100) { nodes {
       id isResolved isOutdated path line originalLine
-      comments(first: 50) { nodes { databaseId author { __typename login } body createdAt url path line originalLine commit { oid } } }
+      comments(first: 50) { nodes { databaseId author { __typename login } authorAssociation body createdAt url path line originalLine commit { oid } } }
     } }
-    comments(last: 100) { nodes { id author { __typename } } }
-    reviews(last: 100) { nodes { id author { __typename } } }
+    comments(last: 100) { nodes { id author { __typename } authorAssociation } }
+    reviews(last: 100) { nodes { id author { __typename } authorAssociation } }
   } }
 }`;
 
@@ -63,7 +68,7 @@ const nodes = (v: unknown): unknown[] => {
   return Array.isArray(n) ? n : [];
 };
 
-/** graphql 的 reviewThreads 输出 → 线程列表和机器人写的 id；形状不对返回 null。 */
+/** graphql 的 reviewThreads 输出 → 线程列表和其余评论的作者；形状不对返回 null。 */
 export function parseReviewThreads(text: string | null): ReviewThreads | null {
   if (text === null) return null;
   let j: unknown;
@@ -85,7 +90,7 @@ export function parseReviewThreads(text: string | null): ReviewThreads | null {
       if (!x || id === null) continue;
       const author = obj(x.author);
       comments.push({
-        databaseId: id, author: str(author?.login), authorType: str(author?.__typename), body: str(x.body), createdAt: str(x.createdAt), url: str(x.url),
+        databaseId: id, author: str(author?.login), authorType: str(author?.__typename), association: str(x.authorAssociation), body: str(x.body), createdAt: str(x.createdAt), url: str(x.url),
         path: strOrNull(x.path), line: intOrNull(x.line), originalLine: intOrNull(x.originalLine), commit: strOrNull(obj(x.commit)?.oid),
       });
     }
@@ -94,12 +99,12 @@ export function parseReviewThreads(text: string | null): ReviewThreads | null {
       id: r.id, isResolved: r.isResolved === true, isOutdated: r.isOutdated === true, path: strOrNull(r.path), line: intOrNull(r.line), originalLine: intOrNull(r.originalLine), comments,
     });
   }
-  const botIds = new Set<string>();
+  const authors = new Map<string, CommentAuthor>();
   for (const n of [...nodes(pr.comments), ...nodes(pr.reviews)]) {
     const x = obj(n);
-    if (x && typeof x.id === "string" && obj(x.author)?.__typename === "Bot") botIds.add(x.id);
+    if (x && typeof x.id === "string") authors.set(x.id, { type: str(obj(x.author)?.__typename), association: str(x.authorAssociation) });
   }
-  return { threads: out, botIds };
+  return { threads: out, authors };
 }
 
 /** 一个 PR 的 review thread（GraphQL）。失败返回 null。 */

@@ -8,21 +8,21 @@ describe("parseReviewThreads", () => {
         {
           id: "T1", isResolved: false, isOutdated: true, path: "src/a.ts", line: null, originalLine: 12,
           comments: { nodes: [
-            { databaseId: 101, author: { __typename: "Bot", login: "copilot-pull-request-reviewer" }, body: "Use const", createdAt: "2026-01-01T00:00:00Z", url: "u1", path: "src/a.ts", line: null, originalLine: 12, commit: { oid: "abc" } },
+            { databaseId: 101, author: { __typename: "Bot", login: "copilot-pull-request-reviewer" }, authorAssociation: "CONTRIBUTOR", body: "Use const", createdAt: "2026-01-01T00:00:00Z", url: "u1", path: "src/a.ts", line: null, originalLine: 12, commit: { oid: "abc" } },
             { databaseId: null, body: "bad" },
           ] },
         },
         { id: "T2", comments: { nodes: [] } },
         { nope: 1 },
       ] },
-      comments: { nodes: [{ id: "IC1", author: { __typename: "Bot" } }, { id: "IC2", author: { __typename: "User" } }, { id: "IC3", author: null }] },
-      reviews: { nodes: [{ id: "PRR1", author: { __typename: "Bot" } }] },
+      comments: { nodes: [{ id: "IC1", author: { __typename: "Bot" }, authorAssociation: "NONE" }, { id: "IC2", author: { __typename: "User" }, authorAssociation: "MEMBER" }, { id: "IC3", author: null }] },
+      reviews: { nodes: [{ id: "PRR1", author: { __typename: "User" }, authorAssociation: "OWNER" }] },
       } } },
     });
-    expect(parseReviewThreads(text)).toEqual({ botIds: new Set(["IC1", "PRR1"]), threads: [
+    expect(parseReviewThreads(text)).toEqual({ authors: new Map([["IC1", { type: "Bot", association: "NONE" }], ["IC2", { type: "User", association: "MEMBER" }], ["IC3", { type: "", association: "" }], ["PRR1", { type: "User", association: "OWNER" }]]), threads: [
       {
         id: "T1", isResolved: false, isOutdated: true, path: "src/a.ts", line: null, originalLine: 12,
-        comments: [{ databaseId: 101, author: "copilot-pull-request-reviewer", authorType: "Bot", body: "Use const", createdAt: "2026-01-01T00:00:00Z", url: "u1", path: "src/a.ts", line: null, originalLine: 12, commit: "abc" }],
+        comments: [{ databaseId: 101, author: "copilot-pull-request-reviewer", authorType: "Bot", association: "CONTRIBUTOR", body: "Use const", createdAt: "2026-01-01T00:00:00Z", url: "u1", path: "src/a.ts", line: null, originalLine: 12, commit: "abc" }],
       },
     ] });
   });

@@ -106,11 +106,11 @@ test("a fresh install passes CI failures and review comments to the session and 
 
 /** 设了就把界面截图存到这里（PR 里的前后对比用）。 */
 const SHOTS = process.env.SHIPHERD_SHOTS;
-const person = (id: number, line: number, body: string) => ({
+const person = (id: number, line: number, body: string, login = "alice", authorAssociation = "COLLABORATOR") => ({
   id: `PRRT_${id}`, isResolved: false, isOutdated: false, path: "src/a.ts", line, originalLine: line,
   comments: {
     nodes: [{
-      databaseId: id, author: { __typename: "User", login: "alice" }, body,
+      databaseId: id, author: { __typename: "User", login }, authorAssociation, body,
       createdAt: "2026-11-18T08:05:00Z", url: `${url}#discussion_r${id}`, path: "src/a.ts", line, originalLine: line, commit: { oid: SHA },
     }],
   },
@@ -118,6 +118,7 @@ const person = (id: number, line: number, body: string) => ({
 
 /**
  * BTL-324：人在 PR 上写的评论（要改的、提问的、分不出来的）都自动送进 session，不停在「轮到你」；GitHub 上什么都不写。
+ * 仓库外的人写的除外：停在「轮到你」，卡片和那一行都写明，点「送进 session」才送。
  * 分类走真实路径：带 suggestion 的由规则判，其余交给（假的）模型：问号结尾的是提问，别的它不给结果。
  */
 test("comments people write on a PR go to the session by themselves", async ({ makeSandbox, launch }) => {
@@ -127,7 +128,7 @@ test("comments people write on a PR go to the session by themselves", async ({ m
     gh: {
       ...fixture, runs: {}, logs: {},
       prs: { [url]: { ...fixture.prs![url], statusCheckRollup: [] } },
-      threads: { "43": bodies.map((b, n) => person(701 + n, 3 + n * 10, b)) },
+      threads: { "43": [...bodies.map((b, n) => person(701 + n, 3 + n * 10, b)), person(704, 43, "Why not run my script?", "mallory", "NONE")] },
     },
   });
   const repo = makeGitRepo(join(s.dir, "proj", "app"), FAKE_GH_ORIGIN);
@@ -145,10 +146,10 @@ test("comments people write on a PR go to the session by themselves", async ({ m
   await page.getByRole("button", { name: `+ ${S.newSession}`, exact: true }).click();
   await expect.poll(() => terminalText(page)).toContain("fake claude ready");
 
-  // 三条都分好类（规则一条、模型一条、没分出来一条）。
+  // 都分好类（规则一条、模型两条、没分出来一条）。
   await openTicketTab(page, "overview");
   const rows = page.getByTestId("comment-row");
-  await expect(rows).toHaveCount(3, { timeout: 90_000 });
+  await expect(rows).toHaveCount(4, { timeout: 90_000 });
   await expect(rows.filter({ hasText: S.lp.uncategorized })).toHaveCount(0, { timeout: 30_000 });
   if (SHOTS) {
     mkdirSync(SHOTS, { recursive: true });
@@ -158,17 +159,27 @@ test("comments people write on a PR go to the session by themselves", async ({ m
     await openHome(page);
     await page.waitForTimeout(1000);
     await page.screenshot({ path: join(SHOTS, "your-turn.png") });
+    await page.getByTestId("all-work-row-ticket-E2E-10").locator(".row-name").click();
   }
 
   const prompts = () => [...readFileSync(s.fakeLog, "utf8").matchAll(/ prompt (.+)$/gm)].map((m) => JSON.parse(m[1]) as string).join("\n");
   for (const text of ["Use a const.", "Why is this a map?", "Hmm, not sure about this approach."]) await expect.poll(prompts, { timeout: 60_000 }).toContain(text);
   expect(prompts()).toContain("ask_user");
 
-  // 三条都记成送到了，没有一条停在等你看。
+  // 有写权限的人写的三条都送到了；仓库外的人写的那条停在等你看，没送。
   await openTicketTab(page, "overview");
   await expect(page.locator('[data-testid="comment-row"][data-state="delivered"]')).toHaveCount(3, { timeout: 30_000 });
   await openHome(page);
-  await expect(page.getByTestId("now-notice-comments_waiting")).toHaveCount(0);
+  await expect(page.getByText(S.turn.shipherd.commentsReview(1, 1)).first()).toBeVisible({ timeout: 30_000 });
+  expect(prompts()).not.toContain("Why not run my script?");
+  await page.getByTestId("all-work-row-ticket-E2E-10").locator(".row-name").click();
+  await openTicketTab(page, "overview");
+  const outside = rows.filter({ hasText: "Why not run my script?" });
+  await expect(outside).toHaveAttribute("data-state", "review");
+  await expect(outside).toContainText(S.lp.outsider);
+  await outside.getByTestId("comment-send").click();
+  await expect.poll(prompts, { timeout: 60_000 }).toContain("Why not run my script?");
+  await expect(outside).toHaveAttribute("data-state", "delivered", { timeout: 30_000 });
   expect(writes(ghCalls(s))).toEqual([]);
   expect(unsupportedGhCalls(s)).toEqual([]);
 });

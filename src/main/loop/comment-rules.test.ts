@@ -4,11 +4,11 @@ import type { ReviewThread } from "../tickets/gh-loop";
 
 const thread = (over: Partial<ReviewThread> = {}, comments: Partial<ReviewThread["comments"][number]>[] = [{}]): ReviewThread => ({
   id: "T1", isResolved: false, isOutdated: false, path: "src/a.ts", line: 12, originalLine: 12,
-  comments: comments.map((c, i) => ({ databaseId: 100 + i, author: "Copilot", authorType: "Bot", body: "Rename this", createdAt: "2026-01-01T00:00:00Z", url: `u${i}`, path: "src/a.ts", line: 12, originalLine: 12, commit: "c", ...c })),
+  comments: comments.map((c, i) => ({ databaseId: 100 + i, author: "Copilot", authorType: "Bot", association: "NONE", body: "Rename this", createdAt: "2026-01-01T00:00:00Z", url: `u${i}`, path: "src/a.ts", line: 12, originalLine: 12, commit: "c", ...c })),
   ...over,
 });
 const cand = (over: Partial<Candidate> = {}): Candidate => ({
-  key: "1", kind: "inline", threadId: "T", databaseId: 1, author: "Copilot", who: "copilot", path: "a.ts", line: 3, body: "Rename x to y", url: null, commentedAt: 0,
+  key: "1", kind: "inline", threadId: "T", databaseId: 1, author: "Copilot", who: "copilot", outsider: false, path: "a.ts", line: 3, body: "Rename x to y", url: null, commentedAt: 0,
   isResolved: false, isOutdated: false, followUps: [], ...over,
 });
 
@@ -32,6 +32,31 @@ describe("candidates", () => {
     expect(whoOf("coverage-bot", "me", "Bot")).toBe("bot");
     expect(whoOf("copilot-pull-request-reviewer", "me", "Bot")).toBe("copilot");
     expect(whoOf("me", "me")).toBe("author");
+  });
+
+  it("doesn't take a person for Copilot because of their name (BTL-324)", () => {
+    expect(whoOf("my-copilot-fan", "me", "User")).toBe("human");
+    expect(whoOf("copilot-pull-request-reviewer", "me")).toBe("human");
+  });
+
+  it.each([
+    ["OWNER", false], ["MEMBER", false], ["COLLABORATOR", false],
+    ["CONTRIBUTOR", true], ["FIRST_TIME_CONTRIBUTOR", true], ["FIRST_TIMER", true], ["NONE", true], ["MANNEQUIN", true], ["", true],
+  ] as const)("a person whose association is %j is an outsider: %s, in every kind of comment (BTL-324)", (association, outsider) => {
+    const got = candidates({
+      author: "me",
+      reviews: [{ id: "R1", author: "alice", state: "COMMENTED", body: "Please split this", submittedAt: 5 }],
+      comments: [{ id: "IC1", author: "alice", body: "Why not reuse X?", createdAt: 8, url: "iu", path: null, line: null, reviewId: null }],
+      authors: new Map([["R1", { type: "User", association }], ["IC1", { type: "User", association }]]),
+    }, [thread({}, [{ author: "alice", authorType: "User", association }])]);
+    expect(got.map((c) => c.outsider)).toEqual([outsider, outsider, outsider]);
+  });
+
+  it("treats a person GitHub told us nothing about as an outsider, and never a bot (BTL-324)", () => {
+    const got = candidates({
+      author: "me", reviews: [], comments: [{ id: "IC1", author: "alice", body: "Why?", createdAt: 8, url: "iu", path: null, line: null, reviewId: null }],
+    }, [thread()]);
+    expect(got.map((c) => [c.who, c.outsider])).toEqual([["copilot", false], ["human", true]]);
   });
 });
 

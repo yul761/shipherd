@@ -64,6 +64,7 @@ button:disabled { opacity: 0.5; cursor: default; }
 button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 input, select { background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px; }
 .muted { color: var(--muted); }
+.comment-full { display: block; max-height: 16em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .error, .board-error { color: var(--danger); }
 .ok { color: var(--ok); }
 .badge { color: var(--accent); margin: 0 4px; }

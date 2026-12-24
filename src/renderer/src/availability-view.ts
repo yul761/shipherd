@@ -51,7 +51,7 @@ export function noticeText(n: NowNotice, S: UiStrings, now: number): { text: str
     case "comments_waiting": {
       const w = n.waiting;
       const pr = S.lp.noticePr(w.ticketKey, w.number);
-      const text = w.reason === "review" ? S.lp.noticeReview(pr, w.count) : S.lp.noticeUndelivered(pr, w.count, Math.max(1, Math.floor((now - w.since) / 60_000)));
+      const text = w.reason === "review" ? S.lp.noticeReview(pr, w.count, w.outside ?? 0) : S.lp.noticeUndelivered(pr, w.count, Math.max(1, Math.floor((now - w.since) / 60_000)));
       return { text, actions: ["comments"] };
     }
     case "stack": return { text: stackNoticeText(n.stack, S), actions: n.target ? ["stacks", "open"] : ["stacks"] };

@@ -490,7 +490,8 @@ export class TurnService {
     }
 
     for (const { n, tt, key, target } of prNotices) {
-      if (n.kind === "comments_waiting" && sendableReview.has(n.waiting.prId)) continue;
+      // 有仓库外的人写的：「发给 agent」不带它们，提醒要留着（BTL-324）。
+      if (n.kind === "comments_waiting" && sendableReview.has(n.waiting.prId) && !n.waiting.outside) continue;
       if (n.kind === "ci_undelivered" && n.ci.item.kind === "pr" && failingCi.has(n.ci.item.id)) continue;
       placeNotice(n, tt, key, target);
     }
