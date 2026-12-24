@@ -172,6 +172,8 @@ describe("tableChangePusher (BTL-298)", () => {
 
   it("a write to a table no cached view read neither invalidates nor pushes", async () => {
     const s = setup();
+    // 先把建库时迁移里的写（它们也经过 TableWatch）送掉。
+    await flush();
     s.view();
     const builds = s.builds();
     s.db.prepare(`INSERT INTO settings (key, value) VALUES ('x', 'y')`).run();

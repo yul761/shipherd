@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { Handoff } from "../../shared/handoff";
 import type { Lang } from "../../shared/i18n";
+import { BEFORE_BTL320_HANDOFF_PROMPT, BEFORE_BTL320_HANDOFF_PROMPT_EN, BEFORE_BTL320_REFRESH_PROMPT, BEFORE_BTL320_REFRESH_PROMPT_EN } from "./previous-prompts";
 import { featureHandoffExample, featureHandoffSchemaDoc } from "./feature-templates";
 
 const FENCE = "```";
@@ -141,18 +142,22 @@ export const defaultHandoffPrompt = (l: Lang): string => (l === "en" ? DEFAULT_H
  * 设置里照样当成默认值，换成当前的默认 prompt。
  */
 export const PREVIOUS_HANDOFF_PROMPTS: readonly string[] = [
+  BEFORE_BTL320_HANDOFF_PROMPT,
+  BEFORE_BTL320_HANDOFF_PROMPT_EN,
   // 还没有“PR 的 url 照原样复制”那句的版本。
-  DEFAULT_HANDOFF_PROMPT.replace("PR 的 url 照 gh 输出的原样复制，不要自己拼或猜。", ""),
-  DEFAULT_HANDOFF_PROMPT_EN.replace(" Copy each PR url exactly as gh prints it; never build or guess one.", ""),
+  BEFORE_BTL320_HANDOFF_PROMPT.replace("PR 的 url 照 gh 输出的原样复制，不要自己拼或猜。", ""),
+  BEFORE_BTL320_HANDOFF_PROMPT_EN.replace(" Copy each PR url exactly as gh prints it; never build or guess one.", ""),
   // 更早：第一句还写着“供明天早上的简报使用”（也还没有那句）。
-  DEFAULT_HANDOFF_PROMPT.replace("PR 的 url 照 gh 输出的原样复制，不要自己拼或猜。", "").replace("供之后的 session 和记忆使用。", "供明天早上的简报使用。"),
-  DEFAULT_HANDOFF_PROMPT_EN.replace(" Copy each PR url exactly as gh prints it; never build or guess one.", "").replace("for later sessions and memory.", "for tomorrow morning's brief."),
+  BEFORE_BTL320_HANDOFF_PROMPT.replace("PR 的 url 照 gh 输出的原样复制，不要自己拼或猜。", "").replace("供之后的 session 和记忆使用。", "供明天早上的简报使用。"),
+  BEFORE_BTL320_HANDOFF_PROMPT_EN.replace(" Copy each PR url exactly as gh prints it; never build or guess one.", "").replace("for later sessions and memory.", "for tomorrow morning's brief."),
 ];
 export const defaultRefreshPrompt = (l: Lang): string => (l === "en" ? DEFAULT_REFRESH_PROMPT_EN : DEFAULT_REFRESH_PROMPT);
 /** 以前版本的默认刷新 prompt（还没有“PR 的 url 照原样复制”那句）：存的是它也当作没改过。 */
 export const PREVIOUS_REFRESH_PROMPTS: readonly string[] = [
-  DEFAULT_REFRESH_PROMPT.replace("PR 的 url 照 gh 输出的原样复制，不要自己拼或猜。", ""),
-  DEFAULT_REFRESH_PROMPT_EN.replace(" Copy each PR url exactly as gh prints it; never build or guess one.", ""),
+  BEFORE_BTL320_REFRESH_PROMPT,
+  BEFORE_BTL320_REFRESH_PROMPT_EN,
+  BEFORE_BTL320_REFRESH_PROMPT.replace("PR 的 url 照 gh 输出的原样复制，不要自己拼或猜。", ""),
+  BEFORE_BTL320_REFRESH_PROMPT_EN.replace(" Copy each PR url exactly as gh prints it; never build or guess one.", ""),
 ];
 
 /**

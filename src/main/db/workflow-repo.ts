@@ -1,3 +1,4 @@
+import { QUIET_WRITE } from "./table-watch";
 import type { Db } from "./database";
 import { withTransaction } from "./database";
 import { parseWorkflow, scopeKey, withoutRetiredSteps, type ReviewBot, type Workflow, type WorkflowScope, type WorkflowStepId, isWorkflowStepId } from "../../shared/workflow";
@@ -228,6 +229,16 @@ export class WorkflowRepo {
   }
 
   // ---------------------------------------------------------------- 提醒
+
+  /** tickets.workflow_quiet（BTL-320）：NULL 照常；'' 还没记下停在哪一步；其余是记下的那一步。 */
+  quiet(ticketKey: string): string | null {
+    const r = this.db.prepare(`SELECT workflow_quiet FROM tickets WHERE key = ?`).get(ticketKey) as { workflow_quiet: string | null } | undefined;
+    return r?.workflow_quiet ?? null;
+  }
+
+  setQuiet(ticketKey: string, mark: string | null): void {
+    this.db.prepare(`UPDATE tickets SET workflow_quiet = ? WHERE key = ? ${QUIET_WRITE}`).run(mark, ticketKey);
+  }
 
   notice(ticketKey: string): { notice: string; sentAt: number } | null {
     const r = this.db.prepare(`SELECT notice, sent_at FROM workflow_notices WHERE ticket_key = ?`).get(ticketKey) as { notice: string; sent_at: number } | undefined;

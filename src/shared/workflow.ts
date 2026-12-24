@@ -126,6 +126,9 @@ export const defaultWorkflow = (): Workflow => ({
   notes: "",
 });
 
+/** ticket 的仓库都没有 GitHub 远端时的默认流程：开不了 PR，只到自审。 */
+export const localDefaultWorkflow = (): Workflow => ({ steps: [{ id: "implement" }, { id: "self_review" }], notes: "" });
+
 /** 要 PR 已经开了才谈得上的步骤：必须排在 open_pr 后面。 */
 const AFTER_PR: readonly WorkflowStepId[] = ["ci_green", "bot_review", "address_comments", "re_review", "human_review", "merge"];
 /** 只能在开 PR 之前做的步骤。 */

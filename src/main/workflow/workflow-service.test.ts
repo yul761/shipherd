@@ -822,3 +822,24 @@ describe("splitBotRounds (BTL-273)", () => {
     expect(onlyCodex).toEqual([]);
   });
 });
+
+describe("WorkflowService: the default workflow on upgrade and without a GitHub remote (BTL-320)", () => {
+  it("a ticket from before the default isn't reminded until it moves to another step", async () => {
+    const t = setup();
+    t.db.prepare(`INSERT INTO tickets (key, title, repo_path, work_mode, branch, status, created_at, workflow_quiet) VALUES ('X-1', 'x', '/r/a', 'branch', 'feature/X-1', 'active', 1, '')`).run();
+    await t.svc.evaluate("X-1");
+    await t.mk().evaluate("X-1");
+    expect(t.sent).toEqual([]);
+    expect(t.svc.markStep("X-1", "implement", null).ok).toBe(true);
+    await t.svc.evaluate("X-1");
+    expect(t.queued.get("workflow:X-1")?.body).toContain("「自我 review」");
+    expect(t.repo.quiet("X-1")).toBeNull();
+  });
+
+  it("with no GitHub remote the default stops at self-review", () => {
+    const t = setup({ tickets: [ticket("L-1", [repoRow(9, "L-1", "/r/local", "feature/L-1")])] });
+    expect(t.svc.view("L-1").steps.map((s) => s.id)).toEqual(["implement", "self_review"]);
+    expect(t.svc.prCreate({ ticketKey: "L-1", draft: false })).toBeNull();
+    expect(t.svc.merge({ ticketKey: "L-1", sessionId: null })).toContain("用户自己合");
+  });
+});

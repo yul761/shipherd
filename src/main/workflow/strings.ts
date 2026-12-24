@@ -58,7 +58,7 @@ const ZH = {
   reReviewAsked: (bot: ReviewBot, round: number, max: number) => `Shipherd 又请了一次 ${BOT[bot]} review（再请的第 ${round}/${max} 轮），等结果。`,
   mergeWait: (by: MergeBy): string =>
     by === "coordinator" ? "前面的步骤都做完了，等总控来合。CI 绿了 Shipherd 会告诉总控，你不用另外 report，也别自己合，停下就行。" : "前面的步骤都做完了，等用户自己合；你别合，停下就行。",
-  /** 给 epic 总控（BTL-282）：没设流程时 flow 是 false。 */
+  /** 给 epic 总控（BTL-282）。 */
   coordinatorMerge: (key: string, prs: MergeReadyPr[]): string => {
     const items = prs.map((p) => `PR #${p.number}${p.draft ? "（draft）" : " "}${p.ci === "passing" ? "CI 全绿" : "没有 CI"}（head ${p.sha7}）`).join("、");
     return `${key} 的工作流程走到「合并」了：${items}，可以合。\n${prs.map((p) => p.url).join("\n")}`;

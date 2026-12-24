@@ -1,6 +1,6 @@
 import { ticketFinished, type Session, type Ticket } from "../../shared/types";
 import {
-  botOf, defaultWorkflow, hasStep, maxRoundsOf, mergeByOf, parseWorkflow, pendingBefore, presetOf, progressOf, scopeKey, stepOf,
+  botOf, defaultWorkflow, hasStep, localDefaultWorkflow, maxRoundsOf, mergeByOf, parseWorkflow, pendingBefore, presetOf, progressOf, scopeKey, stepOf,
   type MergeBy, type ReviewBot, type TicketWorkflowView, type Workflow, type WorkflowLayerView, type WorkflowProblem, type WorkflowScope, type WorkflowSourceScope, type WorkflowStep,
   type WorkflowStepId,
   WORKFLOW_SCOPE_KINDS,
@@ -175,11 +175,15 @@ export class WorkflowService {
     return out;
   }
 
-  /** 生效的流程：最深的那一层整份生效；都没设是默认流程。读不出来的层当成没设。 */
+  /** 生效的流程：最深的那一层整份生效；都没设是默认流程（仓库没有 GitHub 远端的只到自审）。读不出来的层当成没设。 */
   effective(ticketKey: string): EffectiveWorkflow {
     const c = this.chain(ticketKey);
     const last = c[c.length - 1];
-    if (!last) return { workflow: defaultWorkflow(), scope: { kind: "default" }, label: "" };
+    if (!last) {
+      const t = this.d.tickets.get(ticketKey);
+      const workflow = t && this.slugOfTicket(t) === null ? localDefaultWorkflow() : defaultWorkflow();
+      return { workflow, scope: { kind: "default" }, label: "" };
+    }
     return { workflow: last.workflow, scope: last.scope, label: last.label };
   }
 
@@ -464,9 +468,23 @@ export class WorkflowService {
       }
     }
     const { current } = progressOf(w, done);
-    const asked = current === "bot_review" || current === "re_review" ? await this.askBot(t, w, current) : false;
+    const quiet = this.stayQuiet(ticketKey, current);
+    const asked = !quiet && (current === "bot_review" || current === "re_review") ? await this.askBot(t, w, current) : false;
     if (changed || asked) this.d.onChange();
-    this.notify(t, w, current);
+    if (!quiet) this.notify(t, w, current);
+  }
+
+  /** 默认流程上线前就有的 ticket（BTL-320）：停在原来那一步时不提醒、不请 bot；走到别的步骤以后照常。设了某一层流程的不受影响。 */
+  private stayQuiet(ticketKey: string, current: WorkflowStepId | null): boolean {
+    const mark = this.d.repo.quiet(ticketKey);
+    if (mark === null) return false;
+    const at = current ?? "done";
+    if (this.effective(ticketKey).scope.kind === "default" && (mark === "" || mark === at)) {
+      if (mark === "") this.d.repo.setQuiet(ticketKey, at);
+      return true;
+    }
+    this.d.repo.setQuiet(ticketKey, null);
+    return false;
   }
 
   /**

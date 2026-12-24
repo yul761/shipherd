@@ -1995,4 +1995,10 @@ export const MIGRATIONS: string[] = [
   `
   ALTER TABLE sessions ADD COLUMN model_by_user INTEGER NOT NULL DEFAULT 0;
   `,
+  // 74、75（BTL-320）：默认流程上线前就有的 ticket 不在启动时被提醒叫醒。workflow_quiet：NULL 照常；
+  // '' 还没记下停在哪一步；其余是记下的那一步，走到别的步骤才开始提醒。已经有过提醒的（本来就设了流程）不标。
+  addColumns("tickets", ["workflow_quiet TEXT"]),
+  `
+  UPDATE tickets SET workflow_quiet = '' WHERE key NOT IN (SELECT ticket_key FROM workflow_notices);
+  `,
 ];

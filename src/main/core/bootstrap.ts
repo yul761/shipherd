@@ -930,7 +930,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
   });
   // 工作流程（BTL-273）在后面才建好：评论闭环的策略在这之前就要定义，用到时才读它。
   const workflowHooks: { service: WorkflowService | null } = { service: null };
-  /** 这个 ticket 生效的流程；没有、读坏了都是 null（按原来的开关）。 */
   const repoIdentity = new RepoIdentity();
   // 带 hash 的 session 说明文件内容一变就多一份，启动时清掉 30 天没用过的。
   pruneSessionGuides(paths.mcp, Date.now());

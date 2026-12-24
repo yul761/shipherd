@@ -47,7 +47,7 @@ describe("ticket close migration (BTL-270)", () => {
 
     migrate(db);
 
-    expect(columns(db, "tickets")).toEqual([...old, "closed_at", "closed_reason", "closed_source"]);
+    expect(columns(db, "tickets")).toEqual([...old, "closed_at", "closed_reason", "closed_source", "workflow_quiet"]);
     expect(db.prepare("SELECT key, title, status, status_manual, status_changed_at, status_manual_at, feature_id FROM tickets").all()).toEqual([
       { key: "T-1", title: "one", status: "blocked", status_manual: "in_review", status_changed_at: 6, status_manual_at: 7, feature_id: 4 },
     ]);
