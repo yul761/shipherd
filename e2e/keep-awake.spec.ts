@@ -76,7 +76,8 @@ test("the sidebar keep-awake switch stays in step with the tray and turns off on
   // 侧栏开 → 主进程持有 blocker，托盘菜单跟着勾上。勾选状态由主进程回报后才变（受控组件），所以用 click 再断言。
   await off.click();
   await expect(on).toBeChecked();
-  expect(await blocking()).toBe(true);
+  // 界面和主进程的 blocker 各走一条通道，界面可能先变。
+  await expect.poll(blocking).toBe(true);
   await expect.poll(() => item(first.app, false)).toBe(true);
   await shot("keep-awake-on");
   // 侧栏关 → 托盘跟着取消。
