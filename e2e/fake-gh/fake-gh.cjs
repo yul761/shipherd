@@ -25,6 +25,7 @@
 //     pr list --state open …（不带 --head，自动检测栈）：fixture 的 open（pr view 字段的数组），没有就是 []；
 //     pr edit <号> --base/--title/--body-file/--add-label/--remove-label …、pr ready <号>、pr close <号> …、issue edit <号> …：成功（pr close 的号在 closeFails 里时退出 1）
 //       （假 gh 不改 fixture，测试据 FAKE_GH_LOG 断言；要后续读到新状态就自己 setGh）；
+//     pr merge <号> …（BTL-322，session 自己合）：成功，同样不改 fixture；
 //     label create <名字> …：成功；issue create …：打印 fixture 的 issueCreated（没有就是 …/issues/900）；
 //   更新提示（BTL-253）：
 //     api repos/<owner>/<repo>/releases/latest：fixture 的 release（GitHub releases API 的字段：tag_name、html_url、body、draft、prerelease、published_at），
@@ -172,7 +173,7 @@ if (cmd === "--version") {
   // fixture 的 closeFails：这个 PR 关不掉，像真 gh 那样打一行错误、退出 1。
   process.stderr.write(`GraphQL: could not close pull request #${ref}\n`);
   process.exit(1);
-} else if (cmd === "pr" && (sub === "ready" || sub === "close") && /^\d+$/.test(ref ?? "")) {
+} else if (cmd === "pr" && (sub === "ready" || sub === "close" || sub === "merge") && /^\d+$/.test(ref ?? "")) {
   // 成功：真 gh 打一行提示，Shipherd 不读。
 } else if (cmd === "label" && sub === "create" && ref !== undefined && !ref.startsWith("-")) {
   // 成功

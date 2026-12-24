@@ -43,6 +43,11 @@ function setup(o: { tickets?: Ticket[] } = {}) {
   const counts: { calls: string[][]; result: number | null } = { calls: [], result: 0 };
   let recipient: string | null = "sess-1";
   let coord: string | null = "coord-4";
+  let current: string | null = "coord-4";
+  const unread = new Set<string>();
+  const otherNames: string[] = [];
+  /** 有一个 remote 没查出来，但另一个查到了名字的仓库。 */
+  const partial = new Set<string>();
   const mk = () =>
     new WorkflowService({
       repo,
@@ -50,7 +55,9 @@ function setup(o: { tickets?: Ticket[] } = {}) {
       featureName: (id) => (id === 4 ? "4.3.0" : null),
       productsOf: (slug) => (slug === "o/a" ? [{ id: 9, name: "Shipherd" }] : []),
       productName: (id) => (id === 9 ? "Shipherd" : null),
-      slugOf: (p) => (p === "/r/a" ? "o/a" : p === "/r/b" ? "o/b" : null),
+      slugOf: (p) => (unread.has(p) || partial.has(p) ? null : p === "/r/a" ? "o/a" : p === "/r/b" ? "o/b" : null),
+      slugKnown: (p) => !unread.has(p) && !partial.has(p),
+      slugNames: (p) => (unread.has(p) ? [] : partial.has(p) ? ["up/a"] : p === "/r/a" ? ["o/a", ...otherNames] : p === "/r/b" ? ["o/b"] : []),
       prs: { byTicket: (k) => prs.filter((p) => p.ticketKey === k) },
       stages: { forTicket: (k) => events.filter((e) => e.ticketKey === k) },
       mailbox: {
@@ -62,6 +69,7 @@ function setup(o: { tickets?: Ticket[] } = {}) {
       },
       recipient: () => recipient,
       coordinator: (f) => (f === 4 ? coord : null),
+      currentCoordinator: (f) => (f === 4 ? current : null),
       session: (id) => sessions.get(id) ?? null,
       requestBotReview: async () => {
         bot.calls++;
@@ -85,6 +93,12 @@ function setup(o: { tickets?: Ticket[] } = {}) {
     now: () => now,
     setRecipient: (r: string | null) => (recipient = r),
     setCoordinator: (c: string | null) => (coord = c),
+    setCurrent: (c: string | null) => (current = c),
+    /** 这个仓库的 git remote 这次读不出来（超时、盘没挂上）。 */
+    unread,
+    /** /r/a 的别的名字（改名前后、upstream）。 */
+    otherNames,
+    partial,
   };
 }
 
@@ -103,10 +117,11 @@ describe("WorkflowService: layers", () => {
     await t.svc.evaluate("X-1");
     expect(t.queued.get("workflow:X-1")?.body).toContain("第 1/7 步「写代码」");
     expect(t.svc.guideLines("X-1")[0]).toContain("默认流程");
-    expect(t.svc.guideLines("X-1").join("\n")).toContain("没有合并这一步：由用户自己合");
-    // 开 PR 前要自审过；合并没人能替用户做
+    const guide = t.svc.guideLines("X-1").join("\n");
+    expect(guide).toContain("等用户或总控来合");
+    expect(guide).not.toContain("总控都别合");
+    // 开 PR 前要自审过
     expect(t.svc.prCreate({ ticketKey: "X-1", draft: false })).toContain("「自我 review」");
-    expect(t.svc.merge({ ticketKey: "X-1", sessionId: null })).toContain("用户自己合");
   });
 
   it("a layer that can't be read is skipped, so the default applies", () => {
@@ -279,7 +294,14 @@ describe("WorkflowService: telling the coordinator a PR can merge (BTL-282)", ()
     const t = setup();
     t.prs.push(pr({ id: 7, ticketKey: "X-1", repoId: 1, ci: "passing", review: "approved" }));
     await t.svc.evaluate("X-1");
-    expect(toCoord(t)).toEqual([]);
+    // 走到最后一步「你看」，CI 绿、review 过了，总控也收不到任何东西（BTL-322：能合，但 Shipherd 不催）。
+    t.svc.markStep("X-1", "implement", null);
+    t.svc.markStep("X-1", "self_review", null);
+    t.svc.markStep("X-1", "address_comments", null);
+    await t.svc.evaluate("X-1");
+    await t.mk().evaluate("X-1");
+    expect(t.sent.filter((s) => s.to === "coord-4")).toEqual([]);
+    expect(t.svc.view("X-1").current).not.toBe("merge");
   });
 
   it("a new head withdraws the undelivered one; the same head going green again after a delivered notice isn't resent", async () => {
@@ -439,6 +461,123 @@ describe("WorkflowService: gate", () => {
     t.svc.setLayer({ kind: "global" }, { steps: ["implement", "open_pr", "ci_green"] });
     t.sessions.set("coord-4", session({ id: "coord-4", featureId: 4 }));
     expect(t.svc.merge({ ticketKey: "X-1", sessionId: "coord-4" })).toContain("用户自己合");
+  });
+
+  it("the default workflow lets the global and this epic's coordinator merge, with no step checks (BTL-322)", async () => {
+    const t = setup();
+    t.sessions.set("global", session({ id: "global", shipherd: true }));
+    t.sessions.set("coord-4", session({ id: "coord-4", featureId: 4 }));
+    // CI 还在跑也放行：默认流程的闸门只看是不是总控，用户说了可以合才合靠总控的说明。
+    t.prs.push(pr({ id: 1, ticketKey: "X-1", repoId: 1, ci: "pending" }));
+    await t.svc.evaluate("X-1");
+    expect(t.svc.merge({ ticketKey: "X-1", sessionId: "global" })).toBeNull();
+    expect(t.svc.merge({ ticketKey: "X-1", sessionId: "coord-4" })).toBeNull();
+  });
+
+  it("the default workflow still blocks ticket, other-epic, fix and unknown sessions, telling them to wait (BTL-322)", () => {
+    const t = setup();
+    t.sessions.set("sess-1", session({ id: "sess-1", ticketKey: "X-1", featureId: 4 }));
+    t.sessions.set("coord-9", session({ id: "coord-9", featureId: 9 }));
+    t.sessions.set("fix-4", session({ id: "fix-4", featureId: 4, fixesSession: "sess-1" }));
+    for (const sessionId of ["sess-1", "coord-9", "fix-4", "gone", null]) {
+      const msg = t.svc.merge({ ticketKey: "X-1", sessionId });
+      expect(msg, String(sessionId)).toContain("等用户或总控来合");
+      expect(msg, String(sessionId)).not.toContain("工作流程定了");
+    }
+  });
+
+  it("the default workflow lets only the epic's current coordinator merge, not one the user replaced (BTL-322)", () => {
+    const t = setup();
+    t.sessions.set("coord-4", session({ id: "coord-4", featureId: 4 }));
+    t.sessions.set("coord-4b", session({ id: "coord-4b", featureId: 4 }));
+    t.sessions.set("global", session({ id: "global", shipherd: true }));
+    t.setCurrent("coord-4b");
+    expect(t.svc.merge({ ticketKey: "X-1", sessionId: "coord-4" })).toContain("现任总控");
+    expect(t.svc.merge({ ticketKey: "X-1", sessionId: "coord-4b" })).toBeNull();
+    expect(t.svc.merge({ ticketKey: "X-1", sessionId: "global" })).toBeNull();
+    t.setCurrent(null);
+    expect(t.svc.merge({ ticketKey: "X-1", sessionId: "coord-4b" })).not.toBeNull();
+  });
+
+  it("a workflow the user set doesn't check which coordinator is current: same as before (BTL-322)", async () => {
+    const t = setup();
+    t.sessions.set("coord-4", session({ id: "coord-4", featureId: 4 }));
+    t.setCurrent("coord-4b");
+    t.svc.setLayer({ kind: "global" }, presetWorkflow("fast"));
+    t.prs.push(pr({ id: 1, ticketKey: "X-1", repoId: 1, ci: "passing" }));
+    await t.svc.evaluate("X-1");
+    expect(t.svc.merge({ ticketKey: "X-1", sessionId: "coord-4" })).toBeNull();
+  });
+
+  it("a set layer that can't be read isn't taken for the default workflow at the merge gate (BTL-322)", () => {
+    const scopes = [
+      { kind: "global" }, { kind: "product", productId: 9 }, { kind: "repo", slug: "o/a" }, { kind: "feature", featureId: 4 }, { kind: "ticket", ticketKey: "X-1" },
+    ] as const;
+    for (const scope of scopes) {
+      const t = setup();
+      t.sessions.set("coord-4", session({ id: "coord-4", featureId: 4 }));
+      t.sessions.set("global", session({ id: "global", shipherd: true }));
+      t.svc.setLayer(scope, presetWorkflow("strict"));
+      t.db.prepare(`UPDATE workflow_layers SET workflow = 'not json'`).run();
+      for (const sessionId of ["coord-4", "global"]) expect(t.svc.merge({ ticketKey: "X-1", sessionId }), `${scope.kind} ${sessionId}`).toContain("读不出");
+    }
+    // 别的 epic 的坏层和这个 ticket 无关
+    const t = setup();
+    t.sessions.set("coord-4", session({ id: "coord-4", featureId: 4 }));
+    t.svc.setLayer({ kind: "feature", featureId: 9 }, presetWorkflow("strict"));
+    t.db.prepare(`UPDATE workflow_layers SET workflow = 'not json'`).run();
+    expect(t.svc.merge({ ticketKey: "X-1", sessionId: "coord-4" })).toBeNull();
+  });
+
+  it("when the ticket's repo can't be identified right now, a repo or product workflow may be hidden, so the coordinator waits (BTL-322)", () => {
+    for (const scope of [{ kind: "repo", slug: "o/a" }, { kind: "product", productId: 9 }] as const) {
+      const t = setup();
+      t.sessions.set("coord-4", session({ id: "coord-4", featureId: 4 }));
+      t.unread.add("/r/a");
+      // 没有任何仓库、产品层：认不出仓库也不影响，就是默认流程
+      expect(t.svc.merge({ ticketKey: "X-1", sessionId: "coord-4" })).toBeNull();
+      t.svc.setLayer(scope, presetWorkflow("strict"));
+      expect(t.svc.merge({ ticketKey: "X-1", sessionId: "coord-4" }), scope.kind).toContain("读不出");
+      t.unread.clear();
+      expect(t.svc.merge({ ticketKey: "X-1", sessionId: "coord-4" }), scope.kind).toContain("用户自己合");
+    }
+  });
+
+  it("a workflow set on the ticket's second repo keeps the merge from being taken for the default (BTL-322 review)", () => {
+    const t = setup({ tickets: [ticket("X-1", [repoRow(1, "X-1", "/r/a", "feature/X-1"), repoRow(2, "X-1", "/r/b", "feature/X-1")])] });
+    t.sessions.set("coord-4", session({ id: "coord-4", featureId: 4 }));
+    expect(t.svc.merge({ ticketKey: "X-1", sessionId: "coord-4" })).toBeNull();
+    t.svc.setLayer({ kind: "repo", slug: "o/b" }, presetWorkflow("strict"));
+    expect(t.svc.effective("X-1").scope.kind).toBe("default");
+    expect(t.svc.merge({ ticketKey: "X-1", sessionId: "coord-4" })).toContain("先别合并");
+  });
+
+  it("a workflow stored under another name of the repo (before a rename, upstream) isn't missed at the merge gate (BTL-322 review)", () => {
+    const t = setup();
+    t.sessions.set("coord-4", session({ id: "coord-4", featureId: 4 }));
+    t.svc.setLayer({ kind: "repo", slug: "o/old" }, presetWorkflow("strict"));
+    expect(t.svc.merge({ ticketKey: "X-1", sessionId: "coord-4" })).toBeNull();
+    t.otherNames.push("o/old");
+    expect(t.svc.merge({ ticketKey: "X-1", sessionId: "coord-4" })).toContain("先别合并");
+  });
+
+  it("when origin can't be read but upstream can, a workflow set on origin still holds the merge (BTL-322 review)", () => {
+    const t = setup();
+    t.sessions.set("coord-4", session({ id: "coord-4", featureId: 4 }));
+    t.partial.add("/r/a");
+    expect(t.svc.merge({ ticketKey: "X-1", sessionId: "coord-4" })).toBeNull();
+    t.svc.setLayer({ kind: "repo", slug: "o/a" }, presetWorkflow("strict"));
+    expect(t.svc.merge({ ticketKey: "X-1", sessionId: "coord-4" })).toContain("读不出");
+    t.partial.clear();
+    expect(t.svc.merge({ ticketKey: "X-1", sessionId: "coord-4" })).toContain("用户自己合");
+  });
+
+  it("without a GitHub remote the default also lets the coordinator merge locally (BTL-322)", () => {
+    const t = setup({ tickets: [ticket("Z-1", [repoRow(3, "Z-1", "/r/none", "feature/Z-1")])] });
+    t.sessions.set("coord-4", session({ id: "coord-4", featureId: 4 }));
+    expect(t.svc.effective("Z-1")?.workflow.steps.map((s) => s.id)).toEqual(["implement", "self_review"]);
+    expect(t.svc.merge({ ticketKey: "Z-1", sessionId: "coord-4" })).toBeNull();
+    expect(t.svc.merge({ ticketKey: "Z-1", sessionId: null })).toContain("等用户或总控来合");
   });
 
   it("a coordinator-merged workflow lets only a coordinator merge, and only once CI is green now", async () => {
@@ -843,7 +982,7 @@ describe("WorkflowService: the default workflow on upgrade and without a GitHub 
     const t = setup({ tickets: [ticket("L-1", [repoRow(9, "L-1", "/r/local", "feature/L-1")])] });
     expect(t.svc.view("L-1").steps.map((s) => s.id)).toEqual(["implement", "self_review"]);
     expect(t.svc.prCreate({ ticketKey: "L-1", draft: false })).toBeNull();
-    expect(t.svc.merge({ ticketKey: "L-1", sessionId: null })).toContain("用户自己合");
+    expect(t.svc.merge({ ticketKey: "L-1", sessionId: null })).toContain("等用户或总控来合");
   });
 });
 

@@ -139,15 +139,15 @@ Shipherd 开的每个 session 都有两个工具，`ask_user` 和 `report`，所
 
 工作流程是做完一个 ticket 的一串按顺序的步骤。在 **设置 → 工作流程** 里设，或者在那里点 **用 Claude 设置**，用一句话说你想怎么做。步骤有 **写代码**、**自我 review**、**开 PR**、**CI 通过**、**bot review**、**处理意见**、**再请 review**、**人工 review** 和 **合并**。**开 PR** 可以先开 draft，**bot review** 和 **再请 review** 请 Copilot 或 Codex，**再请 review** 最多 5 轮（默认 2 轮），**合并** 写明谁来合：**总控合** 或 **我自己合**。自带两套预设：**快速**（写完开 PR，CI 过了就合）和 **严格**（自我 review、Copilot review、处理意见、再请 review，再由你合）。
 
-工作流程可以按全局、仓库、epic 或单个 ticket 设。设了的层里最下面那层生效，整个替换上面的层；都没设就按默认流程：写代码、自我 review、开 PR、CI 通过、bot review、处理意见、人工 review。最后一步等你看，合并由你来。ticket 页有一条 **工作流程**；epic 页有 **这个 epic 的流程**，显示每个 ticket 走到哪一步。
+工作流程可以按全局、仓库、epic 或单个 ticket 设。设了的层里最下面那层生效，整个替换上面的层；都没设就按默认流程：写代码、自我 review、开 PR、CI 通过、bot review、处理意见、人工 review。最后一步等你看：你自己合，或者告诉 epic 总控或全局总控可以合了。Shipherd 不会自己发起合并，也不催。ticket 页有一条 **工作流程**；epic 页有 **这个 epic 的流程**，显示每个 ticket 走到哪一步。
 
 - **Shipherd 告诉 session 下一步。** 每走完一步，它往 ticket session 的信箱里放一条消息，比如「第 3/6 步是……」。大部分步骤按实际发生的事来判断（PR、CI、review）。其余几步由 session 自己用 `workflow_step_done` 标：写代码、自我 review、处理意见、再请 review。前面由 Shipherd 判断的步骤（比如 CI、bot review）没做完时，不能标后面的。
-- **顺序不对会被拦住。** session 在前面的步骤还没做完时跑 `gh pr create`，hook 会拦下来，并说还差什么。合并（`gh pr merge`，或者合并、推送进目标分支）在前面的步骤没做完、流程规定由你来合、或者流程规定总控合而别人去合时，都会被拦下。
+- **顺序不对会被拦住。** session 在前面的步骤还没做完时跑 `gh pr create`，hook 会拦下来，并说还差什么。合并（`gh pr merge`，或者合并、推送进目标分支）在前面的步骤没做完、流程规定由你来合、或者流程规定总控合而别人去合时，都会被拦下。默认流程下，只有全局总控和这个 epic 的现任总控能合，它们被要求只在你说可以合某个 PR 时才合；ticket session 去合会被拦下，并被告知等着。这里只看是谁在合：Shipherd 不检查你说过什么，也不检查前面的步骤做完没有。
 - **总控能看、能设工作流程**，用 `get_workflow`、`set_workflow` 和 `list_workflow_presets`。epic 总控只能改它自己的 epic 和其中的 ticket，并被要求先和你确认步骤。
 
 ### 告诉总控 PR 可以合了
 
-由总控来合时（流程走到 **合并** 且是 **总控合**），epic 里一个 ticket 每个开着的 PR 在当前 commit 上 CI 都通过后（没有 CI 的仓库，过 10 分钟仍没有检查也算），Shipherd 往 epic 总控的信箱里放一条「PR #N CI 全绿（head …），可以合。」。draft PR 也算，并标上（draft）。每个 commit 只发一次；还没送到时推了新 commit、CI 转红或 PR 关了，就撤回。CI 失败照旧只发给 ticket 的 session。
+由总控来合时（流程走到 **合并** 且是 **总控合**），epic 里一个 ticket 每个开着的 PR 在当前 commit 上 CI 都通过后（没有 CI 的仓库，过 10 分钟仍没有检查也算），Shipherd 往 epic 总控的信箱里放一条「PR #N CI 全绿（head …），可以合。」。draft PR 也算，并标上（draft）。每个 commit 只发一次；还没送到时推了新 commit、CI 转红或 PR 关了，就撤回。默认流程下不发这条消息。CI 失败照旧只发给 ticket 的 session。
 
 ## 全局总控
 

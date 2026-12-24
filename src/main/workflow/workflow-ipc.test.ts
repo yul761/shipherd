@@ -18,10 +18,10 @@ function setup() {
     repo: new WorkflowRepo(memDb()),
     tickets: { get: (k) => tickets.find((t) => t.key === k) ?? null, list: () => tickets },
     featureName: (id) => features.find((f) => f.id === id)?.name ?? null,
-    productsOf: () => [], productName: () => null, slugOf: slug,
+    productsOf: () => [], productName: () => null, slugOf: slug, slugKnown: () => true, slugNames: (p) => [slug(p)],
     prs: { byTicket: () => [] }, stages: { forTicket: () => [] },
     mailbox: { send: () => {}, withdraw: () => false },
-    recipient: () => null, coordinator: () => null, session: () => null,
+    recipient: () => null, coordinator: () => null, currentCoordinator: () => null, session: () => null,
     requestBotReview: async () => ({ ok: true, via: "api" }), reviewCommentCount: async () => 0, ghCwd: () => null, now: () => 1, log: () => {}, onChange: () => {},
   });
   const h = workflowHandlers({

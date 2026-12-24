@@ -111,7 +111,7 @@ export const presetWorkflow = (id: WorkflowPresetId): Workflow => ({ steps: stru
 
 /**
  * 默认流程（BTL-320）：没有任何一层设过流程时走这个。做到 CI 过、请过 bot review、意见处理完，PR 停在那等用户看；
- * 没有合并这一步，合并由用户自己来。
+ * 没有合并这一步：用户自己合，或者用户说可以合了由总控合（BTL-322，合并闸门放行两级总控）；Shipherd 不发起也不催。
  */
 export const defaultWorkflow = (): Workflow => ({
   steps: [
@@ -241,7 +241,7 @@ export function presetOf(w: Workflow): WorkflowPresetId | null {
 export const stepOf = (w: Workflow, id: WorkflowStepId): WorkflowStep | null => w.steps.find((s) => s.id === id) ?? null;
 export const hasStep = (w: Workflow | null, id: WorkflowStepId): boolean => w !== null && w.steps.some((s) => s.id === id);
 
-/** 流程里谁来合：没有 merge 步当作用户自己合（流程没把合并交给 Shipherd 管的 session）。 */
+/** 流程里谁来合：没有 merge 步当作用户自己合（流程没把合并交给 Shipherd 管的 session）。默认流程不看它，见 WorkflowService.merge。 */
 export const mergeByOf = (w: Workflow): MergeBy => stepOf(w, "merge")?.mergeBy ?? (hasStep(w, "merge") ? "coordinator" : "user");
 
 export const botOf = (s: WorkflowStep | null): ReviewBot => s?.bot ?? "copilot";

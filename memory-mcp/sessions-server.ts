@@ -594,7 +594,7 @@ export const WORKFLOW_TOOLS = [
     name: "get_workflow",
     description:
       "看工作流程（ticket 从写代码到合并要走的步骤）。给 ticket：它实际用的流程、来自哪一层、每一步做没做完、现在在哪一步。给 scope：那一层自己设的流程（epic 还列出每个 ticket 在哪一步）。" +
-      "全局总控什么都不给：列出所有设过的层。分层是 全局 → 产品 → 仓库 → epic → ticket，下层整份覆盖上层；都没设就照旧。只读。",
+      "全局总控什么都不给：列出所有设过的层。分层是 全局 → 产品 → 仓库 → epic → ticket，下层整份覆盖上层；都没设就是默认流程：做到 PR 等用户看为止，只有用户明确说可以合某个 PR 时你才合，用户没说就不合，也不催。只读。",
     inputSchema: {
       type: "object",
       properties: {
@@ -608,7 +608,7 @@ export const WORKFLOW_TOOLS = [
     name: "set_workflow",
     description:
       "给一层设工作流程（用户说「我的 ticket 写完开 PR 直接合」「要 Copilot review、改完再 review」这类话时用）。steps 按顺序列步骤，可以直接用 list_workflow_presets 里的预设；steps: null 清掉这一层。" +
-      "设好后 Shipherd 按流程提醒 session 下一步、拦下不按顺序的开 PR 和合并、到 bot review 时请 Copilot / Codex。epic 总控只能改自己的 epic 和它的 ticket。设之前先跟用户确认步骤。",
+      "设好后 Shipherd 按流程提醒 session 下一步、拦下不按顺序的开 PR 和合并、到 bot review 时请 Copilot / Codex。epic 总控只能改自己的 epic 和它的 ticket。设之前先跟用户确认步骤。默认流程下用户只是说可以合某个 PR 时，不用设流程，直接合那个 PR。",
     inputSchema: {
       type: "object",
       properties: {
@@ -634,7 +634,7 @@ export const WORKFLOW_TOOLS_EN = [
     ...WORKFLOW_TOOLS[0],
     description:
       "Read a workflow (the steps a ticket goes through from code to merge). With ticket: the workflow it actually uses, which layer it comes from, which steps are done and the current step. With scope: that layer's own workflow (an epic also lists where each ticket is). " +
-      "The global coordinator with neither: every layer that is set. Layers are global → product → repo → epic → ticket; a lower layer replaces the one above it as a whole; with none set, nothing changes. Read-only.",
+      "The global coordinator with neither: every layer that is set. Layers are global → product → repo → epic → ticket; a lower layer replaces the one above it as a whole; with none set, the default workflow applies: it goes up to a PR waiting for the user, and you merge a PR only when the user explicitly says that PR can be merged; until then don't merge it and don't remind the user to. Read-only.",
     inputSchema: {
       ...WORKFLOW_TOOLS[0].inputSchema,
       properties: {
@@ -647,7 +647,7 @@ export const WORKFLOW_TOOLS_EN = [
     ...WORKFLOW_TOOLS[1],
     description:
       "Set the workflow for a layer (when the user says things like \"for my tickets, open the PR and merge\" or \"Copilot review, fix, review again\"). steps lists the steps in order; the presets from list_workflow_presets work as-is; steps: null clears the layer. " +
-      "Then Shipherd reminds the session of the next step, blocks opening the PR or merging out of order, and asks Copilot / Codex at the bot review. An epic coordinator can only change its own epic and its tickets. Confirm the steps with the user first.",
+      "Then Shipherd reminds the session of the next step, blocks opening the PR or merging out of order, and asks Copilot / Codex at the bot review. An epic coordinator can only change its own epic and its tickets. Confirm the steps with the user first. Under the default workflow, when the user only says a PR can be merged, don't set a workflow for it; just merge that PR.",
     inputSchema: {
       ...WORKFLOW_TOOLS[1].inputSchema,
       properties: {

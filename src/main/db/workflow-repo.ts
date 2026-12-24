@@ -92,7 +92,7 @@ function scopeOf(r: LayerRow): WorkflowScope | null {
   }
 }
 
-/** 库里的 JSON 也当不可信输入解析：解析不了的一层当作没设（不让坏数据拦住闸门）。 */
+/** 库里的 JSON 也当不可信输入解析：解析不了的一层当作没设（不让坏数据拦住干活；合并闸门另外用 hasLayer 认出来，BTL-322）。 */
 function readWorkflow(raw: string): Workflow | null {
   try {
     const r = parseWorkflow(withoutRetiredSteps(JSON.parse(raw)));
@@ -119,6 +119,16 @@ export class WorkflowRepo {
     if (!r) return null;
     const workflow = readWorkflow(r.workflow);
     return workflow ? { scope, workflow, updatedAt: Number(r.updated_at) } : null;
+  }
+
+  /** 这一层存着东西没有，不管读不读得出来（layer 把读不出来的当成没设）。 */
+  hasLayer(scope: WorkflowScope): boolean {
+    return this.db.prepare(`SELECT 1 FROM workflow_layers WHERE ${WHERE}`).get(...whereArgs(scope)) !== undefined;
+  }
+
+  /** 有没有哪个仓库或产品设过（要认出仓库才知道适不适用的层）。 */
+  hasRepoOrProductLayer(): boolean {
+    return this.db.prepare(`SELECT 1 FROM workflow_layers WHERE scope_kind IN ('repo', 'product') LIMIT 1`).get() !== undefined;
   }
 
   /** 设一层（workflow 已经校验过）；null 清掉这一层。返回有没有变化。 */

@@ -39,7 +39,7 @@ export const EN: UiStrings = {
     stepFeature: { title: "A few related tasks", desc: "New epic: an epic coordinator splits it into tickets, groups them into features and runs them side by side.", button: "New epic" },
     flow: ["Ticket starts", "Agent writes code, opens a PR", "CI / review", "Ready to merge → your turn"] as [string, string, string, string],
     flowNote: "Failures go back to the agent",
-    defaultsOff: "By default Shipherd does nothing outside on your behalf (no comments, no pushes). Shipherd never merges by itself: you merge on GitHub, or a session merges with your permissions if the workflow says so.",
+    defaultsOff: "By default Shipherd does nothing outside on your behalf (no comments, no pushes). Shipherd never merges by itself: you merge on GitHub, or a coordinator merges with your permissions when you say so or the workflow does.",
     prDefaults: "PR comments and CI failures go to the session by default.",
   },
   set: {
@@ -1218,7 +1218,7 @@ export const EN: UiStrings = {
     sinceAt: (at: string) => `last activity ${at}`,
   },
   workflow: {
-    intro: "Set how tickets get done. As each step finishes, Shipherd tells the session what's next, and stops a PR or merge that comes out of order. Lower layers override higher ones. If none is set, the default workflow applies: write code, self review, open the PR, CI passes, bot review, address comments, then it waits for you; you do the merge.",
+    intro: "Set how tickets get done. As each step finishes, Shipherd tells the session what's next, and stops a PR or merge that comes out of order. Lower layers override higher ones. If none is set, the default workflow applies: write code, self review, open the PR, CI passes, bot review, address comments, then it waits for you. Merge it yourself, or tell the coordinator it can be merged.",
     askClaude: "Set it up with Claude",
     askClaudeHint: "Opens the global control: say in a sentence how you want to work and it sets it up",
     prefill: "Help me set up the ticket workflow: ",
