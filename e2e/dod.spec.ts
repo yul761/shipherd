@@ -28,6 +28,13 @@ const board = (page: Page) =>
     IPC.turnBoard,
   );
 
+/** Shipherd 读到的这个 ticket 的 PR 头提交；还没读到为 null。 */
+const prHead = (page: Page, key: string) =>
+  page.evaluate(
+    ([ch, k]) => (window as unknown as { shipherd: { invoke(c: string, a: string): Promise<{ value: { prId: number | null; headSha: string | null }[] }> } }).shipherd.invoke(ch, k).then((r) => r.value.find((p) => p.prId !== null)?.headSha ?? null),
+    [IPC.prWatchList, key] as const,
+  );
+
 async function shot(page: Page, name: string): Promise<void> {
   if (!SHOTS) return;
   mkdirSync(SHOTS, { recursive: true });
@@ -87,6 +94,8 @@ test("acceptance criteria: entered with the ticket, proven item by item, blockin
   // 有界面的那一条：截当前窗口当证据图。
   writeFileSync(join(worktree, "order.png"), SHOTS ? await page.screenshot() : png);
 
+  // PR 刚关联、还没读到时交的先不算（BTL-323）：等读到再交。
+  await expect.poll(() => prHead(page, "DOD-1"), { timeout: 40_000 }).toBe(head);
   const first = await callTool(page, s, "submit_evidence", { checks: [], acceptance: [], ui: [{ path: "order.png", dod: 1 }] });
   expect(first).toContain("1/2");
   expect(first).toContain("[2] The API returns the total in cents");
