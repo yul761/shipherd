@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { HandoffSchema, RefreshSchema } from "../../shared/handoff";
+import { HandoffSchema } from "../../shared/handoff";
 import {
-  emptyHandoff, extractFeatureHandoffBlock, extractHandoffBlock, extractJsonFeatureHandoffBlock, FEATURE_HANDOFF_JSON_SCHEMA, HANDOFF_JSON_SCHEMA, parseJsonLoose, pickStructured, REFRESH_JSON_SCHEMA, validate,
+  emptyHandoff, extractFeatureHandoffBlock, extractHandoffBlock, extractJsonFeatureHandoffBlock, FEATURE_HANDOFF_JSON_SCHEMA, HANDOFF_JSON_SCHEMA, parseJsonLoose, pickStructured, validate,
 } from "./schema";
 import { featureHandoffExample, featureHandoffSchemaDoc } from "./feature-templates";
 import {
-  DEFAULT_HANDOFF_PROMPT, DEFAULT_REFRESH_PROMPT, defaultRefreshPrompt, HANDOFF_COMMAND_MARKER, HANDOFF_COMMAND_MD, HANDOFF_EXAMPLE, HANDOFF_EXAMPLE_VALUE, handoffCommandBody,
+  DEFAULT_HANDOFF_PROMPT, defaultHandoffPrompt, HANDOFF_COMMAND_MARKER, HANDOFF_COMMAND_MD, HANDOFF_EXAMPLE, HANDOFF_EXAMPLE_VALUE, handoffCommandBody,
 } from "./templates";
 
 describe("handoff schema", () => {
@@ -45,11 +45,6 @@ describe("CLI JSON Schema", () => {
     ]);
     expect(Object.keys(s.properties.decisions.items?.properties ?? {})).toContain("statement");
     for (const key of ["$schema", "minimum", "maximum", "minLength", "pattern"]) expect(HANDOFF_JSON_SCHEMA).not.toContain(`"${key}"`);
-  });
-
-  it("refresh schema only asks for status, prs and jira", () => {
-    expect((JSON.parse(REFRESH_JSON_SCHEMA) as { required: string[] }).required.sort()).toEqual(["jira", "prs", "status"]);
-    expect(RefreshSchema.safeParse({ status: "in_review", prs: [], jira: null }).success).toBe(true);
   });
 
   it("feature summary schema still generates for --json-schema, summary a plain string", () => {
@@ -126,16 +121,15 @@ describe("loose parsing", () => {
 
 describe("templates", () => {
   it("default prompts carry every placeholder the runner fills", () => {
-    for (const p of ["{{ticket}}", "{{title}}", "{{branch}}", "{{tracker_tools}}", "{{previous_handoff}}", "{{schema}}", "{{example}}"]) {
+    for (const p of ["{{ticket}}", "{{title}}", "{{branch}}", "{{previous_handoff}}", "{{schema}}", "{{example}}"]) {
       expect(DEFAULT_HANDOFF_PROMPT).toContain(p);
     }
-    for (const p of ["{{ticket}}", "{{branch}}", "{{tracker_tools}}", "{{current_status}}", "{{schema}}"]) expect(DEFAULT_REFRESH_PROMPT).toContain(p);
   });
 
-  it("the refresh prompt and the /handoff command say to copy each PR url exactly as gh prints it", () => {
+  it("the handoff prompt and the /handoff command say to copy each PR url exactly as gh prints it", () => {
     // BTL-190：模型在 handoff 里自己拼了 yuchenlin/Shipherd/pull/N，真的是 yul761/shipherd；拼出来的读不到。
-    for (const text of [defaultRefreshPrompt("zh"), handoffCommandBody("zh")]) expect(text).toContain("PR 的 url 照 gh 输出的原样复制，不要自己拼或猜。");
-    for (const text of [defaultRefreshPrompt("en"), handoffCommandBody("en")]) expect(text).toContain("Copy each PR url exactly as gh prints it; never build or guess one.");
+    for (const text of [defaultHandoffPrompt("zh"), handoffCommandBody("zh")]) expect(text).toContain("PR 的 url 照 gh 输出的原样复制，不要自己拼或猜。");
+    for (const text of [defaultHandoffPrompt("en"), handoffCommandBody("en")]) expect(text).toContain("Copy each PR url exactly as gh prints it; never build or guess one.");
   });
 
   it("the /handoff command asks for a shipherd-handoff block and passes arguments", () => {

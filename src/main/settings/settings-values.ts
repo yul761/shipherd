@@ -30,29 +30,6 @@ export function parseWorkingDays(v: string): Set<number> {
   return new Set(v.split(/[\s,]+/).filter((t) => /^[0-6]$/.test(t)).map(Number));
 }
 
-/** 逗号、换行或括号外的空白分隔；`Bash(git status)` 括号里的空格保留。去重，保持顺序。 */
-export function parseToolList(v: string): string[] {
-  const out: string[] = [];
-  let cur = "";
-  let depth = 0;
-  const flush = () => {
-    const t = cur.trim();
-    if (t && !out.includes(t)) out.push(t);
-    cur = "";
-  };
-  for (const ch of v) {
-    if (ch === "(") depth++;
-    if (ch === ")") depth = Math.max(0, depth - 1);
-    if (depth === 0 && (ch === "," || /\s/.test(ch))) flush();
-    else cur += ch;
-  }
-  flush();
-  return out;
-}
-
-/** tracker 工具只能是 MCP 工具名（mcp__server 或 mcp__server__tool）：Bash、带参数的规则、以 - 开头的 flag 一律不是。 */
-export const TRACKER_TOOL_RE = /^mcp__[A-Za-z0-9_-]+(__[A-Za-z0-9_-]+)?$/;
-
 /** 删掉了的事件（BTL-315 的 intake_decision、cost_breaker）：老设置、导出的配置里还有，忽略。 */
 const RETIRED_NOTIFY_EVENTS: readonly string[] = ["intake_decision", "cost_breaker"];
 
@@ -393,10 +370,6 @@ export function shipherdPatrolTime(s: Pick<SettingsRepo, "get">): { h: number; m
   return parseTime(s.get("shipherdPatrolTime"));
 }
 
-export function trackerTools(s: SettingsRepo): string[] {
-  // 读取时再过滤一次：存储的值损坏或被改过，也不会把任意 flag / 工具带进 --allowedTools。
-  return parseToolList(s.get("trackerTools")).filter((t) => TRACKER_TOOL_RE.test(t));
-}
 
 /** 审计的保留天数（auditRetentionDays，对外动作的审计用）：范围 1–3650 的整数，否则回退 90。 */
 export function auditRetentionDays(s: Pick<SettingsRepo, "get">): number {

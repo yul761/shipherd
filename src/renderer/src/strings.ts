@@ -599,7 +599,6 @@ const ZH = {
   openQuestions: "待确认",
   detectedTools: (n: number, s: number) => `检测到 ${n} 个 MCP 工具，其中 ${s} 个名字像查询（已默认勾选）；其余的不会默认加入，需要你自己勾选：`,
   handoffPrompt: "状态更新的提示词模板",
-  refreshPrompt: "早间刷新的提示词模板",
   save: "保存",
   resetDefault: "恢复默认",
   handoffCommand: "/handoff 命令",

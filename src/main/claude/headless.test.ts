@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { tempDir, waitForFile, waitUntilDead, writeFakeClaude } from "../test-utils";
 import { forkedFrom, runStart } from "../../shared/run-cost";
-import { headlessArgs, isRateLimited, killTree, needsUserMcp, parseClaudeJson, runHeadless, SETTING_SOURCES_ARGS, unsafeCmdArg } from "./headless";
+import { headlessArgs, isRateLimited, killTree, parseClaudeJson, runHeadless, SETTING_SOURCES_ARGS, unsafeCmdArg } from "./headless";
 
 const env = () => ({ ...process.env }) as Record<string, string>;
 
@@ -15,14 +15,6 @@ const OBSERVED = {
 };
 
 describe("headlessArgs", () => {
-  it("adds --mcp-config files before the variadic tool lists", () => {
-    const args = headlessArgs({ schema: "{}", allowedTools: ["Read"], mcpConfigs: ["/r/.mcp.json", "/b/mcp/local.json"] });
-    const i = args.indexOf("--mcp-config");
-    expect(args.slice(i, i + 3)).toEqual(["--mcp-config", "/r/.mcp.json", "/b/mcp/local.json"]);
-    expect(args[i + 3]).toBe("--disallowedTools");
-    expect(headlessArgs({ schema: "{}", allowedTools: ["Read"], mcpConfigs: [] })).not.toContain("--mcp-config");
-  });
-
   it("omits --allowedTools when the list is empty (a variadic flag with no value is a CLI error)", () => {
     const args = headlessArgs({ schema: "{}", allowedTools: [] });
     expect(args).not.toContain("--allowedTools");
@@ -60,26 +52,17 @@ describe("headlessArgs", () => {
     expect(SETTING_SOURCES_ARGS).toEqual(["--setting-sources", "user"]);
   });
 
-  it("loads only Shipherd's own --mcp-config servers unless a tracker MCP tool is allowed (BTL-291)", () => {
-    const plain = headlessArgs({ schema: "{}", allowedTools: ["Read", "Grep"], mcpConfigs: ["/r/.mcp.json"] });
-    expect(plain).toContain("--strict-mcp-config");
-    // 布尔参数放在可变的 --mcp-config 之前，不会被当成配置文件。
-    expect(plain.indexOf("--strict-mcp-config")).toBeLessThan(plain.indexOf("--mcp-config"));
+  it("never loads the user's MCP servers (BTL-291)", () => {
     expect(headlessArgs({ schema: "{}", allowedTools: [] })).toContain("--strict-mcp-config");
-    // tracker 工具（mcp__<server>__…）来自用户级 MCP：这类运行照旧加载它们。
-    const tracker = headlessArgs({ schema: "{}", allowedTools: ["Read", "mcp__jira__get_issue"], resumeSessionId: "s-1", mcpConfigs: ["/r/.mcp.json"] });
-    expect(tracker).not.toContain("--strict-mcp-config");
-    expect(tracker).toContain("--settings");
-    expect(needsUserMcp(["Read", "Bash(gh pr view:*)"])).toBe(false);
-    expect(needsUserMcp(["mcp__claude_ai_Linear__list_issues"])).toBe(true);
+    expect(headlessArgs({ schema: "{}", allowedTools: ["Read", "Grep"], resumeSessionId: "s-1" })).toContain("--strict-mcp-config");
   });
 
   it("keeps a valid --resume --fork-session combination with the new flags", () => {
-    const args = headlessArgs({ schema: "{}", resumeSessionId: "s-9", allowedTools: ["Read"], addDirs: ["/r/b"], mcpConfigs: ["/m.json"], model: "haiku" });
+    const args = headlessArgs({ schema: "{}", resumeSessionId: "s-9", allowedTools: ["Read"], addDirs: ["/r/b"], model: "haiku" });
     const r = args.indexOf("--resume");
     expect(args.slice(r, r + 3)).toEqual(["--resume", "s-9", "--fork-session"]);
     // 每个带值的 flag 后面都跟着自己的值，没有被新参数插断。
-    for (const [flag, value] of [["--settings", '{"disableAllHooks":true}'], ["--add-dir", "/r/b"], ["--mcp-config", "/m.json"], ["--model", "haiku"]]) {
+    for (const [flag, value] of [["--settings", '{"disableAllHooks":true}'], ["--add-dir", "/r/b"], ["--model", "haiku"]]) {
       expect(args[args.indexOf(flag!) + 1]).toBe(value);
     }
     expect(args.slice(-2)).toEqual(["--allowedTools", "Read"]);

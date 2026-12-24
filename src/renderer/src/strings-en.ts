@@ -589,7 +589,6 @@ export const EN: UiStrings = {
   openQuestions: "Open questions",
   detectedTools: (count: number, s: number) => `Found ${n(count, "MCP tool")}; ${s} ${s === 1 ? "has a query-like name and is" : "have query-like names and are"} ticked. The others are not added unless you tick them:`,
   handoffPrompt: "Status update prompt template",
-  refreshPrompt: "Morning refresh prompt template",
   save: "Save",
   resetDefault: "Reset to default",
   handoffCommand: "/handoff command",

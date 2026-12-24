@@ -1,4 +1,4 @@
-import { DEFAULT_HANDOFF_PROMPT, DEFAULT_REFRESH_PROMPT, defaultHandoffPrompt, defaultRefreshPrompt } from "../handoff/templates";
+import { DEFAULT_HANDOFF_PROMPT, defaultHandoffPrompt } from "../handoff/templates";
 import { currentLang } from "../i18n";
 import type { Lang } from "../../shared/i18n";
 import type { Db } from "./database";
@@ -12,13 +12,10 @@ export const SETTING_DEFAULTS = {
   /** 工作日，JS getDay()：0 = 周日。 */
   workingDays: "1,2,3,4,5",
   /** handoff 允许调用的 tracker MCP 工具，一行一个。 */
-  trackerTools: "",
   /** 后台 handoff / 刷新 / 探测也挂上仓库 .mcp.json（已批准的）和本地级的 MCP：1 开 0 关。 */
-  headlessProjectMcp: "0",
   /** 开始记 skill 事件的时间（毫秒，字符串）；空表示还没开始。PR 进度据此区分「没记」和「没做」。 */
   skillTrackingSince: "",
   handoffPrompt: DEFAULT_HANDOFF_PROMPT,
-  refreshPrompt: DEFAULT_REFRESH_PROMPT,
   /** 对外动作审计的保留天数（默认 90）。 */
   auditRetentionDays: "90",
   /** 首次启动向导做完（或跳过）了：1。迁移 4 给已经有 ticket 的老用户直接写 1。 */
@@ -147,8 +144,8 @@ export const SETTING_DEFAULTS = {
 
 export type SettingKey = keyof typeof SETTING_DEFAULTS;
 
-type PromptKey = "handoffPrompt" | "refreshPrompt";
-const PROMPT_DEFAULTS: Record<PromptKey, (l: Lang) => string> = { handoffPrompt: defaultHandoffPrompt, refreshPrompt: defaultRefreshPrompt };
+type PromptKey = "handoffPrompt";
+const PROMPT_DEFAULTS: Record<PromptKey, (l: Lang) => string> = { handoffPrompt: defaultHandoffPrompt };
 export class SettingsRepo {
   /** pinned：这些项不读库里的值，一律给默认值（settings/pinned.ts）。测试不传，读什么存什么。 */
   constructor(private readonly db: Db, private readonly pinned: ReadonlySet<SettingKey> = new Set()) {}

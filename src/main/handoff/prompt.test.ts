@@ -14,19 +14,18 @@ describe("prompt rendering", () => {
     expect(renderTemplate("{{a}}/{{missing}}", { a: "{{a}}x" })).toBe("{{a}}x/{{missing}}");
   });
 
-  it("builds the handoff prompt from the ticket, previous handoff and tracker tools", () => {
-    const p = buildPrompt("{{ticket}}|{{title}}|{{branch}}|{{current_status}}|{{tracker_tools}}|{{previous_handoff}}|{{example}}", {
-      ticket: t, status: "in_review", previous: { ...emptyHandoff("PROJ-1"), next_steps: ["下一步"], open_questions: ["开 flag {{ticket}}"] }, trackerTools: ["mcp__jira__get_issue"],
+  it("builds the handoff prompt from the ticket and previous handoff", () => {
+    const p = buildPrompt("{{ticket}}|{{title}}|{{branch}}|{{current_status}}|{{previous_handoff}}|{{example}}", {
+      ticket: t, status: "in_review", previous: { ...emptyHandoff("PROJ-1"), next_steps: ["下一步"], open_questions: ["开 flag {{ticket}}"] },
     });
-    expect(p.startsWith("PROJ-1|无标题|feature/PROJ-1|in_review|mcp__jira__get_issue|")).toBe(true);
+    expect(p.startsWith("PROJ-1|无标题|feature/PROJ-1|in_review|")).toBe(true);
     expect(p).toContain('"next_steps": [\n    "下一步"\n  ]');
     expect(p).toContain("开 flag {{ticket}}");
     expect(p).toContain(HANDOFF_EXAMPLE);
   });
 
-  it("explains a first handoff and missing tracker tools", () => {
-    const p = buildPrompt("{{previous_handoff}} / {{tracker_tools}}", { ticket: t, status: "active", previous: null, trackerTools: [] });
-    expect(p).toBe("（这是第一次 handoff） / （没有配置 tracker MCP 工具：jira 填 null）");
+  it("explains a first handoff", () => {
+    expect(buildPrompt("{{previous_handoff}}", { ticket: t, status: "active", previous: null })).toBe("（这是第一次 handoff）");
   });
 
   it("appends validation errors for the retry", () => {

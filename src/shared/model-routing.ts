@@ -1,13 +1,12 @@
 import type { LimitKind } from "./availability";
 
 /** 后台调用的任务 id（记用量、挑模型用）。 */
-export type TaskId = "needs_you" | "stuck_judge" | "conv_qa" | "conv_relay" | "handoff" | "feature_summary" | "handoff_refresh" | "comment_classify" | "ci_classify" | "permission_profile";
+export type TaskId = "needs_you" | "stuck_judge" | "conv_qa" | "conv_relay" | "handoff" | "feature_summary" | "comment_classify" | "ci_classify" | "permission_profile";
 
 /** 这个任务用的模型：模型别名；null 是用户默认模型（不传 --model）；"session" 是沿用被 fork 的 session 自己的模型（换模型会让 prompt 缓存整个失效）。 */
 export const TASK_MODELS: Readonly<Record<TaskId, string | null>> = {
   needs_you: "haiku", stuck_judge: "haiku", conv_qa: "haiku", conv_relay: "haiku",
   handoff: "session", feature_summary: "session",
-  handoff_refresh: "sonnet",
   comment_classify: null, ci_classify: null, permission_profile: null,
 };
 

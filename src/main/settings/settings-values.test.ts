@@ -5,8 +5,8 @@ import { memDb } from "../test-utils";
 import { FLOW_DAILY_ASKS } from "../../shared/infoflow";
 import { MAIN_STRINGS } from "../strings";
 import {
-  auditRetentionDays, isLoopbackHost, checkBranchTemplateFits, normalizeBranchTemplate, normalizeFlag, normalizeSetting, normalizeTicketPattern, parseTime, parseToolList,
-  parseWorkingDays, shipherdPatrolTime, idleCloseMinutes, sessionAdmission, refreshThreshold, scheduleConfig, SettingError, trackerTools,
+  auditRetentionDays, isLoopbackHost, checkBranchTemplateFits, normalizeBranchTemplate, normalizeFlag, normalizeSetting, normalizeTicketPattern, parseTime,
+  parseWorkingDays, shipherdPatrolTime, idleCloseMinutes, sessionAdmission, refreshThreshold, scheduleConfig, SettingError,
   flowDailyAsks, hibernateEndWatchersOn, hibernateMinutes, hibernateOn, memoryPressureFreePercent, memoryPressureOn, sharedMcpOn,
 } from "./settings-values";
 
@@ -17,23 +17,13 @@ describe("settings values", () => {
     expect(parseTime("24:00")).toBeNull();
     expect(parseTime("16")).toBeNull();
     expect([...parseWorkingDays("1, 2,5,9,x")]).toEqual([1, 2, 5]);
-    expect(parseToolList("mcp__jira__get_issue, Bash(git status)\nmcp__jira__search mcp__jira__get_issue")).toEqual([
-      "mcp__jira__get_issue", "Bash(git status)", "mcp__jira__search",
-    ]);
   });
 
 
 
-  it("filters a corrupt stored trackerTools value at read time", () => {
-    const s = new SettingsRepo(memDb());
-    s.set("trackerTools", "mcp__jira__get_issue\n--dangerously-skip-permissions\nBash\nBash(git push:*)\n--permission-mode");
-    expect(trackerTools(s)).toEqual(["mcp__jira__get_issue"]);
-  });
-
-  it("reads the schedule and tracker tools from settings", () => {
+  it("reads the schedule from settings", () => {
     const s = new SettingsRepo(memDb());
     expect(scheduleConfig(s)).toEqual({ nightly: { h: 16, m: 0 }, workingDays: new Set([1, 2, 3, 4, 5]) });
-    expect(trackerTools(s)).toEqual([]);
     for (const bad of ["garbage", "", "9,8"]) {
       s.set("workingDays", bad);
       expect(scheduleConfig(s).workingDays).toEqual(new Set([1, 2, 3, 4, 5]));

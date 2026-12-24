@@ -9,7 +9,6 @@ import type { HandoffsRepo } from "../db/handoffs-repo";
 import type { SettingsRepo } from "../db/settings-repo";
 import type { TicketsRepo } from "../db/tickets-repo";
 import { currentLang } from "../i18n";
-import { trackerTools } from "../settings/settings-values";
 import { M } from "../strings";
 import type { HeadlessDirs } from "../tickets/ticket-service";
 import { runPool } from "../util/pool";
@@ -39,8 +38,6 @@ export interface FeatureRunnerDeps extends HeadlessExecDeps {
   dirs: (featureId: number) => HeadlessDirs;
   /** session 的 transcript 修改时间；没有 transcript 时为 null。 */
   transcriptMtime: (sessionId: string) => number | null;
-  /** 设置 headlessProjectMcp 打开时调用：这个目录要额外挂的 --mcp-config 文件。 */
-  projectMcp?: (cwd: string) => string[];
   /** Shipherd 实时读到的这个 ticket 的 PR（PrWatcher.statusOf，ws-b）：汇总的 prompt 用它，PR 状态变化也算新活动。 */
   livePrs?: (ticketKey: string) => WatchedPr[];
   /** 实时 PR 轮到谁（TurnService.prTurns：一次算好，按链接查），写进汇总 prompt；不给就不写。 */
@@ -192,16 +189,6 @@ export class FeatureSummaryRunner {
     }));
   }
 
-  private mcpConfigs(cwd: string): string[] {
-    if (this.d.settings.get("headlessProjectMcp") !== "1" || !this.d.projectMcp) return [];
-    try {
-      return this.d.projectMcp(cwd);
-    } catch (e) {
-      this.d.log?.("project MCP config failed; running without it", e);
-      return [];
-    }
-  }
-
   private async generate(featureId: number, trigger: FeatureHandoffTrigger, sessionId?: string): Promise<FeatureHandoffOutcome> {
     const feature = this.d.features.get(featureId);
     if (!feature) return failed(featureId, "no_feature", M().featureNotFound);
@@ -223,11 +210,9 @@ export class FeatureSummaryRunner {
       previous: renderPreviousSummary(this.d.featureHandoffs.latestValid(featureId)?.payload ?? null, l),
       tickets: renderFeatureTickets(rows, l, prStatusAt),
     });
-    // 工作区里一般没有项目级 MCP 配置：按第一个仓库找（同 HandoffRunner 对总控 session 的处理）。
-    const mcpCwd = dirs.repoDirs[0] ?? dirs.cwd;
     const args = headlessArgs({
-      schema: FEATURE_HANDOFF_JSON_SCHEMA, resumeSessionId: session?.id, allowedTools: [...READ_ONLY_TOOLS, ...trackerTools(this.d.settings)],
-      mcpConfigs: this.mcpConfigs(mcpCwd), addDirs: dirs.addDirs.filter((d) => d !== cwd),
+      schema: FEATURE_HANDOFF_JSON_SCHEMA, resumeSessionId: session?.id, allowedTools: READ_ONLY_TOOLS,
+      addDirs: dirs.addDirs.filter((d) => d !== cwd),
     });
     // fork 换模型会让 prompt 缓存整个失效：沿用被 fork 的总控自己的模型（路由不给 session 任务换模型）。
     const sessionModel = session ? storedModel(this.d.sessions.get(session.id) ?? { model: null }) : null;

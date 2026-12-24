@@ -45,13 +45,6 @@ export const FeatureHandoffSchema = z.object({
   open_questions: z.array(z.string()),
 });
 
-/** 早间快速刷新只查 PR 和 tracker 状态（schema 的子集）。 */
-export const RefreshSchema = z.object({
-  status: z.enum(TICKET_STATUSES),
-  prs: z.array(PrSchema),
-  jira: JiraSchema.nullable(),
-});
-
 /**
  * 旧的 handoff（存下来的旧记录、旧版本 /handoff 命令的输出、改过的自定义 prompt）换成现在的写法，校验和读库之前都先过一遍：
  * - 1.1 之前只有一个 pr（null 或一个对象）：有 pr 没有 prs 时换成 prs（[] 或 [pr]）。
@@ -71,4 +64,3 @@ export function upgradeLegacyHandoff(v: unknown): unknown {
 export type Handoff = z.infer<typeof HandoffSchema>;
 export type FeatureHandoff = z.infer<typeof FeatureHandoffSchema>;
 export type Pr = z.infer<typeof PrSchema>;
-export type RefreshResult = z.infer<typeof RefreshSchema>;

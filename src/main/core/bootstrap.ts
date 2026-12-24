@@ -52,7 +52,7 @@ import { AvailabilityRepo } from "../db/availability-repo";
 import type { Session, TicketCloseSource, TicketRepo, WatchedPr } from "../../shared/types";
 import { effectiveStatus, ticketFinished } from "../../shared/types";
 import { runHeadless } from "../claude/headless";
-import { projectMcpApprovalSettings, projectMcpConfigs } from "../claude/project-mcp";
+import { projectMcpApprovalSettings } from "../claude/project-mcp";
 import { MAILBOX_EVENT, mailboxHookCommand } from "../../shared/mailbox";
 import { openDatabase, peekSetting, schemaVersion } from "../db/database";
 import { HandoffsRepo } from "../db/handoffs-repo";
@@ -157,8 +157,8 @@ import { ensureDirs, refreshTailPath, resolvePaths } from "../paths";
 import { finishLegacyHome } from "../migrate/legacy-finish";
 import { migrateLegacyHome } from "../migrate/legacy-home";
 import { envValue } from "../../shared/legacy-env";
-import { isWorkingDay, localDate } from "../schedule/calendar";
-import { morningJob, nightlyJob, type DailyJobDeps } from "../schedule/daily-jobs";
+import { localDate } from "../schedule/calendar";
+import { nightlyJob, type DailyJobDeps } from "../schedule/daily-jobs";
 import { PatrolTurns } from "../schedule/patrol-turns";
 import { ShipherdPatrol } from "../schedule/shipherd-patrol";
 import { Scheduler, TICK_MS, type ScheduleTrigger } from "../schedule/scheduler";
@@ -205,7 +205,7 @@ import { ReviewRequestsRepo } from "../db/review-requests-repo";
 import { REVIEW_AWAY_IDLE_SECONDS, ReviewRequestPoller, bindFocusCatchUp } from "../prwatch/review-requests";
 import {
   hibernateEndWatchersOn, hibernateMinutes, hibernateOn, idleCloseMinutes, sharedMcpOn, auditRetentionDays, memoryOn,
-  flowDailyAsks, memoryPressureFreePercent, memoryPressureOn, refreshThreshold, scheduleConfig, sessionAdmission, SettingError, trackerTools,
+  flowDailyAsks, memoryPressureFreePercent, memoryPressureOn, refreshThreshold, scheduleConfig, sessionAdmission, SettingError,
 } from "../settings/settings-values";
 import { AssessRepo } from "../db/assess-repo";
 import { defaultPrPolicy } from "../../shared/pr-policy";
@@ -1195,14 +1195,10 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
   void healthReady.then(() => {
     for (const t of tickets.list({ includeArchived: true })) cleanupMerged(t.key);
   });
-  const projectMcp = (cwd: string): string[] =>
-    projectMcpConfigs(cwd, { claudeJson: paths.claudeJson, claudeSettings: paths.claudeSettings, mcpDir: paths.mcp, log: logger });
   /** 一个 session 存下的累计花费（BTL-239）：handoff、feature 汇总都是从开发 session 分出来的，记 T1 − 它。 */
   const costBase = (id: string) => transcriptCostBase(paths.claudeProjects, id);
   const runner = new HandoffRunner({
     tickets, sessions, handoffs, settings, ingest,
-    // ticketPrs 在后面才建；早间刷新时早就有了。
-    ticketPrs: { byTicket: (key) => ticketPrs.byTicket(key) },
     dirs: (t) => ticketService.headlessDirs(t),
     run: runHeadless,
     ready: () => healthReady,
@@ -1211,7 +1207,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     transcriptMtime,
     now: Date.now,
     newRunId: randomUUID,
-    projectMcp,
     signal: headlessAbort.signal,
     onUsage: recordHeadlessUsage,
     ...availabilityHooks,
@@ -1242,7 +1237,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     prTurns: (): ((url: string, ticketKey?: string) => Turn | null) => turnService.prTurns(),
     now: Date.now,
     newRunId: randomUUID,
-    projectMcp,
     signal: headlessAbort.signal,
     onUsage: recordHeadlessUsage,
     ...availabilityHooks,
@@ -1294,8 +1288,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
   const dailyDeps: DailyJobDeps = {
     runner,
     features: featureRunner,
-    isWorkingDay: () => isWorkingDay(localDate(Date.now()), scheduleConfig(settings).workingDays),
-    hasTrackerTools: () => trackerTools(settings).length > 0,
     aborted: () => headlessAbort.signal.aborted,
     log: logger,
   };
@@ -1305,7 +1297,6 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     now: Date.now,
     userActive: () => powerMonitor.getSystemIdleTime() < ACTIVE_IDLE_SECONDS,
     nightly: () => nightlyJob(dailyDeps),
-    morning: () => morningJob(dailyDeps),
     onChange: notify,
     log: logger,
   });

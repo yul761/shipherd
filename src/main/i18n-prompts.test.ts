@@ -5,7 +5,7 @@ import { taskMessage } from "../shared/control";
 import { SettingsRepo } from "./db/settings-repo";
 import { handoffCommandPath, handoffCommandStatus, installHandoffCommand } from "./handoff/command";
 import { buildPrompt, retryPrompt } from "./handoff/prompt";
-import { defaultHandoffPrompt, defaultRefreshPrompt, handoffCommandBody } from "./handoff/templates";
+import { defaultHandoffPrompt, handoffCommandBody } from "./handoff/templates";
 import { setLang } from "./i18n";
 import { handoffSummaryFor } from "./memory/notes";
 import { memDb, tempDir } from "./test-utils";
@@ -21,11 +21,10 @@ describe("prompts follow the language (design 2026-10-26 i18n)", () => {
     const settings = new SettingsRepo(memDb());
     setLang("en");
     expect(settings.get("handoffPrompt")).toBe(defaultHandoffPrompt("en"));
-    expect(settings.get("refreshPrompt")).toBe(defaultRefreshPrompt("en"));
     settings.set("handoffPrompt", "my own prompt {{ticket}}");
     expect(settings.get("handoffPrompt")).toBe("my own prompt {{ticket}}");
     setLang("zh");
-    expect(settings.get("refreshPrompt")).toBe(defaultRefreshPrompt("zh"));
+    expect(settings.get("handoffPrompt")).toBe("my own prompt {{ticket}}");
   });
 
   it("the default prompts say to copy each PR url exactly and no longer mention the brief", () => {
@@ -39,10 +38,9 @@ describe("prompts follow the language (design 2026-10-26 i18n)", () => {
   it("builds an English handoff prompt with no Chinese in it", () => {
     setLang("en");
     const ticket = { key: "DMS-1", title: null, repos: [], status: "active" as const, statusManual: null, createdAt: 1, archivedAt: null, featureId: null };
-    const p = buildPrompt(defaultHandoffPrompt("en"), { ticket, status: "active", previous: null, trackerTools: [] });
+    const p = buildPrompt(defaultHandoffPrompt("en"), { ticket, status: "active", previous: null });
     expect(hasChinese(p)).toBe(false);
     expect(hasChinese(retryPrompt(p, "bad"))).toBe(false);
-    expect(hasChinese(defaultRefreshPrompt("en"))).toBe(false);
   });
 
   it("marks the other language's /handoff command as stale, and installs the current one", async () => {

@@ -8,6 +8,15 @@ import { isMorningDue, isNightlyDue, lastNightlySlot, Scheduler } from "./schedu
 const at = (d: number, h: number, m = 0) => new Date(2026, 9, d, h, m).getTime();
 const cfg = { nightly: { h: 16, m: 0 }, workingDays: new Set([1, 2, 3, 4, 5]) };
 
+/** “早间”只是记一条 job 记录：在记录时记日志。 */
+function logMorning(jobs: JobsRepo, log: () => void): void {
+  const record = jobs.record.bind(jobs);
+  jobs.record = (name, ...rest) => {
+    if (name === JOB_MORNING) log();
+    record(name, ...rest);
+  };
+}
+
 describe("lastNightlySlot", () => {
   it("finds the latest working-day slot at or before now", () => {
     expect(lastNightlySlot(at(20, 17), cfg)).toBe(at(20, 16));
@@ -55,6 +64,7 @@ describe("isNightlyDue on non-working days", () => {
   it("a Saturday unlock leaves the nightly job alone and Monday's unlock runs it before the morning job", async () => {
     const log: string[] = [];
     const jobs = new JobsRepo(memDb());
+    logMorning(jobs, () => log.push("morning"));
     jobs.record(JOB_NIGHTLY, at(15, 16, 1), "ok", null);
     let now = at(17, 10);
     const scheduler = new Scheduler({
@@ -62,9 +72,6 @@ describe("isNightlyDue on non-working days", () => {
       nightly: async () => {
         log.push("nightly");
         return "ok";
-      },
-      morning: async () => {
-        log.push("morning");
       },
     });
     await scheduler.check("unlock");
@@ -81,14 +88,12 @@ describe("Scheduler", () => {
     let nightlyStatus: "ok" | "partial" = "ok";
     const jobs = new JobsRepo(memDb());
     const log: string[] = [];
+    logMorning(jobs, () => log.push(`morning@${localDate(now)}`));
     const scheduler = new Scheduler({
       jobs, config: () => cfg, now: () => now, userActive: () => true,
       nightly: async () => {
         log.push(`nightly@${localDate(now)}`);
         return nightlyStatus;
-      },
-      morning: async () => {
-        log.push(`morning@${localDate(now)}`);
       },
     });
     return {
@@ -151,7 +156,6 @@ describe("Scheduler", () => {
         seen = scheduler.isRunning(JOB_NIGHTLY);
         throw new Error("claude 不见了");
       },
-      morning: async () => undefined,
     });
     await scheduler.runNightlyNow();
     expect(seen).toBe(true);
@@ -170,7 +174,6 @@ describe("Scheduler", () => {
         await gate;
         return "ok";
       },
-      morning: async () => undefined,
     });
     const a = scheduler.runNightlyNow();
     const b = scheduler.runNightlyNow();
@@ -196,7 +199,6 @@ describe("Scheduler", () => {
         await gate;
         return "ok";
       },
-      morning: async () => undefined,
     });
     const scheduled = scheduler.check("tick");
     await Promise.resolve();
@@ -215,13 +217,11 @@ describe("Scheduler", () => {
     const scheduler = new Scheduler({
       jobs, config: () => cfg, now: () => at(20, 17), userActive: () => true,
       nightly: boom as unknown as () => Promise<"ok">,
-      morning: boom as unknown as () => Promise<void>,
     });
-    // 第一次 check：晚间任务只记 seed，早间任务到期，同步抛错。
+    // 第一次 check：晚间任务只记 seed。
     await scheduler.check("startup");
     await scheduler.runNightlyNow();
     expect(jobs.get(JOB_NIGHTLY)).toMatchObject({ lastStatus: "failed", lastError: "sync boom" });
-    expect(jobs.get(JOB_MORNING)).toMatchObject({ lastStatus: "failed", lastError: "sync boom" });
     expect(scheduler.isRunning(JOB_NIGHTLY)).toBe(false);
   });
 
@@ -240,8 +240,6 @@ describe("Scheduler", () => {
   it("a manual nightly run queued behind a scheduled one is not run again", async () => {
     let now = at(20, 15);
     let nightly = 0;
-    let release!: () => void;
-    const gate = new Promise<void>((r) => (release = r));
     const jobs = new JobsRepo(memDb());
     jobs.record(JOB_NIGHTLY, at(19, 16, 1), "ok", null);
     const scheduler = new Scheduler({
@@ -250,18 +248,13 @@ describe("Scheduler", () => {
         nightly++;
         return "ok";
       },
-      // 第一次 check 的早间任务卡在 gate 上，后面排着第二次 check 和手动运行。
-      morning: () => gate,
     });
     const first = scheduler.check("tick");
-    await Promise.resolve();
-    expect(scheduler.isRunning(JOB_MORNING)).toBe(true);
     const second = scheduler.check("tick");
     // 用户这时点了“立即运行晚间 handoff”。
     const manual = scheduler.runNightlyNow();
     // 轮到第二次 check 时已经过了 16:00：调度先跑了晚间任务，手动的那次就不再跑。
     now = at(20, 16, 30);
-    release();
     await Promise.all([first, second, manual]);
     expect(nightly).toBe(1);
   });
@@ -277,8 +270,7 @@ describe("Scheduler", () => {
           nightly++;
           return "ok";
         },
-        morning: async () => undefined,
-      });
+        });
       return { scheduler, count: () => nightly };
     }
 
