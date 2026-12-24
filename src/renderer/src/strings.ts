@@ -38,7 +38,7 @@ const ZH = {
     stepFeature: { title: "一组相关的活", desc: "新建 epic：epic 总控帮你拆成几个 ticket、分进 feature，并行推进。", button: "新建 epic" },
     flow: ["ticket 开工", "agent 写代码、开 PR", "CI / review", "可以合并 → 轮到你"] as [string, string, string, string],
     flowNote: "失败自动送回 agent",
-    defaultsOff: "Shipherd 默认什么都不替你对外做（比如不发评论、不推送）。Shipherd 自己从不合并：合并由你在 GitHub 上点，或者按工作流程由 session 用你的权限合。",
+    defaultsOff: "Shipherd 默认什么都不替你对外做（比如不发评论、不推送）。Shipherd 自己从不合并：合并由你在 GitHub 上点，或者由总控用你的权限合（你说了可以合，或工作流程定了总控合）。",
     prDefaults: "PR 评论和 CI 失败默认就会转给 session。",
   },
   /** 设置页的 tab 名，健康检查里的几项。 */
@@ -1241,7 +1241,7 @@ const ZH = {
     sinceAt: (at: string) => `最后动静 ${at}`,
   },
   workflow: {
-    intro: "给 ticket 定一套做法。每做完一步，Shipherd 会提醒 session 下一步；开 PR、合并的顺序不对会被拦住。下面的层覆盖上面的层，都没设就按默认流程：写代码、自我 review、开 PR、CI 过、bot review、改完评论，然后等你看；合并由你来。",
+    intro: "给 ticket 定一套做法。每做完一步，Shipherd 会提醒 session 下一步；开 PR、合并的顺序不对会被拦住。下面的层覆盖上面的层，都没设就按默认流程：写代码、自我 review、开 PR、CI 过、bot review、改完评论，然后等你看；你自己合，或者告诉总控可以合了，由总控合。",
     askClaude: "用 Claude 设置",
     askClaudeHint: "打开全局总控，用一句话说你想怎么做，它会帮你设好",
     prefill: "帮我设一下 ticket 的工作流程：",

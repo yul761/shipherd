@@ -1912,6 +1912,8 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     productsOf: (slug) => productsRepo.productsOf(slug),
     productName: (id) => productsRepo.product(id)?.name ?? null,
     slugOf: (path) => repoIdentity.slugOf(path),
+    slugKnown: (path) => repoIdentity.remotesKnown(path),
+    slugNames: (path) => [repoIdentity.rawSlugOf(path), ...repoIdentity.remoteSlugsOf(path)].flatMap((s) => (s === null ? [] : repoRenamesRepo.namesOf(s))),
     prs: ticketPrs,
     stages: prStages,
     mailbox: { send: (x) => mailbox.send({ ...x, body: sanitizeTask(x.body) }), withdraw: (ref) => mailbox.withdraw(ref) },
@@ -1931,6 +1933,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
       }
       return null;
     },
+    currentCoordinator: (featureId) => sessionService.currentCoordinator(`epic:${featureId}`)?.id ?? null,
     session: (id) => sessions.head(id),
     // 经对外动作开关（pr_review_request）和审计：关着不调 gh，交给 session 自己请。
     requestBotReview: (pr, cwd, bot) => {

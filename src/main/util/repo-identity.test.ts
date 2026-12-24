@@ -120,6 +120,37 @@ describe("RepoIdentity", () => {
     expect(id.remoteSlugsOf("/a")).toEqual(["o/new", "up/new"]);
   });
 
+  it("remotesKnown needs both origin and upstream looked up: one failing is not covered by the other (BTL-322)", () => {
+    for (const broken of ["origin", "upstream"]) {
+      let fail = true;
+      const read = (which: string, url: string) => () => {
+        if (fail && which === broken) throw new Error("timeout");
+        return url;
+      };
+      const id = new RepoIdentity({ git: read("origin", "git@github.com:me/web.git"), upstreamGit: read("upstream", "git@github.com:acme/web.git"), exists: () => true });
+      expect(id.remoteSlugsOf("/a"), broken).toHaveLength(1);
+      expect(id.remotesKnown("/a"), broken).toBe(false);
+      fail = false;
+      expect(id.remoteSlugsOf("/a"), broken).toEqual(["me/web", "acme/web"]);
+      expect(id.remotesKnown("/a"), broken).toBe(true);
+    }
+    const none = new RepoIdentity({ git: () => "git@github.com:me/web.git", upstreamGit: () => null, exists: () => true });
+    none.remoteSlugsOf("/a");
+    expect(none.remotesKnown("/a")).toBe(true);
+  });
+
+  it("remotesKnown tells a repo without remotes from a lookup that failed (BTL-322)", () => {
+    let fail = true;
+    const id = new RepoIdentity({ git: () => { if (fail) throw new Error("timeout"); return null; }, upstreamGit: () => null, exists: (p) => !p.startsWith("/gone") });
+    expect(id.remoteSlugsOf("/a")).toEqual([]);
+    expect(id.remotesKnown("/a")).toBe(false);
+    fail = false;
+    expect(id.remoteSlugsOf("/a")).toEqual([]);
+    expect(id.remotesKnown("/a")).toBe(true);
+    expect(id.remoteSlugsOf("/gone")).toEqual([]);
+    expect(id.remotesKnown("/gone")).toBe(false);
+  });
+
   it("does not cache a lookup that threw (timeout or error)", () => {
     let calls = 0;
     const id = new RepoIdentity({

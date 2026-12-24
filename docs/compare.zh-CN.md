@@ -43,7 +43,7 @@
 
 - 只支持 Claude Code。
 - 自己没有模型。所有模型调用，包括 Shipherd 后台的检查和 handoff，都是你自己的 `claude`，用你的登录和设置。
-- Shipherd 自己从不合并。合并要么是你在 GitHub 上点，要么是某个 session（比如工作流程允许时的总控）按你的 Claude Code 权限设置跑 `gh pr merge`。
+- Shipherd 自己从不合并。合并要么是你在 GitHub 上点，要么是某个 session（比如你说可以合了、或工作流程允许时的总控）按你的 Claude Code 权限设置跑 `gh pr merge`。
 - 支持 macOS（Apple silicon）和 Windows，还没有 Linux 版。
 
 各部分的细节见 [Shipherd 是怎么工作的](how-it-works.zh-CN.md)。

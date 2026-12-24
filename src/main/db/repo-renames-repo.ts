@@ -83,6 +83,13 @@ export class RepoRenamesRepo {
     return r ? String(r.new_slug) : s;
   }
 
+  /** 这个仓库记下过的所有名字：它自己、现在的名字、改成现在这个名字之前的旧名字（记录已经把链式改名接平了）。 */
+  namesOf(slug: string): string[] {
+    const now = this.canonical(slug);
+    const olds = this.db.prepare(`SELECT old_slug FROM repo_renames WHERE new_slug = ?`).all(now) as { old_slug: string }[];
+    return [...new Set([slug.toLowerCase(), now, ...olds.map((r) => String(r.old_slug))])];
+  }
+
   /**
    * 记下 old 改名成了 new。链式的改名接起来：a→old 的变成 a→new；new 又改回过 old 的（old→new 之前记过 new→old），删掉那条。
    * 返回是不是新的（之前没有 old→new 这一条）。
@@ -373,6 +380,7 @@ const CONFLICTS: Record<string, { key: string[]; time: string }> = {
   ),
   "baseline_rules.repo_slug": { key: ["key", "scope_kind", "product_id"], time: "updated_at" },
   "checks.repo_slug": { key: ["scope_kind", "product_id", "key"], time: "updated_at" },
+  "workflow_layers.repo_slug": { key: ["scope_kind"], time: "updated_at" },
   "permission_profiles.slug": { key: ["rule"], time: "decided_at" },
   "ci_flaky_list.repo_slug": { key: ["kind", "name"], time: "added_at" },
   "review_requests.url_key": { key: [], time: "last_seen_at" },
@@ -386,7 +394,7 @@ const SLUG_COLUMNS: [string, string][] = [
     "admission_policies", "checks", "check_hits", "external_action_audit", "metrics_events", "lesson_principles", "lesson_wizard_runs", "cost_caps",
     "loop_policies", "ci_triage", "ci_flaky_events", "ci_flaky_list", "repo_baselines", "baseline_rules", "legacy_scans", "check_exports", "stacks",
     "stack_policies", "backtest_prs", "backtest_repos", "backtest_comments", "backtest_files", "check_backtests", "check_bypasses", "pre_reviews",
-    "pr_evidence", "pr_briefs", "pr_policies", "review_effect_prs", "lesson_sources",
+    "pr_evidence", "pr_briefs", "pr_policies", "review_effect_prs", "lesson_sources", "workflow_layers",
   ].map((t): [string, string] => [t, "repo_slug"]),
   ["permission_profiles", "slug"],
   ["review_requests", "slug"],

@@ -4,6 +4,8 @@ import type { Db } from "./database";
 import { RepoRenamesRepo, rewriteSlugText } from "./repo-renames-repo";
 import { TicketPrsRepo } from "./ticket-prs-repo";
 import { TicketsRepo } from "./tickets-repo";
+import { WorkflowRepo } from "./workflow-repo";
+import { presetWorkflow } from "../../shared/workflow";
 
 const OLD = "o/old";
 const NEW = "o/new";
@@ -207,6 +209,30 @@ describe("RepoRenamesRepo.apply", () => {
     expect(notes.filter((m) => m.includes("checks"))).toHaveLength(2);
     expect(notes.every((m) => m.startsWith(`repo renames: ${OLD} → ${NEW}: `))).toBe(true);
     expect(all(db, `PRAGMA foreign_key_check`)).toEqual([]);
+  });
+
+  it("moves a repo's workflow to the new name; when both names have one, the newer wins (BTL-322)", () => {
+    for (const [oldAt, newAt, want] of [[1, null, "fast"], [9, 5, "fast"], [5, 9, "strict"]] as const) {
+      const db = memDb();
+      const wf = new WorkflowRepo(db);
+      wf.setLayer({ kind: "repo", slug: "o/old" }, presetWorkflow("fast"), oldAt);
+      if (newAt !== null) wf.setLayer({ kind: "repo", slug: "o/new" }, presetWorkflow("strict"), newAt);
+      const r = new RepoRenamesRepo(db);
+      r.record("o/old", "o/new", "test", 10);
+      r.applyAll(11);
+      expect(wf.layers().map((l) => l.scope)).toEqual([{ kind: "repo", slug: "o/new" }]);
+      expect(wf.layer({ kind: "repo", slug: "o/new" })?.workflow).toEqual(presetWorkflow(want));
+    }
+  });
+
+  it("namesOf follows recorded renames in both directions (BTL-322)", () => {
+    const r = new RepoRenamesRepo(memDb());
+    r.record("o/a", "o/b", "test", 1);
+    r.record("o/b", "o/c", "test", 2);
+    r.record("x/y", "x/z", "test", 3);
+    for (const s of ["o/a", "o/c"]) expect(r.namesOf(s)).toEqual(expect.arrayContaining(["o/a", "o/c"]));
+    expect(r.namesOf("o/c")).not.toContain("x/y");
+    expect(r.namesOf("q/q")).toEqual(["q/q"]);
   });
 
   it("merging PR rows keeps the delivery marker of the row delivered last", () => {

@@ -16,7 +16,7 @@ function inputsIn(s: Sandbox, cwd: string): string[] {
 }
 
 /**
- * BTL-282：工作流程定了由总控合时（这里全局设「快速」；什么都不设的默认流程由用户合，不叫总控），epic 里一个 ticket 的 PR
+ * BTL-282：工作流程定了由总控合时（这里全局设「快速」；什么都不设的默认流程不叫总控，见下一个测试），epic 里一个 ticket 的 PR
  * 在某个 head 上 CI 绿了，Shipherd 自己叫醒 epic 总控「可以合」，
  * 每个 head 只送一次。以前 CI 结论只送 ticket session，总控要等人来问。
  * 走真实的路径：PrWatcher 读到 CI 通过 → onPrRead → WorkflowService.evaluate → 信箱 → 停着的总控直接输入。

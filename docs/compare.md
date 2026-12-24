@@ -43,7 +43,7 @@ By default a ticket goes from the written requirement to a PR that is ready for 
 
 - It works with Claude Code only.
 - It has no model of its own. Every model call, including Shipherd's background checks and handoffs, is your own `claude`, under your login and settings.
-- Shipherd itself never merges. A merge is your click on GitHub, or a session (such as the coordinator, when a workflow lets it) running `gh pr merge` under your Claude Code permissions.
+- Shipherd itself never merges. A merge is your click on GitHub, or a session (such as the coordinator, when you say so or a workflow lets it) running `gh pr merge` under your Claude Code permissions.
 - It runs on macOS (Apple silicon) and Windows. There is no Linux build yet.
 
 More on each part in [How Shipherd works](how-it-works.md).

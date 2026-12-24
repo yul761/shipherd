@@ -1,7 +1,7 @@
 import { ticketFinished, type Session, type Ticket } from "../../shared/types";
 import {
   botOf, defaultWorkflow, hasStep, localDefaultWorkflow, maxRoundsOf, mergeByOf, parseWorkflow, pendingBefore, presetOf, progressOf, scopeKey, stepOf,
-  type MergeBy, type ReviewBot, type TicketWorkflowView, type Workflow, type WorkflowLayerView, type WorkflowProblem, type WorkflowScope, type WorkflowSourceScope, type WorkflowStep,
+  type ReviewBot, type TicketWorkflowView, type Workflow, type WorkflowLayerView, type WorkflowProblem, type WorkflowScope, type WorkflowSourceScope, type WorkflowStep,
   type WorkflowStepId,
   WORKFLOW_SCOPE_KINDS,
 } from "../../shared/workflow";
@@ -58,6 +58,10 @@ export interface WorkflowServiceDeps {
   productName(id: number): string | null;
   findProduct?(ref: string): number | null;
   slugOf(path: string): string | null;
+  /** slugNames 查全了没有：origin 和 upstream 都有结论（包括确定没有）为 true；有一个这次没查出来（git 超时、盘没挂上）为 false。先调 slugNames 再问。 */
+  slugKnown(path: string): boolean;
+  /** 这个仓库所有已知的名字（origin、upstream、改名前后的）；认不出来为空。 */
+  slugNames(path: string): string[];
   prs: { byTicket(key: string): TicketPr[] };
   stages: { forTicket(key: string): StageEvent[] };
   /** withdraw：撤回了一条还排着的为 true（已经送到了、本来就没有为 false）。 */
@@ -66,6 +70,8 @@ export interface WorkflowServiceDeps {
   recipient(ticketKey: string): string | null;
   /** epic 的总控 session；没有 null。 */
   coordinator(featureId: number): string | null;
+  /** epic 的现任总控（BTL-313 的规则，见 coordinator-role）；没有 null。 */
+  currentCoordinator(featureId: number): string | null;
   session(id: string): Session | null;
   requestBotReview(pr: TicketPr, cwd: string, bot: ReviewBot): Promise<BotReviewResult>;
   /** 这几次 bot review 一共几条行内评论；没拉到为 null（不是 0）。 */
@@ -188,6 +194,23 @@ export class WorkflowService {
       return { workflow, scope: { kind: "default" }, label: "" };
     }
     return { workflow: last.workflow, scope: last.scope, label: last.label };
+  }
+
+  /**
+   * 落到默认流程，是不是因为有一层设过却没用上：库里的内容解析不了、仓库这次认不出来、设在仓库的别的名字下（改名前后、upstream），
+   * 或者设在 ticket 的另一个仓库上（slugOfTicket 只认第一个）。默认流程下总控能合，把这些当成没设会放过「用户自己合」，所以合并闸门要先问这个。
+   */
+  private layerMissed(t: Ticket): boolean {
+    const has = (s: WorkflowScope) => this.d.repo.hasLayer(s);
+    if (has({ kind: "global" }) || has({ kind: "ticket", ticketKey: t.key }) || (t.featureId !== null && has({ kind: "feature", featureId: t.featureId }))) return true;
+    // 没有任何仓库、产品层：不用去认仓库。
+    if (!this.d.repo.hasRepoOrProductLayer()) return false;
+    return t.repos.some((r) => {
+      const names = this.d.slugNames(r.repoPath);
+      if (names.some((slug) => has({ kind: "repo", slug }) || this.d.productsOf(slug).some((p) => has({ kind: "product", productId: p.id })))) return true;
+      // 查到了一个 remote 的名字不代表另一个也查到了：没查全就可能漏了一层。
+      return !this.d.slugKnown(r.repoPath);
+    });
   }
 
   /** 某一层自己（不往上找）。 */
@@ -703,7 +726,7 @@ export class WorkflowService {
       if (st.note) extra += s.guideNote(st.note);
       lines.push(s.guideStep(i + 1, st.id, extra));
     });
-    if (!hasStep(w, "merge")) lines.push(s.noMergeStep);
+    if (!hasStep(w, "merge")) lines.push(eff.scope.kind === "default" ? s.noMergeStepDefault : s.noMergeStep);
     if (w.notes) lines.push(s.guideNotes(w.notes));
     lines.push(s.guideTool);
     lines.push(s.guideCurrent(this.view(ticketKey).current));
@@ -743,11 +766,17 @@ export class WorkflowService {
     const eff = t ? this.effective(i.ticketKey) : null;
     if (!t || !eff) return null;
     const w = eff.workflow;
-    const by: MergeBy = mergeByOf(w);
-    if (by === "user") return WF().mergeByUser;
     const who = i.sessionId ? this.d.session(i.sessionId) : null;
     // 总控：全局 Shipherd 总控，或者这个 ticket 所在 epic 的总控（别的 epic 的总控不算）。
-    if (!isCoordinator(who) || !(who!.shipherd || (t.featureId !== null && who!.featureId === t.featureId))) return WF().mergeNotCoordinator;
+    const mayMerge = isCoordinator(who) && (who!.shipherd || (t.featureId !== null && who!.featureId === t.featureId));
+    // 默认流程（BTL-322）：只看是不是全局总控或这个 epic 的现任总控。用户说了可以合才合，靠总控的说明约束；Shipherd 自己不催（流程里没有合并步骤，不发通知）。
+    if (eff.scope.kind === "default") {
+      if (!mayMerge) return WF().mergeDefaultWait;
+      if (this.layerMissed(t)) return WF().mergeWorkflowMissed;
+      return who!.shipherd || this.d.currentCoordinator(t.featureId!) === who!.id ? null : WF().mergeNotCurrent;
+    }
+    if (mergeByOf(w) === "user") return WF().mergeByUser;
+    if (!mayMerge) return WF().mergeNotCoordinator;
     const { done, live } = this.doneSet(t, w);
     const have = new Set<WorkflowStepId>();
     // CI、人工 review 按现在算。
