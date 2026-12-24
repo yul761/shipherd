@@ -242,7 +242,7 @@ import { CiTriageRepo } from "../db/ci-triage-repo";
 import { CommentItemsRepo } from "../db/comment-items-repo";
 import { commentOnPr, replyToReviewComment, rerunFailed, resolveReviewThread, reviewThreads, runInfo } from "../tickets/gh-loop";
 import type { CiItem } from "../prwatch/ci-delivery";
-import { applyGhResolution, branchRuns, ghAuthState, ghAvailable, probeGh, compareFiles, failedLog, failedLogDetail, REVIEW_SEARCH_TIMEOUT_MS, reviewRequestedPrs, prHead, prInfo, prsForBranch, prRead, repoCurrentSlug, prBatch, reviewAuthors, reviewComments, runGhDetail } from "../tickets/gh";
+import { applyGhResolution, branchRuns, ghAuthState, ghAvailable, probeGh, compareFiles, failedLog, failedLogDetail, REVIEW_SEARCH_TIMEOUT_MS, reviewRequestedPrs, prHead, prInfo, prsForBranch, prRead, prUrlOfNode, repoCurrentSlug, prBatch, reviewAuthors, reviewComments, runGhDetail } from "../tickets/gh";
 import { RepoRenamesRepo } from "../db/repo-renames-repo";
 import { RENAME_RETRY_MS, RepoRenames } from "../tickets/repo-renames";
 import { ProductsRepo } from "../db/products-repo";
@@ -2082,7 +2082,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     prWatcher.soonTicket(key, prRefreshOptions(t ? effectiveStatus(t) : null, source));
   };
   const mergeGate = new MergeGate({
-    tickets, repo: gateRepo, git, prInfo, whoOf,
+    tickets, repo: gateRepo, git, prInfo, prUrlOfNode, whoOf,
     // 工作流程（BTL-273）：开 PR 前的步骤、谁能合、合并前的步骤。独立审查（BTL-325）要先看一眼分支现在的提交。
     workflow: { prCreate: (i) => workflow.gatePrCreate(i), merge: (i) => workflow.merge(i) },
     repoOfSlug: (slug, cwdRepo) => {
