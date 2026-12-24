@@ -30,6 +30,10 @@ const ZH = {
     noGit: "读不到 worktree 里的 HEAD 和分支。",
     dirty: "worktree 里有没提交的改动。先提交：证据要对应一个确定的提交。",
     recorded: (sha: string, n: number) => `已记下 ${sha} 的证据（${n} 条）。继续就行。`,
+    unknownDod: (ids: string, list: string) => `没有编号为 ${ids} 的验收条件，什么都没记。这个 ticket 的验收条件：\n${list || "（没有）"}`,
+    badImage: (path: string) => `读不到截图 ${path}，或它不是 png/jpg/gif/webp，什么都没记。`,
+    dodAll: (total: number) => `验收条件 ${total}/${total} 都有证据了。`,
+    dodMissing: (met: number, total: number, list: string) => `验收条件 ${met}/${total} 有证据，还缺：\n${list}`,
   },
   background: {
     badWindow: "时段只能是 anytime、idle、hours、idle_or_hours",
@@ -562,6 +566,10 @@ const EN: MainStrings = {
     noGit: "Could not read HEAD and branch in the worktree.",
     dirty: "The worktree has uncommitted changes. Commit first: evidence has to match a specific commit.",
     recorded: (sha: string, n: number) => `Evidence recorded for ${sha} (${n} item${n === 1 ? "" : "s"}). Carry on.`,
+    unknownDod: (ids: string, list: string) => `No acceptance criterion numbered ${ids}; nothing was recorded. This ticket's criteria:\n${list || "(none)"}`,
+    badImage: (path: string) => `Cannot read the screenshot ${path}, or it is not png/jpg/gif/webp; nothing was recorded.`,
+    dodAll: (total: number) => `All ${total} acceptance criteria have evidence.`,
+    dodMissing: (met: number, total: number, list: string) => `${met}/${total} acceptance criteria have evidence. Still missing:\n${list}`,
   },
   background: {
     badWindow: "The window must be anytime, idle, hours or idle_or_hours",

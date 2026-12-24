@@ -1,4 +1,10 @@
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { computeDod } from "../../shared/dod";
+import { tempDir } from "../test-utils";
+import { DodRepo } from "./dod-repo";
+import { EvidenceImages } from "./images";
 import { memDb } from "../test-utils";
 import { TicketsRepo } from "../db/tickets-repo";
 import { EvidenceRepo } from "./evidence-repo";
@@ -19,6 +25,9 @@ function setup(o: { sha?: string; dirty?: string; branch?: string } = {}) {
     place: (sid) => (sid === "s1" ? { cwd: "/w", ticketKey: "T-1", slug: "o/app" } : null),
     git: async (_cwd, args) => (args[0] === "rev-parse" ? (args[1] === "HEAD" ? state.sha : (o.branch ?? "feat/x")) : (o.dirty ?? "")),
     openPrFor: () => null,
+    dod: () => [],
+    status: () => ({ items: [], met: 0, total: 0 }),
+    saveImage: () => null,
     lang: () => "en",
     changed: () => void state.changes++,
     now: () => state.now,
@@ -76,5 +85,52 @@ describe("submit_evidence", () => {
       `INSERT INTO pr_evidence (pre_review_id, ticket_key, repo_slug, branch, head_sha, kind, name, summary, verified, created_at) VALUES (1, 'T-1', 'o/app', 'feat/x', ?, 'check', 'old', 'out', 'rerun_pass', 5)`,
     ).run(SHA);
     expect(t.repo.forTarget(target).map((e) => e.name)).toEqual(["old"]);
+  });
+});
+
+describe("submit_evidence against the ticket's acceptance criteria", () => {
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+  function dodSetup() {
+    const t = setup();
+    const dir = tempDir("evidence-");
+    writeFileSync(join(dir, "shot.png"), png);
+    writeFileSync(join(dir, "notes.png"), "not an image");
+    const dod = new DodRepo(t.db);
+    dod.add("T-1", ["login works", "API returns 200"], 1);
+    const images = new EvidenceImages(join(dir, "stored"));
+    const place = () => ({ cwd: dir, ticketKey: "T-1", slug: "o/app" });
+    Object.assign(t.deps, { place, dod: (key: string) => dod.list(key), saveImage: (p: string) => images.save(p), status: (key: string) => computeDod(dod.list(key), t.repo.forTicket(key), []) });
+    const [a, b] = dod.list("T-1");
+    return { ...t, dir, images, a: a.id, b: b.id };
+  }
+
+  it("records one row per item, stores the screenshot, and answers with what is still missing", async () => {
+    const t = dodSetup();
+    const r = await t.submit({ ui: [{ path: "shot.png", dod: t.a }] });
+    expect(r.ok).toBe(true);
+    expect(r.message).toContain(`[${t.b}] API returns 200`);
+    expect(r.message).not.toContain("login works");
+    const [row] = t.repo.forTicket("T-1");
+    expect(row).toMatchObject({ kind: "ui", dodId: t.a, name: "shot.png" });
+    expect(t.images.dataUrl(row.image!)).toBe(`data:image/png;base64,${png.toString("base64")}`);
+
+    const r2 = await t.submit({ checks: [{ ...check, dod: [t.a, t.b] }] });
+    expect(t.repo.forTicket("T-1").slice(1).map((e) => e.dodId)).toEqual([t.a, t.b]);
+    expect(r2.message).toContain("All 2 acceptance criteria");
+  });
+
+  it("records nothing when an item number is wrong or a screenshot is not a readable image", async () => {
+    const t = dodSetup();
+    const wrong = await t.submit({ checks: [{ ...check, dod: 999 }] });
+    expect(wrong.ok).toBe(false);
+    expect(wrong.message).toContain("999");
+    expect((await t.submit({ ui: [{ path: "notes.png", dod: t.a }] })).ok).toBe(false);
+    expect((await t.submit({ ui: [{ path: "missing.png", dod: t.a }] })).ok).toBe(false);
+    expect(t.repo.forTicket("T-1")).toEqual([]);
+  });
+
+  it("only hands out images it stored itself", () => {
+    const t = dodSetup();
+    expect(t.images.dataUrl("../shot.png")).toBeNull();
   });
 });

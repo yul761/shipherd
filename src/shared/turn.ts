@@ -13,7 +13,7 @@ export type TurnOwner = "you" | "agent" | "external" | "done" | "idle";
 /** 「你」这一类里，没人推进的原因（spec §7：ready for review 之前都算你这边）。 */
 export type UnattendedWhy =
   | "ci_failing" | "changes_requested" | "conflicts" | "behind"
-  | "draft" | "no_reviewer" | "agent_stopped" | "ci_undelivered";
+  | "draft" | "no_reviewer" | "no_evidence" | "agent_stopped" | "ci_undelivered";
 
 export type Turn =
   | { owner: "you"; kind: "answer"; question: string; options: string[]; askId: number | null; sessionId: string }
@@ -181,6 +181,8 @@ export interface PrTurnInput extends Omit<PrStatusInput, "author"> {
   canSendComments: boolean;
   /** 这个 PR 是 Shipherd 管的栈里的一层、下面还有没合的层时，最近的那层的分支；不在栈里或是栈底为 null。 */
   stackBelow: string | null;
+  /** ticket 有验收条件、还有没证据的（BTL-318）：不说可以合并。 */
+  evidenceMissing?: boolean;
 }
 
 /** 有人要求修改：人的 reviewer 里有 changes_requested；或者 review 是 changes_requested、又没有人 approve。bot 不算人。 */
@@ -223,6 +225,8 @@ export function prTurn(i: PrTurnInput): Turn | null {
   // ready for review 之后
   if (i.ci === "pending") return { owner: "external", kind: "ci_running", names: [] };
   if (i.mergeQueued) return { owner: "external", kind: "merge_queue", names: [] };
+  // 缺证据的 PR 还不到交给人的时候（BTL-318）。
+  if (i.evidenceMissing) return yourSide(i, "no_evidence");
   const approved = i.reviewers.some((r) => !r.bot && r.state === "approved") || i.review === "approved";
   if (approved && i.review !== "pending" && i.mergeState !== "blocked") return { owner: "you", kind: "merge", risk: i.risk };
   if (i.reviewRequests.length > 0) return { owner: "external", kind: "awaiting_review", names: i.reviewRequests.map((r) => r.name) };

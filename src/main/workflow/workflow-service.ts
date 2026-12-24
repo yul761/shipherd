@@ -12,6 +12,7 @@ import { LayeredResolver, type ScopeRef } from "../scope/layered";
 import { aiReviewerOf } from "../tickets/gh";
 import { botReviewCommands, type BotReviewResult } from "./bot-review";
 import { WF } from "./strings";
+import { missingLines, type DodView } from "../../shared/dod";
 
 /**
  * 工作流程（BTL-273）：分层取一个 ticket 的流程，按实际情况（PR、CI、bot review、合并）和 session 的标记算每一步，
@@ -74,6 +75,8 @@ export interface WorkflowServiceDeps {
   now(): number;
   log(msg: string, err?: unknown): void;
   onChange(): void;
+  /** 验收条件还缺证据的对照结果（BTL-318）；没有验收条件或都齐了为 null。 */
+  missingEvidence?(ticketKey: string): DodView | null;
 }
 
 export interface EffectiveWorkflow {
@@ -471,7 +474,8 @@ export class WorkflowService {
     const quiet = this.stayQuiet(ticketKey, current);
     const asked = !quiet && (current === "bot_review" || current === "re_review") ? await this.askBot(t, w, current) : false;
     if (changed || asked) this.d.onChange();
-    if (!quiet) this.notify(t, w, current);
+    // 验收条件是用户新加的要求：默认流程上线前的老 ticket 缺证据也要说。
+    if (!quiet || this.evidenceNotice(t, current) !== null) this.notify(t, w, current);
   }
 
   /** 默认流程上线前就有的 ticket（BTL-320）：停在原来那一步时不提醒、不请 bot；走到别的步骤以后照常。设了某一层流程的不受影响。 */
@@ -535,7 +539,7 @@ export class WorkflowService {
 
   /** 这一步要给 session 的话；一样的话不重复送（库里记着上一条，重启以后也不重送）。 */
   private notify(t: Ticket, w: Workflow, current: WorkflowStepId | null): void {
-    const body = current === null ? null : this.noticeBody(t, w, current);
+    const body = this.evidenceNotice(t, current) ?? (current === null ? null : this.noticeBody(t, w, current));
     const prev = this.d.repo.notice(t.key);
     // 内容变了：先撤回排着的旧提醒，再决定送不送、送给谁（找不到 session 也要先撤）。
     if (prev && prev.notice !== body) this.d.mailbox.withdraw(NOTICE_REF(t.key));
@@ -549,6 +553,17 @@ export class WorkflowService {
       } else if (prev) this.d.repo.setNotice(t.key, null, this.d.now());
     }
     this.notifyCoordinator(t, w, current);
+  }
+
+  /**
+   * PR 开着、流程走到等人或合并了（或走完了），验收条件还缺证据（BTL-318）：这时还不算 ready，
+   * 告诉 session 缺哪几条。流程的步骤和合并规则不变。
+   */
+  private evidenceNotice(t: Ticket, current: WorkflowStepId | null): string | null {
+    if (current !== null && current !== "human_review" && current !== "merge") return null;
+    if (!this.prsOf(t.key).some((p) => p.state === "open")) return null;
+    const missing = this.d.missingEvidence?.(t.key);
+    return missing ? WF().missingEvidence(t.key, missing.met, missing.total, missingLines(missing)) : null;
   }
 
   /**
@@ -590,7 +605,7 @@ export class WorkflowService {
 
   /** 可以叫总控来合的 PR（按 id 排好）；还不该叫为 null。流程由用户合、没有合并这一步、ticket 不在 epic 里的都不叫。 */
   private mergeReady(t: Ticket, w: Workflow, current: WorkflowStepId | null): TicketPr[] | null {
-    if (t.featureId === null || current !== "merge" || mergeByOf(w) !== "coordinator") return null;
+    if (t.featureId === null || current !== "merge" || mergeByOf(w) !== "coordinator" || this.d.missingEvidence?.(t.key)) return null;
     // 走到「合并」了就都算（按 draft 开的流程，PR 可能还是 draft），文案里标出 draft。没有 head 的不知道绿的是哪一版。
     const ready = this.prsOf(t.key).filter((p) => p.state === "open");
     const now = this.d.now();

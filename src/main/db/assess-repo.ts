@@ -18,7 +18,7 @@ export interface StoredRisk extends Risk {
 type Row = Record<string, unknown>;
 const s = (v: unknown): string | null => (v === null || v === undefined ? null : String(v));
 // 库里可能留着预审、证据时代算的条件和原因（BTL-314 删掉了）：读的时候丢掉。
-const conditionsOf = <T extends { key: string }>(raw: unknown): T[] => json<T[]>(raw, []).filter((c) => (READINESS_KEYS as readonly string[]).includes(c.key));
+const conditionsOf = <T extends { key: string }>(raw: unknown): T[] => json<T[]>(raw, []).filter((c) => c.key === "dod" || (READINESS_KEYS as readonly string[]).includes(c.key));
 
 function json<T>(raw: unknown, fallback: T): T {
   if (typeof raw !== "string") return fallback;
