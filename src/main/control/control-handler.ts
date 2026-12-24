@@ -212,7 +212,7 @@ export function controlHandler(d: ControlHandlerDeps): (req: ControlRequest, met
   /** list_sessions：带上现在还能再开几个（工作流 W）。 */
   const listed = async (rows: unknown[]): Promise<ControlResult> => okCap(rows, d.admission ? await d.admission.capacity() : undefined);
 
-  const sessionRow = (t: Ticket | null, s: { id: string; coordinator: boolean; repoId: number | null; firstPrompt: string | null; waitingForInput: boolean; lastActivityAt: number | null; spawnedBy: string | null; hibernatedAt?: number | null }, caller: string | null) => {
+  const sessionRow = (t: Ticket | null, s: { id: string; coordinator: boolean; repoId: number | null; firstPrompt: string | null; waitingForInput: boolean; lastActivityAt: number | null; spawnedBy: string | null }, caller: string | null) => {
     const running = d.sessionService.isRunning(s.id);
     return {
     id: s.id,

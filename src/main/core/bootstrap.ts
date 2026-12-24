@@ -264,7 +264,6 @@ const DISCOVERY_INTERVAL_MS = 5 * 60 * 1000;
 const HOOK_DISCOVERY_DEBOUNCE_MS = 3000;
 /** 系统空闲超过这么多秒就不算“正在用电脑”（用于 tick 触发早间任务）。 */
 const ACTIVE_IDLE_SECONDS = 120;
-/** 结束了的后台任务留多久（工作流 L）。启动时清一次。 */
 
 /** 主进程（host-api.ts）：核心进程拿不到的 Electron 能力都经它代办。bootstrapCore 一开始就填上。 */
 let H!: CoreHost;
@@ -2698,6 +2697,8 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     loop: {
       comments: (key) => commentLoop.list(key),
       act: (a) => commentLoop.act(a),
+      flaky: () => ciTriageRepo.allListed(),
+      removeFlaky: (i) => ciTriageRepo.unlist(i.repoSlug, i.kind, i.name),
     },
     stackSwitches: stackSwitches({ policy: stackPolicy, settings }),
     stacks: {

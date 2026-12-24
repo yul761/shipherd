@@ -36,7 +36,6 @@ const ZH = {
     badYield: "让路方式只能是 finish 或 interrupt",
     badHours: "时段要写成 22:00-07:00，可以用逗号分开写几段",
     badIdleMinutes: (max: number) => `空闲分钟数要是 1 到 ${max} 的整数`,
-    badKinds: "每种后台任务的设置不对：种类、优先级（high / normal / low）或时段认不出",
   },
   routing: {
     sessionBadModel: (name: string) => `模型参数不对：${name}。传 opus / sonnet / haiku / fable，或完整模型名；不传用默认模型`,
@@ -569,7 +568,6 @@ const EN: MainStrings = {
     badYield: "Yielding must be finish or interrupt",
     badHours: "Write hours like 22:00-07:00; separate several ranges with commas",
     badIdleMinutes: (max: number) => `Idle minutes must be a whole number from 1 to ${max}`,
-    badKinds: "The per-task background settings are invalid: unknown task, priority (high / normal / low) or window",
   },
   routing: {
     sessionBadModel: (name: string) => `Bad model value: ${name}. Pass opus, sonnet, haiku, fable or a full model name; omit it to use the default`,

@@ -51,7 +51,7 @@ const ZH = {
   botAsked: (bot: ReviewBot) => `Shipherd 已经请了 ${BOT[bot]} review，等结果，意见会转给你。`,
   botAskSession: (bot: ReviewBot, cmds: string[]) => `请你跑一下这条命令请 ${BOT[bot]} review（结果 Shipherd 会转给你）：\n${cmds.join("\n")}`,
   botAskSessionOff: (bot: ReviewBot, cmds: string[]) =>
-    `Shipherd 替你请 bot review 的开关没开（设置 → 高级 → 对外动作 → 请 bot review），请你跑一下这条命令请 ${BOT[bot]} review（结果 Shipherd 会转给你）：\n${cmds.join("\n")}`,
+    `Shipherd 替你请 bot review 的开关没开（设置 → 工作流程 → 请 Copilot / Codex review），请你跑一下这条命令请 ${BOT[bot]} review（结果 Shipherd 会转给你）：\n${cmds.join("\n")}`,
   botFailed: (bot: ReviewBot, error: string, cmds: string[]) => `Shipherd 请 ${BOT[bot]} review 没成功（${error}）。请你自己跑一下：\n${cmds.join("\n")}`,
   botWaiting: (bot: ReviewBot) => `等 ${BOT[bot]} 的 review 回来。`,
   reReview: (round: number, max: number) => `改完 push 以后，Shipherd 会再请一次 review（再请的第 ${round} 轮，最多 ${max} 轮）。觉得不用再请了，就调 workflow_step_done（step: re_review）。`,
@@ -164,7 +164,7 @@ const EN: WorkflowStrings = {
   botAsked: (bot) => `Shipherd asked ${BOT[bot]} for a review. Wait for it; Shipherd forwards the comments.`,
   botAskSession: (bot, cmds) => `Please run this to ask ${BOT[bot]} for a review (Shipherd forwards the result):\n${cmds.join("\n")}`,
   botAskSessionOff: (bot, cmds) =>
-    `Shipherd asking a bot to review is off (Settings → Advanced → Outward actions → Ask a bot to review). Please run this to ask ${BOT[bot]} for a review (Shipherd forwards the result):\n${cmds.join("\n")}`,
+    `Shipherd asking a bot to review is off (Settings → Workflow → Ask Copilot / Codex to review). Please run this to ask ${BOT[bot]} for a review (Shipherd forwards the result):\n${cmds.join("\n")}`,
   botFailed: (bot, error, cmds) => `Shipherd couldn't ask ${BOT[bot]} for a review (${error}). Please run this yourself:\n${cmds.join("\n")}`,
   botWaiting: (bot) => `Waiting for the ${BOT[bot]} review.`,
   reReview: (round, max) => `After you push your fixes, Shipherd asks for another review (extra round ${round}, at most ${max}). If no more review is needed, call workflow_step_done (step: re_review).`,

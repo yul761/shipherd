@@ -4,7 +4,7 @@ import type { BridgeLink, BridgeProblem } from "../../shared/mobile-bridge";
 import type { DevSendBlock } from "../../shared/conversation";
 import type { ConditionState, ReadinessKey, RiskLevel, RiskRule } from "../../shared/assess";
 import type { EvidenceKind } from "../../shared/evidence";
-import type { CommentCategory, CommentSource, CommentState, CommentVerified, CommentWho } from "../../shared/loop";
+import type { CommentCategory, CommentSource, CommentState, CommentVerified, CommentWho, FlakyKind } from "../../shared/loop";
 import type { AvailabilityView } from "../../shared/availability";
 import type { PolicyOrigin } from "../../shared/policy-scope";
 import type { PrStageId, PrTimelineKind } from "../../shared/pr-stages";
@@ -918,6 +918,12 @@ export const EN: UiStrings = {
     queueIntro: "Open PRs: not ready first, then higher risk, then the ones waiting longest.",
     queueNone: "No PRs are waiting for review.",
     missing: (items: string) => `Missing: ${items}`,
+  },
+  flaky: {
+    heading: "Flaky list",
+    intro: "Checks and tests that often pass on a rerun are added here, and their failures are treated as flaky. Remove one to treat it as a real failure again.",
+    kind: { check: "check", test: "test" } as Record<FlakyKind, string>,
+    remove: "Remove",
   },
   actionSwitches: {
     githubHeading: "Act on GitHub",

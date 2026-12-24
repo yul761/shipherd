@@ -117,6 +117,9 @@ export const IPC = {
   /** 评论闭环和 CI 分类（工作流 I）。 */
   loopCommentsList: "loop:comments:list",
   loopCommentsAct: "loop:comments:act",
+  /** 设置 → 工作流程里的 flaky 名单（BTL-317）：只列出和移出。 */
+  loopFlakyList: "loop:flaky:list",
+  loopFlakyRemove: "loop:flaky:remove",
   /** 权限档案和「替你做的选择」（工作流 J）。 */
   interruptsState: "interrupts:state",
   interruptsAct: "interrupts:act",
@@ -192,7 +195,7 @@ export const INVOKE_CHANNELS: readonly string[] = [
   IPC.availabilityGet, IPC.ciResend, IPC.sessionsSwitchModel, IPC.sessionsDismissLimit, IPC.sessionsLimits, IPC.nowView, IPC.turnBoard, IPC.turnSendToAgent, IPC.turnHomeOpened, IPC.viewsRefresh, IPC.inboxList, IPC.inboxAnswer, IPC.inboxBehalf,
   IPC.handoffsList, IPC.handoffsRun,
   IPC.settingsGet, IPC.settingsSet, IPC.settingsReset,
-  IPC.loopCommentsList, IPC.loopCommentsAct,
+  IPC.loopCommentsList, IPC.loopCommentsAct, IPC.loopFlakyList, IPC.loopFlakyRemove,
   IPC.interruptsState, IPC.interruptsAct, IPC.profilesGet, IPC.profilesScan,
   IPC.stacksList, IPC.stacksRebase, IPC.stacksLayerMode, IPC.stacksRestore, IPC.stacksRemove,
   IPC.stacksSwitchesGet, IPC.stacksSwitchesSet, IPC.stacksSwitchesFollow,

@@ -71,12 +71,13 @@ describe("CiTriageRepo", () => {
     expect(r.list("o/r", "check", "test", "manual", 301)).toBe(false);
     expect(r.list("o/r", "check", "lint", "manual", 302)).toBe(true);
     expect(r.listed("o/r")).toEqual({ checks: ["test", "lint"], tests: [] });
-    expect(r.flakyEntries(0)).toEqual([
-      { repoSlug: "o/r", kind: "check", name: "test", count: 2, wastedMs: 90_000, lastAt: 200, listed: "auto" },
-      { repoSlug: "o/r", kind: "test", name: "a > b", count: 1, wastedMs: 30_000, lastAt: 200, listed: null },
-      { repoSlug: "o/r", kind: "check", name: "lint", count: 0, wastedMs: 0, lastAt: null, listed: "manual" },
+    // 设置页只列名单上的（不含只 flaky 过的 a > b），移出后就没了。
+    expect(r.allListed()).toEqual([
+      { repoSlug: "o/r", kind: "check", name: "test" },
+      { repoSlug: "o/r", kind: "check", name: "lint" },
     ]);
     expect(r.unlist("o/r", "check", "lint")).toBe(true);
+    expect(r.allListed()).toEqual([{ repoSlug: "o/r", kind: "check", name: "test" }]);
     expect(r.stats(0, 1000).wastedMs).toBe(90_000);
   });
 });

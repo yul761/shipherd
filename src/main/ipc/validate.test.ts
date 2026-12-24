@@ -4,7 +4,7 @@ import { convListOptsArg, convQueryArg, convRootArg } from "./validate";
 import { devMessageArg, messageIdArg, reportsPageArg } from "./validate";
 import { TASK_LIMIT } from "../../shared/control";
 import { CONV_LIST_MAX, CONV_QUERY_MAX } from "../../shared/conversation";
-import { commentActionArg, boolArg, addRepoArg, CLOSE_RETRY_MAX, closeRetryArg, closeTicketArg, createFeatureArg, createTicketArg, dirArg, featureIdArg, inboxAnswerArg, inboxBehalfArg, inboxIdArg, inboxScopeArg, messageScopeArg, prStagesScopeArg, prUrlArg, linkUrlArg, openShipherdArg, openFeatureArg, openFixArg, clipboardTextArg, factIdArg, repoIdArg, sessionIdArg, switchModelArg, sessionIdsArg, ticketKeyArg, updateRepoArg, updateTicketArg, versionArg, flowActArg, flowIdArg } from "./validate";
+import { commentActionArg, boolArg, addRepoArg, CLOSE_RETRY_MAX, closeRetryArg, closeTicketArg, createFeatureArg, createTicketArg, dirArg, featureIdArg, inboxAnswerArg, inboxBehalfArg, inboxIdArg, inboxScopeArg, messageScopeArg, prStagesScopeArg, prUrlArg, linkUrlArg, openShipherdArg, openFeatureArg, openFixArg, clipboardTextArg, factIdArg, repoIdArg, sessionIdArg, switchModelArg, sessionIdsArg, ticketKeyArg, updateRepoArg, updateTicketArg, versionArg, flowActArg, flowIdArg, flakyItemArg } from "./validate";
 import { EXTERNAL_LINK_MAX } from "../util/external-link";
 
 describe("memory IPC arguments", () => {
@@ -297,6 +297,15 @@ describe("messageIdArg (BTL-269 mailbox message ids)", () => {
   it("rejects anything else: not a string, empty, too long, unsafe characters", () => {
     for (const v of [undefined, null, 1, {}, ["a"], "", "x".repeat(101), "a b", "a/b", "../x", "a;b", "a\nb", "ａ"]) {
       expect(() => messageIdArg(v), JSON.stringify(v)).toThrow("invalid message id");
+    }
+  });
+});
+
+describe("flakyItemArg (BTL-317: remove one entry from the flaky list)", () => {
+  it("accepts repo, kind and name, and nothing else", () => {
+    expect(flakyItemArg({ repoSlug: "o/r", kind: "check", name: "e2e (macos)" })).toEqual({ repoSlug: "o/r", kind: "check", name: "e2e (macos)" });
+    for (const bad of [null, { repoSlug: "o/r", kind: "job", name: "x" }, { repoSlug: "o/r", kind: "check", name: "" }, { repoSlug: "", kind: "test", name: "x" }, { repoSlug: "o/r", kind: "test", name: "x", op: "add" }]) {
+      expect(() => flakyItemArg(bad)).toThrow();
     }
   });
 });

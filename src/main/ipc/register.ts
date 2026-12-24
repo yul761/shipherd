@@ -2,7 +2,7 @@ import type { TicketGlance } from "../../shared/ticket-glance";
 import type { DailyBriefView } from "../../shared/daily-brief";
 import type { TurnBoard, TurnFilter, TurnSendReason } from "../../shared/turn";
 import type { ReviewQueueItem, TicketAssessmentView } from "../../shared/assess";
-import type { CommentAction, CommentItemView, PrCommentsView } from "../../shared/loop";
+import type { CommentAction, CommentItemView, FlakyItem, PrCommentsView } from "../../shared/loop";
 import type { MemoryHistoryPoint } from "../../shared/mem-usage";
 import type { StackActionResult, StackLayerMode, StackSwitches, StacksFilter, StacksView } from "../../shared/stacks";
 import type { stackSwitches } from "../stacks/stack-switches";
@@ -46,7 +46,7 @@ import type { DevSender } from "../conversation/dev-send";
 import { settingsHandlers } from "./settings-handlers";
 import { interruptsActionArg, type InterruptsFacade } from "../interrupts/facade";
 import type { InterruptsActResult, InterruptsState, ProfileScan } from "../../shared/interrupts";
-import { addRepoArg, closeRetryArg, closeTicketArg, commentActionArg, switchModelArg, boolArg, ciItemArg, turnFilterArg, turnSendArg, createFeatureArg, createTicketArg, dirArg, featureIdArg, featureNameArg, inboxAnswerArg, inboxBehalfArg, inboxIdArg, inboxScopeArg, messageScopeArg, prStagesScopeArg, prUrlArg, openShipherdArg, openFeatureArg, openFixArg, repoIdArg, sessionIdArg, sessionIdsArg, ticketKeyArg, updateRepoArg, updateTicketArg, versionArg, relayUrlArg, stacksFilterArg, stackIdArg, stackLayerModeArg, stackSwitchesArg, reportsPageArg, feedbackOpenArg, linkUrlArg, messageIdArg, flowIdArg, flowActArg } from "./validate";
+import { addRepoArg, closeRetryArg, closeTicketArg, commentActionArg, switchModelArg, boolArg, ciItemArg, turnFilterArg, turnSendArg, createFeatureArg, createTicketArg, dirArg, featureIdArg, featureNameArg, inboxAnswerArg, inboxBehalfArg, inboxIdArg, inboxScopeArg, messageScopeArg, prStagesScopeArg, prUrlArg, openShipherdArg, openFeatureArg, openFixArg, repoIdArg, sessionIdArg, sessionIdsArg, ticketKeyArg, updateRepoArg, updateTicketArg, versionArg, relayUrlArg, stacksFilterArg, stackIdArg, stackLayerModeArg, stackSwitchesArg, flakyItemArg, reportsPageArg, feedbackOpenArg, linkUrlArg, messageIdArg, flowIdArg, flowActArg } from "./validate";
 import { M } from "../strings";
 import type { ClaudeAvailability } from "../claude/availability";
 import type { AvailabilityView } from "../../shared/availability";
@@ -88,6 +88,8 @@ export interface IpcDeps {
   loop: {
     comments(ticketKey: string): PrCommentsView[];
     act(a: CommentAction): Promise<CommentItemView | null>;
+    flaky(): FlakyItem[];
+    removeFlaky(item: FlakyItem): boolean;
   };
   /** 打断与通知（工作流 J）。 */
   interrupts: Pick<InterruptsFacade, "state" | "act" | "profiles" | "scan">;
@@ -471,6 +473,12 @@ export function registerIpc(d: IpcDeps): void {
   handle(IPC.loopCommentsList, (raw: unknown): PrCommentsView[] => d.loop.comments(ticketKeyArg(raw)));
   handle(IPC.loopCommentsAct, async (raw: unknown): Promise<CommentItemView | null> => {
     const r = await d.loop.act(commentActionArg(raw));
+    d.notify();
+    return r;
+  });
+  handle(IPC.loopFlakyList, (): FlakyItem[] => d.loop.flaky());
+  handle(IPC.loopFlakyRemove, (raw: unknown): boolean => {
+    const r = d.loop.removeFlaky(flakyItemArg(raw));
     d.notify();
     return r;
   });

@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it } from "vitest";
 import { SETTINGS_TABS } from "../../../shared/settings-layout";
 import { S, setUiLang } from "../strings";
+import { FlakyRows } from "./FlakyList";
 import { ProfileRules } from "./PermissionProfile";
 import { SettingsPage } from "./SettingsPage";
 
@@ -51,5 +52,31 @@ describe("permission profile rules", () => {
     expect(html).toContain('data-testid="profile-pending"');
     expect(html).toContain('data-testid="profile-rule-Bash(pwd:*)"');
     expect(html.split(`>${S.ij.remove}<`)).toHaveLength(3);
+  });
+});
+
+describe("flaky list", () => {
+  const rows = [
+    { repoSlug: "a/b", kind: "check" as const, name: "e2e" },
+    { repoSlug: "a/b", kind: "test" as const, name: "x > y" },
+  ];
+  const render = (r: typeof rows) => renderToStaticMarkup(createElement(FlakyRows, { rows: r, onRemove: () => {} }));
+
+  it("renders nothing while the list is empty", () => {
+    expect(render([])).toBe("");
+  });
+
+  it("lists each entry with only a remove button", () => {
+    const html = render(rows);
+    expect(html.match(/data-testid="flaky-row"/g)).toHaveLength(2);
+    expect(html.match(/<button/g)).toHaveLength(2);
+    expect(html).not.toMatch(/<input|<select|<textarea/);
+    expect(html).toContain("e2e");
+    expect(html).toContain("x &gt; y");
+  });
+
+  it("has English copy with no Chinese", () => {
+    setUiLang("en");
+    expect(HAN.test(render(rows))).toBe(false);
   });
 });

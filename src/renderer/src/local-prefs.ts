@@ -94,7 +94,7 @@ export function onCollapsedChange(listener: (id: string, on: boolean) => void): 
   return () => void collapsedListeners.delete(listener);
 }
 
-/** 默认收起的区块（设置 › 高级的分组）反过来记：列表里存 `open:<id>` 表示用户展开过。 */
+/** 默认收起的区块反过来记：列表里存 `open:<id>` 表示用户展开过。 */
 const openEntry = (id: string) => `open:${id}`;
 
 export const isCollapsed = (id: string, defaultCollapsed = false): boolean =>

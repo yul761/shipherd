@@ -75,7 +75,7 @@ describe("comment and CI loop acceptance", () => {
     await w.read("passing");
     expect(w.deliver).toHaveBeenCalledTimes(1);
     expect((w.deliver.mock.calls[0] as unknown as [string, string])[1]).toMatch(/CI 全部通过|CI passed/);
-    expect(w.repo.flakyEntries(0)).toMatchObject([{ kind: "check", name: "test", count: 1 }]);
+    expect(w.repo.flakyCount("o/r", "check", "test", 0)).toBe(1);
   });
 
   it("delivers the same failure twice to the session", async () => {

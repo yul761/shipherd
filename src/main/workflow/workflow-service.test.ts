@@ -594,7 +594,7 @@ describe("WorkflowService: bot review", () => {
     await t.svc.evaluate("X-1");
     expect(t.repo.botRequests("X-1")).toMatchObject([{ status: "asked_session" }]);
     const body = t.queued.get("workflow:X-1")!.body;
-    expect(body).toContain("对外动作 → 请 bot review");
+    expect(body).toContain("设置 → 工作流程 → 请 Copilot / Codex review");
     expect(body).toContain("gh api -X POST repos/o/a/pulls/1/copilot-code-review");
     // 不算失败：不会再去请第二次
     await t.svc.evaluate("X-1");

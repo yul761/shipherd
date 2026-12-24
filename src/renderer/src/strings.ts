@@ -4,7 +4,7 @@ import type { BridgeLink, BridgeProblem } from "../../shared/mobile-bridge";
 import type { DevSendBlock } from "../../shared/conversation";
 import type { ConditionState, ReadinessKey, RiskLevel, RiskRule } from "../../shared/assess";
 import type { EvidenceKind } from "../../shared/evidence";
-import type { CommentCategory, CommentSource, CommentState, CommentVerified, CommentWho } from "../../shared/loop";
+import type { CommentCategory, CommentSource, CommentState, CommentVerified, CommentWho, FlakyKind } from "../../shared/loop";
 import type { AvailabilityView } from "../../shared/availability";
 import type { PolicyOrigin } from "../../shared/policy-scope";
 import type { PrStageId, PrTimelineKind } from "../../shared/pr-stages";
@@ -929,6 +929,13 @@ const ZH = {
     queueIntro: "打开的 PR：没就绪的在前，风险高的在前，等得久的在前。",
     queueNone: "没有等 review 的 PR。",
     missing: (items: string) => `缺：${items}`,
+  },
+  /** 设置 → 工作流程里的 flaky 名单（BTL-317）。 */
+  flaky: {
+    heading: "flaky 名单",
+    intro: "重跑就过的次数多了，检查和测试会自动列进来，之后失败先按 flaky 处理。移出后按正常失败处理。",
+    kind: { check: "检查", test: "测试" } as Record<FlakyKind, string>,
+    remove: "移出",
   },
   /** 设置 → 工作流程里的开关（BTL-317）。 */
   actionSwitches: {

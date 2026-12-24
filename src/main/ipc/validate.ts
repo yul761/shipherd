@@ -6,7 +6,7 @@ import type {
   AddRepoInput, CiItemRef, CreateFeatureInput, CreateTicketInput, InboxScope, MessageScope, OpenShipherdSessionRequest, OpenFeatureSessionRequest, OpenFixSessionRequest, UpdateRepoInput, UpdateTicketInput, WorkMode,
 } from "../../shared/types";
 import type { PrStagesScope } from "../../shared/pr-stages";
-import { COMMENT_CATEGORIES, type CommentAction, type CommentCategory } from "../../shared/loop";
+import { COMMENT_CATEGORIES, type CommentAction, type CommentCategory, type FlakyItem } from "../../shared/loop";
 import type { StackLayerMode, StacksFilter } from "../../shared/stacks";
 import { DESCRIPTION_MAX, isFeedbackKind, TITLE_MAX } from "../../shared/feedback";
 import type { FeedbackOpenRequest } from "../feedback/feedback-service";
@@ -377,6 +377,15 @@ export function stacksFilterArg(v: unknown): StacksFilter {
 
 export function stackIdArg(v: unknown): number {
   return posInt(v, "stack id");
+}
+
+export function flakyItemArg(v: unknown): FlakyItem {
+  const o = objArg(v, "flaky item", ["repoSlug", "kind", "name"]);
+  if (o.kind !== "check" && o.kind !== "test") throw new Error("invalid flaky item");
+  // 名字是名单里存的原样（移出时要整个对上），只挡空的和离谱长的。
+  if (typeof o.name !== "string" || !o.name || o.name.length > 2000) throw new Error("invalid flaky item");
+  if (typeof o.repoSlug !== "string" || !o.repoSlug || o.repoSlug.length > 512) throw new Error("invalid flaky item");
+  return { repoSlug: o.repoSlug, kind: o.kind, name: o.name };
 }
 
 export function stackSwitchesArg(v: unknown): { autoRebase?: boolean; overviewIssue?: boolean } {

@@ -719,7 +719,7 @@ export const FEATURE_TOOLS = [
   {
     name: "list_sessions",
     description: "列出这个 epic 的 session（epic 总控、修复 session 和每个 ticket 的）：属于哪个 ticket、哪个仓库、第一句话、是否在运行、是否在等用户输入、最近活动时间、是否由总控开启、此刻的活动（activity，不含输出；输出用 session_activity），以及最后一条回复的结尾（last_reply）。修复 session 的 fixes 是它在解决的卡住 session 的 id，其他行是 null。" +
-      "wake 说终端关着时给它发消息会怎样：running 开着；hibernated 休眠着，有消息就叫醒；resumes 关着，有消息时 Shipherd 在后台恢复它；resuming 正在恢复；" +
+      "wake 说终端关着时给它发消息会怎样：running 开着；resumes 关着，有消息时 Shipherd 在后台恢复它；resuming 正在恢复；" +
       "waiting_memory 内存不够、等着；resume_failed 恢复失败过、暂时不再试；ended_by_user 用户自己结束的，不自动恢复；not_managed 不是总控开的，下次打开时才送。" +
       "",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
@@ -834,7 +834,7 @@ export const FEATURE_TOOLS_EN = [
   {
     ...FEATURE_TOOLS[4],
     description: "List this epic's sessions (the epic coordinator's, fix sessions, and every ticket's): ticket, repo, first message, whether it is running, whether it waits for the user, last activity, and whether the coordinator started it, plus its current activity (without output; use session_activity for that) and the end of its last reply (last_reply). On a fix session, fixes is the id of the stuck session it is resolving; on other rows it is null. " +
-      "wake says what a message does when its terminal is closed: running (open); hibernated (woken by a message); resumes (closed; Shipherd resumes it in the background when a message arrives); resuming (being resumed); " +
+      "wake says what a message does when its terminal is closed: running (open); resumes (closed; Shipherd resumes it in the background when a message arrives); resuming (being resumed); " +
       "waiting_memory (memory is short, waiting); resume_failed (resuming failed, not retrying for now); ended_by_user (the user ended it, not resumed on its own); not_managed (not started by a coordinator, delivered the next time it opens). " +
       "",
   },

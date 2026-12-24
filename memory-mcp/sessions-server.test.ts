@@ -63,6 +63,10 @@ describe("shipherd-sessions MCP server", () => {
     expect(existsSync(bad.requestsDir) ? readdirSync(bad.requestsDir).filter((n) => n.endsWith(".json")) : []).toHaveLength(0);
   });
 
+  it("tool descriptions no longer list the removed hibernated wake state (BTL-317)", () => {
+    for (const tools of [FEATURE_TOOLS, FEATURE_TOOLS_EN, SHIPHERD_TOOLS, SHIPHERD_TOOLS_EN]) expect(JSON.stringify(tools)).not.toMatch(/hibernat|休眠/);
+  });
+
   it("start_session descriptions tell the coordinator to put only the task in task, the rest in memory", () => {
     const zh = [FEATURE_TOOLS].map((t) => t.find((x) => x.name === "start_session")!.description);
     const en = [FEATURE_TOOLS_EN].map((t) => t.find((x) => x.name === "start_session")!.description);

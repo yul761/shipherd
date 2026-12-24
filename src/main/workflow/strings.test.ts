@@ -19,4 +19,10 @@ describe("workflow strings (BTL-273)", () => {
       expect(en.stepHelp[id]).toBeTruthy();
     }
   });
+
+  it("points at the switch where it is now: Settings → Workflow (BTL-317)", () => {
+    const { zh, en } = WORKFLOW_STRINGS;
+    expect(zh.botAskSessionOff("copilot", ["gh x"])).toContain("设置 → 工作流程 → 请 Copilot / Codex review");
+    expect(en.botAskSessionOff("copilot", ["gh x"])).toContain("Settings → Workflow → Ask Copilot / Codex to review");
+  });
 });

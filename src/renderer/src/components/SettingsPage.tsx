@@ -6,6 +6,7 @@ import { savedTab, saveTab } from "../local-prefs";
 import { S } from "../strings";
 import { ActionSwitches } from "./ActionSwitches";
 import { BasicSettings } from "./BasicSettings";
+import { FlakyList } from "./FlakyList";
 import { HealthSettings } from "./HealthSettings";
 import { MobileSettings } from "./MobileSettings";
 import { WorkflowSettings } from "./WorkflowParts";
@@ -85,6 +86,7 @@ export function SettingsPage({ onRerunWizard, section, nonce, onOpenShipherd }: 
         <>
           <WorkflowSettings onAskClaude={() => void askClaude(onOpenShipherd)} />
           <ActionSwitches />
+          <FlakyList />
         </>
       )}
       {tab === "health" && (

@@ -15,7 +15,7 @@ import { IPC, type IpcResult } from "../../shared/ipc";
 import type { PrStagesScope, PrStagesTicket } from "../../shared/pr-stages";
 import type { AvailabilityView } from "../../shared/availability";
 import type { ReviewQueueItem, TicketAssessmentView } from "../../shared/assess";
-import type { CommentAction, CommentItemView, PrCommentsView } from "../../shared/loop";
+import type { CommentAction, CommentItemView, FlakyItem, PrCommentsView } from "../../shared/loop";
 import type { MemoryView, WhyEntry } from "../../shared/memory";
 import type { SessionLimitView, SwitchModelResult } from "../../shared/model-routing";
 import type { InterruptsAction, InterruptsActResult, InterruptsState, ProfileScan } from "../../shared/interrupts";
@@ -156,6 +156,8 @@ export const api = {
   linkOpen: (url: string) => call<{ ok: true } | { ok: false; reason: "bad_url" }>(IPC.linkOpen, url),
   loopComments: (ticketKey: string) => call<PrCommentsView[]>(IPC.loopCommentsList, ticketKey),
   loopCommentsAct: (a: CommentAction) => call<CommentItemView | null>(IPC.loopCommentsAct, a),
+  loopFlaky: () => call<FlakyItem[]>(IPC.loopFlakyList),
+  removeFlaky: (item: FlakyItem) => call<boolean>(IPC.loopFlakyRemove, item),
   stacks: (filter: StacksFilter) => call<StacksView>(IPC.stacksList, filter),
   stacksRebase: (stackId: number) => call<StackActionResult>(IPC.stacksRebase, stackId),
   stacksLayerMode: (layerId: number, mode: StackLayerMode) => call<StackActionResult>(IPC.stacksLayerMode, { layerId, mode }),
