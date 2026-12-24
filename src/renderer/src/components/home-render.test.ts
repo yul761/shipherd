@@ -273,6 +273,17 @@ describe("TurnCard", () => {
     expect(html).not.toContain(S.hm.act.look);
   });
 
+  it("a card for a ticket with acceptance criteria asks for acceptance and shows the table (BTL-318)", () => {
+    const dod = [{ id: 1, text: "login screen", met: true }, { id: 2, text: "API returns 200", met: false }];
+    const html = render(item({ owner: "you", kind: "merge", risk: null }, { pr, dod }));
+    expect(html).toContain(S.turn.accept);
+    expect(html).toContain("login screen");
+    expect(html).toContain(S.dod.has);
+    expect(html).toContain("API returns 200");
+    expect(html).toContain(S.dod.none);
+    expect(render(item({ owner: "you", kind: "merge", risk: null }, { pr }))).toContain(S.turn.merge);
+  });
+
   it("puts the full location in a title", () => {
     const long = "z".repeat(200);
     const html = renderToStaticMarkup(createElement(TurnCard, {

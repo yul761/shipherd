@@ -17,7 +17,7 @@ export interface SubmitEvidenceDeps {
   /** 截图复制进数据目录，返回文件名；读不到或不是图片为 null。 */
   saveImage(path: string): string | null;
   lang(): Lang;
-  changed(): void;
+  changed(ticketKey: string | null): void;
   now(): number;
   log(msg: string, err?: unknown): void;
 }
@@ -63,7 +63,7 @@ export async function submitEvidence(d: SubmitEvidenceDeps, sessionId: string, r
     ...(args.notRun ?? []).map((n) => ({ ...base, kind: "not_run" as const, category: n.category ?? null, name: n.name, command: null, claimed: null, summary: n.reason })),
   ];
   for (const row of rows) d.repo.add(row);
-  d.changed();
+  d.changed(place.ticketKey);
   let message = m.recorded(head.slice(0, 7), rows.length);
   if (items.length && place.ticketKey) {
     const view = d.status(place.ticketKey);

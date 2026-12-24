@@ -197,6 +197,9 @@ import { AssessRepo } from "../db/assess-repo";
 import { defaultPrPolicy } from "../../shared/pr-policy";
 import { AssessmentService } from "../assess/assessment-service";
 import { filesFromCompare, localChangedFiles } from "../assess/diff";
+import { DodRepo } from "../evidence/dod-repo";
+import { DodService } from "../evidence/dod-service";
+import { EvidenceImages } from "../evidence/images";
 import { EvidenceRepo } from "../evidence/evidence-repo";
 import { submitEvidence, type SubmitEvidenceDeps } from "../evidence/submit";
 import type { DiffFile } from "../../shared/assess";
@@ -1842,7 +1845,20 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     return rows ? filesFromCompare(rows) : null;
   };
   /** submit_evidence：记到提交者 worktree 的当前提交上（仓库 + 分支 + sha），有开着的 PR 就挂到那个 PR 上。 */
+  /** 验收条件（BTL-318）和证据对照：界面、流水线、轮到你、简报共用。 */
+  const dodImages = new EvidenceImages(join(paths.home, "evidence"));
+  /** 验收条件或证据变了：这个 ticket 的就绪和流程重新判断。 */
+  const dodChanged = (ticketKey: string | null): void => {
+    notify();
+    if (ticketKey === null) return;
+    for (const p of ticketPrs.byTicket(ticketKey)) void assessment.assess(p.id);
+    void workflow.evaluate(ticketKey);
+  };
+  const dodService = new DodService({ dod: new DodRepo(db), evidence: evidenceRepo, prs: ticketPrs, now: Date.now, changed: dodChanged });
   const evidenceDeps: SubmitEvidenceDeps = {
+    dod: (key) => dodService.view(key).items,
+    status: (key) => dodService.view(key),
+    saveImage: (path) => dodImages.save(path),
     repo: evidenceRepo,
     place: (sessionId) => {
       const s = sessions.get(sessionId);
@@ -1855,7 +1871,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     openPrFor: (ticketKey, target) =>
       (ticketKey ? ticketPrs.byTicket(ticketKey) : ticketPrs.all()).find((p) => p.state === "open" && p.slug === target.repoSlug && p.headBranch === target.branch) ?? null,
     lang: () => currentLang(),
-    changed: () => notify(),
+    changed: dodChanged,
     now: Date.now,
     log: logger,
   };
@@ -1863,6 +1879,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     prs: ticketPrs,
     repo: assessRepo,
     evidence: evidenceRepo,
+    dod: (key) => dodService.view(key),
     policy: prPolicyFor,
     openCommentItems: (prId) => {
       const pr = ticketPrs.get(prId);
@@ -1925,6 +1942,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
         ? Promise.resolve(null)
         : reviewCommentCount((dir, args) => runGhDetail(dir, args, 30_000, 1024 * 1024), { cwd, slug: pr.slug, number: pr.number }, ids),
     ghCwd: (pr) => (pr.repoId === null ? null : prGhDir(pr)),
+    missingEvidence: (key) => dodService.missing(key),
     now: Date.now,
     log: logger,
     onChange: () => notify(),
@@ -2437,6 +2455,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
       return r && r.headSha === headSha ? r.level : null;
     },
     ciUndelivered: () => ciDelivery.undelivered(),
+    dod: (key) => dodService.view(key),
     comments: commentLoop,
     ciResend: async (item) => {
       const r = await ciDelivery.resend(item);
@@ -2649,6 +2668,14 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
   mobileHost.init();
   registerIpc({
     diag: diag ?? undefined,
+    dod: {
+      view: (key) => dodService.view(key),
+      edit: (key, edit) => {
+        if (!tickets.get(key)) throw new Error(M().ctlNoTicket(key));
+        dodService.edit(key, edit);
+      },
+      image: async (name) => dodImages.dataUrl(name),
+    },
     ticketClose,
     feedback,
     infoflow,

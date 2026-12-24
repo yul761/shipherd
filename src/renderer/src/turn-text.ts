@@ -23,8 +23,8 @@ function shipherdSentence(n: NowNotice, t: UiStrings["turn"]["shipherd"]): strin
   }
 }
 
-/** 一个 Turn 的那一句话。item 留给以后按位置区分的文案用（现在不看）。 */
-export function turnSentence(turn: Turn, _item: TurnItem, s: UiStrings): string {
+/** 一个 Turn 的那一句话。带验收条件的 ticket（BTL-318），能合并的那一步说的是等你验收。 */
+export function turnSentence(turn: Turn, item: TurnItem, s: UiStrings): string {
   const t = s.turn;
   switch (turn.owner) {
     case "you":
@@ -32,6 +32,7 @@ export function turnSentence(turn: Turn, _item: TurnItem, s: UiStrings): string 
         case "answer":
           return t.answer(turn.question);
         case "merge":
+          if (item.dod) return turn.risk === null ? t.accept : t.acceptRisk(turn.risk);
           return turn.risk === null ? t.merge : t.mergeRisk(turn.risk);
         case "review":
           return t.review(turn.author, turn.title);

@@ -81,3 +81,10 @@ export function computeDod(items: readonly DodItem[], evidence: readonly Evidenc
 export function missingLines(view: DodView): string {
   return view.items.filter((i) => !i.met).map((i) => `[${i.id}] ${i.text.replace(/\s+/g, " ")}`).join("\n");
 }
+
+/** 对验收条件的一次增改（界面和总控共用）。 */
+export interface DodEdit {
+  add?: readonly string[];
+  update?: readonly { id: number; text: string }[];
+  remove?: readonly number[];
+}

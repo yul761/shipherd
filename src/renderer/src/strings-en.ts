@@ -240,6 +240,8 @@ export const EN: UiStrings = {
   turn: {
     answer: (q: string) => `Asks you: ${q}`,
     merge: "Ready to merge",
+    accept: "Ready for your sign-off",
+    acceptRisk: (level: "low" | "medium" | "high") => `Ready for your sign-off — ${level} risk`,
     mergeRisk: (level: "low" | "medium" | "high") => `Ready to merge — ${level} risk`,
     review: (author: string, title: string) => `${author} asked for your review: ${title}`,
     stuck: {
@@ -1013,6 +1015,23 @@ export const EN: UiStrings = {
       failed: "gh failed.",
     } as Record<UpdateFailReason, string>,
     autoOff: "Automatic checks are off (the switch above). Checking by hand still works.",
+  },
+  /** 验收条件和证据对照表（BTL-318）。 */
+  dod: {
+    title: "Acceptance criteria",
+    count: (met: number, total: number) => `${met}/${total} with evidence`,
+    has: "Evidence",
+    none: "No evidence",
+    stale: "Evidence was given, but the PR or this item changed since. It needs new evidence.",
+    empty: "No acceptance criteria yet",
+    addHint: "One per line",
+    add: "Add",
+    edit: "Edit",
+    remove: "Remove",
+    save: "Save",
+    cancel: "Cancel",
+    zoom: "View full size",
+    newTicket: "Acceptance criteria (one per line, optional)",
   },
   lay: {
     progressLine: (merged: number, total: number, you: number, closed = 0) =>

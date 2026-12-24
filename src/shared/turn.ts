@@ -33,6 +33,9 @@ export type Turn =
 /** 急的顺序：同一个 ticket 有几个 PR 时，取最急的那个（spec §5.1）。 */
 export const TURN_PRIORITY: Record<TurnOwner, number> = { you: 0, agent: 1, external: 2, idle: 3, done: 4 };
 
+/** 「等你验收」卡片上的对照表（BTL-318）：每条验收条件和证据齐不齐。 */
+export interface TurnDodItem { id: number; text: string; met: boolean }
+
 export interface TurnItem {
   /** 别人请你 review 的 PR 不属于任何 ticket，这里为 null。 */
   ticketKey: string | null;
@@ -43,6 +46,8 @@ export interface TurnItem {
   since: number;
   /** 这个 ticket 除了显示的这个 PR，还有几个别的 PR（owner 不是 done）；没有为 0。 */
   others: number;
+  /** 带 PR 的条目、ticket 有验收条件时才有。 */
+  dod?: TurnDodItem[];
   /**
    * 这一条带着这个 ticket 自己的轮次（主进程 ticketTurn 选中的那条，others 是别的 PR 个数）。
    * 不带 filter 时就是 ticket 的那一条；带 filter 时是按 PR 拆开的、session 级的几条里被选中的那条。

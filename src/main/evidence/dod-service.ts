@@ -1,4 +1,5 @@
 // ticket 的验收条件和证据对照（BTL-318）：界面、流水线、轮到你、简报都从这里取同一份结果。
+import type { DodEdit } from "../../shared/dod";
 import { computeDod, type DodView } from "../../shared/dod";
 import type { TicketPr } from "../db/ticket-prs-repo";
 import type { DodRepo } from "./dod-repo";
@@ -13,11 +14,6 @@ export interface DodServiceDeps {
   changed(ticketKey: string): void;
 }
 
-export interface DodEdit {
-  add?: readonly string[];
-  update?: readonly { id: number; text: string }[];
-  remove?: readonly number[];
-}
 
 export class DodService {
   constructor(private readonly d: DodServiceDeps) {}

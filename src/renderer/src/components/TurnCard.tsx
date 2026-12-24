@@ -57,6 +57,11 @@ export const TurnCard = memo(function TurnCard({ item, ctx, now, onFix, onOpen, 
       <span className={`turn-tag turn-${turnTone(t)}`}>{S.hm.kind[t.kind]}</span>
       <div className="turn-card-body">
         {shipherd ? <Notice notice={t.notice} now={now} onOpen={onOpen} onGo={onGo} /> : <p className="sentence">{turnSentence(t, item, S)}</p>}
+        {item.dod && item.ticketKey !== null && (t.kind === "merge" || t.kind === "unattended") && (
+          <ul className="turn-dod" onClick={() => onOpen({ page: "ticket", key: item.ticketKey!, sessionId: null })}>
+            {item.dod.map((d) => <li key={d.id}><span className={d.met ? "dod-mark met" : "dod-mark"}>{d.met ? S.dod.has : S.dod.none}</span>{d.text}</li>)}
+          </ul>
+        )}
         {t.kind === "stuck" && t.action && <p className="stuck-action">{S.hm.stuckAction(t.action)}</p>}
         {(where || age || item.ticketKey !== null) && (
           <p className="where muted">

@@ -12,6 +12,7 @@ import type { FeatureWorkflowView, TicketWorkflowView, Workflow, WorkflowScope, 
 import { createStateBus } from "./state-bus";
 import type { StateScope } from "../../shared/state-scope";
 import { IPC, type IpcResult } from "../../shared/ipc";
+import type { DodEdit, DodView } from "../../shared/dod";
 import type { PrStagesScope, PrStagesTicket } from "../../shared/pr-stages";
 import type { AvailabilityView } from "../../shared/availability";
 import type { ReviewQueueItem, TicketAssessmentView } from "../../shared/assess";
@@ -244,6 +245,9 @@ export const api = {
   /** 工作流程（BTL-273）：设置页的各层；改一层（null 清掉）；ticket 首页、epic 页的流程条。 */
   workflowState: () => call<WorkflowSettingsView>(IPC.workflowState),
   workflowSet: (scope: WorkflowScope, workflow: Workflow | null) => call<WorkflowSetResult>(IPC.workflowSet, scope, workflow),
+  dodView: (key: string) => call<DodView>(IPC.dodView, key),
+  dodEdit: (key: string, edit: DodEdit) => call<void>(IPC.dodEdit, key, edit),
+  dodImage: (name: string) => call<string | null>(IPC.dodImage, name),
   workflowTicket: (key: string) => call<TicketWorkflowView | null>(IPC.workflowTicket, key),
   workflowFeature: (id: number) => call<FeatureWorkflowView | null>(IPC.workflowFeature, id),
 };
