@@ -848,7 +848,7 @@ describe("WorkflowService: the default workflow on upgrade and without a GitHub 
 });
 
 describe("WorkflowService: acceptance-criteria evidence (BTL-318)", () => {
-  const lacking: DodView = { items: [{ id: 7, text: "screenshot of the table", updatedAt: 1, met: false, stale: false, evidence: [] }], met: 0, total: 1 };
+  const lacking: DodView = { items: [{ id: 7, text: "screenshot of the table", updatedAt: 1, met: false, stale: false, evidence: [], noPr: [] }], met: 0, total: 1 };
 
   it("tells the session which criteria lack evidence instead of waiting for the user, and again once resolved and broken", async () => {
     const t = setup();

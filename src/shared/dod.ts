@@ -16,6 +16,16 @@ export interface DodItemStatus extends DodItem {
   stale: boolean;
   /** 这一条现在认的证据（含失败的检查，给人看）。 */
   evidence: EvidenceItem[];
+  /** 上面这些证据里，仓库现在还没有 PR 的（slug）：没有对着 PR，按最近一次交的提交算。 */
+  noPr: string[];
+}
+
+/** ticket 的一个 PR（各种状态都给）。headSha 为 null = 刚关联、还没读到。 */
+export interface DodPr {
+  repoSlug: string;
+  branch: string | null;
+  headSha: string | null;
+  state: "open" | "merged" | "closed";
 }
 
 export interface DodView {
@@ -24,8 +34,8 @@ export interface DodView {
   total: number;
 }
 
-/** 编号后面紧跟数字的不是编号（「1.5 s」）。 */
-const BULLET = /^\s*(?:[-*+•]\s+(?:\[[ xX]?\]\s*)?|\d{1,3}(?:[.)](?!\d)\s*|、\s*)|\[[ xX]?\]\s*)/;
+/** 「1.」后面要是空白、行尾、中日文之类的非 ASCII 字符或左引号、左括号才算编号：「1.5 s」「3.x 插件」不是。 */
+const BULLET = /^\s*(?:[-*+•]\s+(?:\[[ xX]?\]\s*)?|\d{1,3}(?:\.(?=\s|$|[^ -~]|["'`([])|\)(?!\d)|、)\s*|\[[ xX]?\]\s*)/;
 /** 列表前面的标题行：markdown 标题，或以冒号结尾。 */
 const HEADING = /^\s*#|[:：]\s*$/;
 
@@ -55,7 +65,9 @@ export function parseDodLines(raw: string): string[] | null {
   return parseDodInput(raw.split(/\r?\n/).map((l) => l.replace(BULLET, "")));
 }
 
-const place = (t: ReviewTarget): string => `${t.repoSlug.toLowerCase()}\n${t.branch}`;
+const slugKey = (slug: string): string => slug.toLowerCase();
+const place = (t: { repoSlug: string; branch: string | null }): string => `${slugKey(t.repoSlug)}\n${t.branch ?? ""}`;
+const repoName = (slug: string): string => slugKey(slug.slice(slug.lastIndexOf("/") + 1));
 
 /** 这条证据本身能证明做到了吗：存下来的截图，或者通过、有输出的检查。文字说明和失败的检查不算。 */
 export function proves(e: EvidenceItem): boolean {
@@ -63,45 +75,67 @@ export function proves(e: EvidenceItem): boolean {
   return e.kind === "check" && e.claimed === "pass" && e.summary.trim().length > 0;
 }
 
-/**
- * 逐条对照。heads：这个 ticket 现在各个 PR 的头提交；某个分支还没有 PR 时，以它最近一次交证据的提交为准。
- * 每一条在每个分支上取覆盖它的最近一次提交（同一个 session、同一个时刻）。
- */
-export function computeDod(items: readonly DodItem[], evidence: readonly EvidenceItem[], heads: readonly ReviewTarget[]): DodView {
-  const head = new Map<string, string>();
-  const newest = [...evidence].sort((a, b) => a.createdAt - b.createdAt || a.id - b.id);
-  for (const e of newest) head.set(place(e.target), e.target.headSha);
-  for (const h of heads) head.set(place(h), h.headSha);
+type Standing = "counts" | "no_pr" | "void";
 
-  const repoName = (slug: string) => slug.slice(slug.lastIndexOf("/") + 1).toLowerCase();
-  /** 有相关的 PR 时证据要对着 PR 的提交：同仓库同分支优先，其次同仓库、或同名仓库的同名分支（fork）。 */
-  const isCurrent = (t: ReviewTarget): boolean => {
-    const exact = heads.filter((h) => place(h) === place(t));
-    const related = exact.length
-      ? exact
-      : heads.filter((h) => h.repoSlug.toLowerCase() === t.repoSlug.toLowerCase() || (h.branch === t.branch && repoName(h.repoSlug) === repoName(t.repoSlug)));
-    return related.length ? related.some((h) => h.headSha === t.headSha) : head.get(place(t)) === t.headSha;
-  };
+/**
+ * 一份证据现在算不算数，看它那个仓库的 PR（同仓库的，或者从 fork 开的：同名仓库、同名分支）：
+ * - 有开着的 PR：只认开着的 PR 的当前提交，已合并的不再认；还没读到提交的 PR 什么都不认；
+ * - 没有开着的、有合并了的：认合并时的提交；
+ * - 只剩关掉没合的：那个分支上的一律不算；
+ * - 没有 PR（或者只有别的分支关掉的 PR）：认这个分支最近一次交证据的提交。
+ */
+function standing(t: ReviewTarget, prs: readonly DodPr[], newestSha: ReadonlyMap<string, string>): Standing {
+  const repos = new Set([slugKey(t.repoSlug), ...prs.filter((p) => p.branch === t.branch && repoName(p.repoSlug) === repoName(t.repoSlug)).map((p) => slugKey(p.repoSlug))]);
+  const mine = prs.filter((p) => repos.has(slugKey(p.repoSlug)));
+  const open = mine.filter((p) => p.state === "open");
+  const live = open.length ? open : mine.filter((p) => p.state === "merged");
+  if (live.length) {
+    // 这个分支自己有 PR 就只对照它；没有时，提交和哪个 PR 的一样都行。
+    const exact = live.filter((p) => place(p) === place(t));
+    return (exact.length ? exact : live).some((p) => p.headSha === t.headSha) ? "counts" : "void";
+  }
+  if (mine.some((p) => p.branch === t.branch)) return "void";
+  return newestSha.get(place(t)) === t.headSha ? "no_pr" : "void";
+}
+
+/**
+ * 逐条对照。每一条先在每个分支上取覆盖它的最近一次提交（同一个 session、同一个时刻），再看这些里最近的那一次：
+ * 有没通过的检查就不算做到；没有的话，任何一个分支上能证明的都算。
+ */
+export function computeDod(items: readonly DodItem[], evidence: readonly EvidenceItem[], prs: readonly DodPr[]): DodView {
+  const sorted = [...evidence].sort((a, b) => a.createdAt - b.createdAt || a.id - b.id);
+  const newestSha = new Map(sorted.map((e) => [place(e.target), e.target.headSha]));
+  const standings = new Map(sorted.map((e) => [e, standing(e.target, prs, newestSha)]));
 
   const out = items.map((item): DodItemStatus => {
-    const mine = newest.filter((e) => e.dodId === item.id && (e.kind === "ui" || e.kind === "check"));
-    const current = mine.filter((e) => e.createdAt >= item.updatedAt && isCurrent(e.target));
-    const last = new Map<string, EvidenceItem>();
-    for (const e of current) last.set(place(e.target), e);
-    const picked = current.filter((e) => {
-      const l = last.get(place(e.target))!;
-      return e.sessionId === l.sessionId && e.createdAt === l.createdAt;
-    });
-    // 最近一次里有没通过的检查：这一条不算做到，别的证据盖不过去。
-    const failed = picked.some((e) => e.kind === "check" && e.claimed === "fail");
-    return { ...item, met: !failed && picked.some(proves), stale: current.length === 0 && mine.length > 0, evidence: picked };
+    const mine = sorted.filter((e) => e.dodId === item.id && (e.kind === "ui" || e.kind === "check"));
+    const current = mine.filter((e) => e.createdAt >= item.updatedAt && standings.get(e) !== "void");
+    const last = new Map(current.map((e) => [place(e.target), e]));
+    const submissions = [...last.values()].map((l) =>
+      current.filter((e) => place(e.target) === place(l.target) && e.sessionId === l.sessionId && e.createdAt === l.createdAt));
+    const failed = (list: EvidenceItem[]) => list.some((e) => e.kind === "check" && e.claimed === "fail");
+    const newest = submissions.find((l) => l.includes(current[current.length - 1]));
+    const picked = current.filter((e) => submissions.some((l) => l.includes(e)));
+    return {
+      ...item,
+      met: !!newest && !failed(newest) && submissions.some((l) => !failed(l) && l.some(proves)),
+      stale: current.length === 0 && mine.length > 0,
+      evidence: picked,
+      noPr: [...new Set(picked.filter((e) => standings.get(e) === "no_pr").map((e) => e.target.repoSlug))],
+    };
   });
   return { items: out, met: out.filter((i) => i.met).length, total: out.length };
 }
 
+/** 清单里一条最多这么多字：50 条加上说明还在信箱一条消息的上限（TASK_LIMIT）以内。全文在 session-guide 里。 */
+const MISSING_TEXT = 100;
+
 /** 给 session 看的缺口清单，每条带编号（submit_evidence 用它指认）。 */
 export function missingLines(view: DodView): string {
-  return view.items.filter((i) => !i.met).map((i) => `[${i.id}] ${i.text.replace(/\s+/g, " ")}`).join("\n");
+  return view.items.filter((i) => !i.met).map((i) => {
+    const text = i.text.replace(/\s+/g, " ");
+    return `[${i.id}] ${text.length > MISSING_TEXT ? `${text.slice(0, MISSING_TEXT)}…` : text}`;
+  }).join("\n");
 }
 
 /** 对验收条件的一次增改（界面和总控共用）。 */

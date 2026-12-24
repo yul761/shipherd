@@ -59,9 +59,10 @@ function Item({ item, onEdit, loadImage }: { item: DodItemStatus; onEdit: Edit; 
         )}
       </div>
       {item.stale && <p className="muted dod-stale">{S.dod.stale}</p>}
+      {item.noPr.length > 0 && <p className="muted dod-stale dod-nopr">{S.dod.noPr(item.noPr.join(S.lay.nameSep))}</p>}
       {item.evidence.map((e) => (e.kind === "ui" ? <Shot key={e.id} e={e} loadImage={loadImage} /> : (
         <details key={e.id} className="dod-output">
-          <summary>{e.name}</summary>
+          <summary>{e.name}{e.claimed === "fail" && <span className="dod-mark"> · {S.dod.failed}</span>}</summary>
           {e.command && <code>{e.command}</code>}
           <pre>{e.summary}</pre>
         </details>

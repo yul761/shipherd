@@ -1,9 +1,10 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { computeDod } from "../../shared/dod";
 import { tempDir } from "../test-utils";
+import { TicketPrsRepo } from "../db/ticket-prs-repo";
 import { DodRepo } from "./dod-repo";
+import { DodService } from "./dod-service";
 import { EvidenceImages } from "./images";
 import { memDb } from "../test-utils";
 import { TicketsRepo } from "../db/tickets-repo";
@@ -98,10 +99,12 @@ describe("submit_evidence against the ticket's acceptance criteria", () => {
     const dod = new DodRepo(t.db);
     dod.add("T-1", ["login works", "API returns 200"], 1);
     const images = new EvidenceImages(join(dir, "stored"));
+    const prs = new TicketPrsRepo(t.db);
+    const service = new DodService({ dod, evidence: t.repo, prs, now: () => 1, changed: () => undefined });
     const place = () => ({ cwd: dir, ticketKey: "T-1", slug: "o/app" });
-    Object.assign(t.deps, { place, dod: (key: string) => dod.list(key), saveImage: (p: string) => images.save(p), status: (key: string) => computeDod(dod.list(key), t.repo.forTicket(key), []) });
+    Object.assign(t.deps, { place, dod: (key: string) => dod.list(key), saveImage: (p: string) => images.save(p), status: (key: string) => service.view(key) });
     const [a, b] = dod.list("T-1");
-    return { ...t, dir, images, a: a.id, b: b.id };
+    return { ...t, dir, images, prs, a: a.id, b: b.id };
   }
 
   it("records one row per item, stores the screenshot, and answers with what is still missing", async () => {
@@ -117,6 +120,21 @@ describe("submit_evidence against the ticket's acceptance criteria", () => {
     const r2 = await t.submit({ checks: [{ ...check, dod: [t.a, t.b] }] });
     expect(t.repo.forTicket("T-1").slice(1).map((e) => e.dodId)).toEqual([t.a, t.b]);
     expect(r2.message).toContain("All 2 acceptance criteria");
+  });
+
+  it("counts what was submitted only while it matches the PR's current head (BTL-323)", async () => {
+    const t = dodSetup();
+    const pr = t.prs.link({ ticketKey: "T-1", url: "https://github.com/o/app/pull/1", slug: "o/app", repoId: null, number: 1, headBranch: "feat/x", state: "open", source: "branch", linkedAt: 1 }).pr;
+    t.prs.update(pr.id, { headSha: SHA, checkedAt: 1 });
+    expect((await t.submit({ checks: [{ ...check, dod: [t.a, t.b] }] })).message).toContain("All 2 acceptance criteria");
+    t.prs.update(pr.id, { headSha: SHA2 });
+    t.state.now = 2000;
+    expect((await t.submit({ checks: [{ ...check, dod: t.a }] })).message).toContain("[" + t.a + "] login works");
+    t.state.sha = SHA2;
+    t.state.now = 3000;
+    const r = await t.submit({ checks: [{ ...check, dod: t.a }] });
+    expect(r.message).not.toContain("login works");
+    expect(r.message).toContain("API returns 200");
   });
 
   it("says so when the PR Shipherd knows is on another commit than the one submitted", async () => {

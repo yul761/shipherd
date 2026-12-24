@@ -62,10 +62,17 @@ export class AssessmentService {
 
   constructor(private readonly d: AssessmentDeps) {}
 
-  /** onPrRead：记下描述和 review（只在内存里），然后重算。 */
+  /**
+   * onPrRead：记下描述和 review（只在内存里），然后重算。
+   * ticket 有验收条件时，它别的开着的 PR 也重算：证据齐不齐是整个 ticket 一起看的，这个 PR 换了提交会影响它们。
+   */
   observe(rows: readonly TicketPr[], pr: PrStatus): Promise<void> {
     for (const r of rows) this.seen.set(r.id, { headSha: pr.headSha, body: pr.body === undefined ? null : pr.body, author: pr.author, reviews: pr.reviews });
-    return Promise.all(rows.map((r) => this.assess(r.id))).then(() => undefined);
+    const ids = new Set(rows.map((r) => r.id));
+    for (const key of new Set(rows.map((r) => r.ticketKey))) {
+      if (this.dodOf(key)) for (const p of this.d.prs.byTicket(key)) if (p.state === "open") ids.add(p.id);
+    }
+    return Promise.all([...ids].map((id) => this.assess(id))).then(() => undefined);
   }
 
   /** 一个 PR 的全部评估（ticket 页的 Review tab、总控的 pr_assessment）：表里存的就绪、风险和提交过的证据。 */

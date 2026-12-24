@@ -8,12 +8,11 @@ import type { EvidenceRepo } from "./evidence-repo";
 export interface DodServiceDeps {
   dod: DodRepo;
   evidence: EvidenceRepo;
-  prs: { byTicket(key: string): Pick<TicketPr, "slug" | "headBranch" | "headSha" | "state">[] };
+  prs: { byTicket(key: string): Pick<TicketPr, "slug" | "headBranch" | "headSha" | "state" | "readGoneAt">[] };
   now(): number;
   /** 条目改了：界面刷新、流水线重新判断。 */
   changed(ticketKey: string): void;
 }
-
 
 export class DodService {
   constructor(private readonly d: DodServiceDeps) {}
@@ -21,11 +20,9 @@ export class DodService {
   view(ticketKey: string): DodView {
     const items = this.d.dod.list(ticketKey);
     if (items.length === 0) return { items: [], met: 0, total: 0 };
-    // 同一分支上合掉的旧 PR 不能盖过开着的：只要有开着的 PR，就只对照开着的。
-    const prs = this.d.prs.byTicket(ticketKey).filter((p) => p.state !== "closed");
-    const open = prs.filter((p) => p.state === "open");
-    const heads = (open.length ? [...prs.filter((p) => p.state !== "open" && !open.some((o) => o.slug === p.slug && o.headBranch === p.headBranch)), ...open] : prs).flatMap((p) => (p.headBranch && p.headSha ? [{ repoSlug: p.slug, branch: p.headBranch, headSha: p.headSha }] : []));
-    return computeDod(items, this.d.evidence.forTicket(ticketKey), heads);
+    // GitHub 说不存在、也从没读到过的 PR（关联错了的链接）不算这个仓库的 PR。
+    const prs = this.d.prs.byTicket(ticketKey).filter((p) => p.headSha !== null || (p.readGoneAt ?? null) === null);
+    return computeDod(items, this.d.evidence.forTicket(ticketKey), prs.map((p) => ({ repoSlug: p.slug, branch: p.headBranch, headSha: p.headSha, state: p.state })));
   }
 
   /** 有条目缺证据时返回对照结果；没有条目或都齐了为 null（没有 DoD 的 ticket 行为不变）。 */

@@ -89,7 +89,7 @@ describe("TicketDodBody (BTL-318)", () => {
     prId: null, ticketKey: "BTL-1", sessionId: "s", target: { repoSlug: "o/a", branch: "b", headSha: "h" }, kind: "check", category: "test",
     name: "n", command: null, claimed: "pass", summary: "OUTPUT", createdAt: 1, dodId: 1, image: null, ...o,
   });
-  const item = (o: Partial<DodItemStatus> & { id: number }): DodItemStatus => ({ text: `item ${o.id}`, updatedAt: 1, met: false, stale: false, evidence: [], ...o });
+  const item = (o: Partial<DodItemStatus> & { id: number }): DodItemStatus => ({ text: `item ${o.id}`, updatedAt: 1, met: false, stale: false, evidence: [], noPr: [], ...o });
   const render = (items: DodItemStatus[]) => renderToStaticMarkup(createElement(TicketDodBody, {
     view: { items, met: items.filter((i) => i.met).length, total: items.length }, onEdit: async () => {}, loadImage: async () => null,
   }));
@@ -109,6 +109,14 @@ describe("TicketDodBody (BTL-318)", () => {
     expect(html).toContain("OUTPUT");
     expect(html).toContain("curl /x");
     expect(html.indexOf("item 1")).toBeLessThan(html.indexOf("item 2"));
+  });
+  it("says which repository has no PR yet, and marks a check that did not pass (BTL-323)", () => {
+    const html = render([item({ id: 1, met: true, noPr: ["o/api"], evidence: [ev({ id: 10 }), ev({ id: 11, claimed: "fail" })] })]);
+    expect(html).toContain(S.dod.noPr("o/api"));
+    expect(html.split(S.dod.failed)).toHaveLength(2);
+    const plain = render([item({ id: 1, met: true, evidence: [ev({ id: 10 })] })]);
+    expect(plain).not.toContain("dod-nopr");
+    expect(plain).not.toContain(S.dod.failed);
   });
   it("still offers to add criteria when there are none", () => {
     const html = render([]);

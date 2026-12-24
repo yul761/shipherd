@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
+import { TicketPrsRepo } from "../db/ticket-prs-repo";
+import { TicketsRepo } from "../db/tickets-repo";
 import { memDb } from "../test-utils";
 import { DodRepo } from "./dod-repo";
 import { DodService } from "./dod-service";
 import { EvidenceRepo } from "./evidence-repo";
 
 describe("DodService", () => {
-  const pr = { slug: "o/a", headBranch: "b", headSha: "h2", state: "open" as const };
+  const pr = { slug: "o/a", headBranch: "b", headSha: "h2", state: "open" as const, readGoneAt: null };
   function setup() {
     const db = memDb();
     const dod = new DodRepo(db);
@@ -39,5 +41,46 @@ describe("DodService", () => {
     expect(t.s.edit("T-1", { update: [{ id: a.id, text: "uno" }], remove: [b.id], add: ["three"] })).toBeNull();
     expect(t.s.view("T-1").items.map((i) => i.text)).toEqual(["uno", "three"]);
     expect(t.changes()).toBe(2);
+  });
+
+  /** 真的 ticket_prs 表：刚关联、还没读到的 PR 没有 head。 */
+  function linked() {
+    const db = memDb();
+    new TicketsRepo(db).insert({ key: "T-1", title: "t", status: "active", statusManual: null, createdAt: 1, archivedAt: null });
+    const prs = new TicketPrsRepo(db);
+    const evidence = new EvidenceRepo(db);
+    const s = new DodService({ dod: new DodRepo(db), evidence, prs, now: () => 100, changed: () => undefined });
+    s.edit("T-1", { add: ["one"] });
+    const prove = (slug: string, branch: string, headSha: string) =>
+      evidence.add({ prId: null, ticketKey: "T-1", sessionId: "s", target: { repoSlug: slug, branch, headSha }, kind: "ui", category: null, name: "p", command: null, claimed: null, summary: "", createdAt: 200, dodId: s.view("T-1").items[0].id, image: "x" });
+    const link = (slug: string, number: number, headBranch: string | null) =>
+      prs.link({ ticketKey: "T-1", url: `https://github.com/${slug}/pull/${number}`, slug, repoId: null, number, headBranch, state: "open", source: "handoff", linkedAt: 1 }).pr;
+    return { s, prs, prove, link, met: () => s.view("T-1").met };
+  }
+  it("a just-linked PR blocks its repository's evidence until it has been read (BTL-323)", () => {
+    const t = linked();
+    t.prove("o/a", "b", "h1");
+    expect(t.met()).toBe(1);
+    const pr = t.link("o/a", 1, "b");
+    expect(pr.headSha).toBeNull();
+    expect(t.met()).toBe(0);
+    t.prs.update(pr.id, { headSha: "h1", checkedAt: 5 });
+    expect(t.met()).toBe(1);
+  });
+  it("a linked PR that turned out not to exist does not block anything (BTL-323)", () => {
+    const t = linked();
+    t.prove("o/a", "b", "h1");
+    t.prs.update(t.link("o/a", 404, null).id, { readGoneAt: 9 });
+    expect(t.met()).toBe(1);
+  });
+  it("a closed PR's evidence stops counting while another repository's PR is open (BTL-323)", () => {
+    const t = linked();
+    t.prove("o/api", "b", "a1");
+    t.prs.update(t.link("o/app", 1, "b").id, { headSha: "h1", checkedAt: 5 });
+    const api = t.link("o/api", 2, "b");
+    t.prs.update(api.id, { headSha: "a1", checkedAt: 5 });
+    expect(t.met()).toBe(1);
+    t.prs.update(api.id, { state: "closed" });
+    expect(t.met()).toBe(0);
   });
 });
