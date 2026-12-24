@@ -1,3 +1,4 @@
+import type { DodView } from "../../shared/dod";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Session, Ticket, TicketRepo } from "../../shared/types";
 import { presetWorkflow, type Workflow } from "../../shared/workflow";
@@ -28,6 +29,7 @@ const pr = (o: Partial<TicketPr> & { id: number; ticketKey: string; repoId: numb
 const session = (o: Partial<Session> & { id: string }): Session => ({ ticketKey: null, coordinator: false, featureId: null, fixesSession: null, shipherd: false, repoId: null, gitBranch: null, ...o }) as Session;
 
 function setup(o: { tickets?: Ticket[] } = {}) {
+  const dod: { missing: DodView | null } = { missing: null };
   const db = memDb();
   const repo = new WorkflowRepo(db);
   let now = 1_000_000;
@@ -74,9 +76,10 @@ function setup(o: { tickets?: Ticket[] } = {}) {
       now: () => now,
       log: () => {},
       onChange: () => {},
+      missingEvidence: () => dod.missing,
     });
   return {
-    db, repo, tickets, prs, events, sent, queued, sessions, bot, counts, mk,
+    dod, db, repo, tickets, prs, events, sent, queued, sessions, bot, counts, mk,
     svc: mk(),
     tick: (ms: number) => (now += ms),
     now: () => now,
@@ -841,5 +844,63 @@ describe("WorkflowService: the default workflow on upgrade and without a GitHub 
     expect(t.svc.view("L-1").steps.map((s) => s.id)).toEqual(["implement", "self_review"]);
     expect(t.svc.prCreate({ ticketKey: "L-1", draft: false })).toBeNull();
     expect(t.svc.merge({ ticketKey: "L-1", sessionId: null })).toContain("用户自己合");
+  });
+});
+
+describe("WorkflowService: acceptance-criteria evidence (BTL-318)", () => {
+  const lacking: DodView = { items: [{ id: 7, text: "screenshot of the table", updatedAt: 1, met: false, stale: false, evidence: [] }], met: 0, total: 1 };
+
+  it("tells the session which criteria lack evidence instead of waiting for the user, and again once resolved and broken", async () => {
+    const t = setup();
+    for (const step of ["self_review", "address_comments"] as const) t.repo.markDone("X-1", step, 1, "session", null);
+    t.repo.markDone("X-1", "bot_review", 1, "shipherd", null);
+    t.prs.push(pr({ id: 1, ticketKey: "X-1", repoId: 1, headSha: "aaaaaaa1", ci: "passing" }));
+    t.dod.missing = lacking;
+    await t.svc.evaluate("X-1");
+    expect(t.svc.view("X-1").current).toBe("human_review");
+    expect(t.sent.at(-1)?.body).toContain("[7] screenshot of the table");
+    expect(t.sent.at(-1)?.body).toContain("submit_evidence");
+    const n = t.sent.length;
+    await t.svc.evaluate("X-1");
+    expect(t.sent).toHaveLength(n);
+    t.dod.missing = null;
+    await t.svc.evaluate("X-1");
+    expect(t.sent.at(-1)?.body).not.toContain("[7]");
+  });
+
+  it("says nothing about evidence before the pull request is up to ready", async () => {
+    const t = setup();
+    t.dod.missing = lacking;
+    t.prs.push(pr({ id: 1, ticketKey: "X-1", repoId: 1, headSha: "aaaaaaa1", ci: "pending" }));
+    await t.svc.evaluate("X-1");
+    expect(t.sent.every((m) => !m.body.includes("[7]"))).toBe(true);
+  });
+
+  it("does not tell the coordinator to merge while evidence is missing", async () => {
+    const t = setup();
+    expect(t.svc.setLayer({ kind: "global" }, { steps: ["open_pr", "ci_green", { id: "merge", mergeBy: "coordinator" }] }).ok).toBe(true);
+    t.prs.push(pr({ id: 1, ticketKey: "X-1", repoId: 1, headSha: "aaaaaaa1", ci: "passing" }));
+    t.dod.missing = lacking;
+    await t.svc.evaluate("X-1");
+    expect(t.sent.filter((m) => m.to === "coord-4")).toEqual([]);
+    t.dod.missing = null;
+    await t.svc.evaluate("X-1");
+    expect(t.sent.filter((m) => m.to === "coord-4")).toHaveLength(1);
+  });
+
+  it("tells the coordinator again once a criterion added after the merge notice is proven", async () => {
+    const t = setup();
+    t.svc.setLayer({ kind: "global" }, { steps: ["open_pr", "ci_green", { id: "merge", mergeBy: "coordinator" }] });
+    t.prs.push(pr({ id: 1, ticketKey: "X-1", repoId: 1, headSha: "aaaaaaa1", ci: "passing" }));
+    const toCoordinator = () => t.sent.filter((m) => m.to === "coord-4").length;
+    await t.svc.evaluate("X-1");
+    expect(toCoordinator()).toBe(1);
+    // 已经送到了（撤不回）。
+    t.queued.clear();
+    t.dod.missing = lacking;
+    await t.svc.evaluate("X-1");
+    t.dod.missing = null;
+    await t.svc.evaluate("X-1");
+    expect(toCoordinator()).toBe(2);
   });
 });

@@ -14,7 +14,8 @@ export interface DiffFile {
 // ---------------------------------------------------------------- 就绪度（设计 §7）
 
 export const READINESS_KEYS = ["checks", "comments", "mergeable", "description"] as const;
-export type ReadinessKey = (typeof READINESS_KEYS)[number];
+/** dod（BTL-318，老库里有过叫 evidence 的旧条件，所以不用那个名字）不在策略开关里：ticket 有验收条件时才出现，关不掉。 */
+export type ReadinessKey = (typeof READINESS_KEYS)[number] | "dod";
 
 /** pass 满足；fail 不满足；unknown 还不知道（不算就绪）；off 没开（这条不算）。 */
 export type ConditionState = "pass" | "fail" | "unknown" | "off";

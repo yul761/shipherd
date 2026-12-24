@@ -95,6 +95,14 @@ Earlier versions had a separate epic layer above features, with a planning sessi
 - the old epics' planning sessions and the coordinators that tickets had of their own are hidden; they stay under **Hidden**, and such a coordinator reopened from there resumes as an ordinary ticket session;
 - pending reports from those sessions, and from these epics' coordinators (formerly feature coordinators) to an old epic's planning session, are dismissed; reports from ticket sessions still go to their epic coordinator. Pending questions from a planning session are dismissed too, since no terminal can take the answer; a ticket coordinator's questions stay for you to answer.
 
+## Acceptance criteria and evidence
+
+A ticket can carry a few acceptance criteria (definition of done). They come from three places: the **Acceptance criteria** box in **New ticket** (one per line); the `dod` argument of the epic coordinator's `create_ticket` (the coordinator reads Jira acceptance criteria and passes them on; a list is split into items, otherwise the text is one item; at most 50 items of 2000 characters); and later edits under **Acceptance criteria** on the ticket's **Overview**, or through the coordinator's `edit_dod`. Sessions cannot change criteria. A removed item is only hidden; its record stays in the database.
+
+The session proves them item by item with `submit_evidence` (putting `dod` ids on `checks` and `ui`). Only two things count: a screenshot with `dod` (png, jpg, gif or webp up to 8 MB, copied into Shipherd's data directory), and a check that passed and has output. Prose doesn't count. If the latest submission for an item includes a check that did not pass, the item is not proven, whatever else comes with it. Evidence is tied to the commit: when the PR's head changes, or the item's text is edited, it has to be handed in again.
+
+On the Overview each item says whether it has evidence; screenshots open full size and outputs expand. While a ticket has criteria and any of them lacks evidence, its PR is not ready: readiness gets one more failing condition, the card does not say it can be merged, the coordinator is not told to merge, and the session is told which items are missing. The merge rules themselves are unchanged. Tickets without criteria behave as before. Once all are proven, **Your turn** shows a **Ready for your sign-off** card with the table; click it to open the ticket's Overview. The daily brief reports such tickets as how many of their criteria have evidence.
+
 ## Questions and reports
 
 Every session Shipherd opens has two tools, `ask_user` and `report`, so you no longer have to scroll a terminal for the question that is waiting for you.

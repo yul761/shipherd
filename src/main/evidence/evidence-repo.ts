@@ -12,6 +12,7 @@ function toEvidence(r: Row): EvidenceItem {
     target: { repoSlug: String(r.repo_slug), branch: String(r.branch), headSha: String(r.head_sha) },
     kind: r.kind as EvidenceKind, category: text(r.category) as EvidenceCategory | null, name: String(r.name), command: text(r.command),
     claimed: text(r.claimed) as "pass" | "fail" | null, summary: String(r.summary), createdAt: Number(r.created_at),
+    dodId: r.dod_id === null ? null : Number(r.dod_id), image: text(r.image),
   };
 }
 
@@ -22,11 +23,15 @@ export class EvidenceRepo {
   add(e: NewEvidence): number {
     const res = this.db
       .prepare(
-        `INSERT INTO pr_evidence (pr_id, ticket_key, session_id, repo_slug, branch, head_sha, kind, category, name, command, claimed, summary, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO pr_evidence (pr_id, ticket_key, session_id, repo_slug, branch, head_sha, kind, category, name, command, claimed, summary, created_at, dod_id, image)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(e.prId, e.ticketKey, e.sessionId, e.target.repoSlug, e.target.branch, e.target.headSha, e.kind, e.category, e.name, e.command, e.claimed, e.summary, e.createdAt);
+      .run(e.prId, e.ticketKey, e.sessionId, e.target.repoSlug, e.target.branch, e.target.headSha, e.kind, e.category, e.name, e.command, e.claimed, e.summary, e.createdAt, e.dodId ?? null, e.image ?? null);
     return Number(res.lastInsertRowid);
+  }
+
+  get(id: number): EvidenceItem | null {
+    return this.all(`id = ?`, id)[0] ?? null;
   }
 
   private all(where: string, ...args: (string | number | null)[]): EvidenceItem[] {

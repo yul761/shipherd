@@ -73,6 +73,16 @@ describe("TurnService.board", () => {
     expect(s.board(null).items[0].since).toBe(7);
   });
 
+  it("carries the ticket's acceptance criteria onto its cards, and holds a mergeable PR back until all have evidence (BTL-318)", () => {
+    const green = (met: boolean) => new TurnService(failingPr({
+      prs: () => [watched({ ci: "passing", review: "approved" })], prRow: () => row({ ci: "passing", review: "approved" }),
+      dod: () => ({ items: [{ id: 4, text: "login", updatedAt: 1, met, stale: false, evidence: [] }], met: met ? 1 : 0, total: 1 }),
+    })).board(null).items[0];
+    expect(green(true).dod).toEqual([{ id: 4, text: "login", met: true }]);
+    expect(green(true).turn).toMatchObject({ kind: "merge" });
+    expect(green(false).turn).toMatchObject({ kind: "unattended", why: "no_evidence" });
+  });
+
   it("a stopped recipient leaves the failing PR unattended and sendable", () => {
     const b = new TurnService(failingPr()).board(null);
     expect(b.items[0].turn).toEqual({ owner: "you", kind: "unattended", why: "ci_failing", canSend: true, sessionId: "s1" });

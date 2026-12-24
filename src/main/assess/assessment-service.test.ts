@@ -12,7 +12,7 @@ import { AssessmentService, openChangeRequests } from "./assessment-service";
 const SHA = "a".repeat(40);
 const DESC = "## Summary\nWhat changed: adds the thing to the parser.\n\n## Why\nBecause the old one dropped input.\n\n## Test\nUnit tests cover the new branch.";
 
-function setup() {
+function setup(extra: { dod?: (key: string) => { met: number; total: number } } = {}) {
   const db = memDb();
   new TicketsRepo(db).insert({ key: "T-1", title: "Parser fix", status: "active", statusManual: null, createdAt: 1, archivedAt: null });
   const prs = new TicketPrsRepo(db);
@@ -26,6 +26,7 @@ function setup() {
   const service = new AssessmentService({
     prs, repo: assess, evidence, policy: () => defaultPrPolicy(),
     openCommentItems: () => null, waitingOnGate: () => false, files: async () => files,
+    ...extra,
     signal: (n) => void events.push({ kind: n.kind, key: `${n.pr.id}:${n.pr.headSha}` }), lang: () => "en", changed: () => undefined, now: () => 10, log: () => undefined,
   });
   const status = { headSha: SHA, body: DESC, author: "me", reviews: [] } as unknown as PrStatus;
@@ -59,6 +60,17 @@ describe("AssessmentService", () => {
     expect(v.readiness!.conditions.map((c) => c.key)).toEqual(["checks"]);
     expect(v.readiness!.missing).toEqual([]);
     expect(v.risk!.reasons).toEqual([]);
+  });
+  it("is not ready, and sends no pr_ready, while an acceptance criterion lacks evidence (BTL-318)", async () => {
+    let met = 0;
+    const s = setup({ dod: () => ({ met, total: 1 }) });
+    await s.service.observe([s.pr], s.status);
+    expect(s.assess.readiness(s.pr.id)!.missing.map((m) => m.key)).toEqual(["dod"]);
+    expect(s.events).toEqual([]);
+    met = 1;
+    await s.service.assess(s.pr.id);
+    expect(s.assess.readiness(s.pr.id)!.ready).toBe(true);
+    expect(s.events).toHaveLength(1);
   });
   it("view carries the evidence submitted for the PR", () => {
     const s = setup();

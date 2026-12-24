@@ -1,3 +1,5 @@
+import type { DodService } from "../evidence/dod-service";
+import { parseDodInput } from "../../shared/dod";
 import { basename } from "node:path";
 import { scopeBrief, type DailyBriefView } from "../../shared/daily-brief";
 import { briefForTool } from "../brief/brief-tool";
@@ -99,6 +101,8 @@ export interface ControlHandlerDeps {
   ticketOps?: TicketControl;
   /** 每日简报（BTL-319）：和全局总控页同一个入口；那一天没有存档时 brief 为 null。 */
   dailyBrief?: (day?: string) => DailyBriefView;
+  /** 验收条件（BTL-318）：create_ticket 的 dod 和 edit_dod。不给就拒绝。 */
+  dod?: Pick<DodService, "view" | "edit">;
   log?: (msg: string, err?: unknown) => void;
   /** 工作流程（BTL-273）：workflow_step_done 和总控的 get/set/list_workflow_presets。不给就报「没开」。 */
   workflow?: WorkflowControl;
@@ -341,6 +345,10 @@ export function controlHandler(d: ControlHandlerDeps): (req: ControlRequest, met
       if ("error" in prep) return fail(prep.error);
       startPoints = prep.startPoints;
     }
+    // 验收条件（BTL-318）：先核对，超了上限就什么都不建。
+    const criteria = req.dod === undefined ? [] : parseDodInput(req.dod);
+    if (criteria === null) return fail(M().ctlDodTooMany);
+    if (criteria.length > 0 && !d.dod) return fail(M().ctlDodOff);
     let t: Ticket;
     try {
       t = await d.ticketService.create({
@@ -355,15 +363,34 @@ export function controlHandler(d: ControlHandlerDeps): (req: ControlRequest, met
       return fail((e as Error).message);
     }
     if (block) d.tickets.setBlock(t.key, block.id);
+    if (criteria.length > 0) d.dod!.edit(t.key, { add: criteria });
     const stackProblems = startPoints && d.stacks ? await d.stacks.finishStackOn(f, t, startPoints).catch((e: unknown) => [(e as Error).message]) : [];
     d.notify();
     return ok({
       key: t.key, title: t.title,
       repos: t.repos.map((r) => ({ name: name(r), dir: d.ticketService.workDir(r), branch: r.branch })),
       ...(block && { feature: block.name }),
+      ...(criteria.length > 0 && { dod: dodRows(t.key) }),
       note: M().ctlTicketCreated,
       ...(startPoints && { stacked: stackProblems.length === 0, ...(stackProblems.length > 0 && { stackProblems }) }),
     });
+  };
+
+  const dodRows = (key: string) => d.dod!.view(key).items.map((i) => ({ id: i.id, text: i.text, met: i.met }));
+
+  /** 读或改一个 ticket 的验收条件；改的话只认这个 epic 开着终端的总控（请求文件谁都能写）。 */
+  const editDod = (f: Feature, own: Ticket[], req: Extract<FeatureControlRequest, { op: "edit_dod" }>): ControlResult => {
+    if (!d.dod) return fail(M().ctlDodOff);
+    const t = own.find((x) => x.key === req.ticket);
+    if (!t) return fail(M().ctlNoTicket(req.ticket));
+    if (req.add || req.update || req.remove) {
+      const h = req.from ? d.sessions.head(req.from) : null;
+      if (!h || h.featureId !== f.id || !h.coordinator || !d.sessionService.termIdOf(h.id)) return fail(M().ctlDodCoordinatorOnly);
+      const r = d.dod.edit(t.key, { add: req.add, update: req.update, remove: req.remove });
+      if (r) return fail(M().ctlDodUnknown(r.unknown.join(", ")));
+      d.notify();
+    }
+    return ok({ ticket: t.key, items: dodRows(t.key) });
   };
 
   /** epic 里的 feature（block）：数字先当 id，再按名字（不分大小写）；找不到返回给总控看的原因。 */
@@ -512,6 +539,7 @@ export function controlHandler(d: ControlHandlerDeps): (req: ControlRequest, met
     }
 
     if (req.op === "create_ticket") return createTicket(f, req);
+    if (req.op === "edit_dod") return editDod(f, own, req);
     if (req.op === "list_features" || req.op === "create_feature" || req.op === "reorder_features" || req.op === "set_ticket_feature") return blockRequest(f, own, req);
     if (req.op === "list_stacks" || req.op === "stack_define" || req.op === "stack_rebase" || req.op === "stack_layer_mode") {
       return d.stacks ? d.stacks.handle({ kind: "feature", featureId: f.id }, req) : fail(M().ctlStacksOff);

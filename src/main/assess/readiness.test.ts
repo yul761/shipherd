@@ -49,3 +49,15 @@ describe("computeReadiness", () => {
     expect(checkDescription("改动：重试逻辑。原因：旧的不退避，导致上游被打满，影响所有调用方的稳定性和延迟表现。验证：加了单元测试并全部通过，手工也复现过。", { ...P, descriptionMinChars: 20 }).ok).toBe(true);
   });
 });
+
+describe("acceptance-criteria evidence (BTL-318)", () => {
+  it("adds nothing for a ticket without criteria", () => {
+    expect(computeReadiness(base({ dod: null }), P).conditions.map((c) => c.key)).toEqual(["checks", "comments", "mergeable", "description"]);
+  });
+  it("is not ready until every criterion has evidence, whatever the policy switches say", () => {
+    const r = computeReadiness(base({ dod: { met: 1, total: 2 } }), P, "zh");
+    expect(r.ready).toBe(false);
+    expect(r.missing).toEqual([{ key: "dod", state: "fail", detail: "验收条件 1/2 有证据" }]);
+    expect(computeReadiness(base({ dod: { met: 2, total: 2 } }), P).ready).toBe(true);
+  });
+});

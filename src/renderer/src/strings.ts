@@ -246,6 +246,8 @@ const ZH = {
   turn: {
     answer: (q: string) => `问你：${q}`,
     merge: "可以合并了",
+    accept: "等你验收",
+    acceptRisk: (level: "low" | "medium" | "high") => `等你验收，风险${({ low: "低", medium: "中", high: "高" } as const)[level]}`,
     mergeRisk: (level: "low" | "medium" | "high") => `可以合并了，风险${({ low: "低", medium: "中", high: "高" } as const)[level]}`,
     review: (author: string, title: string) => `${author} 请你 review：${title}`,
     stuck: {
@@ -262,6 +264,7 @@ const ZH = {
       behind: "落后主干，没人在更新",
       draft: "还是草稿，没人在推进",
       no_reviewer: "还没请人 review",
+      no_evidence: "验收条件缺证据，没人在补",
       agent_stopped: "agent 停下了，等你接着说",
       ci_undelivered: "CI 结论半小时没送到 agent",
     },
@@ -912,7 +915,7 @@ const ZH = {
     ready: "可以 review",
     notReady: "还没就绪",
     notAssessed: "还没评估",
-    cond: { checks: "CI", comments: "评论", mergeable: "能否合并", description: "PR 描述" } as Record<ReadinessKey, string>,
+    cond: { checks: "CI", comments: "评论", mergeable: "能否合并", description: "PR 描述", dod: "验收证据" } as Record<ReadinessKey, string>,
     condState: { pass: "满足", fail: "不满足", unknown: "还不知道", off: "没开" } as Record<ConditionState, string>,
     risk: "风险",
     level: { low: "低", medium: "中", high: "高" } as Record<RiskLevel, string>,
@@ -1029,6 +1032,23 @@ const ZH = {
     autoOff: "自动检查关着（上面的开关）。手动检查照常可用。",
   },
   /** 范围页（feature）的文案（UI 重做第 3 层）。 */
+  /** 验收条件和证据对照表（BTL-318）。 */
+  dod: {
+    title: "验收条件",
+    count: (met: number, total: number) => `${met}/${total} 条有证据`,
+    has: "有证据",
+    none: "没证据",
+    stale: "之前交过证据，但 PR 或这一条改过了，要重新交",
+    empty: "还没写验收条件",
+    addHint: "一行一条",
+    add: "添加",
+    edit: "改",
+    remove: "删掉",
+    save: "保存",
+    cancel: "取消",
+    zoom: "看大图",
+    newTicket: "验收条件（一行一条，可以不填）",
+  },
   lay: {
     progressLine: (merged: number, total: number, you: number, closed = 0) =>
       total === 0 ? "还没有 ticket" : `${total} 个里合了 ${merged} 个${closed > 0 ? `、关了 ${closed} 个` : ""} · ${you === 0 ? "没有事轮到你" : `${you} 件轮到你`}`,

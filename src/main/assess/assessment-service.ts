@@ -25,6 +25,8 @@ export interface AssessmentDeps {
   /** 提交过的证据（submit_evidence）：评估里带给总控和界面。 */
   evidence: { latestForPr(prId: number): EvidenceItem[] };
   policy(slug: string): ResolvedPrPolicy;
+  /** 验收条件的证据齐不齐（BTL-318）；total 为 0 = 这个 ticket 没有验收条件。 */
+  dod?(ticketKey: string): { met: number; total: number };
   /** 评论闭环开着时：还没处理完的评论数；关着返回 null（退回看 review 状态）。 */
   openCommentItems(prId: number): number | null;
   /** 合并总控在让这个 PR 等别人。 */
@@ -99,6 +101,11 @@ export class AssessmentService {
       .sort(reviewQueueOrder);
   }
 
+  private dodOf(ticketKey: string): ReadinessInput["dod"] {
+    const v = this.d.dod?.(ticketKey);
+    return v && v.total > 0 ? { met: v.met, total: v.total } : null;
+  }
+
   private riskInput(pr: TicketPr, files: DiffFile[]): RiskInput {
     const policy = this.d.policy(pr.slug);
     const openRepos = new Set(this.d.prs.byTicket(pr.ticketKey).filter((p) => p.state === "open").map((p) => p.slug));
@@ -155,6 +162,7 @@ export class AssessmentService {
       mergeable: pr.mergeable === "mergeable" ? "MERGEABLE" : pr.mergeable === "conflicting" ? "CONFLICTING" : pr.mergeable === "unknown" ? "UNKNOWN" : null,
       waitingOnGate: this.d.waitingOnGate(pr),
       description: seen ? seen.body : undefined,
+      dod: this.dodOf(pr.ticketKey),
     };
     const readiness = computeReadiness(rIn, policy.readiness, lang);
 

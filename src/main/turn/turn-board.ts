@@ -2,9 +2,10 @@
 import {
   mostUrgent, normTurnFilter, slowestOf, ticketTurn,
   type ScopeTurnRow, type TimedTurn, type Turn, type TurnBoard, type TurnFilter, type TurnItem, type TurnOwner,
+  type TurnDodItem,
 } from "../../shared/turn";
 
-export interface BoardPr { repo: string; number: number; title: string; url: string; turn: Turn; since: number; mergedAt: number | null }
+export interface BoardPr { repo: string; number: number; title: string; url: string; turn: Turn; since: number; mergedAt: number | null; dod?: TurnDodItem[] }
 export interface BoardTicket {
   key: string;
   name: string;
@@ -45,6 +46,8 @@ type Bar = ScopeTurnRow["bar"];
 const emptyBar = (): Bar => ({ done: 0, agent: 0, you: 0, external: 0, idle: 0 });
 const live = (o: TurnOwner) => o === "you" || o === "agent" || o === "external";
 const prRef = (p: { repo: string; number: number; title: string; url: string }) => ({ repo: p.repo, number: p.number, title: p.title, url: p.url });
+/** PR 条目带上的字段：PR 本身和验收对照表。 */
+const prFields = (p: BoardPr) => ({ pr: prRef(p), ...(p.dod && { dod: p.dod }) });
 
 /** ticket 关了、不做了（BTL-270）。 */
 const isClosed = (t: Turn) => t.owner === "done" && t.kind === "closed";
@@ -91,7 +94,7 @@ export function buildTurnBoard(input: BoardInput, rawFilter: TurnFilter | null):
   const items: TurnItem[] = [];
   if (filter === null) {
     for (const c of scoped) {
-      items.push({ ticketKey: c.t.key, pr: c.pr ? prRef(c.pr) : null, featureId: c.t.featureId, turn: c.turn, since: c.since, others: c.others, ticketLevel: true });
+      items.push({ ticketKey: c.t.key, ...(c.pr ? prFields(c.pr) : { pr: null }), featureId: c.t.featureId, turn: c.turn, since: c.since, others: c.others, ticketLevel: true });
       for (const a of c.t.moreAsks) items.push(askItem(c, a));
       for (const a of c.extraAsks) items.push(askItem(c, a));
     }
@@ -107,7 +110,7 @@ export function buildTurnBoard(input: BoardInput, rawFilter: TurnFilter | null):
     // ticket 的轮次是从哪一条来的（calcTicket 按引用选的），那一条标上 ticketLevel、带上别的 PR 个数：前端照它显示，不再自己选。
     const own = (c: TicketCalc, turn: Turn) => (turn === c.turn ? { others: c.others, ticketLevel: true as const } : { others: 0 });
     for (const c of scoped) {
-      for (const p of c.t.prs) items.push({ ticketKey: c.t.key, pr: prRef(p), featureId: c.t.featureId, turn: p.turn, since: p.since, ...own(c, p.turn) });
+      for (const p of c.t.prs) items.push({ ticketKey: c.t.key, ...prFields(p), featureId: c.t.featureId, turn: p.turn, since: p.since, ...own(c, p.turn) });
       const s = mostUrgent(c.t.others);
       if (s) items.push({ ticketKey: c.t.key, pr: null, featureId: c.t.featureId, turn: s.turn, since: s.since, ...own(c, s.turn) });
       for (const a of c.t.moreAsks) items.push(askItem(c, a));
@@ -179,7 +182,7 @@ export function allTurnItems(input: BoardInput): TurnItem[] {
   const base = { others: 0 };
   for (const t of input.tickets) {
     const at = { ticketKey: t.key, featureId: t.featureId, ...base };
-    for (const p of t.prs) items.push({ ...at, pr: prRef(p), turn: p.turn, since: p.since });
+    for (const p of t.prs) items.push({ ...at, ...prFields(p), turn: p.turn, since: p.since });
     for (const o of [...t.others, ...t.moreAsks]) items.push({ ...at, pr: null, turn: o.turn, since: o.since });
   }
   for (const l of input.loose) items.push({ ticketKey: null, pr: null, featureId: l.featureId, turn: l.turn, since: l.since, ...base });

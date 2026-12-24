@@ -2001,4 +2001,18 @@ export const MIGRATIONS: string[] = [
   `
   UPDATE tickets SET workflow_quiet = '' WHERE key NOT IN (SELECT ticket_key FROM workflow_notices);
   `,
+  // 76、77（BTL-318）：ticket 的验收条件。删除是记 removed_at（不删行）。证据记对应哪一条、截图存下来的文件名。
+  `
+  CREATE TABLE ticket_dod (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ticket_key TEXT NOT NULL,
+    text TEXT NOT NULL,
+    updated_at INTEGER NOT NULL,
+    removed_at INTEGER
+  );
+  CREATE INDEX ticket_dod_ticket ON ticket_dod (ticket_key);
+  `,
+  addColumns("pr_evidence", ["dod_id INTEGER", "image TEXT"]),
+  // 验收对照按 ticket 读证据，turn 页每次重算都读（BTL-318）。
+  "CREATE INDEX pr_evidence_ticket ON pr_evidence (ticket_key)",
 ];

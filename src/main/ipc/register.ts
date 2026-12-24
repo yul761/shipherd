@@ -1,7 +1,9 @@
+import { parseDodLines } from "../../shared/dod";
 import type { TicketGlance } from "../../shared/ticket-glance";
 import type { DailyBriefView } from "../../shared/daily-brief";
 import type { TurnBoard, TurnFilter, TurnSendReason } from "../../shared/turn";
 import type { ReviewQueueItem, TicketAssessmentView } from "../../shared/assess";
+import type { DodEdit, DodView } from "../../shared/dod";
 import type { CommentAction, CommentItemView, FlakyItem, PrCommentsView } from "../../shared/loop";
 import type { MemoryHistoryPoint } from "../../shared/mem-usage";
 import type { StackActionResult, StackLayerMode, StackSwitches, StacksFilter, StacksView } from "../../shared/stacks";
@@ -46,7 +48,7 @@ import type { DevSender } from "../conversation/dev-send";
 import { settingsHandlers } from "./settings-handlers";
 import { interruptsActionArg, type InterruptsFacade } from "../interrupts/facade";
 import type { InterruptsActResult, InterruptsState, ProfileScan } from "../../shared/interrupts";
-import { addRepoArg, closeRetryArg, closeTicketArg, commentActionArg, switchModelArg, boolArg, ciItemArg, turnFilterArg, turnSendArg, createFeatureArg, createTicketArg, dirArg, featureIdArg, featureNameArg, inboxAnswerArg, inboxBehalfArg, inboxIdArg, inboxScopeArg, messageScopeArg, prStagesScopeArg, prUrlArg, openShipherdArg, openFeatureArg, openFixArg, repoIdArg, sessionIdArg, sessionIdsArg, ticketKeyArg, updateRepoArg, updateTicketArg, versionArg, relayUrlArg, stacksFilterArg, stackIdArg, stackLayerModeArg, stackSwitchesArg, flakyItemArg, reportsPageArg, feedbackOpenArg, linkUrlArg, messageIdArg, flowIdArg, flowActArg } from "./validate";
+import { addRepoArg, closeRetryArg, closeTicketArg, commentActionArg, switchModelArg, boolArg, ciItemArg, turnFilterArg, turnSendArg, createFeatureArg, createTicketArg, dirArg, dodEditArg, featureIdArg, featureNameArg, inboxAnswerArg, inboxBehalfArg, inboxIdArg, inboxScopeArg, messageScopeArg, prStagesScopeArg, prUrlArg, openShipherdArg, openFeatureArg, openFixArg, repoIdArg, sessionIdArg, sessionIdsArg, ticketKeyArg, updateRepoArg, updateTicketArg, versionArg, relayUrlArg, stacksFilterArg, stackIdArg, stackLayerModeArg, stackSwitchesArg, flakyItemArg, reportsPageArg, feedbackOpenArg, linkUrlArg, messageIdArg, flowIdArg, flowActArg } from "./validate";
 import { M } from "../strings";
 import type { ClaudeAvailability } from "../claude/availability";
 import type { AvailabilityView } from "../../shared/availability";
@@ -107,6 +109,12 @@ export interface IpcDeps {
   review: {
     ticket(ticketKey: string): TicketAssessmentView;
     queue(): ReviewQueueItem[];
+  };
+  /** 验收条件和证据对照（BTL-318）。 */
+  dod?: {
+    view(ticketKey: string): DodView;
+    edit(ticketKey: string, edit: DodEdit): void;
+    image(name: string): Promise<string | null>;
   };
   /** Claude 可用状态。 */
   availability: Pick<ClaudeAvailability, "view">;
@@ -227,7 +235,12 @@ export function registerIpc(d: IpcDeps): void {
 
   handle(IPC.ticketsList, () => (d.views ? d.views.tickets() : d.sessionService.ticketViews()));
   handle(IPC.ticketsCreate, async (raw: unknown) => {
-    const t = await d.ticketService.create(createTicketArg(raw));
+    const input = createTicketArg(raw);
+    // 验收条件超了上限就什么都不建（BTL-318）。
+    const criteria = parseDodLines(input.dod ?? "");
+    if (criteria === null) throw new TicketError("invalid_dod", M().ctlDodTooMany);
+    const t = await d.ticketService.create(input);
+    if (criteria.length > 0) d.dod?.edit(t.key, { add: criteria });
     d.notify();
     return t;
   });
@@ -515,6 +528,13 @@ export function registerIpc(d: IpcDeps): void {
   });
   handle(IPC.profilesGet, (): ProfileScan => d.interrupts.profiles());
   handle(IPC.profilesScan, (raw: unknown): Promise<ProfileScan> => d.interrupts.scan(!!(raw && typeof raw === "object" && (raw as { explain?: unknown }).explain === true)));
+  const dodOf = () => {
+    if (!d.dod) throw new Error("dod unavailable");
+    return d.dod;
+  };
+  handle(IPC.dodView, (raw: unknown): DodView => dodOf().view(ticketKeyArg(raw)));
+  handle(IPC.dodEdit, (rawKey: unknown, raw: unknown): void => dodOf().edit(ticketKeyArg(rawKey), dodEditArg(raw)));
+  handle(IPC.dodImage, (name: unknown): Promise<string | null> | null => (typeof name === "string" ? dodOf().image(name) : null));
   handle(IPC.prAssessment, (raw: unknown): TicketAssessmentView => d.review.ticket(ticketKeyArg(raw)));
   handle(IPC.reviewQueue, (): ReviewQueueItem[] => d.review.queue());
   handle(IPC.availabilityGet, (): AvailabilityView => d.availability.view());

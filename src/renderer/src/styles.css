@@ -533,6 +533,26 @@ ul.plain > li { margin: 6px 0; overflow-wrap: anywhere; }
 .turn-card .sentence { margin: 0; }
 .turn-card .stuck-action { margin: 2px 0 0; }
 .turn-card .notice { margin: 0; padding: 0; border: none; background: transparent; }
+.turn-dod { list-style: none; margin: 6px 0 0; padding: 0; cursor: pointer; font-size: 13px; }
+.turn-dod li { display: flex; gap: 8px; align-items: baseline; overflow-wrap: anywhere; }
+/* 验收条件对照表（BTL-318）。 */
+.ticket-dod ul { list-style: none; margin: 0; padding: 0; }
+.dod-item { padding: 8px 0; border-bottom: 1px solid var(--border); }
+.dod-line { display: flex; gap: 8px; align-items: baseline; }
+.dod-mark { flex-shrink: 0; font-size: 12px; font-weight: 600; color: var(--danger); }
+.dod-mark.met { color: var(--stage-ok); }
+.dod-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.dod-edit { display: flex; flex: 1; gap: 8px; }
+.dod-edit input { flex: 1; min-width: 0; }
+.dod-stale { margin: 2px 0 0; font-size: 12px; }
+.dod-shot { display: inline-flex; flex-direction: column; gap: 2px; margin: 6px 8px 0 0; padding: 4px; max-width: 220px; font-size: 12px; }
+.dod-shot img { max-width: 210px; max-height: 140px; object-fit: contain; }
+.dod-zoom { max-width: 92vw; max-height: 92vh; object-fit: contain; }
+.dod-output { margin: 6px 0 0; }
+.dod-output summary { cursor: pointer; }
+.dod-output pre { margin: 4px 0 0; max-height: 280px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--panel); border-radius: 4px; padding: 8px; font-size: 12px; }
+.dod-add { display: flex; gap: 8px; align-items: flex-start; margin-top: 8px; }
+.dod-add textarea { flex: 1; min-width: 0; resize: vertical; }
 .turn-card .where { display: flex; gap: 8px; margin: 2px 0 0; font-size: 12px; min-width: 0; }
 .turn-card .where .path { display: flex; min-width: 0; white-space: nowrap; }
 .turn-card .where .path .scope { overflow: hidden; text-overflow: ellipsis; min-width: 0; }

@@ -112,7 +112,7 @@ import { currentLang, setLang } from "../i18n";
 import { DailyBriefRepo } from "../db/brief-repo";
 import { DailyBriefService } from "../brief/brief-service";
 import { briefSources } from "../brief/brief-sources";
-import { pruneSessionGuides, writeSessionGuide } from "../claude/session-guide";
+import { dodGuideLines, pruneSessionGuides, writeSessionGuide } from "../claude/session-guide";
 import { resolveLang } from "../../shared/i18n";
 import { FeatureService } from "../tickets/feature-service";
 import { ticketGlance } from "../tickets/ticket-glance";
@@ -197,6 +197,9 @@ import { AssessRepo } from "../db/assess-repo";
 import { defaultPrPolicy } from "../../shared/pr-policy";
 import { AssessmentService } from "../assess/assessment-service";
 import { filesFromCompare, localChangedFiles } from "../assess/diff";
+import { DodRepo } from "../evidence/dod-repo";
+import { DodService } from "../evidence/dod-service";
+import { EvidenceImages } from "../evidence/images";
 import { EvidenceRepo } from "../evidence/evidence-repo";
 import { submitEvidence, type SubmitEvidenceDeps } from "../evidence/submit";
 import type { DiffFile } from "../../shared/assess";
@@ -491,6 +494,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
   });
   await finishLegacyHome(legacyHome, paths, db, (m) => logger(m));
   const tickets = new TicketsRepo(db);
+  const dodRepo = new DodRepo(db);
   const sessions = new SessionsRepo(db);
   const features = new FeaturesRepo(db);
   const blocks = new BlocksRepo(db);
@@ -962,6 +966,8 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
           ...(kind === "ticket" ? watcherGuideLines(currentLang(), repoPaths) : []),
           // 工作流程（BTL-273）：这个 ticket 的步骤和现在走到哪一步。
           ...(kind === "ticket" && ticketKey ? (workflowHooks.service?.guideLines(ticketKey) ?? []) : []),
+          // 验收条件（BTL-318）和编号。
+          ...(kind === "ticket" && ticketKey ? dodGuideLines(currentLang(), dodRepo.list(ticketKey)) : []),
         ],
       }),
     featureMcpConfig,
@@ -1842,7 +1848,20 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     return rows ? filesFromCompare(rows) : null;
   };
   /** submit_evidence：记到提交者 worktree 的当前提交上（仓库 + 分支 + sha），有开着的 PR 就挂到那个 PR 上。 */
+  /** 验收条件（BTL-318）和证据对照：界面、流水线、轮到你、简报共用。 */
+  const dodImages = new EvidenceImages(join(paths.home, "evidence"));
+  /** 验收条件或证据变了：这个 ticket 的就绪和流程重新判断。 */
+  const dodChanged = (ticketKey: string | null): void => {
+    notify();
+    if (ticketKey === null) return;
+    for (const p of ticketPrs.byTicket(ticketKey)) void assessment.assess(p.id);
+    void workflow.evaluate(ticketKey);
+  };
+  const dodService = new DodService({ dod: dodRepo, evidence: evidenceRepo, prs: ticketPrs, now: Date.now, changed: dodChanged });
   const evidenceDeps: SubmitEvidenceDeps = {
+    dod: (key) => dodService.view(key).items,
+    status: (key) => dodService.view(key),
+    saveImage: (path) => dodImages.save(path),
     repo: evidenceRepo,
     place: (sessionId) => {
       const s = sessions.get(sessionId);
@@ -1854,8 +1873,9 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     git: git.git,
     openPrFor: (ticketKey, target) =>
       (ticketKey ? ticketPrs.byTicket(ticketKey) : ticketPrs.all()).find((p) => p.state === "open" && p.slug === target.repoSlug && p.headBranch === target.branch) ?? null,
+    prHead: (key, target) => ticketPrs.byTicket(key).find((p) => p.state === "open" && p.slug === target.repoSlug && p.headBranch === target.branch)?.headSha ?? null,
     lang: () => currentLang(),
-    changed: () => notify(),
+    changed: dodChanged,
     now: Date.now,
     log: logger,
   };
@@ -1863,6 +1883,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     prs: ticketPrs,
     repo: assessRepo,
     evidence: evidenceRepo,
+    dod: (key) => dodService.view(key),
     policy: prPolicyFor,
     openCommentItems: (prId) => {
       const pr = ticketPrs.get(prId);
@@ -1925,6 +1946,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
         ? Promise.resolve(null)
         : reviewCommentCount((dir, args) => runGhDetail(dir, args, 30_000, 1024 * 1024), { cwd, slug: pr.slug, number: pr.number }, ids),
     ghCwd: (pr) => (pr.repoId === null ? null : prGhDir(pr)),
+    missingEvidence: (key) => dodService.missing(key),
     now: Date.now,
     log: logger,
     onChange: () => notify(),
@@ -2437,6 +2459,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
       return r && r.headSha === headSha ? r.level : null;
     },
     ciUndelivered: () => ciDelivery.undelivered(),
+    dod: (key) => dodService.view(key),
     comments: commentLoop,
     ciResend: async (item) => {
       const r = await ciDelivery.resend(item);
@@ -2473,6 +2496,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
       headId: (id) => sessions.head(id)?.id ?? id,
       prs: () => ticketPrs.all(),
       evidence: (id, slug, branch) => briefRepo.evidenceCount(id, slug, branch),
+      dod: (key) => dodService.view(key),
       workflow: (key) => workflow.summary(key),
     }),
   });
@@ -2649,6 +2673,14 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
   mobileHost.init();
   registerIpc({
     diag: diag ?? undefined,
+    dod: {
+      view: (key) => dodService.view(key),
+      edit: (key, edit) => {
+        if (!tickets.get(key)) throw new Error(M().ctlNoTicket(key));
+        dodService.edit(key, edit);
+      },
+      image: (name) => dodImages.dataUrl(name),
+    },
     ticketClose,
     feedback,
     infoflow,
@@ -2814,7 +2846,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     requestsDir: paths.controlRequests,
     resultsDir: paths.controlResults,
     handle: controlHandler({
-      tickets, sessions, features, blocks, ticketService, sessionService, notify,
+      tickets, sessions, features, blocks, ticketService, sessionService, notify, dod: dodService,
       activity: (id) => activityMonitor.get(id),
       activityOutput: (id) => activityMonitor.output(id),
       refresher,

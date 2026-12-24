@@ -1,3 +1,4 @@
+import { isDodEdit, type DodEdit } from "../../shared/dod";
 import { isModelName } from "../../shared/model-routing";
 import { CONTEXT_LIMIT, REASON_LIMIT, TASK_LIMIT } from "../../shared/control";
 import { CONV_LIST_MAX, CONV_QUERY_MAX, type ConvListOpts } from "../../shared/conversation";
@@ -284,11 +285,19 @@ export function createTicketArg(v: unknown): CreateTicketInput {
   const key = ticketKeyArg(o.key);
   if (!optString(o.title, 500) || !optString(o.repoPath, 4096) || !optString(o.branch, 250)) throw new Error("invalid ticket");
   if (!workModeOpt(o.workMode)) throw new Error("invalid work mode");
+  if (!optString(o.dod, 100_000)) throw new Error("invalid acceptance criteria");
   return {
     key, title: o.title, repoPath: o.repoPath, workMode: o.workMode, branch: o.branch,
     repoPaths: o.repoPaths === undefined ? undefined : repoPathsArg(o.repoPaths),
     featureId: o.featureId === undefined ? undefined : featureIdArg(o.featureId),
+    ...(o.dod !== undefined && { dod: o.dod }),
   };
+}
+
+/** 验收条件的一次增改（BTL-318）。 */
+export function dodEditArg(v: unknown): DodEdit {
+  if (!isDodEdit(v)) throw new Error("invalid acceptance criteria edit");
+  return v;
 }
 
 /** 为卡住的 session 开修复 session。 */

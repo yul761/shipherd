@@ -8,7 +8,7 @@ import { closeBrainReaders } from "../src/main/brain/brain-reader";
 import { BrainStore } from "../src/main/brain/brain-store";
 import { MESSAGE_LIMIT, REASON_LIMIT } from "../src/shared/control";
 import {
-  BRAIN_TOOLS, BRAIN_TOOLS_EN, SHIPHERD_TOOLS, SHIPHERD_TOOLS_EN, FEATURE_SEND_TOOL, FEATURE_SEND_TOOL_EN, FEATURE_TOOLS, FEATURE_TOOLS_EN, FEATURE_PR_TOOLS, FEATURE_PR_TOOLS_EN, INBOX_TOOLS, INBOX_TOOLS_EN, MEMBER_TOOLS, MEMBER_TOOLS_EN, STACK_TOOLS, STACK_TOOLS_EN, TICKET_TOOLS, TICKET_TOOLS_EN, SessionsServer,
+  BRAIN_TOOLS, BRAIN_TOOLS_EN, SHIPHERD_TOOLS, SHIPHERD_TOOLS_EN, FEATURE_SEND_TOOL, FEATURE_SEND_TOOL_EN, FEATURE_TOOLS, FEATURE_TOOLS_EN, FEATURE_PR_TOOLS, FEATURE_PR_TOOLS_EN, INBOX_TOOLS, INBOX_TOOLS_EN, SUBMIT_EVIDENCE_TOOL, SUBMIT_EVIDENCE_TOOL_EN, MEMBER_TOOLS, MEMBER_TOOLS_EN, STACK_TOOLS, STACK_TOOLS_EN, TICKET_TOOLS, TICKET_TOOLS_EN, SessionsServer,
   type SessionsServerOptions,
 } from "./sessions-server";
 import { serveStdio } from "./stdio";
@@ -140,7 +140,7 @@ describe("shipherd-sessions for a feature coordinator (design 2026-10-26)", () =
     const list = (await server.handle({ jsonrpc: "2.0", id: 1, method: "tools/list" })) as { result: { tools: { name: string }[] } };
     expect(list.result.tools.map((t) => t.name)).toEqual([
       "list_tickets", "list_repos", "create_ticket", "start_session", "list_sessions", "session_activity", "end_session", "refresh_session",
-      "list_features", "create_feature", "reorder_features", "set_ticket_feature", "daily_brief", "get_workflow", "set_workflow", "list_workflow_presets", "send_message",
+      "list_features", "create_feature", "reorder_features", "set_ticket_feature", "edit_dod", "daily_brief", "get_workflow", "set_workflow", "list_workflow_presets", "send_message",
       "list_stacks", "stack_define", "stack_rebase", "stack_layer_mode", "ask_user", "report",
       "list_prs", "pr_assessment",
       "close_ticket", "reopen_ticket", "set_ticket_status",
@@ -451,6 +451,14 @@ describe("ask_user and report for every Shipherd session (BTL-190 2+3)", () => {
     expect(INBOX_TOOLS_EN.map((t) => [t.name, t.inputSchema.required])).toEqual(INBOX_TOOLS.map((t) => [t.name, t.inputSchema.required]));
     expect(INBOX_TOOLS[0].description).toContain("要我继续吗");
     expect(INBOX_TOOLS_EN[0].description).toContain("shall I continue?");
+  });
+
+  it("submit_evidence lets each proof name the acceptance criteria it covers, in both languages (BTL-318)", () => {
+    for (const tool of [SUBMIT_EVIDENCE_TOOL, SUBMIT_EVIDENCE_TOOL_EN]) {
+      const p = tool.inputSchema.properties;
+      for (const list of [p.checks, p.acceptance, p.ui]) expect(list.items.properties).toHaveProperty("dod");
+      expect(tool.description).toContain("dod");
+    }
   });
 
   it("a member sends submit_evidence cleaned up; nothing well formed means nothing is sent (ws-g)", async () => {

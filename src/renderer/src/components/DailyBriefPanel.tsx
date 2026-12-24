@@ -155,7 +155,11 @@ function Attention({ x, onOpen, onOpenPr }: Actions & { x: BriefAttention }) {
       <span>{sentence(x.turn)}</span>
       {x.pr && <PrLink pr={x.pr} onOpenPr={onOpenPr} />}
       {x.ci && <span className="muted">{S.brief.ci[x.ci]}</span>}
-      {x.evidence !== null && <span className="muted">{x.evidence > 0 ? S.brief.evidence(x.evidence) : S.brief.noEvidence}</span>}
+      {x.evidence !== null && (
+        <span className="muted">
+          {typeof x.evidence !== "number" ? S.dod.count(x.evidence.met, x.evidence.total) : x.evidence > 0 ? S.brief.evidence(x.evidence) : S.brief.noEvidence}
+        </span>
+      )}
     </li>
   );
 }

@@ -1,3 +1,5 @@
+import { resolve } from "node:path";
+import { missingLines, type DodItem, type DodView } from "../../shared/dod";
 import { parseSubmitEvidence, type ReviewTarget } from "../../shared/evidence";
 import type { Lang } from "../../shared/i18n";
 import { MAIN_STRINGS } from "../strings";
@@ -9,8 +11,15 @@ export interface SubmitEvidenceDeps {
   place(sessionId: string): { cwd: string; ticketKey: string | null; slug: string | null } | null;
   git(cwd: string, args: string[]): Promise<string>;
   openPrFor(ticketKey: string | null, target: ReviewTarget): { id: number } | null;
+  /** ticket 的验收条件（BTL-318）和现在的对照结果。 */
+  dod(ticketKey: string): DodItem[];
+  status(ticketKey: string): DodView;
+  /** 这个分支开着的 PR 现在记下的头提交；没有 PR 为 null。 */
+  prHead?(ticketKey: string, target: ReviewTarget): string | null;
+  /** 截图复制进数据目录，返回文件名；读不到或不是图片为 null。 */
+  saveImage(path: string): Promise<string | null>;
   lang(): Lang;
-  changed(): void;
+  changed(ticketKey: string | null): void;
   now(): number;
   log(msg: string, err?: unknown): void;
 }
@@ -35,13 +44,34 @@ export async function submitEvidence(d: SubmitEvidenceDeps, sessionId: string, r
   if (!/^[0-9a-f]{40,64}$/.test(head) || !branch || branch === "HEAD") return { ok: false, message: m.noGit };
   const target: ReviewTarget = { repoSlug: place.slug, branch, headSha: head };
   const base = { prId: d.openPrFor(place.ticketKey, target)?.id ?? null, ticketKey: place.ticketKey, sessionId, target, createdAt: d.now() };
+  const items = place.ticketKey ? d.dod(place.ticketKey) : [];
+  const ids = [...args.checks, ...args.acceptance, ...(args.ui ?? [])].flatMap((x) => x.dod ?? []);
+  const unknown = [...new Set(ids.filter((id) => !items.some((i) => i.id === id)))];
+  if (unknown.length) return { ok: false, message: m.unknownDod(unknown.join(", "), items.map((i) => `[${i.id}] ${i.text}`).join("\n")) };
+  // 指明了验收条件的截图要能读到：先全部存好，有一张不行就一条都不记。
+  const images = new Map<string, string>();
+  for (const u of args.ui ?? []) {
+    if (!u.dod) continue;
+    const file = await d.saveImage(resolve(place.cwd, u.path));
+    if (!file) return { ok: false, message: m.badImage(u.path) };
+    images.set(u.path, file);
+  }
+  /** 对着几条验收条件的一份证据记几行。 */
+  const each = (dod: number[] | undefined, row: Omit<NewEvidence, "dodId">): NewEvidence[] => (dod ?? [null]).map((dodId) => ({ ...row, dodId }));
   const rows: NewEvidence[] = [
-    ...args.checks.map((c) => ({ ...base, kind: "check" as const, category: c.category, name: c.name, command: c.command || null, claimed: c.result, summary: c.output })),
-    ...args.acceptance.map((a) => ({ ...base, kind: "acceptance" as const, category: null, name: a.criterion, command: null, claimed: null, summary: a.how })),
-    ...(args.ui ?? []).map((u) => ({ ...base, kind: "ui" as const, category: null, name: u.path, command: null, claimed: null, summary: u.note ?? "" })),
+    ...args.checks.flatMap((c) => each(c.dod, { ...base, kind: "check", category: c.category, name: c.name, command: c.command || null, claimed: c.result, summary: c.output })),
+    ...args.acceptance.flatMap((a) => each(a.dod, { ...base, kind: "acceptance", category: null, name: a.criterion, command: null, claimed: null, summary: a.how })),
+    ...(args.ui ?? []).flatMap((u) => each(u.dod, { ...base, kind: "ui", category: null, name: u.path, command: null, claimed: null, summary: u.note ?? "", image: images.get(u.path) ?? null })),
     ...(args.notRun ?? []).map((n) => ({ ...base, kind: "not_run" as const, category: n.category ?? null, name: n.name, command: null, claimed: null, summary: n.reason })),
   ];
   for (const row of rows) d.repo.add(row);
-  d.changed();
-  return { ok: true, message: m.recorded(head.slice(0, 7), rows.length) };
+  d.changed(place.ticketKey);
+  let message = m.recorded(head.slice(0, 7), rows.length);
+  if (items.length && place.ticketKey) {
+    const view = d.status(place.ticketKey);
+    message += `\n${view.met === view.total ? m.dodAll(view.total) : m.dodMissing(view.met, view.total, missingLines(view))}`;
+    const prHead = d.prHead?.(place.ticketKey, target);
+    if (prHead && prHead !== head) message += `\n${m.prBehind(prHead.slice(0, 7), head.slice(0, 7))}`;
+  }
+  return { ok: true, message };
 }

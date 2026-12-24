@@ -1,11 +1,12 @@
 // 「谁该动」的取数（UI 重做第 1 层，计划 Task 9）：把各处已有的状态拼成 BoardInput 交给 buildTurnBoard，
 // 再加上首页「发给 agent」一键递送。这里只做数据转换，判断规则全在 shared/turn.ts 和 turn-board.ts。
+import type { DodView } from "../../shared/dod";
 import { isWorking, type SessionActivity } from "../../shared/activity";
 import type { ReportKind } from "../../shared/control";
 import type { InterruptCategory } from "../../shared/interrupts";
 import {
   noticeNeedsYou, prTurn, sessionTurn,
-  type CiSendSkip, type PrTurnInput, type TimedTurn, type Turn, type TurnBoard, type TurnFilter, type TurnItem, type TurnSendReason,
+  type CiSendSkip, type PrTurnInput, type TimedTurn, type Turn, type TurnBoard, type TurnFilter, type TurnItem, type TurnSendReason, type TurnDodItem,
 } from "../../shared/turn";
 import type { CiItemRef, CiUndelivered, FeatureView, NowNotice, NowTarget, Session, SessionView, TicketView, WatchedPr } from "../../shared/types";
 import { awaitsDecision } from "../../shared/types";
@@ -62,6 +63,8 @@ export interface TurnServiceDeps {
   ciResend(item: CiItemRef): Promise<"sent" | CiSendSkip>;
   /** 这个 session 在「额度用完」那张卡片里（BTL-312）。 */
   limitWaiting?(sessionId: string): boolean;
+  /** ticket 的验收条件和证据对照（BTL-318）；没有验收条件时 items 为空。 */
+  dod?(ticketKey: string): DodView;
   /** 和 nowView 同一份提醒（不含 session_limited）。 */
   notices(): NowNotice[];
   reviews(): ReviewRequestRow[];
@@ -107,6 +110,7 @@ interface PrGather {
   /** frozen：恢复失败，不在干任何事。 */
   pusher: { sessionId: string; frozen: boolean } | null;
   input: Omit<PrTurnInput, "pusher" | "ciUndelivered">;
+  dod: TurnDodItem[];
 }
 
 /** 一个没关的 ticket 的 PR 部分：开着的 PR 数（awaitsDecision 用）和各 PR 的输入。 */
@@ -318,8 +322,9 @@ export class TurnService {
       pusher && row.deliveredAt !== null && row.deliveredKey === deliveryKey(row) && (row.deliveredTo === null || this.headId(row.deliveredTo) === pusher.sessionId)
         ? row.deliveredAt
         : null;
+    const dod = part("dod", () => this.d.dod?.(ticketKey).items.map((i) => ({ id: i.id, text: i.text, met: i.met })) ?? []);
     return {
-      w, row, pusher,
+      w, row, pusher, dod,
       input: {
         state: w.state,
         isDraft: det?.isDraft ?? row.isDraft,
@@ -337,6 +342,7 @@ export class TurnService {
         canResendCi: w.ci === "failing" && pusher !== null && row.deliveredKey !== deliveryKey(row),
         canSendComments: pusher !== null && part("comments", () => this.d.comments.sendable(prId)),
         stackBelow: part("stack", () => this.d.stackBelow(w.url ?? row.url, w.branch || row.headBranch || null)),
+        evidenceMissing: dod.some((i) => !i.met),
       },
     };
   }
@@ -355,7 +361,7 @@ export class TurnService {
     const since = turn.owner === "done" ? (row.mergedAt ?? row.linkedAt) : (det?.statusChangedAt ?? row.statusChangedAt ?? row.openedAt ?? row.linkedAt);
     return {
       repo: row.slug, number: row.number, title: det?.title ?? row.title ?? `#${row.number}`, url: w.url ?? row.url,
-      turn, since, mergedAt: row.mergedAt,
+      turn, since, mergedAt: row.mergedAt, ...(g.dod.length > 0 && { dod: g.dod }),
     };
   }
 

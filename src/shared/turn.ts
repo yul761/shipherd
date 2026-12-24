@@ -13,7 +13,7 @@ export type TurnOwner = "you" | "agent" | "external" | "done" | "idle";
 /** 「你」这一类里，没人推进的原因（spec §7：ready for review 之前都算你这边）。 */
 export type UnattendedWhy =
   | "ci_failing" | "changes_requested" | "conflicts" | "behind"
-  | "draft" | "no_reviewer" | "agent_stopped" | "ci_undelivered";
+  | "draft" | "no_reviewer" | "no_evidence" | "agent_stopped" | "ci_undelivered";
 
 export type Turn =
   | { owner: "you"; kind: "answer"; question: string; options: string[]; askId: number | null; sessionId: string }
@@ -33,6 +33,9 @@ export type Turn =
 /** 急的顺序：同一个 ticket 有几个 PR 时，取最急的那个（spec §5.1）。 */
 export const TURN_PRIORITY: Record<TurnOwner, number> = { you: 0, agent: 1, external: 2, idle: 3, done: 4 };
 
+/** 「等你验收」卡片上的对照表（BTL-318）：每条验收条件和证据齐不齐。 */
+export interface TurnDodItem { id: number; text: string; met: boolean }
+
 export interface TurnItem {
   /** 别人请你 review 的 PR 不属于任何 ticket，这里为 null。 */
   ticketKey: string | null;
@@ -43,6 +46,8 @@ export interface TurnItem {
   since: number;
   /** 这个 ticket 除了显示的这个 PR，还有几个别的 PR（owner 不是 done）；没有为 0。 */
   others: number;
+  /** 带 PR 的条目、ticket 有验收条件时才有。 */
+  dod?: TurnDodItem[];
   /**
    * 这一条带着这个 ticket 自己的轮次（主进程 ticketTurn 选中的那条，others 是别的 PR 个数）。
    * 不带 filter 时就是 ticket 的那一条；带 filter 时是按 PR 拆开的、session 级的几条里被选中的那条。
@@ -181,6 +186,8 @@ export interface PrTurnInput extends Omit<PrStatusInput, "author"> {
   canSendComments: boolean;
   /** 这个 PR 是 Shipherd 管的栈里的一层、下面还有没合的层时，最近的那层的分支；不在栈里或是栈底为 null。 */
   stackBelow: string | null;
+  /** ticket 有验收条件、还有没证据的（BTL-318）：不说可以合并。 */
+  evidenceMissing?: boolean;
 }
 
 /** 有人要求修改：人的 reviewer 里有 changes_requested；或者 review 是 changes_requested、又没有人 approve。bot 不算人。 */
@@ -223,6 +230,8 @@ export function prTurn(i: PrTurnInput): Turn | null {
   // ready for review 之后
   if (i.ci === "pending") return { owner: "external", kind: "ci_running", names: [] };
   if (i.mergeQueued) return { owner: "external", kind: "merge_queue", names: [] };
+  // 缺证据的 PR 还不到交给人的时候（BTL-318）。
+  if (i.evidenceMissing) return yourSide(i, "no_evidence");
   const approved = i.reviewers.some((r) => !r.bot && r.state === "approved") || i.review === "approved";
   if (approved && i.review !== "pending" && i.mergeState !== "blocked") return { owner: "you", kind: "merge", risk: i.risk };
   if (i.reviewRequests.length > 0) return { owner: "external", kind: "awaiting_review", names: i.reviewRequests.map((r) => r.name) };

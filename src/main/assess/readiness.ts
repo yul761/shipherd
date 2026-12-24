@@ -11,6 +11,8 @@ export interface ReadinessInput {
   waitingOnGate: boolean;
   /** PR 描述原文（只在主进程里用）；undefined = 还没读到。 */
   description: string | null | undefined;
+  /** 验收条件有几条、几条有证据（BTL-318）；ticket 没有验收条件为 null，不出这一项。 */
+  dod?: { met: number; total: number } | null;
 }
 
 export type Lang = "en" | "zh";
@@ -22,6 +24,7 @@ const T = {
     mergeOk: "no conflicts", mergeConflict: "has merge conflicts", mergeUnknown: "mergeability not known yet", mergeWaiting: "waiting on the merge gate",
     descOk: "description covers what, why and how verified", descShort: (n: number, min: number) => `description too short (${n}/${min} chars)`,
     descMissing: (parts: string[]) => `description lacks: ${parts.join(", ")}`, descNone: "no description", descUnknown: "description not read yet",
+    dod: (met: number, total: number) => `${met}/${total} acceptance criteria have evidence`,
     parts: { what: "what changed", why: "why", verify: "how it was verified" },
   },
   zh: {
@@ -30,6 +33,7 @@ const T = {
     mergeOk: "没有冲突", mergeConflict: "有合并冲突", mergeUnknown: "还不知道能不能合并", mergeWaiting: "合并总控让它等别人",
     descOk: "描述写了改了什么、为什么、怎么验证", descShort: (n: number, min: number) => `描述太短（${n}/${min} 字）`,
     descMissing: (parts: string[]) => `描述缺少：${parts.join("、")}`, descNone: "没有描述", descUnknown: "还没读到描述",
+    dod: (met: number, total: number) => `验收条件 ${met}/${total} 有证据`,
     parts: { what: "改了什么", why: "为什么", verify: "怎么验证" },
   },
 };
@@ -54,10 +58,10 @@ export function checkDescription(body: string | null, p: ResolvedPrPolicy["readi
   return { ok: length >= p.descriptionMinChars && missing.length === 0, length, missing };
 }
 
-/** 四个条件和结论。ready = 所有启用的条件都是 pass 或 off；unknown 不算就绪。只提示、只排序，不当闸门。 */
+/** 四个条件（加上验收条件的证据）和结论。ready = 所有启用的条件都是 pass 或 off；unknown 不算就绪。只提示、只排序，不当闸门。 */
 export function computeReadiness(input: ReadinessInput, policy: ResolvedPrPolicy["readiness"], lang: Lang = "en"): Readiness {
   const t = T[lang];
-  const cond = (key: ReadinessKey, state: ConditionState, detail: string): ReadinessCondition =>
+  const cond = (key: Exclude<ReadinessKey, "dod">, state: ConditionState, detail: string): ReadinessCondition =>
     policy.enabled[key] ? { key, state, detail } : { key, state: "off", detail };
   const conditions: ReadinessCondition[] = [];
 
@@ -85,6 +89,11 @@ export function computeReadiness(input: ReadinessInput, policy: ResolvedPrPolicy
     if (d.ok) conditions.push(cond("description", "pass", t.descOk));
     else if (d.length < policy.descriptionMinChars) conditions.push(cond("description", "fail", t.descShort(d.length, policy.descriptionMinChars)));
     else conditions.push(cond("description", "fail", t.descMissing(d.missing.map((m) => t.parts[m]))));
+  }
+
+  if (input.dod) {
+    const { met, total } = input.dod;
+    conditions.push({ key: "dod", state: met === total ? "pass" : "fail", detail: t.dod(met, total) });
   }
 
   const missing = conditions.flatMap((c) => (c.state === "fail" || c.state === "unknown" ? [{ key: c.key, state: c.state, detail: c.detail }] : []));

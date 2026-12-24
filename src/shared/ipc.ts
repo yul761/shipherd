@@ -126,6 +126,10 @@ export const IPC = {
   profilesGet: "profiles:get",
   profilesScan: "profiles:scan",
   /** 就绪和风险（工作流 G）。 */
+  /** 验收条件和证据对照（BTL-318）。 */
+  dodView: "dod:view",
+  dodEdit: "dod:edit",
+  dodImage: "dod:imageGet",
   prAssessment: "review:assessment",
   reviewQueue: "review:queue",
   /** 栈式 PR（工作流 K）。 */
@@ -199,7 +203,7 @@ export const INVOKE_CHANNELS: readonly string[] = [
   IPC.interruptsState, IPC.interruptsAct, IPC.profilesGet, IPC.profilesScan,
   IPC.stacksList, IPC.stacksRebase, IPC.stacksLayerMode, IPC.stacksRestore, IPC.stacksRemove,
   IPC.stacksSwitchesGet, IPC.stacksSwitchesSet, IPC.stacksSwitchesFollow,
-  IPC.prAssessment, IPC.reviewQueue,
+  IPC.prAssessment, IPC.reviewQueue, IPC.dodView, IPC.dodEdit, IPC.dodImage,
 
   IPC.memoryView, IPC.memoryWhy, IPC.memUsageHistory, IPC.convList, IPC.convSearch,
   IPC.convSend, IPC.inboxReports,

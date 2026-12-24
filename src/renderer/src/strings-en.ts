@@ -240,6 +240,8 @@ export const EN: UiStrings = {
   turn: {
     answer: (q: string) => `Asks you: ${q}`,
     merge: "Ready to merge",
+    accept: "Ready for your sign-off",
+    acceptRisk: (level: "low" | "medium" | "high") => `Ready for your sign-off — ${level} risk`,
     mergeRisk: (level: "low" | "medium" | "high") => `Ready to merge — ${level} risk`,
     review: (author: string, title: string) => `${author} asked for your review: ${title}`,
     stuck: {
@@ -256,6 +258,7 @@ export const EN: UiStrings = {
       behind: "Behind the base branch and nobody is updating it",
       draft: "Still a draft and nobody is moving it",
       no_reviewer: "No reviewer requested yet",
+      no_evidence: "Acceptance criteria lack evidence and no one is adding it",
       agent_stopped: "The agent stopped and is waiting for you",
       ci_undelivered: "The CI result hasn't reached the agent for 30 min",
     },
@@ -901,7 +904,7 @@ export const EN: UiStrings = {
     ready: "Ready for review",
     notReady: "Not ready",
     notAssessed: "Not assessed yet",
-    cond: { checks: "CI", comments: "Comments", mergeable: "Can merge", description: "PR description" } as Record<ReadinessKey, string>,
+    cond: { checks: "CI", comments: "Comments", mergeable: "Can merge", description: "PR description", dod: "Evidence" } as Record<ReadinessKey, string>,
     condState: { pass: "met", fail: "not met", unknown: "not known yet", off: "off" } as Record<ConditionState, string>,
     risk: "Risk",
     level: { low: "low", medium: "medium", high: "high" } as Record<RiskLevel, string>,
@@ -1012,6 +1015,23 @@ export const EN: UiStrings = {
       failed: "gh failed.",
     } as Record<UpdateFailReason, string>,
     autoOff: "Automatic checks are off (the switch above). Checking by hand still works.",
+  },
+  /** 验收条件和证据对照表（BTL-318）。 */
+  dod: {
+    title: "Acceptance criteria",
+    count: (met: number, total: number) => `${met}/${total} with evidence`,
+    has: "Evidence",
+    none: "No evidence",
+    stale: "Evidence was given, but the PR or this item changed since. It needs new evidence.",
+    empty: "No acceptance criteria yet",
+    addHint: "One per line",
+    add: "Add",
+    edit: "Edit",
+    remove: "Remove",
+    save: "Save",
+    cancel: "Cancel",
+    zoom: "View full size",
+    newTicket: "Acceptance criteria (one per line, optional)",
   },
   lay: {
     progressLine: (merged: number, total: number, you: number, closed = 0) =>

@@ -4,10 +4,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setCollapsed } from "../local-prefs";
 import { S } from "../strings";
 import { TicketPrRows } from "./PrStages";
-import { TicketDod } from "./TicketDod";
+import { TicketDodBody } from "./TicketDod";
 import { TicketPrBody } from "./TicketPr";
 import { TicketRecords, TicketRecordsBody } from "./TicketRecords";
 import type { HandoffRecord } from "../../../shared/types";
+import type { DodItemStatus } from "../../../shared/dod";
+import type { EvidenceItem } from "../../../shared/evidence";
 
 describe("TicketPrBody", () => {
   // 「阶段」的开合读写 localStorage：给一个内存里的。
@@ -82,6 +84,35 @@ describe("TicketRecords", () => {
   });
 });
 
-describe("TicketDod", () => {
-  it("is an empty slot until BTL-318", () => expect(TicketDod({ ticketKey: "BTL-1" })).toBeNull());
+describe("TicketDodBody (BTL-318)", () => {
+  const ev = (o: Partial<EvidenceItem> & { id: number }): EvidenceItem => ({
+    prId: null, ticketKey: "BTL-1", sessionId: "s", target: { repoSlug: "o/a", branch: "b", headSha: "h" }, kind: "check", category: "test",
+    name: "n", command: null, claimed: "pass", summary: "OUTPUT", createdAt: 1, dodId: 1, image: null, ...o,
+  });
+  const item = (o: Partial<DodItemStatus> & { id: number }): DodItemStatus => ({ text: `item ${o.id}`, updatedAt: 1, met: false, stale: false, evidence: [], ...o });
+  const render = (items: DodItemStatus[]) => renderToStaticMarkup(createElement(TicketDodBody, {
+    view: { items, met: items.filter((i) => i.met).length, total: items.length }, onEdit: async () => {}, loadImage: async () => null,
+  }));
+
+  it("lists every criterion with whether it has evidence, its screenshots and its outputs", () => {
+    const html = render([
+      item({ id: 1, met: true, evidence: [ev({ id: 10, kind: "ui", image: "a.png", name: "shot.png", claimed: null }), ev({ id: 11, name: "api check", command: "curl /x" })] }),
+      item({ id: 2 }),
+      item({ id: 3, stale: true }),
+    ]);
+    expect(html).toContain(S.dod.count(1, 3));
+    expect(html).toContain(S.dod.has);
+    expect(html).toContain(S.dod.none);
+    expect(html).toContain(S.dod.stale);
+    expect(html).toContain("shot.png");
+    expect(html).toContain("<details");
+    expect(html).toContain("OUTPUT");
+    expect(html).toContain("curl /x");
+    expect(html.indexOf("item 1")).toBeLessThan(html.indexOf("item 2"));
+  });
+  it("still offers to add criteria when there are none", () => {
+    const html = render([]);
+    expect(html).toContain(S.dod.empty);
+    expect(html).toContain("<textarea");
+  });
 });
