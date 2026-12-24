@@ -355,14 +355,19 @@ const posInt = (v: unknown, what: string): number => {
 };
 
 export function commentActionArg(v: unknown): CommentAction {
-  const o = objArg(v, "comment action", ["op", "id", "category"]);
+  const o = objArg(v, "comment action", ["op", "id", "category", "body"]);
   const id = posInt(o.id, "comment action");
+  if ((o.op === "send") !== (typeof o.body === "string") || (o.op !== "send" && o.body !== undefined)) throw new Error("invalid comment action");
+  if (o.op === "send") {
+    if (o.category !== undefined) throw new Error("invalid comment action");
+    return { op: "send", id, body: o.body as string };
+  }
   if (o.op === "categorize") {
     if (!(COMMENT_CATEGORIES as readonly unknown[]).includes(o.category)) throw new Error("invalid comment action");
     return { op: "categorize", id, category: o.category as CommentCategory };
   }
   if (o.category !== undefined) throw new Error("invalid comment action");
-  if (o.op === "send" || o.op === "dismiss" || o.op === "reply") return { op: o.op, id };
+  if (o.op === "dismiss" || o.op === "reply") return { op: o.op, id };
   throw new Error("invalid comment action");
 }
 

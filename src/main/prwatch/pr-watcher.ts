@@ -3,7 +3,7 @@ import type { BranchWatchRepo, BranchWatchRow } from "../db/branch-watch-repo";
 import type { PrStageRepo } from "../db/pr-stage-repo";
 import { PR_GONE_RETRY_MS, prGivenUp, type TicketPr, type TicketPrsRepo } from "../db/ticket-prs-repo";
 import {
-  GH_NOT_FOUND, latestReviewers, prBatchable, reviewerKind, type CiCheck, type PrComment, type PrStatus, type branchRuns, type failedLogDetail, type prBatch, type prRead, type prsForBranch, type reviewAuthors,
+  GH_NOT_FOUND, latestReviewers, prBatchable, reviewerKind, type CiCheck, type PrComment, type PrStatus, type branchRuns, type failedLogDetail, type prBatch, type prRead, type prsForBranch, type reviewAuthors, type issueCommentBots,
   type ReviewAuthors, type reviewComments, type BranchPr,
 } from "../tickets/gh";
 import { prUrlKey, prUrlParts } from "../../shared/pr-url";
@@ -87,7 +87,7 @@ export interface PrWatcherDeps {
   gh: {
     /** 读一个 PR：GH_NOT_FOUND 是 GitHub 说仓库看得见、没有这个 PR，null 是 gh 失败（包括仓库解析不到）。 */
     prStatus: typeof prRead; prsForBranch: typeof prsForBranch; branchRuns: typeof branchRuns; failedLogDetail: typeof failedLogDetail;
-    reviewComments: typeof reviewComments; reviewAuthors: typeof reviewAuthors;
+    reviewComments: typeof reviewComments; reviewAuthors: typeof reviewAuthors; issueCommentBots: typeof issueCommentBots;
     /** 一个仓库的到期 PR 一次 GraphQL 读完（BTL-276）。没有时一个一个 gh pr view。 */
     prBatch?: typeof prBatch;
   };
@@ -556,7 +556,7 @@ export class PrWatcher {
     const failed = pr.ci !== "failing" ? [] : open ? await this.failedWithLogs(p.cwd, pr.checks, p.slug, known) : pr.checks.filter((c) => c.state === "failing").map((c) => ({ ...c }));
     if (cached?.pr === pr) cached.failed = failed;
     const inline = wasOpen ? await this.inlineComments(p, pr) : [];
-    const bots = wasOpen ? await this.botsOf(p, pr) : null;
+    const bots = await this.botsOf(p, pr, inline, wasOpen);
     for (const r of p.rows) this.apply(r, pr, failed, inline, bots, now, marks);
     if (this.d.onPrRead) {
       const rows = p.rows.map((r) => this.d.prs.get(r.id)).filter((r): r is TicketPr => r !== null);
@@ -660,16 +660,30 @@ export class PrWatcher {
     return got ?? [];
   }
 
-  /** 谁是 Bot：gh pr view 的作者没有类型。有新的、按名字认是人的 review 才问一次 REST；失败按名字认，不拦。 */
-  private async botsOf(p: PrPoll, pr: PrStatus): Promise<ReviewAuthors | null> {
-    const fresh = pr.reviews.some(
-      (rv) => rv.state !== "PENDING" && reviewerKind(rv.author, pr.author) === "human" &&
-        p.rows.some((r) => !this.d.stages.has(stageKey.review(this.scopeOf(r, pr.headBranch || r.headBranch), rv.id, rv.state))),
-    );
-    if (!fresh) return null;
+  /**
+   * 谁是 Bot：gh pr view 的作者没有类型，有新的要分时才问 REST。开着的 PR 上按名字认是人的 review（失败按名字认，不拦）；
+   * 名字像 Copilot 的 review 和评论（不问清楚不记，见 prObservations）。失败返回 null。
+   */
+  private async botsOf(p: PrPoll, pr: PrStatus, inline: PrComment[], wasOpen: boolean): Promise<ReviewAuthors | null> {
+    const unrecorded = (key: (s: ObsScope) => string): boolean => p.rows.some((r) => !this.d.stages.has(key(this.scopeOf(r, pr.headBranch || r.headBranch))));
+    const likeCopilot = (login: string): boolean => !/\[bot\]$/i.test(login) && reviewerKind(login, pr.author) === "copilot";
+    const reviews = pr.reviews.filter((rv) => rv.state !== "PENDING" && unrecorded((s) => stageKey.review(s, rv.id, rv.state)));
+    const comments = [...pr.comments, ...inline].filter((c) => likeCopilot(c.author) && unrecorded((s) => stageKey.comment(s, c.id)));
+    const wanted = comments.length > 0 || reviews.some((rv) => likeCopilot(rv.author) || (wasOpen && reviewerKind(rv.author, pr.author) === "human"));
+    if (!wanted) return null;
     const bots = await this.gh(() => this.d.gh.reviewAuthors(p.cwd, pr.number, PR_GH_TIMEOUT_MS, p.slug));
-    if (bots === null) this.d.log(`pr watch: fetching the review authors of ${p.url} failed`);
-    return bots;
+    if (bots === null) {
+      this.d.log(`pr watch: fetching the review authors of ${p.url} failed`);
+      return null;
+    }
+    // PR 级评论的作者不一定交过 review：另问一次评论列表。
+    if (!comments.some((c) => c.reviewId === null && c.path === null && !bots.botLogins.has(c.author.toLowerCase()))) return bots;
+    const more = await this.gh(() => this.d.gh.issueCommentBots(p.cwd, pr.number, PR_GH_TIMEOUT_MS, p.slug));
+    if (more === null) {
+      this.d.log(`pr watch: fetching the comment authors of ${p.url} failed`);
+      return null;
+    }
+    return { botReviewIds: bots.botReviewIds, botLogins: new Set([...bots.botLogins, ...more]) };
   }
 
   private async checkBranches(tickets: WatchedTicket[], forced: Forced, marks: Marks): Promise<void> {

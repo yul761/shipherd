@@ -902,6 +902,7 @@ const ZH = {
     reply: "回复",
     categorize: "改分类",
     actNone: "没做成（评论可能已经变了）。",
+    actStale: "没有送：这条评论刚被改过，页面已刷新。看一下现在的内容，要送就再点一次。",
     noticeReview: (pr: string, n: number, outside: number) => `${pr} 有 ${n} 条评论等你看${outside > 0 ? `，其中 ${outside} 条来自仓库外的人` : ""}`,
     noticeUndelivered: (pr: string, n: number, minutes: number) => `${pr} 有 ${n} 条评论该送进 session，已等 ${minutes} 分钟`,
     noticePr: (ticket: string, n: number) => `${ticket} 的 PR #${n}`,

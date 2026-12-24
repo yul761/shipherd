@@ -1,6 +1,7 @@
 // PR 监视看到的变化 → PR 进度的原始事件。纯函数；同一份数据每轮都会看到，去重靠 dedupeKey（pr_stage_events 的唯一约束）。
 import type { StageEvent } from "../db/pr-stage-repo";
 import type { TicketPr } from "../db/ticket-prs-repo";
+import { whoOf } from "../loop/comment-rules";
 import { reviewerKind, type PrComment, type PrStatus, type ReviewAuthors } from "../tickets/gh";
 import type { BranchTarget } from "./pr-schedule";
 
@@ -25,6 +26,7 @@ export const stageKey = {
   opened: (t: KeyScope, number: number) => `${t.scope}:opened:${t.branch}:${number}`,
   /** state 在 key 里：同一个 review 后来被撤销（DISMISSED）是新的一条。 */
   review: (t: KeyScope, id: string, state: string) => `${t.scope}:review:${t.branch}:${id}:${state}`,
+  comment: (t: KeyScope, id: string) => `${t.scope}:comment:${t.branch}:${id}`,
 };
 
 /** 分支上第一个 commit（主要由分支检查记下；分支上有开着的 PR、分支不查时由 PR 的读取补上，同一个 key）。 */
@@ -41,7 +43,8 @@ export function firstCommitObservation(t: Pick<BranchTarget, "ticketKey" | "repo
  * pr_opened、merged、closed 用 GitHub 给的时间（没有就用 now，且不晚于 now）；CI 和 push 是这一轮看到的，用 now。
  * review：第一次读用 min(submittedAt, now)，之后用看到的时间（GitHub 的钟和本机的钟不一定对得上，后看到的不能排到已经记下的事件前面）。
  * CI 只和这个 PR 最后一条 ci 事件（lastCi）比：gh 某一轮失败（行上的 ci 留着）不会让同一个结论再记一次。
- * bots：这一轮从 REST 查到的 Bot（gh pr view 的作者没有 [bot] 后缀）；没查或失败为 null，按名字认。
+ * bots：这一轮从 REST 查到的 Bot（gh pr view 的作者没有 [bot] 后缀）；没查或失败为 null，按名字认，
+ * 但名字像 Copilot 的除外：要 GitHub 说是 Bot 才算（和评论闭环同一个 whoOf，BTL-327），不知道时先不记，下一轮再记。
  * firstCommit：给了就用 PR 的 commit 里最早的作者时间补记分支的第一个 commit（key 和分支检查的一样，谁先记都只有一条）；
  * afterPrId 是这个分支上一个结束了的 PR。只给 ticket 仓库的 PR。
  * 顺序有意义：同一轮的事件 at 都是 now，derivePrStages 按 at、id 排，所以 push 要在新 sha 的 ci 之前。
@@ -76,20 +79,26 @@ export function prObservations(
   if (next.ci === "pending" || next.ci === "passing" || next.ci === "failing") {
     if (lastCi === null || lastCi.sha !== sha || lastCi.result !== next.ci) add("ci", seen, `${p}:ci:${b}:${sha ?? ""}:${next.ci}:${seen}`, { result: next.ci, sha });
   }
+  /** null：现在还分不出是不是 Copilot。 */
   const kindOf = (login: string, reviewId: string | null) => {
-    const k = reviewerKind(login, pr?.author ?? "");
-    return k === "human" && bots && ((reviewId !== null && bots.botReviewIds.has(reviewId)) || bots.botLogins.has(login.toLowerCase().replace(/\[bot\]$/, ""))) ? "bot" : k;
+    const isBot = /\[bot\]$/i.test(login) || (bots !== null && ((reviewId !== null && bots.botReviewIds.has(reviewId)) || bots.botLogins.has(login.toLowerCase())));
+    if (!isBot && bots === null && reviewerKind(login, pr?.author ?? "") === "copilot") return null;
+    return whoOf(login, pr?.author ?? "", isBot ? "Bot" : "");
   };
   if (pr) {
     for (const r of pr.reviews) {
       if (r.state === "PENDING") continue;
       // DISMISSED 保留 GitHub 原来的 submittedAt，回放时会排到被撤销的 review 那个时间，改写之后的历史：用看到的时间。
       const at = r.state !== "DISMISSED" && first ? Math.min(r.submittedAt, seen) : seen;
-      add("review", at, stageKey.review(s, r.id, r.state), { id: r.id, author: r.author, who: kindOf(r.author, r.id), state: r.state, body: r.body });
+      const who = kindOf(r.author, r.id);
+      if (who !== null) add("review", at, stageKey.review(s, r.id, r.state), { id: r.id, author: r.author, who, state: r.state, body: r.body });
     }
     for (const c of [...pr.comments, ...inline]) {
-      add("comment", c.createdAt, `${p}:comment:${b}:${c.id}`, {
-        id: c.id, reviewId: c.reviewId, author: c.author, who: kindOf(c.author, null), body: c.body, path: c.path, line: c.line, url: c.url,
+      // 按 review id 认 Bot 只用在像 Copilot 的作者上：行内评论的登录名（Copilot）和 review 作者的不一样。
+      const who = kindOf(c.author, reviewerKind(c.author, pr.author) === "copilot" ? c.reviewId : null);
+      if (who === null) continue;
+      add("comment", c.createdAt, stageKey.comment(s, c.id), {
+        id: c.id, reviewId: c.reviewId, author: c.author, who, body: c.body, path: c.path, line: c.line, url: c.url,
       });
     }
   }

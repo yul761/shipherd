@@ -200,7 +200,7 @@ export class CommentLoop {
         body: c.body, url: c.url, commentedAt: c.commentedAt, seenSha: pr.headSha,
       }, now);
       // 正文改了也要刷新界面：不然你点「送进 session」时看到的还是旧的那一版。
-      if (created || existing?.body !== item.body) changed = true;
+      if (created || existing?.body !== item.body || existing?.outsider !== item.outsider) changed = true;
       // 你已经在 GitHub 上答了：送进去的提问就此了结；还在排队的不再送（你看过以后自己点「送进 session」的除外；仓库外的人写的排着队，一定是你点的）。
       if (answeredByAuthor(c) && ((item.state === "delivered" && mayEndWithoutPush(item)) || (item.state === "queued" && item.reason !== "answered" && !item.outsider))) {
         this.d.items.update(item.id, { state: item.state === "delivered" ? "closed" : "ignored", reason: "answered", queuedAt: null }, now);
@@ -508,8 +508,11 @@ export class CommentLoop {
     });
   }
 
-  /** 用户在「评论」标签里点的。返回改过的项；不认识的项、不能做的操作返回 null。 */
-  async act(a: CommentAction): Promise<CommentItemView | null> {
+  /**
+   * 用户在「评论」标签里点的。返回改过的项；不认识的项、不能做的操作返回 null。
+   * 点「送进 session」时页面上的正文不是库里最新的：不送，让页面刷新，返回 "stale"（BTL-327）。
+   */
+  async act(a: CommentAction): Promise<CommentItemView | "stale" | null> {
     const item = this.d.items.get(a.id);
     if (!item) return null;
     const row = this.d.prs.get(item.prId);
@@ -517,6 +520,10 @@ export class CommentLoop {
     const now = this.d.now();
     switch (a.op) {
       case "send":
+        if (item.body !== a.body) {
+          this.d.changed();
+          return "stale";
+        }
         if (!this.queueForSend(item, ["review", "ignored", "dismissed", "pending"], now)) return null;
         break;
       case "categorize":

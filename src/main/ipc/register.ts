@@ -89,7 +89,7 @@ export interface IpcDeps {
   /** 评论闭环（工作流 I）：ticket 页的评论项。 */
   loop: {
     comments(ticketKey: string): PrCommentsView[];
-    act(a: CommentAction): Promise<CommentItemView | null>;
+    act(a: CommentAction): Promise<CommentItemView | "stale" | null>;
     flaky(): FlakyItem[];
     removeFlaky(item: FlakyItem): boolean;
   };
@@ -484,7 +484,7 @@ export function registerIpc(d: IpcDeps): void {
   handle(IPC.prOpen, (raw: unknown): Promise<PrOpenResult> => d.prOpen(prUrlArg(raw)));
   handle(IPC.linkOpen, (raw: unknown): LinkOpenResult => d.linkOpen(linkUrlArg(raw)));
   handle(IPC.loopCommentsList, (raw: unknown): PrCommentsView[] => d.loop.comments(ticketKeyArg(raw)));
-  handle(IPC.loopCommentsAct, async (raw: unknown): Promise<CommentItemView | null> => {
+  handle(IPC.loopCommentsAct, async (raw: unknown): Promise<CommentItemView | "stale" | null> => {
     const r = await d.loop.act(commentActionArg(raw));
     d.notify();
     return r;

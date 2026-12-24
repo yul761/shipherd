@@ -173,9 +173,9 @@ describe("switchModelArg", () => {
 
 describe("comment loop arguments", () => {
   it("validates a comment action", () => {
-    expect(commentActionArg({ op: "send", id: 3 })).toEqual({ op: "send", id: 3 });
+    expect(commentActionArg({ op: "send", id: 3, body: "Use const" })).toEqual({ op: "send", id: 3, body: "Use const" });
     expect(commentActionArg({ op: "categorize", id: 3, category: "ignore" })).toEqual({ op: "categorize", id: 3, category: "ignore" });
-    for (const bad of [{ op: "send", id: 0 }, { op: "categorize", id: 3, category: "x" }, { op: "dismiss", id: 3, category: "fix" }, { op: "zap", id: 3 }, { op: "send", id: 3, extra: 1 }]) {
+    for (const bad of [{ op: "send", id: 0 }, { op: "categorize", id: 3, category: "x" }, { op: "dismiss", id: 3, category: "fix" }, { op: "zap", id: 3 }, { op: "send", id: 3 }, { op: "send", id: 3, body: 1 }, { op: "dismiss", id: 3, body: "x" }, { op: "send", id: 3, body: "x", extra: 1 }]) {
       expect(() => commentActionArg(bad)).toThrow();
     }
   });

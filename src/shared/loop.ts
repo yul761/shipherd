@@ -55,7 +55,8 @@ export interface PrCommentsView {
 }
 
 export type CommentAction =
-  | { op: "send"; id: number }
+  /** body 是页面上显示的正文：和库里最新的不一样就不送（BTL-327）。 */
+  | { op: "send"; id: number; body: string }
   | { op: "categorize"; id: number; category: CommentCategory }
   | { op: "dismiss"; id: number }
   | { op: "reply"; id: number };

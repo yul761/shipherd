@@ -891,6 +891,7 @@ export const EN: UiStrings = {
     reply: "Reply",
     categorize: "Change category",
     actNone: "Nothing done (the comment may have changed).",
+    actStale: "Not sent: this comment was just edited and the page has been refreshed. Read it again, then click once more to send it.",
     noticeReview: (pr: string, n: number, outside: number) => `${pr}: ${n} ${n === 1 ? "comment is" : "comments are"} waiting for you${outside > 0 ? `, ${outside} from outside the repository` : ""}`,
     noticeUndelivered: (pr: string, n: number, minutes: number) => `${pr}: ${n} ${n === 1 ? "comment" : "comments"} should go to the session, waiting ${minutes} min`,
     noticePr: (ticket: string, n: number) => `${ticket} PR #${n}`,

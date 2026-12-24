@@ -242,7 +242,7 @@ import { CiTriageRepo } from "../db/ci-triage-repo";
 import { CommentItemsRepo } from "../db/comment-items-repo";
 import { commentOnPr, replyToReviewComment, rerunFailed, resolveReviewThread, reviewThreads, runInfo } from "../tickets/gh-loop";
 import type { CiItem } from "../prwatch/ci-delivery";
-import { applyGhResolution, branchRuns, ghAuthState, ghAvailable, probeGh, compareFiles, failedLog, failedLogDetail, REVIEW_SEARCH_TIMEOUT_MS, reviewRequestedPrs, prHead, prInfo, prsForBranch, prRead, repoCurrentSlug, prBatch, reviewAuthors, reviewComments, runGhDetail } from "../tickets/gh";
+import { applyGhResolution, branchRuns, ghAuthState, ghAvailable, probeGh, compareFiles, failedLog, failedLogDetail, REVIEW_SEARCH_TIMEOUT_MS, reviewRequestedPrs, prHead, prInfo, prsForBranch, prRead, repoCurrentSlug, prBatch, reviewAuthors, issueCommentBots, reviewComments, runGhDetail } from "../tickets/gh";
 import { RepoRenamesRepo } from "../db/repo-renames-repo";
 import { RENAME_RETRY_MS, RepoRenames } from "../tickets/repo-renames";
 import { ProductsRepo } from "../db/products-repo";
@@ -1983,7 +1983,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     home: homedir(),
     slugOf: (path) => repoIdentity.slugOf(path),
     linker: prLinker,
-    gh: { prStatus: prRead, prsForBranch, branchRuns, failedLogDetail, reviewComments, reviewAuthors, prBatch },
+    gh: { prStatus: prRead, prsForBranch, branchRuns, failedLogDetail, reviewComments, reviewAuthors, issueCommentBots, prBatch },
     onSlugMoved: (from, to) => repoRenames.suggest(from, to),
     git: { firstCommitAt: git.firstCommitAt },
     stages: prStages,

@@ -156,7 +156,7 @@ export const api = {
   /** 终端里点的链接（BTL-257）：主进程只放行 http / https，交给系统浏览器。 */
   linkOpen: (url: string) => call<{ ok: true } | { ok: false; reason: "bad_url" }>(IPC.linkOpen, url),
   loopComments: (ticketKey: string) => call<PrCommentsView[]>(IPC.loopCommentsList, ticketKey),
-  loopCommentsAct: (a: CommentAction) => call<CommentItemView | null>(IPC.loopCommentsAct, a),
+  loopCommentsAct: (a: CommentAction) => call<CommentItemView | "stale" | null>(IPC.loopCommentsAct, a),
   loopFlaky: () => call<FlakyItem[]>(IPC.loopFlakyList),
   removeFlaky: (item: FlakyItem) => call<boolean>(IPC.loopFlakyRemove, item),
   stacks: (filter: StacksFilter) => call<StacksView>(IPC.stacksList, filter),

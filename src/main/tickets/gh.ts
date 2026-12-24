@@ -666,6 +666,20 @@ export async function reviewAuthors(cwd: string, number: number, timeoutMs: numb
   return (await reviewAuthorsDetail(cwd, number, timeoutMs, repo)).data;
 }
 
+/** PR 级评论的作者里哪些是 Bot（login 小写、去掉 [bot]）：Copilot、Codex 可能只发评论、不交 review（BTL-327）。失败返回 null。 */
+export async function issueCommentBots(cwd: string, number: number, timeoutMs: number, repo?: string | null): Promise<Set<string> | null> {
+  const res = await restList(cwd, `repos/{owner}/{repo}/issues/${number}/comments`, ".[] | {login: .user.login, type: .user.type}", timeoutMs, repoEnv(repo));
+  if (res.data === null) return null;
+  const out = new Set<string>();
+  for (const item of res.data) {
+    const r = obj(item);
+    // 整页读到的是完整对象（user 里），翻页读到的是 jq 挑出来的两个字段。
+    const user = obj(r?.user) ?? r;
+    if (user?.type === "Bot" && typeof user.login === "string") out.add(user.login.toLowerCase().replace(/\[bot\]$/, ""));
+  }
+  return out;
+}
+
 /** 同 reviewAuthors，另外带回 stderr。 */
 async function reviewAuthorsDetail(cwd: string, number: number, timeoutMs: number, repo?: string | null): Promise<{ data: ReviewAuthors | null; stderr: string }> {
   const res = await restList(cwd, `repos/{owner}/{repo}/pulls/${number}/reviews`, ".[] | {node_id, user: {login: .user.login, type: .user.type}}", timeoutMs, repoEnv(repo));

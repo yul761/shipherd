@@ -50,7 +50,8 @@ function setup(o: Opts = {}) {
     branchRuns: vi.fn<typeof Gh.branchRuns>(async () => null),
     failedLogDetail: vi.fn<typeof Gh.failedLogDetail>(async (_cwd, runId) => ({ log: `log of ${runId}`, error: null, permanent: false, missing: false })),
     reviewComments: vi.fn<typeof Gh.reviewComments>(async () => []),
-    reviewAuthors: vi.fn<typeof Gh.reviewAuthors>(async () => ({ botReviewIds: new Set(), botLogins: new Set() })),
+    reviewAuthors: vi.fn<typeof Gh.reviewAuthors>(async () => ({ botReviewIds: new Set(["PRR_kwCopilot1"]), botLogins: new Set(["copilot-pull-request-reviewer"]) })),
+    issueCommentBots: vi.fn<typeof Gh.issueCommentBots>(async () => new Set<string>()),
   };
   const git = { firstCommitAt: vi.fn<typeof Git.firstCommitAt>(async () => null) };
   const slugOf = (p: string) => `o/${p.split("/").pop()}`;
@@ -1411,12 +1412,33 @@ describe("PrWatcher: stages", () => {
     expect(s.deps.log).toHaveBeenCalledWith(`pr watch: fetching the review authors of ${url(7)} failed`);
   });
 
-  it("a Copilot-only review does not trigger the REST reviews call; a human one never calls reviewComments", async () => {
+  it("asks who is a bot before calling a review Copilot's, and asks again next round when that fails (BTL-327)", async () => {
     const s = setup();
     s.link();
-    s.gh.prStatus.mockResolvedValue(pr({ reviews: [copilot] }));
+    s.gh.reviewAuthors.mockResolvedValueOnce(null).mockResolvedValue({ botReviewIds: new Set([copilot.id]), botLogins: new Set([copilot.author]) });
+    s.gh.prStatus.mockResolvedValue(pr({ reviews: [copilot, { ...copilot, id: "PRR_kwFan", author: "my-copilot-fan" }] }));
     await s.w.check();
-    expect(s.gh.reviewAuthors).not.toHaveBeenCalled();
+    expect(s.events("review")).toEqual([]);
+    await repeat(s);
+    expect(s.events("review").map((e) => e.data.who)).toEqual(["copilot", "human"]);
+    await repeat(s);
+    expect(s.gh.reviewAuthors).toHaveBeenCalledTimes(2);
+    expect(s.gh.issueCommentBots).not.toHaveBeenCalled();
+  });
+
+  it("asks the issue comments for a PR-level comment from a Copilot-looking login (BTL-327)", async () => {
+    const s = setup();
+    s.link();
+    const note = (id: string, author: string) => ({ id, author, body: "x", createdAt: 6, url: null, path: null, line: null, reviewId: null });
+    s.gh.issueCommentBots.mockResolvedValue(new Set(["chatgpt-codex-connector"]));
+    s.gh.prStatus.mockResolvedValue(pr({ comments: [note("C1", "chatgpt-codex-connector"), note("C2", "my-copilot-fan")] }));
+    await s.w.check();
+    expect(s.events("comment").map((e) => e.data.who)).toEqual(["copilot", "human"]);
+    await repeat(s);
+    expect(s.gh.issueCommentBots).toHaveBeenCalledTimes(1);
+  });
+
+  it("a human review never calls reviewComments", async () => {
     const h = setup();
     h.link();
     h.gh.prStatus.mockResolvedValue(pr({ reviews: [review, { ...copilot, state: "PENDING" }] }));
@@ -1456,7 +1478,7 @@ describe("PrWatcher: stages", () => {
     expect(s.events("pr_opened")).toHaveLength(1);
   });
 
-  it("a merged or closed read fetches no failed logs, inline comments or review authors", async () => {
+  it("a merged or closed read fetches no failed logs or inline comments, and asks who is a bot once for a Copilot-looking review", async () => {
     for (const state of ["MERGED", "CLOSED"] as const) {
       const s = setup();
       s.link();
@@ -1467,9 +1489,9 @@ describe("PrWatcher: stages", () => {
       expect(s.prs.get(1)).toMatchObject({ state: state.toLowerCase(), ci: "failing", failed: [check("test", "failing", 4)] });
       expect(s.gh.failedLogDetail).not.toHaveBeenCalled();
       expect(s.gh.reviewComments).not.toHaveBeenCalled();
-      expect(s.gh.reviewAuthors).not.toHaveBeenCalled();
+      expect(s.gh.reviewAuthors).toHaveBeenCalledTimes(1);
       // review 照常记。
-      expect(s.events("review").map((e) => e.data.id)).toEqual(["PRR_kwHuman1", "PRR_kwCopilot1"]);
+      expect(s.events("review").map((e) => [e.data.id, e.data.who])).toEqual([["PRR_kwHuman1", "human"], ["PRR_kwCopilot1", "copilot"]]);
     }
   });
 

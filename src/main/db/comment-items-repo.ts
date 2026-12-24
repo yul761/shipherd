@@ -76,7 +76,7 @@ export function commentView(i: CommentItem): CommentItemView {
 export class CommentItemsRepo {
   constructor(private readonly db: Db) {}
 
-  /** 新看到的评论建一行（状态 pending）；已有的只更新正文、链接、thread id（作者可能改了评论）；还没分类的补上 outsider（升级前读到的没有），别的状态不动。返回这一行和是不是新建的。 */
+  /** 新看到的评论建一行（状态 pending）；已有的只更新正文、链接、thread id（作者可能改了评论）；outsider：还没分类的会补上；GitHub 说作者属于仓库的去掉（BTL-327），别的状态不动。返回这一行和是不是新建的。 */
   seen(c: SeenComment, now: number): { item: CommentItem; created: boolean } {
     const body = c.body.slice(0, COMMENT_BODY_MAX);
     const r = this.db
@@ -92,6 +92,7 @@ export class CommentItemsRepo {
         .run(body, c.url, c.threadId, now, c.prId, c.key, body);
     }
     if (!created && c.outsider) this.db.prepare(`UPDATE pr_comment_items SET outsider = 1 WHERE pr_id = ? AND comment_key = ? AND state = 'pending'`).run(c.prId, c.key);
+    if (!created && !c.outsider) this.db.prepare(`UPDATE pr_comment_items SET outsider = 0 WHERE pr_id = ? AND comment_key = ? AND outsider = 1`).run(c.prId, c.key);
     return { item: this.byKey(c.prId, c.key) as CommentItem, created };
   }
 
