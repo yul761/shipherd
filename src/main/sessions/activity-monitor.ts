@@ -266,6 +266,8 @@ interface Tracked {
   hooklessEndAt: number | null;
   /** transcript 里这一轮开着没有（最近一次读到的）；还没读过为 null。 */
   turnOpen: boolean | null;
+  /** 最近一轮跟着它的 claude 进程一起没了（见 liveTurn）。 */
+  cutOff: boolean;
 }
 
 /** 这一次更新里最多读一次进程树：后台任务的检查和卡住采样共用。 */
@@ -430,6 +432,11 @@ export class ActivityMonitor {
     return this.tracked.get(sessionId)?.turnOpen === false;
   }
 
+  /** 最近一轮被切断了、没说完（BTL-329）：最后一条回复是更早的，或者只说到一半，「需要你」不拿它去判断。 */
+  turnCutOff(sessionId: string): boolean {
+    return this.tracked.get(sessionId)?.cutOff === true;
+  }
+
   /** 用户点了“没事，忽略”：这一次不再提醒，直到 session 恢复活动后再次卡住。 */
   dismiss(sessionId: string): void {
     const t = this.tracked.get(sessionId);
@@ -508,6 +515,7 @@ export class ActivityMonitor {
     t.lastReplyId = state.lastReplyId;
     t.lastReplyAt = state.lastReplyAt;
     t.turnOpen = full.turnOpen;
+    t.cutOff = full.turnOpen && !state.turnOpen;
     if (grew) t.lastOutputAt = now;
     await this.sample(t, grew, now, probe);
     const next: SessionActivity = { sessionId: t.id, ...derived, lastOutputAt: t.lastOutputAt, ...this.verdict(t), lastOutput: output.lines, limit: state.apiError ? state.apiLimit : null, ...(state.model && { model: state.model }) };
@@ -628,7 +636,7 @@ export class ActivityMonitor {
       id, termId, cwd: "", scope: null, file: null, tail: null, transcriptSize: 0, outputSize: 0, fileSizes: new Map(), outputText: "", lastOutputAt: null, turnSize: 0, turnOutputAt: null,
       eligible: false, lastSampleAt: Number.NEGATIVE_INFINITY, childCpuMs: null, childCpuQuiet: null, activity: null, lastReply: null, lastReplyId: null, lastReplyAt: null,
       shellKey: "", shellCommands: [], shellAlive: null, shellCheckedAt: Number.NEGATIVE_INFINITY,
-      watch: null, recent: [], eventsSince: this.d.now() - EVENT_SLACK_MS, restarts: 0, limitReportedAt: null, modelReportedAt: null, unknownLoggedAt: null, limitDialogOpen: false, promptAt: null, promptSize: 0, turnStartAt: null, hooklessEndAt: null, turnOpen: null,
+      watch: null, recent: [], eventsSince: this.d.now() - EVENT_SLACK_MS, restarts: 0, limitReportedAt: null, modelReportedAt: null, unknownLoggedAt: null, limitDialogOpen: false, promptAt: null, promptSize: 0, turnStartAt: null, hooklessEndAt: null, turnOpen: null, cutOff: false,
     };
     this.tracked.set(id, t);
     return t;

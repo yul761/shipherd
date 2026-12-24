@@ -843,7 +843,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
       const h = sessions.head(termId);
       // 复盘分析 session 只是用户来问问题的，不判断需要你。
       if (!h || h.origin !== "shipherd" || h.lessonRunId !== null || heads.has(h.id)) continue;
-      heads.set(h.id, { id: h.id, cwd: h.cwd, waiting: h.waitingForInput, kind: healedTurns.kindFor(h.id, h.waitingForInput, activityMonitor.get(h.id)?.kind ?? null), reply: activityMonitor.lastReplyOf(h.id) });
+      heads.set(h.id, { id: h.id, cwd: h.cwd, waiting: h.waitingForInput, kind: healedTurns.kindFor(h.id, h.waitingForInput, activityMonitor.get(h.id)?.kind ?? null), reply: activityMonitor.turnCutOff(h.id) ? null : activityMonitor.lastReplyOf(h.id) });
     }
     return [...heads.values()];
   };

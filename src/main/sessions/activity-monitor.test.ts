@@ -349,6 +349,40 @@ describe("ActivityMonitor activity", () => {
       expect(h.monitor.turnClosed("s1")).toBe(false);
     });
 
+    // 真的 claude --resume 时补写的两条（2.1.332–2.1.339 的 transcript）：时间比终端打开晚，但没有新的一轮。
+    const filler = { type: "assistant", timestamp: LATER, isApiErrorMessage: false, message: { model: "<synthetic>", stop_reason: "stop_sequence", content: [{ type: "text", text: "No response requested." }] } };
+    const leftover = {
+      ...user("<task-notification>\n<task-id>b1</task-id>\n<status>stopped</status>\n<summary>Background shell command didn't finish before the previous session ended</summary>\n</task-notification>", LATER),
+      origin: { kind: "task-notification" }, queueTranscriptOnly: true,
+    };
+    const reply = (stop_reason: string) => ({ type: "assistant", timestamp: AT, message: { id: "msg_1", model: "claude-opus-5-5", stop_reason, content: [{ type: "text", text: "A or B?" }] } });
+
+    it.each([
+      ["a cut-off turn", [user("go"), thinking(), filler, leftover], true],
+      ["a finished turn", [user("go"), reply("end_turn"), leftover], false],
+    ])("what claude writes by itself on resume does not start a turn: after %s", async (_name, entries, cutOff) => {
+      const h = harness();
+      h.setOpenedAt(AT_MS + 1000);
+      h.openSession("s1");
+      h.transcript("s1", ...entries);
+      await h.monitor.tick(AT_MS + 61_000);
+      expect(h.monitor.get("s1")).toMatchObject({ kind: "waiting", limit: null });
+      expect(h.monitor.turnCutOff("s1")).toBe(cutOff);
+      h.transcript("s1", user("again", LATER));
+      await h.monitor.tick(AT_MS + 62_000);
+      expect(h.monitor.get("s1")).toMatchObject({ kind: "thinking" });
+      expect(h.monitor.turnCutOff("s1")).toBe(false);
+    });
+
+    it("a notification that does go to the model still starts a turn", async () => {
+      const h = harness();
+      h.setOpenedAt(AT_MS + 1000);
+      h.openSession("s1");
+      h.transcript("s1", user("go"), reply("end_turn"), { ...leftover, queueTranscriptOnly: undefined });
+      await h.monitor.tick(AT_MS + 61_000);
+      expect(h.monitor.get("s1")).toMatchObject({ kind: "thinking" });
+    });
+
     it("is still running when it began in the terminal that is open now", async () => {
       const h = harness();
       h.setOpenedAt(AT_MS - 1000);

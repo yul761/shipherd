@@ -125,6 +125,14 @@ function entryTime(e: Obj): number {
   return Number.isFinite(t) ? t : Date.now();
 }
 
+/** --resume 一个停在一轮中间的对话时，Claude Code 自己补在那一轮后面的话：不是模型说的，也没有新的一轮（BTL-329）。 */
+const RESUME_FILLER = "No response requested.";
+
+/** 是不是上面那条补的话。真的 API 报错也是 <synthetic>，但带 isApiErrorMessage。 */
+function isResumeFiller(entry: Obj, message: Obj): boolean {
+  return message.model === "<synthetic>" && entry.isApiErrorMessage !== true && message.stop_reason !== "end_turn" && plainText(message.content).trim() === RESUME_FILLER;
+}
+
 /** 停后台任务的工具：TaskStop，旧名 KillShell、KillBash。它们停掉的任务不会再有 task-notification。 */
 const STOP_TOOLS = new Set(["TaskStop", "KillShell", "KillBash"]);
 /** 停成功时 toolUseResult.message 的开头（tool_use 不在重放的尾部里时靠它认）。 */
@@ -178,6 +186,7 @@ export function applyEntry(s: TranscriptState, entry: unknown): void {
   }
 
   if (entry.type === "assistant" && message) {
+    if (isResumeFiller(entry, message)) return;
     if (typeof message.model === "string" && message.model !== "<synthetic>") s.model = message.model;
     s.apiError = entry.isApiErrorMessage === true || message.model === "<synthetic>";
     if (!s.apiError && typeof message.model === "string" && message.model) s.lastModel = message.model;
@@ -241,6 +250,8 @@ export function applyEntry(s: TranscriptState, entry: unknown): void {
     }
     // 任务结束的通知有时直接作为用户条目写进来（不经过 queue-operation）
     if (message) for (const id of notifiedTasks(plainText(message.content))) s.background.delete(id);
+    // 只记进 transcript、不交给模型的通知（--resume 时说上次的后台任务没跑完）：不会开始新的一轮（BTL-329）
+    if (entry.queueTranscriptOnly === true) return;
     const text = extractUserText(entry);
     if (text !== null) {
       // 新的用户消息或者打断：上一轮没拿到结果的前台工具不会再有结果了
