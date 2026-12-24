@@ -100,8 +100,8 @@ function standing(t: ReviewTarget, prs: readonly DodPr[], newestSha: ReadonlyMap
 }
 
 /**
- * 逐条对照。每一条先在每个分支上取覆盖它的最近一次提交（同一个 session、同一个时刻），再看这些里最近的那一次：
- * 有没通过的检查就不算做到；没有的话，任何一个分支上能证明的都算。
+ * 逐条对照。每一条先在每个分支上取覆盖它的最近一次提交（同一个 session、同一个时刻），任何一个分支上能证明的都算；
+ * 但交过没通过的检查以后，要有比它更晚的证明才算做到：没输出的检查、文字说明清不掉失败，更早的证明也不行。
  */
 export function computeDod(items: readonly DodItem[], evidence: readonly EvidenceItem[], prs: readonly DodPr[]): DodView {
   const sorted = [...evidence].sort((a, b) => a.createdAt - b.createdAt || a.id - b.id);
@@ -115,11 +115,13 @@ export function computeDod(items: readonly DodItem[], evidence: readonly Evidenc
     const submissions = [...last.values()].map((l) =>
       current.filter((e) => place(e.target) === place(l.target) && e.sessionId === l.sessionId && e.createdAt === l.createdAt));
     const failed = (list: EvidenceItem[]) => list.some((e) => e.kind === "check" && e.claimed === "fail");
-    const newest = submissions.find((l) => l.includes(current[current.length - 1]));
-    const picked = current.filter((e) => submissions.some((l) => l.includes(e)));
+    const lastFail = current.map((e) => failed([e])).lastIndexOf(true);
+    const met = submissions.some((l) => !failed(l) && l.some(proves) && current.indexOf(l[l.length - 1]) > lastFail);
+    // 没做到时把挡着的那次失败也列出来，不然看不出为什么。
+    const picked = current.filter((e, i) => submissions.some((l) => l.includes(e)) || (!met && i === lastFail));
     return {
       ...item,
-      met: !!newest && !failed(newest) && submissions.some((l) => !failed(l) && l.some(proves)),
+      met,
       stale: current.length === 0 && mine.length > 0,
       evidence: picked,
       noPr: [...new Set(picked.filter((e) => standings.get(e) === "no_pr").map((e) => e.target.repoSlug))],

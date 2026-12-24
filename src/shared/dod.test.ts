@@ -115,6 +115,18 @@ describe("computeDod with several PRs or repositories (BTL-323)", () => {
     ];
     expect(first(evidence, [pr("o/api", "b", "a1"), head]).met).toBe(false);
   });
+  it("only proof newer than the latest failure clears it, not an empty pass on any branch", () => {
+    const prs = [pr("o/api", "b", "a1"), pr("o/app", "b", "h1"), pr("o/web", "b", "w1")];
+    const pass = check("o/api", "b", "a1", "pass", 200);
+    const fail = check("o/app", "b", "h1", "fail", 300);
+    for (const repo of [["o/web", "w1"], ["o/app", "h1"]] as const) {
+      const empty = { ...check(repo[0], "b", repo[1], "pass", 400), summary: " " };
+      const item = first([pass, fail, empty], prs);
+      expect(item.met).toBe(false);
+      expect(item.evidence).toContain(fail);
+      expect(first([pass, fail, empty, check("o/web", "b", "w1", "pass", 500)], prs).met).toBe(true);
+    }
+  });
   it("evidence on a closed PR's branch does not count, whichever commit it is for", () => {
     const evidence = [check("o/api", "b", "a0", "pass", 200), check("o/api", "b", "a1", "pass", 300)];
     expect(first(evidence, [pr("o/api", "b", "a1", "closed"), head])).toMatchObject({ met: false, stale: true });
