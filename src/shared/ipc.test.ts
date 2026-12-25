@@ -38,6 +38,8 @@ describe("IPC whitelist", () => {
 
   it("exposes the autostart channels as invoke-only", () => {
     for (const c of [IPC.appAutostartGet, IPC.appAutostartSet]) expect(INVOKE_CHANNELS).toContain(c);
+    for (const c of [IPC.appKeepAwakeGet, IPC.appKeepAwakeSet]) expect(INVOKE_CHANNELS).toContain(c);
+    expect(EVENT_CHANNELS).toContain(IPC.appKeepAwakeChanged);
   });
 
   it("exposes the update channels as invokes and the app menu as an event only (BTL-253)", () => {

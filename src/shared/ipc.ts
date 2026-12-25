@@ -156,6 +156,9 @@ export const IPC = {
   appAutostartGet: "app:autostartGet",
   appLanguage: "app:language",
   appAutostartSet: "app:autostartSet",
+  appKeepAwakeGet: "app:keepAwakeGet",
+  appKeepAwakeSet: "app:keepAwakeSet",
+  appKeepAwakeChanged: "app:keepAwakeChanged",
   clipboardRead: "clipboard:read",
   clipboardWrite: "clipboard:write",
   // 更新提示（BTL-253）：状态（读）、手动检查、跳过这个版本、关闭提示条、在浏览器里打开 release 页。
@@ -209,7 +212,7 @@ export const INVOKE_CHANNELS: readonly string[] = [
 
   IPC.memoryView, IPC.memoryWhy, IPC.memUsageHistory, IPC.convList, IPC.convSearch,
   IPC.convSend, IPC.inboxReports,
-  IPC.appAutostartGet, IPC.appAutostartSet, IPC.appLanguage, IPC.clipboardRead, IPC.clipboardWrite,
+  IPC.appAutostartGet, IPC.appAutostartSet, IPC.appKeepAwakeGet, IPC.appKeepAwakeSet, IPC.appLanguage, IPC.clipboardRead, IPC.clipboardWrite,
 
   IPC.updateState, IPC.updateCheck, IPC.updateSkip, IPC.updateDismiss, IPC.updateOpenRelease,
   IPC.diagSnapshot, IPC.diagExport,
@@ -233,6 +236,6 @@ export const SEND_CHANNELS: readonly string[] = [IPC.termPortRequest, IPC.diagRe
 /** 只有主进程收的 send（BTL-310）：终端宿主由主进程管，要宿主的 port 得问主进程，不能走核心的 port。 */
 export const MAIN_ONLY_SEND: readonly string[] = [IPC.termPortRequest];
 /** 主进程 → 渲染进程。 */
-export const EVENT_CHANNELS: readonly string[] = [IPC.ptyExit, IPC.stateChanged, IPC.activityEvent, IPC.memoryChanged, IPC.convAppended, IPC.turnChanged, IPC.appMenu];
+export const EVENT_CHANNELS: readonly string[] = [IPC.ptyExit, IPC.stateChanged, IPC.activityEvent, IPC.memoryChanged, IPC.appKeepAwakeChanged, IPC.convAppended, IPC.turnChanged, IPC.appMenu];
 
 export type IpcResult<T> = { ok: true; value: T } | { ok: false; code: string; message: string };
