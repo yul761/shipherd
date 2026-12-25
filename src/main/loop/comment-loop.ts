@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { CommentItem, CommentItemsRepo } from "../db/comment-items-repo";
 import type { TicketPr, TicketPrsRepo } from "../db/ticket-prs-repo";
 import type { ExternalActions } from "../external/actions";
@@ -200,7 +201,7 @@ export class CommentLoop {
         body: c.body, url: c.url, commentedAt: c.commentedAt, seenSha: pr.headSha,
       }, now);
       // 正文改了也要刷新界面：不然你点「送进 session」时看到的还是旧的那一版。
-      if (created || existing?.body !== item.body) changed = true;
+      if (created || existing?.body !== item.body || existing?.outsider !== item.outsider) changed = true;
       // 你已经在 GitHub 上答了：送进去的提问就此了结；还在排队的不再送（你看过以后自己点「送进 session」的除外；仓库外的人写的排着队，一定是你点的）。
       if (answeredByAuthor(c) && ((item.state === "delivered" && mayEndWithoutPush(item)) || (item.state === "queued" && item.reason !== "answered" && !item.outsider))) {
         this.d.items.update(item.id, { state: item.state === "delivered" ? "closed" : "ignored", reason: "answered", queuedAt: null }, now);
@@ -365,6 +366,17 @@ export class CommentLoop {
     }
   }
 
+  /**
+   * 启动时信箱一重建就调，要同步：撤回带着已经不排队的评论的消息（迁移 80 把一些退回给了你），不能等到下一次 flush
+   * 才撤，那之前信箱可能已经送出去了。还在排队的下一次 flush 重新送。
+   */
+  withdrawStale(): void {
+    for (const ref of this.d.mailbox.queuedRefs("comments")) {
+      const ids = (this.d.mailbox.queuedByRef(ref)?.meta as { items?: number[] } | null)?.items ?? [];
+      if (ids.some((id) => this.d.items.get(id)?.state !== "queued")) this.d.mailbox.withdraw(ref);
+    }
+  }
+
   /** 把排着队的评论送进 session：每个 PR 一条消息。PrWatcher 每轮结束、session 停下来、分类完都调。 */
   async flush(): Promise<void> {
     const byPr = new Map<number, CommentItem[]>();
@@ -481,16 +493,29 @@ export class CommentLoop {
     return best;
   }
 
-  /** 有没有可以一键送出的评论：state 是 review 或 pending，不是仓库外的人写的。 */
-  sendable(prId: number): boolean {
+  /**
+   * 可以一键送出的评论（state 是 review 或 pending，不是仓库外的人写的）现在的指纹；一条都没有为 null。
+   * 首页的板子带着它，点「发给 agent」时带回来：对不上就是评论在板子拼好以后变过（BTL-327）。
+   */
+  sendableSeen(prId: number): string | null {
     const id = this.primaryId(prId);
-    return id !== null && this.d.items.byPr(id).some(bulkSendable);
+    if (id === null) return null;
+    const rows = this.d.items.byPr(id).filter(bulkSendable).sort((a, b) => a.id - b.id).map((i) => [i.id, i.body]);
+    return rows.length === 0 ? null : createHash("sha256").update(JSON.stringify(rows)).digest("hex").slice(0, 16);
   }
 
-  /** 首页「发给 agent」：review / pending 的条目都按 send 的规则改成 queued，再 flush 一次；返回排上的条数。 */
-  async sendAll(prId: number): Promise<number> {
+  /**
+   * 首页「发给 agent」：review / pending 的条目都按 send 的规则改成 queued，再 flush 一次；返回排上的条数。
+   * seen 是点的时候页面上的 sendableSeen：和现在的不一样就一条都不送，让页面刷新，返回 "stale"。
+   */
+  async sendAll(prId: number, seen: string | null): Promise<number | "stale"> {
     const id = this.primaryId(prId);
-    if (id === null) return 0;
+    const current = this.sendableSeen(prId);
+    if (id === null || current === null) return 0;
+    if (current !== seen) {
+      this.d.changed();
+      return "stale";
+    }
     const now = this.d.now();
     let n = 0;
     for (const i of this.d.items.byPr(id)) if (bulkSendable(i) && this.queueForSend(i, SENDABLE, now)) n++;
@@ -508,8 +533,11 @@ export class CommentLoop {
     });
   }
 
-  /** 用户在「评论」标签里点的。返回改过的项；不认识的项、不能做的操作返回 null。 */
-  async act(a: CommentAction): Promise<CommentItemView | null> {
+  /**
+   * 用户在「评论」标签里点的。返回改过的项；不认识的项、不能做的操作返回 null。
+   * 点「送进 session」时页面上的正文不是库里最新的：不送，让页面刷新，返回 "stale"（BTL-327）。
+   */
+  async act(a: CommentAction): Promise<CommentItemView | "stale" | null> {
     const item = this.d.items.get(a.id);
     if (!item) return null;
     const row = this.d.prs.get(item.prId);
@@ -517,6 +545,10 @@ export class CommentLoop {
     const now = this.d.now();
     switch (a.op) {
       case "send":
+        if (item.body !== a.body) {
+          this.d.changed();
+          return "stale";
+        }
         if (!this.queueForSend(item, ["review", "ignored", "dismissed", "pending"], now)) return null;
         break;
       case "categorize":

@@ -2017,4 +2017,13 @@ export const MIGRATIONS: string[] = [
   "CREATE INDEX pr_evidence_ticket ON pr_evidence (ticket_key)",
   // BTL-324：评论是仓库外的人写的（或者查不到身份），不自动送进 session。升级前的条目是 0，照旧。
   addColumns("pr_comment_items", ["outsider INTEGER NOT NULL DEFAULT 0"]),
+  // BTL-327：上一条没回填。那之前读到的评论没存作者和仓库的关系，先都当仓库外的（宁可多拦），下次读到时按 GitHub 给的身份改回来。
+  // 那时只按名字认 Copilot，所以名字只是像的也算。处理完、关掉的不会再送，不动。
+  // 排着队还没送到的退回给你：分不清是自动排的还是你点的，自动排的不能就这么送出去。
+  `
+  UPDATE pr_comment_items SET outsider = 1
+  WHERE state NOT IN ('addressed', 'closed')
+    AND (who = 'human' OR (who = 'copilot' AND replace(lower(author), '[bot]', '') NOT IN ('copilot', 'copilot-pull-request-reviewer', 'chatgpt-codex-connector')));
+  UPDATE pr_comment_items SET state = 'review', queued_at = NULL WHERE state = 'queued' AND outsider = 1;
+  `,
 ];
