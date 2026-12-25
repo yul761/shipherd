@@ -58,7 +58,7 @@ export interface TurnServiceDeps {
   /** AssessRepo.risk，headSha 对得上才算 */
   risk(prId: number, headSha: string | null): "low" | "medium" | "high" | null;
   ciUndelivered(): CiUndelivered[];
-  comments: Pick<CommentLoop, "deliveredAt" | "sendable" | "sendAll">;
+  comments: Pick<CommentLoop, "deliveredAt" | "sendableSeen" | "sendAll">;
   /** 现有的 ciResend：ciDelivery.resend + ciStuckChanged */
   ciResend(item: CiItemRef): Promise<"sent" | CiSendSkip>;
   /** 这个 session 在「额度用完」那张卡片里（BTL-312）。 */
@@ -105,6 +105,7 @@ interface Snap {
 
 /** 一个 PR 的 turn 输入里不随活动变的部分（BTL-298）：活动只决定 pusher 在不在干活、什么时候停的，每次拼看板时现读。 */
 interface PrGather {
+  seen: string | null;
   w: WatchedPr;
   row: TicketPr;
   /** frozen：恢复失败，不在干任何事。 */
@@ -225,7 +226,7 @@ export class TurnService {
   }
 
   /** 首页「发给 agent」：重新算这个 PR 的 turn，只有 you/unattended 且 canSend 时才走现有的递送路径。 */
-  async sendToAgent(item: { ticketKey: string; pr: { repo: string; number: number } }): Promise<{ ok: boolean; reason?: TurnSendReason }> {
+  async sendToAgent(item: { ticketKey: string; pr: { repo: string; number: number; seen?: string } }): Promise<{ ok: boolean; reason?: TurnSendReason }> {
     const t = this.allTickets().find((x) => x.key === item.ticketKey);
     if (!t) return { ok: false, reason: "not_found" };
     const snap = this.snap();
@@ -249,7 +250,9 @@ export class TurnService {
         return r === "sent" ? { ok: true } : { ok: false, reason: r };
       }
       if (turn.why === "changes_requested") {
-        return (await this.d.comments.sendAll(found.prId)) > 0 ? { ok: true } : { ok: false, reason: "no_comments" };
+        const n = await this.d.comments.sendAll(found.prId, item.pr.seen ?? null);
+        if (n === "stale") return { ok: false, reason: "comments_changed" };
+        return n > 0 ? { ok: true } : { ok: false, reason: "no_comments" };
       }
       return { ok: false, reason: "not_sendable" };
     } finally {
@@ -323,8 +326,9 @@ export class TurnService {
         ? row.deliveredAt
         : null;
     const dod = part("dod", () => this.d.dod?.(ticketKey).items.map((i) => ({ id: i.id, text: i.text, met: i.met, ...(i.noPr.length > 0 && { noPr: i.noPr }) })) ?? []);
+    const seen = pusher !== null ? part("comments", () => this.d.comments.sendableSeen(prId)) : null;
     return {
-      w, row, pusher, dod,
+      w, row, pusher, dod, seen,
       input: {
         state: w.state,
         isDraft: det?.isDraft ?? row.isDraft,
@@ -340,7 +344,7 @@ export class TurnService {
         commentsDeliveredAt: pusher ? part("comments", () => this.d.comments.deliveredAt(prId, pusher.sessionId)) : null,
         // 这次结论已经递过（标记相同）时 ciResend 只会回 delivered：没有能再发的东西。
         canResendCi: w.ci === "failing" && pusher !== null && row.deliveredKey !== deliveryKey(row),
-        canSendComments: pusher !== null && part("comments", () => this.d.comments.sendable(prId)),
+        canSendComments: seen !== null,
         stackBelow: part("stack", () => this.d.stackBelow(w.url ?? row.url, w.branch || row.headBranch || null)),
         evidenceMissing: dod.some((i) => !i.met),
       },
@@ -361,7 +365,7 @@ export class TurnService {
     const since = turn.owner === "done" ? (row.mergedAt ?? row.linkedAt) : (det?.statusChangedAt ?? row.statusChangedAt ?? row.openedAt ?? row.linkedAt);
     return {
       repo: row.slug, number: row.number, title: det?.title ?? row.title ?? `#${row.number}`, url: w.url ?? row.url,
-      turn, since, mergedAt: row.mergedAt, ...(g.dod.length > 0 && { dod: g.dod }),
+      turn, since, mergedAt: row.mergedAt, ...(g.dod.length > 0 && { dod: g.dod }), ...(g.seen !== null && { seen: g.seen }),
     };
   }
 

@@ -355,14 +355,19 @@ const posInt = (v: unknown, what: string): number => {
 };
 
 export function commentActionArg(v: unknown): CommentAction {
-  const o = objArg(v, "comment action", ["op", "id", "category"]);
+  const o = objArg(v, "comment action", ["op", "id", "category", "body"]);
   const id = posInt(o.id, "comment action");
+  if ((o.op === "send") !== (typeof o.body === "string") || (o.op !== "send" && o.body !== undefined)) throw new Error("invalid comment action");
+  if (o.op === "send") {
+    if (o.category !== undefined) throw new Error("invalid comment action");
+    return { op: "send", id, body: o.body as string };
+  }
   if (o.op === "categorize") {
     if (!(COMMENT_CATEGORIES as readonly unknown[]).includes(o.category)) throw new Error("invalid comment action");
     return { op: "categorize", id, category: o.category as CommentCategory };
   }
   if (o.category !== undefined) throw new Error("invalid comment action");
-  if (o.op === "send" || o.op === "dismiss" || o.op === "reply") return { op: o.op, id };
+  if (o.op === "dismiss" || o.op === "reply") return { op: o.op, id };
   throw new Error("invalid comment action");
 }
 
@@ -432,10 +437,10 @@ export function turnFilterArg(v: unknown): TurnFilter | null {
   return normTurnFilter(f);
 }
 
-/** turn:send-to-agent：取 ticketKey 和 pr 的 repo、number（TurnItem.pr 带着的 title、url 等别的键不看）。 */
-export function turnSendArg(v: unknown): { ticketKey: string; pr: { repo: string; number: number } } {
+/** turn:send-to-agent：取 ticketKey 和 pr 的 repo、number、seen（TurnItem.pr 带着的 title、url 等别的键不看）。 */
+export function turnSendArg(v: unknown): { ticketKey: string; pr: { repo: string; number: number; seen?: string } } {
   if (plainObj(v) && shortStr(v.ticketKey) && plainObj(v.pr) && shortStr(v.pr.repo) && turnPosInt(v.pr.number)) {
-    return { ticketKey: v.ticketKey, pr: { repo: v.pr.repo, number: v.pr.number } };
+    return { ticketKey: v.ticketKey, pr: { repo: v.pr.repo, number: v.pr.number, ...(shortStr(v.pr.seen) && { seen: v.pr.seen }) } };
   }
   throw new Error("invalid turn send target");
 }

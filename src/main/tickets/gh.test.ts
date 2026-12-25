@@ -2,7 +2,7 @@ import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { tempDir } from "../test-utils";
-import { applyGhResolution, ghAuthState, ghAvailable, probeGh, branchRuns, checksOf, ciOf, failedLog, failedLogDetail, ghBinary, ghErrorSummary, ghLogGone, compareFiles, prInfo, prUrlOfNode, reviewRequestedPrs, prRead, prStatus, prsForBranch, ghNotFound, ghPrNotFound, repoCurrentSlug, latestReviewers, reviewAuthors, reviewComments, reviewerKind, resetGhBinary, setGhBinary, resetGhEtags, ghApiGet, prBatch, prBatchable, PR_BATCH_CHUNK, prBatchQuery, prBatchResult, GH_NOT_FOUND, parsePrHead, prHead, aiReviewerOf } from "./gh";
+import { applyGhResolution, ghAuthState, ghAvailable, probeGh, branchRuns, checksOf, ciOf, failedLog, failedLogDetail, ghBinary, ghErrorSummary, ghLogGone, compareFiles, prInfo, prUrlOfNode, reviewRequestedPrs, prRead, prStatus, prsForBranch, ghNotFound, ghPrNotFound, repoCurrentSlug, latestReviewers, reviewAuthors, issueCommentBots, reviewComments, reviewerKind, resetGhBinary, setGhBinary, resetGhEtags, ghApiGet, prBatch, prBatchable, PR_BATCH_CHUNK, prBatchQuery, prBatchResult, GH_NOT_FOUND, parsePrHead, prHead, aiReviewerOf } from "./gh";
 
 const savedPath = process.env.PATH;
 afterEach(() => {
@@ -211,6 +211,15 @@ describe.skipIf(process.platform === "win32")("prStatus / branchRuns / failedLog
     ]);
     fakeGh("exit 1");
     expect(await reviewAuthors(dir, 5, 5000)).toBeNull();
+  });
+
+  it("issueCommentBots collects the logins of bots that commented on the PR; null on failure (BTL-327)", async () => {
+    const rows = [{ login: "chatgpt-codex-connector[bot]", type: "Bot" }, { login: "my-copilot-fan", type: "User" }];
+    const dir = fakeGh(`echo "$@" >> "$(dirname "$0")/args.txt"\ncat <<'JSON'\n${rows.map((x) => JSON.stringify(x)).join("\n")}\nJSON`);
+    expect(await issueCommentBots(dir, 5, 5000)).toEqual(new Set(["chatgpt-codex-connector"]));
+    expect(readFileSync(join(dir, "args.txt"), "utf8")).toContain("repos/{owner}/{repo}/issues/5/comments");
+    fakeGh("exit 1");
+    expect(await issueCommentBots(dir, 5, 5000)).toBeNull();
   });
 
   /** 假 gh：按调用的端点（$2）给不同的输出。 */

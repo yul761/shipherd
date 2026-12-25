@@ -156,7 +156,7 @@ export const api = {
   /** 终端里点的链接（BTL-257）：主进程只放行 http / https，交给系统浏览器。 */
   linkOpen: (url: string) => call<{ ok: true } | { ok: false; reason: "bad_url" }>(IPC.linkOpen, url),
   loopComments: (ticketKey: string) => call<PrCommentsView[]>(IPC.loopCommentsList, ticketKey),
-  loopCommentsAct: (a: CommentAction) => call<CommentItemView | null>(IPC.loopCommentsAct, a),
+  loopCommentsAct: (a: CommentAction) => call<CommentItemView | "stale" | null>(IPC.loopCommentsAct, a),
   loopFlaky: () => call<FlakyItem[]>(IPC.loopFlakyList),
   removeFlaky: (item: FlakyItem) => call<boolean>(IPC.loopFlakyRemove, item),
   stacks: (filter: StacksFilter) => call<StacksView>(IPC.stacksList, filter),
@@ -186,8 +186,8 @@ export const api = {
   turnHomeOpened: () => call<void>(IPC.turnHomeOpened),
   viewsRefresh: () => call<void>(IPC.viewsRefresh),
   // 可以直接传 TurnItem.pr（带 title、url）：只发 repo 和 number。
-  turnSendToAgent: (item: { ticketKey: string; pr: { repo: string; number: number } }) =>
-    call<{ ok: boolean; reason?: TurnSendReason }>(IPC.turnSendToAgent, { ticketKey: item.ticketKey, pr: { repo: item.pr.repo, number: item.pr.number } }),
+  turnSendToAgent: (item: { ticketKey: string; pr: { repo: string; number: number; seen?: string } }) =>
+    call<{ ok: boolean; reason?: TurnSendReason }>(IPC.turnSendToAgent, { ticketKey: item.ticketKey, pr: { repo: item.pr.repo, number: item.pr.number, seen: item.pr.seen } }),
   inbox: (scope: InboxScope) => call<InboxView>(IPC.inboxList, scope),
   answerInbox: (id: number, text: string) => call<boolean>(IPC.inboxAnswer, id, text),
   /** 「总控已代答」（BTL-269 A2）：改答案或者知道了；不能改了返回 false。 */

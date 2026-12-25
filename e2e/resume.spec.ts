@@ -176,6 +176,40 @@ test("a session the user ended with × is resumed in the background when its coo
   }
 });
 
+test("a session the user ended with × in the middle of a turn still gets its coordinator's message once resumed (BTL-329)", { tag: "@smoke" }, async ({ makeSandbox, launch }) => {
+  test.setTimeout(180_000);
+  const s = makeSandbox();
+  // 工作流程的提醒送到以后停在那一轮中间：点 × 时 transcript 里那一轮没有结尾，也没有 Stop。
+  s.env = { SHIPHERD_ACTIVITY_TICK_MS: "200", SHIPHERD_GATE_TYPING_QUIET_MS: "1000", FAKE_CLAUDE_HANG_ON: "的工作流程" };
+  const { page } = await launch(s);
+  await completeWizard(page, s);
+  const { boss, worktree } = await epicWithCoordinator(page, s);
+  try {
+    const { sessionId: child } = json<{ sessionId: string }>(await boss.call("start_session", { ticket: "PAY-1", task: "build-the-form" }));
+    await expect.poll(() => fakeLog(s), { timeout: 60_000 }).toMatch(/ hang$/m);
+    expect((messagesIn(s, worktree)[child] ?? []).join("\n")).toContain("的工作流程");
+    // 真的还在一轮中间：消息排着，不塞进去。
+    const early = json<{ state: string }>(await boss.call("send_message", { session: child, text: "先别打断" }));
+    expect(early.state).toBe("busy");
+    await page.waitForTimeout(3000);
+    expect((messagesIn(s, worktree)[child] ?? []).join("\n")).not.toContain("先别打断");
+    await page.locator(".sidebar .ticket .key").getByText("PAY-1", { exact: true }).click();
+    await openTicketTab(page, "terminal");
+    const end = page.getByTitle(S.endSession, { exact: true });
+    await end.click();
+    await end.click();
+    await expect(end).toHaveCount(0);
+    await expect.poll(() => wakeOf(boss, child)).toBe("resumes");
+    const sent = json<{ state: string; wake: string }>(await boss.call("send_message", { session: child, text: "接着做" }));
+    expect(sent).toMatchObject({ state: "closed", wake: "resuming" });
+    await expect.poll(() => (messagesIn(s, worktree)[child] ?? []).join("\n"), { timeout: 60_000 }).toContain("接着做");
+    expect((messagesIn(s, worktree)[child] ?? []).join("\n")).toContain("先别打断");
+    expect(resumes(s, child)).toBe(1);
+  } finally {
+    boss.close();
+  }
+});
+
 test("with the setting on, a restart resumes the managed sessions that were open", { tag: "@smoke" }, async ({ makeSandbox, launch }) => {
   test.setTimeout(240_000);
   const s = makeSandbox();
@@ -207,6 +241,32 @@ test("with the setting on, a restart resumes the managed sessions that were open
   await expect.poll(() => resumes(s, child), { timeout: 60_000 }).toBe(1);
   await expect.poll(() => resumes(s, coordinator), { timeout: 60_000 }).toBe(1);
   await second.page.waitForTimeout(1000);
+  expect(resumes(s, child)).toBe(1);
+});
+
+test("a session that was in the middle of a turn when Shipherd quit gets its messages after the restart (BTL-329)", { tag: "@smoke" }, async ({ makeSandbox, launch }) => {
+  test.setTimeout(240_000);
+  const s = makeSandbox();
+  s.env = { SHIPHERD_ACTIVITY_TICK_MS: "200", SHIPHERD_GATE_TYPING_QUIET_MS: "1000", FAKE_CLAUDE_HANG_ON: "的工作流程" };
+  const first = await launch(s);
+  await completeWizard(first.page, s);
+  await openSettingsTab(first.page, "basic");
+  await first.page.getByTestId("setting-autoResumeAfterRestart").click();
+  await expect(first.page.getByTestId("setting-autoResumeAfterRestart")).toBeChecked();
+  const { boss, worktree } = await epicWithCoordinator(first.page, s);
+  let child: string;
+  try {
+    child = json<{ sessionId: string }>(await boss.call("start_session", { ticket: "PAY-1", task: "build-the-form" })).sessionId;
+    await expect.poll(() => fakeLog(s), { timeout: 60_000 }).toMatch(/ hang$/m);
+    // 停在一轮中间时发来的排着，重启以后送到。
+    expect(json(await boss.call("send_message", { session: child, text: "接着做" }))).toMatchObject({ state: "busy" });
+  } finally {
+    boss.close();
+  }
+  await first.app.close();
+  expect((messagesIn(s, worktree)[child] ?? []).join("\n")).not.toContain("接着做");
+  await launch(s);
+  await expect.poll(() => (messagesIn(s, worktree)[child] ?? []).join("\n"), { timeout: 60_000 }).toContain("接着做");
   expect(resumes(s, child)).toBe(1);
 });
 
