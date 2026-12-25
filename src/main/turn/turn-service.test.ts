@@ -38,7 +38,7 @@ function fakeDeps(over: Partial<TurnServiceDeps> = {}): TurnServiceDeps {
     head: (id) => ({ id }) as never, prs: () => [], prRow: () => null, recipient: () => ({ ok: false, reason: "no_session" }),
     activity: () => null, lastReplyAt: () => null, needsYou: () => ({ reasons: new Map(), categories: new Map() }), decisions: () => [],
     lastReport: () => null, refreshing: () => false, mergeQueued: () => false, risk: () => null, ciUndelivered: () => [],
-    comments: { deliveredAt: () => null, sendable: () => false, sendAll: vi.fn(async () => 0) },
+    comments: { deliveredAt: () => null, sendableSeen: () => null, sendAll: vi.fn(async () => 0) },
     ciResend: vi.fn(async () => "sent" as const), notices: () => [], reviews: () => [], reviewScope: () => "all", registeredSlugs: () => [],
     homeOpened: vi.fn(), emit: vi.fn(), now: () => NOW, stackBelow: () => null, ...over,
   };
@@ -112,7 +112,7 @@ describe("TurnService.board", () => {
     const reviewed = new TurnService(failingPr({
       prs: () => [watched({ ci: "passing" })], prRow: () => row({ ci: "passing", reviewers: [human] }),
       head: (id) => ({ id, wakeError: "boom" }) as never, lastReplyAt: () => null,
-      comments: { deliveredAt: () => 500, sendable: () => true, sendAll: vi.fn(async () => 1) },
+      comments: { deliveredAt: () => 500, sendableSeen: () => "m1", sendAll: vi.fn(async () => 1) },
     }));
     expect(reviewed.board(null).items[0].turn).toMatchObject({ owner: "you", kind: "unattended", why: "changes_requested", canSend: true });
   });
@@ -148,7 +148,7 @@ describe("TurnService.board", () => {
     const waiting = { reason: "review" as const, ticketKey: "BTL-1", prId: 1, number: 3, count: 2, since: 40 };
     const s = new TurnService(failingPr({
       prs: () => [watched({ ci: "passing" })], prRow: () => row({ ci: "passing", reviewers: [human] }),
-      comments: { deliveredAt: () => null, sendable: () => true, sendAll: vi.fn(async () => 2) },
+      comments: { deliveredAt: () => null, sendableSeen: () => "m1", sendAll: vi.fn(async () => 2) },
       notices: () => [{ kind: "comments_waiting", waiting, target: { page: "ticket", key: "BTL-1", sessionId: null }, title: null }],
     }));
     const b = s.board({ ticketKey: "BTL-1" });
@@ -157,7 +157,7 @@ describe("TurnService.board", () => {
     // 其中有仓库外的人写的：「发给 agent」不带它们，提醒留着（BTL-324）
     const outside = new TurnService(failingPr({
       prs: () => [watched({ ci: "passing" })], prRow: () => row({ ci: "passing", reviewers: [human] }),
-      comments: { deliveredAt: () => null, sendable: () => true, sendAll: vi.fn(async () => 1) },
+      comments: { deliveredAt: () => null, sendableSeen: () => "m1", sendAll: vi.fn(async () => 1) },
       notices: () => [{ kind: "comments_waiting", waiting: { ...waiting, outside: 1 }, target: { page: "ticket", key: "BTL-1", sessionId: null }, title: null }],
     }));
     expect(outside.board({ ticketKey: "BTL-1" }).items.some((i) => i.turn.kind === "shipherd")).toBe(true);
@@ -175,7 +175,7 @@ describe("TurnService.board", () => {
     const other = { reason: "review" as const, ticketKey: "BTL-1", prId: 2, number: 3, count: 2, since: 40 };
     const s = new TurnService(failingPr({
       prs: () => [watched({ ci: "passing" })], prRow: () => row({ ci: "passing", reviewers: [human] }),
-      comments: { deliveredAt: () => null, sendable: () => true, sendAll: vi.fn(async () => 2) },
+      comments: { deliveredAt: () => null, sendableSeen: () => "m1", sendAll: vi.fn(async () => 2) },
       notices: () => [{ kind: "comments_waiting", waiting: other, target: { page: "ticket", key: "BTL-1", sessionId: null }, title: null }],
     }));
     expect(s.board({ ticketKey: "BTL-1" }).items.some((i) => i.turn.kind === "shipherd")).toBe(true);
@@ -183,7 +183,7 @@ describe("TurnService.board", () => {
     const stuck = { reason: "undelivered" as const, ticketKey: "BTL-1", prId: 1, number: 3, count: 2, since: 40 };
     const u = new TurnService(failingPr({
       prs: () => [watched({ ci: "passing" })], prRow: () => row({ ci: "passing", reviewers: [human] }),
-      comments: { deliveredAt: () => null, sendable: () => false, sendAll: vi.fn(async () => 0) },
+      comments: { deliveredAt: () => null, sendableSeen: () => null, sendAll: vi.fn(async () => 0) },
       notices: () => [{ kind: "comments_waiting", waiting: stuck, target: { page: "ticket", key: "BTL-1", sessionId: null }, title: null }],
     }));
     const b = u.board({ ticketKey: "BTL-1" });
@@ -434,11 +434,14 @@ describe("TurnService.sendToAgent", () => {
     const c = failingPr({
       prs: () => [watched({ ci: "passing", review: "changes_requested" })],
       prRow: () => row({ ci: "passing", review: "changes_requested" }),
-      comments: { deliveredAt: () => null, sendable: () => true, sendAll },
+      comments: { deliveredAt: () => null, sendableSeen: () => "m1", sendAll },
     });
     const cs = new TurnService(c);
     expect(await cs.sendToAgent({ ticketKey: "BTL-1", pr: { repo: "O/R", number: 3 } })).toEqual({ ok: true });
-    expect(sendAll).toHaveBeenCalledWith(1);
+    expect(sendAll).toHaveBeenCalledWith(1, null);
+    // 页面带回来的指纹原样交给评论闭环；对不上就说评论变过（BTL-327）。
+    expect(await cs.sendToAgent({ ticketKey: "BTL-1", pr: { ...target.pr, seen: "old" } })).toEqual({ ok: true });
+    expect(sendAll).toHaveBeenLastCalledWith(1, "old");
     expect(c.ciResend).not.toHaveBeenCalled();
   });
 
@@ -464,9 +467,15 @@ describe("TurnService.sendToAgent", () => {
     const none = failingPr({
       prs: () => [watched({ ci: "passing", review: "changes_requested" })],
       prRow: () => row({ ci: "passing", review: "changes_requested" }),
-      comments: { deliveredAt: () => null, sendable: () => true, sendAll: vi.fn(async () => 0) },
+      comments: { deliveredAt: () => null, sendableSeen: () => "m1", sendAll: vi.fn(async () => 0) },
     });
     expect(await new TurnService(none).sendToAgent(target)).toEqual({ ok: false, reason: "no_comments" });
+    const changed = failingPr({
+      prs: () => [watched({ ci: "passing", review: "changes_requested" })],
+      prRow: () => row({ ci: "passing", review: "changes_requested" }),
+      comments: { deliveredAt: () => null, sendableSeen: () => "m2", sendAll: vi.fn(async () => "stale" as const) },
+    });
+    expect(await new TurnService(changed).sendToAgent(target)).toEqual({ ok: false, reason: "comments_changed" });
   });
 });
 

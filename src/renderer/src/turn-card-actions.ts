@@ -10,7 +10,7 @@ import type { UiStrings } from "./strings";
 export interface CardDeps {
   answerInbox: (id: number, text: string) => Promise<boolean>;
   prOpen: (url: string) => Promise<{ ok: true } | { ok: false; reason: "bad_url" }>;
-  turnSendToAgent: (req: { ticketKey: string; pr: { repo: string; number: number } }) => Promise<{ ok: boolean; reason?: TurnSendReason }>;
+  turnSendToAgent: (req: { ticketKey: string; pr: { repo: string; number: number; seen?: string } }) => Promise<{ ok: boolean; reason?: TurnSendReason }>;
   /** 「没事，忽略」：这一次的卡住不再提醒（直到它又动起来再卡住）。 */
   dismissActivity: (sessionId: string) => Promise<void>;
   onOpen: (t: NowTarget) => void;
@@ -22,13 +22,16 @@ export interface CardDeps {
 }
 
 /** 按完以后卡片显示什么：回答送到了（换成「已回答」）、一行提示，或者什么都不变。 */
-export type CardOutcome = { answered: string } | { message: string } | null;
+export type CardOutcome = { answered: string } | { message: string; hold?: boolean } | null;
 
 export function sendReasonText(reason: TurnSendReason | undefined, S: UiStrings): string {
   if (reason === undefined) return "";
   const own = S.hm.act.sendReason as Record<string, string>;
   return Object.prototype.hasOwnProperty.call(own, reason) ? own[reason] : ciReasonText(reason, S);
 }
+
+/** 说过「没有送」之后，发送按钮停用这么久。 */
+export const STALE_HOLD_MS = 1000;
 
 export async function runCardAction(a: CardAction, item: TurnItem, d: CardDeps, S: UiStrings): Promise<CardOutcome> {
   const t = item.turn;
@@ -68,12 +71,14 @@ export async function runCardAction(a: CardAction, item: TurnItem, d: CardDeps, 
     }
     case "send": {
       if (item.ticketKey === null || item.pr === null) return null;
-      const r = await d.turnSendToAgent({ ticketKey: item.ticketKey, pr: { repo: item.pr.repo, number: item.pr.number } });
+      const r = await d.turnSendToAgent({ ticketKey: item.ticketKey, pr: { repo: item.pr.repo, number: item.pr.number, seen: item.pr.seen } });
       if (r.ok) {
         d.onChanged();
         return null;
       }
-      return { message: S.hm.act.sendNot(sendReasonText(r.reason, S)) };
+      const message = S.hm.act.sendNot(sendReasonText(r.reason, S));
+      // 刚说过评论变了：按钮先停一下，连点的第二下不算「再点一次」。
+      return r.reason === "comments_changed" ? { message, hold: true } : { message };
     }
   }
 }

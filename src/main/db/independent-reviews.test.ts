@@ -16,7 +16,7 @@ const RESULT = { summary: "s", findings: [{ file: "a.ts", line: 3, severity: "mu
 
 describe("independent reviews storage (BTL-325)", () => {
   it("adds one table after everything in 5.0.0 and leaves the other tables alone", () => {
-    expect(AT).toBe(79);
+    expect(AT).toBe(80);
     const db = new DatabaseSync(":memory:");
     migrate(db, AT);
     const names = () => (db.prepare("SELECT name FROM sqlite_master ORDER BY name").all() as { name: string }[]).map((r) => r.name);

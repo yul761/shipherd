@@ -8,7 +8,7 @@ import { api } from "../api";
 import { reportError } from "../errors";
 import { cardActions, locationOf, lookTarget, turnTone, type CardAction, type NameCtx } from "../home-view";
 import { S } from "../strings";
-import { runCardAction } from "../turn-card-actions";
+import { runCardAction, STALE_HOLD_MS } from "../turn-card-actions";
 import { turnSentence } from "../turn-text";
 import { Notice } from "./Notice";
 
@@ -42,14 +42,18 @@ export const TurnCard = memo(function TurnCard({ item, ctx, now, onFix, onOpen, 
   const act = (a: CardAction) => {
     setBusy(true);
     setResult(null);
+    let hold = false;
     runCardAction(a, item, { ...api, onOpen, onGo, onFix, onChanged }, S)
       .then((r) => {
         if (r === null) return;
         if ("answered" in r) setAnswered(r.answered);
-        else setResult(r.message);
+        else {
+          setResult(r.message);
+          hold = r.hold === true;
+        }
       })
       .catch(reportError)
-      .finally(() => setBusy(false));
+      .finally(() => (hold ? setTimeout(() => setBusy(false), STALE_HOLD_MS) : setBusy(false)));
   };
 
   return (

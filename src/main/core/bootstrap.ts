@@ -242,7 +242,7 @@ import { CiTriageRepo } from "../db/ci-triage-repo";
 import { CommentItemsRepo } from "../db/comment-items-repo";
 import { commentOnPr, replyToReviewComment, rerunFailed, resolveReviewThread, reviewThreads, runInfo } from "../tickets/gh-loop";
 import type { CiItem } from "../prwatch/ci-delivery";
-import { applyGhResolution, branchRuns, ghAuthState, ghAvailable, probeGh, compareFiles, failedLog, failedLogDetail, REVIEW_SEARCH_TIMEOUT_MS, reviewRequestedPrs, prHead, prInfo, prsForBranch, prRead, prUrlOfNode, repoCurrentSlug, prBatch, reviewAuthors, reviewComments, runGhDetail } from "../tickets/gh";
+import { applyGhResolution, branchRuns, ghAuthState, ghAvailable, probeGh, compareFiles, failedLog, failedLogDetail, REVIEW_SEARCH_TIMEOUT_MS, reviewRequestedPrs, prHead, prInfo, prsForBranch, prRead, prUrlOfNode, repoCurrentSlug, prBatch, reviewAuthors, issueCommentBots, reviewComments, runGhDetail } from "../tickets/gh";
 import { RepoRenamesRepo } from "../db/repo-renames-repo";
 import { RENAME_RETRY_MS, RepoRenames } from "../tickets/repo-renames";
 import { ProductsRepo } from "../db/products-repo";
@@ -847,7 +847,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
       const h = sessions.head(termId);
       // 复盘分析 session 只是用户来问问题的，不判断需要你。
       if (!h || h.origin !== "shipherd" || h.lessonRunId !== null || heads.has(h.id)) continue;
-      heads.set(h.id, { id: h.id, cwd: h.cwd, waiting: h.waitingForInput, kind: healedTurns.kindFor(h.id, h.waitingForInput, activityMonitor.get(h.id)?.kind ?? null), reply: activityMonitor.lastReplyOf(h.id) });
+      heads.set(h.id, { id: h.id, cwd: h.cwd, waiting: h.waitingForInput, kind: healedTurns.kindFor(h.id, h.waitingForInput, activityMonitor.get(h.id)?.kind ?? null), reply: activityMonitor.turnCutOff(h.id) ? null : activityMonitor.lastReplyOf(h.id) });
     }
     return [...heads.values()];
   };
@@ -2028,7 +2028,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     home: homedir(),
     slugOf: (path) => repoIdentity.slugOf(path),
     linker: prLinker,
-    gh: { prStatus: prRead, prsForBranch, branchRuns, failedLogDetail, reviewComments, reviewAuthors, prBatch },
+    gh: { prStatus: prRead, prsForBranch, branchRuns, failedLogDetail, reviewComments, reviewAuthors, issueCommentBots, prBatch },
     onSlugMoved: (from, to) => repoRenames.suggest(from, to),
     git: { firstCommitAt: git.firstCommitAt },
     stages: prStages,
@@ -3024,6 +3024,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
     .catch((e: unknown) => logger("brain: backfill failed", e));
   // 信箱上次退出时留下的投影（hook 已经写出去的 .done、认领到一半的）：按库重建。送达回调都注册好了才做。
   mailbox.rebuild();
+  commentLoop.withdrawStale();
   brainDigest.start();
   const discoveryTimer = setInterval(() => void perfTick("tick.discovery", () => runDiscovery()), DISCOVERY_INTERVAL_MS);
   // 自动换新也按活动的节奏再看一遍：活动没变时 activityMonitor 不 notify，而停着的 session 要等「需要你」判断完、

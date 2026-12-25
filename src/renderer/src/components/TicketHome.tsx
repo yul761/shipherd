@@ -24,7 +24,7 @@ import { RepoDialog } from "./RepoDialog";
 import { WhoTag } from "./ScopeParts";
 import { TicketStatus, type TicketStatusProps } from "./TicketStatus";
 import { useCollapsed } from "./useCollapsed";
-import { runCardAction, sendReasonText, type CardOutcome } from "../turn-card-actions";
+import { runCardAction, STALE_HOLD_MS, sendReasonText, type CardOutcome } from "../turn-card-actions";
 import { useStateRefetch } from "./useStateRefetch";
 import { useTurnBoard } from "./useTurnBoard";
 import { GLANCE_SCOPES } from "../state-bus";
@@ -59,6 +59,8 @@ export interface TicketHomeProps {
   onStartSession?: () => void;
   /** 还没有仓库时的「添加仓库」。 */
   onAddRepo?: () => void;
+  /** 刚说过「没有送」：「发给 agent」暂时停用。 */
+  sendHeld?: boolean;
 }
 
 const noop = () => {};
@@ -84,7 +86,7 @@ export async function runTicketAsk(
   }, s);
 }
 
-export function TicketHome({ ticket, row, glance, stages, canFix, notice, answered, busy, status, onGoTab, onShowPr, onOpenPr, onSend, onFix, onAsk, onStartSession, onAddRepo }: TicketHomeProps) {
+export function TicketHome({ ticket, row, glance, stages, canFix, notice, answered, busy, status, onGoTab, onShowPr, onOpenPr, onSend, onFix, onAsk, onStartSession, onAddRepo, sendHeld }: TicketHomeProps) {
   if (row === null) return <div className="ticket-home ticket-home-skeleton" aria-busy="true"><p className="muted">…</p></div>;
   const url = prUrlOf(row.item.pr, stages);
   const actions = mainActions(row.turn, { hasPr: url !== null, canFix }, S);
@@ -110,7 +112,7 @@ export function TicketHome({ ticket, row, glance, stages, canFix, notice, answer
       </p>
       {actions.length > 0 && (
         <div className="actions">
-          {actions.map((a) => <button key={a.id} className={a.primary ? "primary" : undefined} onClick={() => run(a)}>{a.label}</button>)}
+          {actions.map((a) => <button key={a.id} className={a.primary ? "primary" : undefined} disabled={a.id === "send" && sendHeld} onClick={() => run(a)}>{a.label}</button>)}
         </div>
       )}
       {row.asks.length > 0 && (
@@ -204,6 +206,7 @@ export function TicketHomeTab({ ticket, onGoTab, onFix, answered, onAnswered, bu
   const [addingRepo, setAddingRepo] = useState(false);
   // 最新一份 handoff 就是这个 ticket 的「状态」：存下新的一份会发 stateChanged，这里跟着重取。
   const history = useStateRefetch(`handoffs:${key}`, () => api.handoffs(key));
+  const [sendHeld, setSendHeld] = useState(false);
   const [running, setRunning] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const runStatus = () => {
@@ -226,11 +229,17 @@ export function TicketHomeTab({ ticket, onGoTab, onFix, answered, onAnswered, bu
       onStartSession={onStartSession} onAddRepo={() => setAddingRepo(true)}
       status={{ latest, running, message: statusMessage, onRun: runStatus }}
       onOpenPr={(url) => api.prOpen(url).catch(reportError)}
+      sendHeld={sendHeld}
       onSend={() => {
         if (pr === null) return;
         setNotice(null);
-        api.turnSendToAgent({ ticketKey: key, pr: { repo: pr.repo, number: pr.number } }).then((r) => {
+        api.turnSendToAgent({ ticketKey: key, pr: { repo: pr.repo, number: pr.number, seen: pr.seen } }).then((r) => {
           if (!r.ok) setNotice(S.hm.act.sendNot(sendReasonText(r.reason, S)));
+          // 刚说过评论变了：按钮先停一下，连点的第二下不算「再点一次」。
+          if (r.reason === "comments_changed") {
+            setSendHeld(true);
+            setTimeout(() => setSendHeld(false), STALE_HOLD_MS);
+          }
         }, reportError);
       }}
       onFix={() => {
