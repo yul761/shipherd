@@ -514,7 +514,7 @@ if (TEST_HOOKS) {
     generation: () => supervisor.generationCount,
     ready: () => supervisor.isReady,
   };
-  // 防休眠只在托盘菜单里开关，系统托盘点不到：e2e 拿同一份菜单来点。
+  // 系统托盘点不到：e2e 拿同一份菜单来点（防休眠的开关在菜单里也有）。
   (globalThis as unknown as { shipherdTrayMenu: unknown }).shipherdTrayMenu = trayMenu;
 }
 

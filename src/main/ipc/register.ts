@@ -174,6 +174,8 @@ export interface IpcDeps {
   /** 对话 tab 的输入框发给开发 session。 */
   devSend: Pick<DevSender, "send">;
   autostart: { get(): Promise<AutostartState>; set(on: boolean): Promise<AutostartState> };
+  /** 防休眠开关（只在内存里，启动时是关的）。 */
+  keepAwake: { isOn(): boolean; set(on: boolean): void };
   /** 更新提示（BTL-253）。 */
   update: { view(): UpdateView; checkNow(): Promise<UpdateCheckResult>; skip(version: string): void; dismiss(version: string): void; openRelease(): void };
   /** 手机桥（BTL-302）：设置页用。没有时（测试）这几个通道照样注册，读到的是关着。 */
@@ -603,6 +605,7 @@ export function registerIpc(d: IpcDeps): void {
   handle(IPC.appAutostartGet, () => d.autostart.get());
   handle(IPC.appLanguage, () => currentLang());
   handle(IPC.appAutostartSet, (on: unknown) => d.autostart.set(boolArg(on)));
+  handle(IPC.appKeepAwakeGet, () => d.keepAwake.isOn());
   // 更新提示（BTL-253）：只读的状态和手动检查；release 页只开缓存里那一条（openRelease 自己查链接）。
   handle(IPC.updateState, () => d.update.view());
   handle(IPC.updateCheck, () => d.update.checkNow());
@@ -617,4 +620,8 @@ export function registerIpc(d: IpcDeps): void {
   handle(IPC.mobilePair, (): Promise<PairStartResult> => d.mobile?.pair() ?? Promise.resolve({ ok: false, problem: "failed" }));
   handle(IPC.mobileCancelPair, () => d.mobile?.cancelPairing());
   handle(IPC.mobileUnpair, () => d.mobile?.unpair() ?? mobileOff);
+  handle(IPC.appKeepAwakeSet, (on: unknown) => {
+    d.keepAwake.set(boolArg(on));
+    return d.keepAwake.isOn();
+  });
 }
