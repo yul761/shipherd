@@ -118,6 +118,7 @@ test("an independent reviewer blocks the PR until its must-fix items are fixed",
 });
 
 test("a review that cannot run is skipped with the reason, and the user can run it again", async ({ makeSandbox, launch }) => {
+  test.skip(process.platform === "win32", "the fake gh is an sh wrapper: not supported on Windows");
   test.setTimeout(120_000);
   const s = makeSandbox({ gh: { branches: {}, prs: {} } });
   const answer = join(s.dir, "review.json");
