@@ -286,7 +286,7 @@ export const WORKFLOW_STEP_TOOL = {
   name: "workflow_step_done",
   description:
     "这个 ticket 设了工作流程时，做完一步就调它：写代码（implement）、自审（self_review）、处理评论（address_comments）、不用再请 review（re_review）。" +
-    "别的步骤（开 PR、CI、bot review、合并）Shipherd 按实际情况自己判断，不用标。" +
+    "别的步骤（独立审查、开 PR、CI、bot review、合并）Shipherd 按实际情况自己判断，不用标。" +
     "例外：Shipherd 让你自己请 bot review、又请不动时，标 bot_review 跳过它，note 必须写明原因。返回下一步是什么。",
   inputSchema: {
     type: "object",

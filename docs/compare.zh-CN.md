@@ -37,7 +37,7 @@
 
 ## 它自己做多少
 
-默认情况下，一个 ticket 从写好的需求一直做到 PR 等你 review：写代码、自我 review、开 PR、CI 通过、bot review、处理意见。PR 评论和 CI 失败一律转回给 session。在 GitHub 上的动作（回复、重跑、推送）仍由 **设置 → 工作流程 → 在 GitHub 上动手** 里的开关控制，默认全关。Shipherd 从不自己合并，对外动作都记在本地的审计表里。详见[工作流程](configuration.zh-CN.md#工作流程)。
+默认情况下，一个 ticket 从写好的需求一直做到 PR 等你 review：写代码、自我 review、独立审查、开 PR、CI 通过、bot review、处理意见。PR 评论和 CI 失败一律转回给 session。在 GitHub 上的动作（回复、重跑、推送）仍由 **设置 → 工作流程 → 在 GitHub 上动手** 里的开关控制，默认全关。Shipherd 从不自己合并，对外动作都记在本地的审计表里。详见[工作流程](configuration.zh-CN.md#工作流程)。
 
 ## Shipherd 不做的事
 

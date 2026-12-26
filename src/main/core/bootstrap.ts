@@ -34,13 +34,13 @@ import { isStateScope, type StateChangedPayload } from "../../shared/state-scope
 import { diagMode, perfOp, perfParts, perfStats, perfTick } from "../diag/perf-stats";
 import { ReadScope } from "../perf/read-scope";
 import { SCOPE_INVALIDATES, turnChangedBy, VIEW_KEYS } from "../diag/view-scopes";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { sanitizeTask } from "../../shared/control";
 import { parseGateRequest, type GateRequest, type GateResult } from "../../shared/gate";
 import { IPC } from "../../shared/ipc";
 import type { LimitHit } from "../../shared/availability";
 import { ClaudeAvailability } from "../claude/availability";
-import { buildNotices, ciNotices, collectNotices, commentNotices, stackNotices } from "../now/notices";
+import { buildNotices, ciNotices, collectNotices, commentNotices, reviewNotices, stackNotices } from "../now/notices";
 import { electronIdleSignal } from "../background/idle";
 import type { AutostartState, MergeEvent, NowNotice, NowTarget, NowView } from "../../shared/types";
 import { AvailabilityRepo } from "../db/availability-repo";
@@ -127,7 +127,7 @@ import { createFileLogger, type Logger } from "../logger";
 import { memoryServers, removeFeatureMcpConfig, removeTicketMcpConfigs, SESSIONS_AUTO_ALLOW, sessionsServer, type StdioServerSpec, writeShipherdMcpConfig, writeFeatureMcpConfig, writeTicketMcpConfig } from "../memory/mcp-config";
 import { MemoryService } from "../memory/memory-service";
 import { withScope } from "../memory/statecore";
-import { admissionError } from "../control/admission";
+import { admissionError, admitOrRefuse } from "../control/admission";
 import { controlHandler } from "../control/control-handler";
 import { ControlInbox } from "../control/control-inbox";
 import { HookInbox } from "../hooks/inbox";
@@ -254,6 +254,10 @@ import { KeepAwake } from "../keep-awake";
 import { ModelFallback, sessionModelChoice } from "../routing/model-fallback";
 import { SessionModelSwitcher } from "../routing/session-switch";
 import { WorkflowRepo } from "../db/workflow-repo";
+import { IndependentReviewsRepo } from "../db/independent-reviews-repo";
+import { execHeadlessJson } from "../handoff/headless-exec";
+import { TASK_MODELS } from "../../shared/model-routing";
+import { baseRefs, readHead, readSha, REVIEW_TIMEOUT_MS, reviewDiff, Reviewer, snapshotCommit } from "../workflow/reviewer";
 import { requestBotReview, requestBotReviewGuarded, reviewCommentCount } from "../workflow/bot-review";
 import { workflowControl } from "../workflow/workflow-control";
 import { workflowHandlers } from "../workflow/workflow-ipc";
@@ -1905,8 +1909,49 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
   reassessAll();
   // 工作流程（BTL-273）：分层的步骤、每一步的进度、提醒下一步、请 bot review、开 PR 和合并的顺序。
   const workflowRepo = new WorkflowRepo(db);
+  // 独立审查（BTL-325）：和谁比（栈里先和下面那一层比）、分支现在的样子、谁在忙、开审查者。
+  const stacksRepo = new StacksRepo(db, Date.now);
+  const reviewBases = async (r: TicketRepo): Promise<string[][]> => {
+    const at = stacksRepo.findBranch(r.repoPath, r.branch!);
+    if (at === null) return baseRefs(await git.defaultBranch(r.repoPath), null);
+    const below = stacksRepo.layers(at.stack.id).filter((l) => l.position < at.layer.position).at(-1);
+    return baseRefs(at.stack.trunk, below?.branch ?? null);
+  };
+  const reviewCwd = (r: TicketRepo): string => (r.worktreePath !== null && existsSync(r.worktreePath) ? r.worktreePath : r.repoPath);
+  const reviewer = new Reviewer({
+    exec: (o, model) => execHeadlessJson({
+      ...judgeDeps, capModel: () => model, timeoutMs: REVIEW_TIMEOUT_MS,
+      // 只是某个模型用完了不算 Claude 用不了（和 session 撞限一样，BTL-312）：审查者自己换模型。
+      onLimit: (hit, job) => {
+        if (hit.kind !== "usage_limit" || limitScope(hit.message) === "account") judgeDeps.onLimit?.(hit, job);
+      },
+    }, o),
+    model: () => capToDefault(TASK_MODELS.independent_review),
+    fallback,
+    // 启动完才有内存放行（admission 在下面才建好）。
+    admit: async (what) => {
+      await healthReady;
+      return admitOrRefuse(admission, what);
+    },
+    diff: (i) => reviewDiff(i),
+    snapshot: (i) => snapshotCommit(i),
+    // 干活的 session 的对话记录、Shipherd 自己的数据（记忆、信箱）不给审查者看。
+    denyRead: () => [paths.claudeConfigDir, dirname(paths.db)],
+    sleep: (ms) => delay(ms, undefined, { ref: false }),
+    log: logger,
+  });
   const workflow = new WorkflowService({
     repo: workflowRepo,
+    reviews: {
+      repo: new IndependentReviewsRepo(db),
+      head: async (_t, r) => (r.branch ? readHead({ cwd: reviewCwd(r), branch: r.branch, bases: await reviewBases(r) }) : { sha: "", dirty: false, changed: null }),
+      sha: async (_t, r) => (r.branch ? readSha({ cwd: reviewCwd(r), branch: r.branch }) : ""),
+      busy: (key) => pty.openIds().some((t) => {
+        const h = sessions.head(t);
+        return h?.ticketKey === key && working(activityMonitor.get(h.id) ?? null);
+      }),
+      run: async (t, r, sha) => reviewer.run({ ticketKey: t.key, title: t.title ?? t.key, dod: dodService.view(t.key).items.map((d) => d.text), cwd: reviewCwd(r), sha, bases: await reviewBases(r) }),
+    },
     tickets,
     featureName: (id) => features.get(id)?.name ?? null,
     productsOf: (slug) => productsRepo.productsOf(slug),
@@ -2038,8 +2083,8 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
   };
   const mergeGate = new MergeGate({
     tickets, repo: gateRepo, git, prInfo, prUrlOfNode, whoOf,
-    // 工作流程（BTL-273）：开 PR 前的步骤、谁能合、合并前的步骤。
-    workflow,
+    // 工作流程（BTL-273）：开 PR 前的步骤、谁能合、合并前的步骤。独立审查（BTL-325）要先看一眼分支现在的提交。
+    workflow: { prCreate: (i) => workflow.gatePrCreate(i), merge: (i) => workflow.merge(i) },
     repoOfSlug: (slug, cwdRepo) => {
       const remotesOf = (p: string) => {
         const origin = [repoIdentity.slugOf(p), repoIdentity.rawSlugOf(p)].filter((x): x is string => x !== null);
@@ -2089,6 +2134,8 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
         void inboxService.flush();
         // 信箱（BTL-245）：它收过等回复的消息就把这一轮的最后一条回复送回去，再把排着的消息直接输入（永不 reject）。
         void mailbox.stopped(stopped);
+        // 独立审查（BTL-325）等它停下来才开：上面刚重读过活动，这里看得出它不忙了。
+        workflowSoon(sessions.head(stopped)?.ticketKey);
         return flushCi();
       });
     // 这个 ticket 的 PR 都马上查一次；feature 总控查它所有 ticket 的；别的按仓库。
@@ -2407,6 +2454,7 @@ export async function bootstrapCore(host: CoreHost, rendererHub: RendererHub): P
       stack: stackNotices(stackService.notices()),
       behalf: inboxService.behalfNotices((key) => tickets.get(key)?.title ?? null),
       infoflow: infoflow.notices(),
+      review: reviewNotices(workflow.reviewsForUser(), (key) => tickets.get(key)?.title ?? null),
     }));
   // 请你 review 的 PR（UI 重做第 1 层，计划 R9）：gh search 的结果整体替换进 review_requests。
   const reviewRequests = new ReviewRequestsRepo(db);

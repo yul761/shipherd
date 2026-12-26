@@ -12,6 +12,9 @@ import { LayeredResolver, type ScopeRef } from "../scope/layered";
 import { aiReviewerOf } from "../tickets/gh";
 import { botReviewCommands, type BotReviewResult } from "./bot-review";
 import { WF } from "./strings";
+import { MAILBOX_BODY_LIMIT } from "../mailbox/mailbox";
+import { fitFindings, IndependentReviews, reviewView, type RepoReview, type ReviewPort } from "./independent-review";
+import type { IndependentReviewView, ReviewDecision } from "../../shared/independent-review";
 import { missingLines, type DodView } from "../../shared/dod";
 
 /**
@@ -30,6 +33,9 @@ export const NO_CI_GRACE_MS = 10 * 60_000;
  */
 const ciOk = (p: TicketPr, now: number): boolean =>
   p.state === "merged" || p.ci === "passing" || (p.ci === "none" && p.checkedAt > 0 && now - Math.max(p.openedAt ?? p.linkedAt, p.statusChangedAt ?? 0) >= NO_CI_GRACE_MS);
+/** 审查意见大约给 session 这么多字，几个仓库平分；「必须修」太多时会超，超出信箱上限的分成几条送（noticeParts）。 */
+const FINDINGS_CHARS = 4_500;
+
 /** bot 的 review 比请求早一点也算这一轮的（请求的时间是 gh 返回的时间）。 */
 const RESPONSE_SLACK_MS = 60_000;
 /**
@@ -42,11 +48,33 @@ const OFF_SWITCH = "external_off";
 /** session 自己标的步骤；其余的按实际情况判断，session 标不了。 */
 export const SESSION_STEPS: readonly WorkflowStepId[] = ["implement", "self_review", "address_comments", "re_review"];
 /** 只看现在、不记进库的步骤。 */
-const LIVE_ONLY: readonly WorkflowStepId[] = ["ci_green", "human_review"];
+const LIVE_ONLY: readonly WorkflowStepId[] = ["independent_review", "ci_green", "human_review"];
 /** session 标步骤时的说明最多几个字（control 请求那边也按这个拒）。 */
 export const STEP_NOTE_MAX = 500;
 
-const NOTICE_REF = (key: string) => `workflow:${key}`;
+/** 一条提醒分成几条送时，第二条起 ref 后面带序号。 */
+const NOTICE_REF = (key: string, part = 0) => (part === 0 ? `workflow:${key}` : `workflow:${key}#${part + 1}`);
+/** 「接着上一条」那句开场白留的地方。 */
+const PART_HEAD_CHARS = 200;
+
+/** 信箱一条消息有上限，超出的会被直接截掉：太长的提醒按行分成几条，一个字都不丢。 */
+function noticeParts(body: string): string[] {
+  if (body.length <= MAILBOX_BODY_LIMIT) return [body];
+  const max = MAILBOX_BODY_LIMIT - PART_HEAD_CHARS;
+  const parts: string[] = [];
+  let cur = "";
+  for (const line of body.split("\n")) {
+    for (let rest = line, first = true; first || rest !== ""; first = false) {
+      const piece = rest.slice(0, max);
+      rest = rest.slice(max);
+      if (cur !== "" && cur.length + 1 + piece.length > max) {
+        parts.push(cur);
+        cur = piece;
+      } else cur = cur === "" ? piece : `${cur}\n${piece}`;
+    }
+  }
+  return [...parts, cur];
+}
 const MERGE_REF = (key: string) => `workflow-merge:${key}`;
 /** workflow_notices 里给总控的那一条用的键。 */
 const MERGE_NOTICE = (key: string) => `${key}#merge`;
@@ -104,6 +132,8 @@ export interface WorkflowServiceDeps {
   onChange(): void;
   /** 验收条件还缺证据的对照结果（BTL-318）；没有验收条件或都齐了为 null。 */
   missingEvidence?(ticketKey: string): DodView | null;
+  /** 独立审查（BTL-325）。 */
+  reviews: ReviewPort;
 }
 
 export interface EffectiveWorkflow {
@@ -123,7 +153,10 @@ export class WorkflowService {
   /** 上次判断时每个 ticket 在哪一步：跳过、CI 这些不记进库，变了也要让界面重读。 */
   private readonly lastCurrent = new Map<string, WorkflowStepId | null>();
 
+  private readonly reviews: IndependentReviews;
+
   constructor(private readonly d: WorkflowServiceDeps) {
+    this.reviews = new IndependentReviews(d.reviews, { now: d.now, log: d.log, onChange: d.onChange, settled: (key) => void this.evaluate(key) });
     this.resolver = new LayeredResolver<WorkflowHolder>({
       defaults: { workflow: null },
       read: (ref) => {
@@ -517,7 +550,108 @@ export class WorkflowService {
         if (settled) out.set("re_review", null);
       }
     }
-    return { live: out, skipped: this.skips(w, open, rounds, byRound, mark, done.has("address_comments") || out.has("address_comments"), events) };
+    const skipped = this.skips(w, open, rounds, byRound, mark, done.has("address_comments") || out.has("address_comments"), events);
+    if (this.reviewReached(w, (s) => done.has(s) || out.has(s))) {
+      const list = this.reviewsOf(t, w);
+      if (list.every((r) => r.verdict.settled)) {
+        const missed = list.flatMap(({ verdict: v }) => (v.state === "skipped" && v.row ? [v.row] : []));
+        if (missed.length === 0) out.set("independent_review", null);
+        else skipped.set("independent_review", { at: Math.max(...missed.map((r) => r.finishedAt ?? r.startedAt)), reason: [...new Set(missed.map((r) => WF().reviewSkipped(r.reason ?? "error", r.detail)))].join("; ") });
+      }
+    }
+    return { live: out, skipped };
+  }
+
+  // ---------------------------------------------------------------- 独立审查（BTL-325）
+
+  /** 走到独立审查了：流程里有这一步，排在它前面的都做完了（写代码不用标：开 PR 的闸门也不看它）。 */
+  private reviewReached(w: Workflow, have: (s: WorkflowStepId) => boolean): boolean {
+    const i = w.steps.findIndex((s) => s.id === "independent_review");
+    return i >= 0 && w.steps.slice(0, i).every((s) => s.id === "implement" || have(s.id));
+  }
+
+  /** 现在该不该看独立审查：前面的步骤（记下的，或者现在成立的）都做完了。 */
+  private reviewDue(t: Ticket, w: Workflow): boolean {
+    const { done, live } = this.doneSet(t, w);
+    return this.reviewReached(w, (s) => done.has(s) || live.has(s));
+  }
+
+  /** 每个仓库的审查到哪了。PR 已经开了的仓库不再要求重审。 */
+  private reviewsOf(t: Ticket, w: Workflow): RepoReview[] {
+    return this.reviews.reviews(t, new Set(this.prsOf(t.key).flatMap((p) => (p.repoId === null ? [] : [p.repoId]))), botSkippable(w));
+  }
+
+  /** 界面上列的：审过的、正在审的；还没审过的只在走到这一步时列。 */
+  private reviewViews(t: Ticket, w: Workflow, current: WorkflowStepId | null): IndependentReviewView[] {
+    if (!hasStep(w, "independent_review")) return [];
+    return this.reviewsOf(t, w).filter((r) => r.verdict.row !== null || (current === "independent_review" && !r.verdict.settled)).map(reviewView);
+  }
+
+  /** 等用户定的审查：超过上限的、没审成的（跳过了也要让用户知道，点了「知道了」才收起）。 */
+  reviewsForUser(): (IndependentReviewView & { ticketKey: string })[] {
+    return this.reviews.waitingKeys().flatMap((key) => {
+      const t = this.d.tickets.get(key);
+      if (!t || ticketFinished(t)) return [];
+      return this.view(key).reviews.filter((r) => r.state === "needs_user" || (r.state === "skipped" && r.decision === null)).map((r) => ({ ...r, ticketKey: key }));
+    });
+  }
+
+  /** 用户的决定（界面来的）：allow 不用再审，again 再审一轮。 */
+  decideReview(ticketKey: string, id: number, decision: ReviewDecision): { ok: true } | { ok: false; message: string } {
+    const t = this.d.tickets.get(ticketKey);
+    const w = t ? this.effective(ticketKey).workflow : null;
+    if (!t || !w || !hasStep(w, "independent_review") || !this.reviews.decide(this.reviewsOf(t, w), id, decision)) return { ok: false, message: WF().reviewDecisionStale };
+    this.d.log(`independent review: the user chose ${decision} for ${ticketKey} (review ${id})`);
+    this.d.onChange();
+    void this.evaluate(ticketKey);
+    return { ok: true };
+  }
+
+  /** 审查者的意见，写成给 session 的数据（必须修在前）。 */
+  private findingLines(t: Ticket, r: RepoReview, only: "all" | "should"): string {
+    const list = (r.verdict.row?.findings ?? []).filter((f) => only === "all" || f.severity === only);
+    const fit = fitFindings(list, Math.floor(FINDINGS_CHARS / Math.max(1, t.repos.length)));
+    return WF().reviewFindings(fit.list, fit.more);
+  }
+
+  /** 走到独立审查时给 session 的话；正在审、马上要审时没什么要它做的，为 null。 */
+  private reviewInstruction(t: Ticket, w: Workflow): string | null {
+    const s = WF();
+    const list = this.reviewsOf(t, w);
+    const out = list.flatMap((r) => {
+      const { state, row, round, max } = r.verdict;
+      const name = list.length > 1 ? r.name : null;
+      if (state === "must_fix") return [s.reviewMustFix(name, row!.sha.slice(0, 7), round, max, row!.must, row!.should, this.findingLines(t, r, "all"))];
+      if (state === "needs_user") return [s.reviewNeedsUser(name)];
+      if (state === "dirty") return [s.reviewDirty(name)];
+      return [];
+    });
+    return out.length > 0 ? out.join("\n") : null;
+  }
+
+  /** 附在别的步骤的提醒后面：过了但有建议的（开 PR 那一步），PR 开了以后用户让再审、又审出「必须修」的。 */
+  private reviewExtra(t: Ticket, w: Workflow, current: WorkflowStepId | null): string | null {
+    if (!hasStep(w, "independent_review") || current === "independent_review") return null;
+    const list = this.reviewsOf(t, w);
+    const out = list.flatMap((r) => {
+      const { state, row } = r.verdict;
+      if (!row || r.outdated) return [];
+      const name = list.length > 1 ? r.name : null;
+      if (state === "must_fix") return [WF().reviewAfterPr(t.key, name, row.sha.slice(0, 7), this.findingLines(t, r, "all"))];
+      if (state === "passed" && current === "open_pr" && row.must === 0 && row.should > 0) return [WF().reviewSuggestions(name, row.sha.slice(0, 7), this.findingLines(t, r, "should"))];
+      return [];
+    });
+    return out.length > 0 ? out.join("\n") : null;
+  }
+
+  /**
+   * 该审的开起来。第一次、而且自审是 session 自己标的：马上开（它说了写完了）。
+   * 别的时候等 session 停下来：它可能还在接着提交，审了也作废，白用一轮。用户点了「再审」的不等。
+   */
+  private startReviews(t: Ticket, w: Workflow, current: WorkflowStepId | null): boolean {
+    if (!hasStep(w, "independent_review")) return false;
+    const first = !this.reviews.hasAny(t.key) && this.d.repo.done(t.key).some((d) => d.step === "self_review" && d.source === "session");
+    return this.reviews.start(t, this.reviewsOf(t, w), current !== "independent_review" || (!first && this.reviews.busy(t.key)) ? "asked" : "idle") > 0;
   }
 
   /**
@@ -547,7 +681,7 @@ export class WorkflowService {
 
   view(ticketKey: string): TicketWorkflowView {
     const t = this.d.tickets.get(ticketKey);
-    if (!t) return { ticketKey, workflow: null, source: null, preset: null, steps: [], current: null };
+    if (!t) return { ticketKey, workflow: null, source: null, preset: null, steps: [], current: null, reviews: [] };
     const eff = this.effective(ticketKey);
     const { done } = this.doneSet(t, eff.workflow);
     const rounds: Partial<Record<WorkflowStepId, number>> = {};
@@ -560,7 +694,7 @@ export class WorkflowService {
       if (hasStep(eff.workflow, "re_review")) rounds.re_review = Math.max(0, max - 1);
     }
     const p = progressOf(eff.workflow, done, rounds);
-    return { ticketKey, workflow: eff.workflow, source: { scope: eff.scope, label: eff.label }, preset: presetOf(eff.workflow), steps: p.steps, current: p.current };
+    return { ticketKey, workflow: eff.workflow, source: { scope: eff.scope, label: eff.label }, preset: presetOf(eff.workflow), steps: p.steps, current: p.current, reviews: this.reviewViews(t, eff.workflow, p.current) };
   }
 
   /** list_tickets 里的一项：用的哪份流程、现在在哪一步、做完几步。 */
@@ -588,14 +722,15 @@ export class WorkflowService {
       const { done, live } = this.doneSet(t, eff.workflow);
       if (done.get("bot_review")?.skipped !== undefined && (step === "address_comments" || step === "re_review")) source = MARKED_WITHOUT_BOT + this.unansweredFirst(ticketKey).map((r) => r?.id ?? "").join(",");
       const ids = eff.workflow.steps.map((s) => s.id);
-      const blocking = ids.slice(0, ids.indexOf(step)).find((s) => !SESSION_STEPS.includes(s) && !done.has(s) && !live.has(s) && !(step === "address_comments" && s === "ci_green"));
+      const blocking = ids.slice(0, ids.indexOf(step)).find((s) => !SESSION_STEPS.includes(s) && s !== "independent_review" && !done.has(s) && !live.has(s) && !(step === "address_comments" && s === "ci_green"));
       if (blocking) return { ok: false, message: WF().stepTooEarly(step, blocking) };
       // 跳过了 bot review，没有意见要处理：不记，不然 bot 晚来的意见会被这次标的盖过去。
       if (done.get(step)?.skipped !== undefined) return { ok: true, message: WF().stepSkippedAlready(step) };
     }
     if (this.d.repo.markDone(ticketKey, step, this.d.now(), source, text)) this.d.onChange();
     void this.evaluate(ticketKey);
-    return { ok: true, message: WF().stepDone(step, this.view(ticketKey).current) };
+    const next = this.view(ticketKey).current;
+    return { ok: true, message: WF().stepDone(step, next) + (next === "independent_review" ? WF().reviewNext : "") };
   }
 
   /** 开着的 PR 里，第 1 轮 bot review 还没回来的那些请求；没请过的 PR 是 undefined。 */
@@ -639,6 +774,7 @@ export class WorkflowService {
   recoverInterrupted(): void {
     const n = this.d.repo.dropInterruptedBotRequests();
     if (n > 0) this.d.log(`workflow: ${n} bot review request(s) were cut off by the last quit; asking again`);
+    this.reviews.recover();
   }
 
   /** 启动时：进行中的 ticket 都过一遍（提醒按库里记的那条判断，不重复送）：关着时 CI 绿了的要告诉总控（BTL-282）。 */
@@ -663,6 +799,8 @@ export class WorkflowService {
       await this.confirmBots(t);
       this.dropOutdated(t);
     }
+    // 审过的、走到这一步的才去读分支：每次判断都要起几个 git。
+    if (hasStep(w, "independent_review") && (this.reviews.hasAny(ticketKey) || this.reviewDue(t, w))) await this.reviews.refresh(t);
     const now = this.d.now();
     const { done, live } = this.doneSet(t, w);
     let changed = false;
@@ -676,11 +814,13 @@ export class WorkflowService {
     let { current } = progressOf(w, done);
     const quiet = this.stayQuiet(ticketKey, current);
     const asked = !quiet && (current === "bot_review" || current === "re_review") ? await this.askBot(t, w, current) : false;
+    // 只开审查者，不等它审完：写回时会再判断一次。
+    const reviewing = this.startReviews(t, w, quiet ? null : current);
     // 没请成的当场就跳过了：提醒按跳过以后的那一步说。
     if (asked) current = progressOf(w, this.doneSet(t, w).done).current;
     const moved = this.lastCurrent.has(ticketKey) && this.lastCurrent.get(ticketKey) !== current;
     this.lastCurrent.set(ticketKey, current);
-    if (changed || asked || moved) this.d.onChange();
+    if (changed || asked || reviewing || moved) this.d.onChange();
     // 验收条件是用户新加的要求：默认流程上线前的老 ticket 缺证据也要说；交齐了就撤回，之后又缺才会再说一遍。
     // 老 ticket 停在哪一步都不往下走，所以不看走到哪，CI 过了就说。
     if (!quiet) this.notify(t, w, current);
@@ -696,8 +836,10 @@ export class WorkflowService {
   private stayQuiet(ticketKey: string, current: WorkflowStepId | null): boolean {
     const mark = this.d.repo.quiet(ticketKey);
     if (mark === null) return false;
-    const at = current ?? "done";
-    if (this.effective(ticketKey).scope.kind === "default" && (mark === "" || mark === at)) {
+    // 独立审查是后来加的（BTL-325）：停在开 PR 或更后面的老 ticket，按现在的流程会退到这一步，照样算没动。
+    const at = current === "independent_review" ? "open_pr" : (current ?? "done");
+    const added = current === "independent_review" && mark !== "implement" && mark !== "self_review";
+    if (this.effective(ticketKey).scope.kind === "default" && (mark === "" || mark === at || added)) {
       if (mark === "") this.d.repo.setQuiet(ticketKey, at);
       return true;
     }
@@ -753,16 +895,18 @@ export class WorkflowService {
 
   /** 这一步要给 session 的话；一样的话不重复送（库里记着上一条，重启以后也不重送）。 */
   private notify(t: Ticket, w: Workflow, current: WorkflowStepId | null): void {
-    const body = this.evidenceNotice(t, current) ?? (current === null ? null : this.noticeBody(t, w, current));
+    const main = this.evidenceNotice(t, current) ?? (current === null ? null : this.noticeBody(t, w, current));
+    const body = [main, this.reviewExtra(t, w, current)].filter((x) => x !== null).join("\n") || null;
     const prev = this.d.repo.notice(t.key);
     // 内容变了：先撤回排着的旧提醒，再决定送不送、送给谁（找不到 session 也要先撤）。
-    if (prev && prev.notice !== body) this.d.mailbox.withdraw(NOTICE_REF(t.key));
+    if (prev && prev.notice !== body) this.withdrawParts(t.key, prev.notice);
     if (body === null) {
       if (prev) this.d.repo.setNotice(t.key, null, this.d.now());
     } else if (prev?.notice !== body) {
       const to = this.d.recipient(t.key);
       if (to !== null) {
-        this.d.mailbox.send({ kind: "shipherd", from: null, to, featureId: t.featureId, body, ref: NOTICE_REF(t.key) });
+        const parts = noticeParts(body);
+        parts.forEach((p, i) => this.d.mailbox.send({ kind: "shipherd", from: null, to, featureId: t.featureId, body: i === 0 ? p : `${WF().noticePart(t.key, i + 1, parts.length)}\n${p}`, ref: NOTICE_REF(t.key, i) }));
         this.d.repo.setNotice(t.key, body, this.d.now());
       } else if (prev) this.d.repo.setNotice(t.key, null, this.d.now());
     }
@@ -829,9 +973,15 @@ export class WorkflowService {
     return ready.sort((a, b) => a.id - b.id);
   }
 
+  /** 撤回一条提醒还排着的每一部分。 */
+  private withdrawParts(ticketKey: string, notice: string): void {
+    noticeParts(notice).forEach((_, i) => this.d.mailbox.withdraw(NOTICE_REF(ticketKey, i)));
+  }
+
   private withdrawSessionNotice(ticketKey: string): void {
-    if (this.d.repo.notice(ticketKey)) {
-      this.d.mailbox.withdraw(NOTICE_REF(ticketKey));
+    const prev = this.d.repo.notice(ticketKey);
+    if (prev) {
+      this.withdrawParts(ticketKey, prev.notice);
       this.d.repo.setNotice(ticketKey, null, this.d.now());
     }
   }
@@ -844,17 +994,19 @@ export class WorkflowService {
     }
   }
 
-  private noticeBody(t: Ticket, w: Workflow, current: WorkflowStepId): string {
+  private noticeBody(t: Ticket, w: Workflow, current: WorkflowStepId): string | null {
     const s = WF();
     const i = w.steps.findIndex((x) => x.id === current);
     const step = w.steps[i];
     const lines = [s.noticeHead(t.key, current, i + 1, w.steps.length)];
-    lines.push(this.instruction(t, w, step));
+    const todo = this.instruction(t, w, step);
+    if (todo === null) return null;
+    lines.push(todo);
     if (step.note) lines.push(s.noticeNote(step.note));
     return lines.filter((l) => l !== "").join("\n");
   }
 
-  private instruction(t: Ticket, w: Workflow, step: WorkflowStep): string {
+  private instruction(t: Ticket, w: Workflow, step: WorkflowStep): string | null {
     const s = WF();
     switch (step.id) {
       case "implement":
@@ -862,6 +1014,8 @@ export class WorkflowService {
       case "address_comments":
       case "human_review":
         return s.doIt[step.id];
+      case "independent_review":
+        return this.reviewInstruction(t, w);
       case "ci_green":
         return s.doIt.ci_green(mergeByOf(w));
       case "open_pr":
@@ -912,6 +1066,7 @@ export class WorkflowService {
     w.steps.forEach((st, i) => {
       let extra = "";
       if (st.id === "open_pr" && st.draft) extra += s.guideDraft;
+      if (st.id === "independent_review") extra += s.guideReview;
       if (st.id === "bot_review") extra += s.guideBot(botOf(st));
       if (st.id === "re_review") extra += s.guideRounds(botOf(st), maxRoundsOf(st));
       if (st.id === "merge") extra += s.guideMergeBy(mergeByOf(w));
@@ -927,35 +1082,91 @@ export class WorkflowService {
 
   // ---------------------------------------------------------------- 闸门
 
-  /** 开 PR 之前：排在 open_pr 前面的步骤都做完，draft 要带 --draft。 */
-  prCreate(i: { ticketKey: string; draft: boolean }): string | null {
-    const t = this.d.tickets.get(i.ticketKey);
+  /** 开 PR 前按哪份流程查；不用查为 null，读不出来的返回拦下的原因。 */
+  private prFlow(ticketKey: string): { t: Ticket; w: Workflow } | string | null {
+    const t = this.d.tickets.get(ticketKey);
     if (!t) return null;
     const unread = this.layerUnread(t);
     if (unread !== null) return unread;
-    const eff = this.effective(i.ticketKey);
-    if (!hasStep(eff.workflow, "open_pr")) return null;
-    const w = eff.workflow;
+    const w = this.effective(ticketKey).workflow;
+    return hasStep(w, "open_pr") ? { t, w } : null;
+  }
+
+  private prAnswer(t: Ticket, w: Workflow, draft: boolean): { reason: string | null; pending: WorkflowStepId[] } {
     const { done, live } = this.doneSet(t, w);
     const have = new Set<WorkflowStepId>([...done.keys(), ...live.keys()]);
     // 写代码不用标：开 PR 本身就说明写完了。
     const pending = pendingBefore(w, "open_pr", have).filter((s) => s !== "implement");
-    if (pending.length > 0) return WF().prPending(pending);
-    if (stepOf(w, "open_pr")?.draft && !i.draft) return WF().prDraft;
-    return null;
+    if (pending.length > 0) {
+      const detail = pending[0] === "independent_review" ? this.reviewMissing(t, w) : [];
+      return { reason: [WF().prPending(pending), ...detail].join("\n"), pending };
+    }
+    return { reason: stepOf(w, "open_pr")?.draft && !draft ? WF().prDraft : null, pending };
+  }
+
+  /** 独立审查还差什么，一个仓库一行。 */
+  private reviewMissing(t: Ticket, w: Workflow): string[] {
+    const s = WF();
+    const list = this.reviewsOf(t, w);
+    return list.flatMap((r) => {
+      const { state, row, settled } = r.verdict;
+      if (settled) return [];
+      const name = list.length > 1 ? r.name : null;
+      const at = (sha: string | null | undefined) => (sha ?? "").slice(0, 7);
+      switch (state) {
+        case "running":
+          return [s.reviewMissing.running(name, at(row?.sha))];
+        case "must_fix":
+          return [s.reviewMissing.mustFix(name, at(row?.sha), row!.must)];
+        case "needs_user":
+          return [s.reviewMissing.needsUser(name)];
+        case "dirty":
+          return [s.reviewMissing.dirty(name)];
+        default:
+          return [s.reviewMissing.due(name, at(this.reviews.sha(r.repo.id)))];
+      }
+    });
+  }
+
+  /** 开 PR 之前：排在 open_pr 前面的步骤都做完，draft 要带 --draft。按上次读到的分支判断；闸门用 gatePrCreate。 */
+  prCreate(i: { ticketKey: string; draft: boolean }): string | null {
+    const f = this.prFlow(i.ticketKey);
+    return f === null || typeof f === "string" ? f : this.prAnswer(f.t, f.w, i.draft).reason;
   }
 
   /**
-   * 不经 hook 开 PR 的路径（栈服务自动开栈底的 PR）用的判断：和 gh pr create 的 hook 是同一个 prCreate。
+   * `gh pr create` 的闸门：先重新读分支（刚提交的也要审过），再按 prCreate 判断。
+   * 只差独立审查、还没人审时马上开：session 已经要开 PR 了，说明这一版写完了。
+   */
+  async gatePrCreate(i: { ticketKey: string; draft: boolean }): Promise<string | null> {
+    const f = this.prFlow(i.ticketKey);
+    if (f === null || typeof f === "string") return f;
+    const { t, w } = f;
+    const read = !hasStep(w, "independent_review") || (await this.reviews.refreshForGate(t));
+    const { reason, pending } = this.prAnswer(t, w, i.draft);
+    // 没读出现在是哪个提交：上次审过的不能算数。
+    if (!read) return reason ?? WF().reviewUnread;
+    if (pending[0] === "independent_review") {
+      // 默认流程上线前的老 ticket 动起来了：之后照常提醒，不然审查结果送不出去。
+      if (this.d.repo.quiet(t.key) !== null) this.d.repo.setQuiet(t.key, null);
+      this.reviews.start(t, this.reviewsOf(t, w), "now");
+      void this.evaluate(t.key);
+    }
+    return reason;
+  }
+
+  /**
+   * 不经 hook 开 PR 的路径（栈服务自动开栈底的 PR）用的判断：和 gh pr create 的 hook 同一套，只是不催着开审查（session 可能还在写）。
    * 能开成可以 review 的就是 open；只差「流程要先开 draft」就是 draft；别的拦着就是 blocked，带上原因。
    */
-  prOpenMode(i: { ticketKey: string }): { mode: "open" } | { mode: "draft" } | { mode: "blocked"; reason: string } {
-    const t = this.d.tickets.get(i.ticketKey);
-    const unread = t ? this.layerUnread(t) : null;
-    if (unread !== null) return { mode: "blocked", reason: unread };
-    if (this.prCreate({ ticketKey: i.ticketKey, draft: false }) === null) return { mode: "open" };
-    const asDraft = this.prCreate({ ticketKey: i.ticketKey, draft: true });
-    return asDraft === null ? { mode: "draft" } : { mode: "blocked", reason: asDraft };
+  async prOpenMode(i: { ticketKey: string }): Promise<{ mode: "open" } | { mode: "draft" } | { mode: "blocked"; reason: string }> {
+    const f = this.prFlow(i.ticketKey);
+    if (f === null) return { mode: "open" };
+    if (typeof f === "string") return { mode: "blocked", reason: f };
+    if (hasStep(f.w, "independent_review")) await this.reviews.refresh(f.t);
+    if (this.prAnswer(f.t, f.w, false).reason === null) return { mode: "open" };
+    const { reason } = this.prAnswer(f.t, f.w, true);
+    return reason === null ? { mode: "draft" } : { mode: "blocked", reason };
   }
 
   /** 合并之前：谁来合对不对、合并前的步骤（PR 相关的按现在的状态）做完没有。 */

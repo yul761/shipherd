@@ -12,7 +12,7 @@ describe("workflow editor (BTL-273)", () => {
     s = insertStep(s, "bot_review");
     expect(ids(s)).toEqual(["implement", "self_review", "open_pr", "ci_green", "bot_review", "merge"]);
     expect(parseWorkflow({ steps: s }).ok).toBe(true);
-    expect(addableSteps(s)).toEqual(["address_comments", "re_review", "human_review"]);
+    expect(addableSteps(s)).toEqual(["independent_review", "address_comments", "re_review", "human_review"]);
     // 已经有的不重复加
     expect(insertStep(s, "merge")).toBe(s);
   });

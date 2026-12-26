@@ -137,11 +137,14 @@ Shipherd 开的每个 session 都有两个工具，`ask_user` 和 `report`，所
 
 ## 工作流程
 
-工作流程是做完一个 ticket 的一串按顺序的步骤。在 **设置 → 工作流程** 里设，或者在那里点 **用 Claude 设置**，用一句话说你想怎么做。步骤有 **写代码**、**自我 review**、**开 PR**、**CI 通过**、**bot review**、**处理意见**、**再请 review**、**人工 review** 和 **合并**。**开 PR** 可以先开 draft，**bot review** 和 **再请 review** 请 Copilot 或 Codex，**再请 review** 最多 5 轮（默认 2 轮），**合并** 写明谁来合：**总控合** 或 **我自己合**。自带两套预设：**快速**（写完开 PR，CI 过了就合）和 **严格**（自我 review、Copilot review、处理意见、再请 review，再由你合）。
+工作流程是做完一个 ticket 的一串按顺序的步骤。在 **设置 → 工作流程** 里设，或者在那里点 **用 Claude 设置**，用一句话说你想怎么做。步骤有 **写代码**、**自我 review**、**独立审查**、**开 PR**、**CI 通过**、**bot review**、**处理意见**、**再请 review**、**人工 review** 和 **合并**。**开 PR** 可以先开 draft，**bot review** 和 **再请 review** 请 Copilot 或 Codex，**再请 review** 最多 5 轮（默认 2 轮），**合并** 写明谁来合：**总控合** 或 **我自己合**。自带两套预设：**快速**（写完开 PR，CI 过了就合）和 **严格**（自我 review、Copilot review、处理意见、再请 review，再由你合）。
 
-工作流程可以按全局、仓库、epic 或单个 ticket 设。设了的层里最下面那层生效，整个替换上面的层；都没设就按默认流程：写代码、自我 review、开 PR、CI 通过、bot review、处理意见、人工 review。最后一步等你看：你自己合，或者告诉 epic 总控或全局总控可以合了。Shipherd 不会自己发起合并，也不催。ticket 页有一条 **工作流程**；epic 页有 **这个 epic 的流程**，显示每个 ticket 走到哪一步。
+工作流程可以按全局、仓库、epic 或单个 ticket 设。设了的层里最下面那层生效，整个替换上面的层；都没设就按默认流程：写代码、自我 review、独立审查、开 PR、CI 通过、bot review、处理意见、人工 review。最后一步等你看：你自己合，或者告诉 epic 总控或全局总控可以合了。Shipherd 不会自己发起合并，也不催。ticket 页有一条 **工作流程**；epic 页有 **这个 epic 的流程**，显示每个 ticket 走到哪一步。
 
-- **Shipherd 告诉 session 下一步。** 每走完一步，它往 ticket session 的信箱里放一条消息，比如「第 3/6 步是……」。大部分步骤按实际发生的事来判断（PR、CI、review）。其余几步由 session 自己用 `workflow_step_done` 标：写代码、自我 review、处理意见、再请 review。前面由 Shipherd 判断的步骤（比如 CI、bot review）没做完时，不能标后面的；改完意见 push 后 CI 正在重跑，不妨碍标 **处理意见**。
+- **Shipherd 告诉 session 下一步。** 每走完一步，它往 ticket session 的信箱里放一条消息，比如「第 3/8 步是……」。大部分步骤按实际发生的事来判断（PR、CI、review）。其余几步由 session 自己用 `workflow_step_done` 标：写代码、自我 review、处理意见、再请 review。前面由 Shipherd 判断的步骤（比如 CI、bot review）没做完时，不能标后面的；改完意见 push 后 CI 正在重跑，不妨碍标 **处理意见**。
+- **开 PR 之前，另有一个审查者看一遍改动。** 走到 **独立审查** 时，Shipherd 自己在后台新开一个 Claude；它不是 ticket 的 session 开的，session 也不能自己把这一步标成做完。审查者看不到那个 session 的对话，只拿到 ticket 标题、验收条件和相对目标分支的改动（栈里的 ticket 是相对下面那一层），可以读仓库里的代码，读的是所审提交的一份临时副本。它没有改文件、跑命令、动 GitHub 的工具。审出来的分「必须修」和「建议」，送给 ticket 的 session。分支最新的提交有一份没有「必须修」的审查，这一步才算过；有的话 session 改好、提交、停下，Shipherd 再审新的提交。有没提交的改动时，先等 session 五分钟，还不提交就按已经提交的审。PR 开了以后，新的提交不再重审。
+- **审了三轮还不过，就问你。** 第三轮还有「必须修」，或者审完又有新提交，「轮到你」里会出一张卡，选 **放行** 或 **再审一轮**（多审一次）。想早点放行，在 ticket 页上也可以点。那里写着审的是哪个提交、结论、必须修和建议各几条。
+- **审不成不会卡住 ticket。** Claude 额度用完、内存不够、超过 15 分钟，都可能审不成。最后由你来合的流程里，这个提交就跳过这一步；由总控来合的流程等你定。两种情况，原因都写在 ticket 页和「轮到你」里。审查者用 Opus；你的默认模型比它低时，用你的默认模型。
 - **请不动 bot 不会卡住 ticket。** 最后由你来合的流程（包括默认流程和 **严格**）里，Shipherd 没请成、交给 session 去请而它写明原因说请不动，或者 60 分钟还没有 review，**bot review** 就跳过。那条流程上会标出这一步跳过了，并写明原因。之后真的来了 review 照样算：意见转给 session，ticket 退回 **处理意见**。由总控来合的流程不跳过，免得没有你要的 review 就合了。
 - **顺序不对会被拦住。** session 在前面的步骤还没做完时跑 `gh pr create`，hook 会拦下来，并说还差什么。可能设过工作流程、这次却读不出来时也会拦，比如 git 没能及时说出一个目录是哪个 GitHub 仓库。合并（`gh pr merge`、用 `gh api` 做的同样的合并，或者合并、推送进目标分支；认不出的写法见[已知限制](configuration.zh-CN.md#合并总控)）在前面的步骤没做完、流程规定由你来合、或者流程规定总控合而别人去合时，都会被拦下。默认流程下，只有全局总控和这个 epic 的现任总控能合，它们被要求只在你说可以合某个 PR 时才合；ticket session 去合会被拦下，并被告知等着。这里只看是谁在合：Shipherd 不检查你说过什么，也不检查前面的步骤做完没有。
 - **总控能看、能设工作流程**，用 `get_workflow`、`set_workflow` 和 `list_workflow_presets`。epic 总控只能改它自己的 epic 和其中的 ticket，并被要求先和你确认步骤。

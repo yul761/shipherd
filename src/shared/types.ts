@@ -1,3 +1,4 @@
+import type { IndependentReviewView } from "./independent-review";
 import type { FlowLeftovers } from "./infoflow";
 import type { CommentsWaiting } from "./loop";
 import type { StackNoticeInfo } from "./stacks";
@@ -655,6 +656,8 @@ export type NowNotice =
   | { kind: "ci_undelivered"; ci: CiUndelivered; target: NowTarget; title: string | null }
   /** 评论闭环（工作流 I）：有评论等你看分类，或该送进 session 的评论超过 30 分钟没送出去。每个 PR 一条。 */
   | { kind: "comments_waiting"; waiting: CommentsWaiting; target: NowTarget; title: string | null }
+  /** 独立审查（BTL-325）：重审到上限还有必须修的、没审成，等你定；没审成但跳过了的也说一声。一个仓库一条。 */
+  | { kind: "independent_review"; ticketKey: string; review: IndependentReviewView; target: NowTarget; title: string | null }
   /** 栈式 PR（工作流 K）：冲突没交到 session、draft 太久、栈底落后 trunk 太多、rebase 卡住。每个栈每种原因一条。 */
   | { kind: "stack"; stack: StackNoticeInfo; target: NowTarget | null }
   /**

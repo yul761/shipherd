@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AvailabilityHit, AvailabilityView } from "../../shared/availability";
-import { buildNotices, ciNotices, collectNotices, commentNotices, stackNotices, type NoticeSources } from "./notices";
+import { buildNotices, ciNotices, collectNotices, commentNotices, reviewNotices, stackNotices, type NoticeSources } from "./notices";
 import type { NowNotice } from "../../shared/types";
 
 const hit = (kind: AvailabilityHit["kind"]): AvailabilityHit => ({ kind, resetsAt: 5000, message: "m", at: 1, source: "headless", job: "judge", sessionId: null });
@@ -45,11 +45,20 @@ describe("stackNotices (workstream K)", () => {
   });
 });
 
+describe("reviewNotices (BTL-325)", () => {
+  it("makes one notice per repository waiting for the user, and opens the ticket", () => {
+    const review = { repoId: 1, repo: "a", state: "needs_user" as const, id: 9, sha: "abc", outdated: false, round: 3, maxRounds: 3, must: 1, should: 0, summary: "", findings: [], model: null, reason: null, detail: null, decision: null, at: 5 };
+    expect(reviewNotices([{ ...review, ticketKey: "T-3" }], (k) => `title of ${k}`)).toEqual([
+      { kind: "independent_review", ticketKey: "T-3", review, title: "title of T-3", target: { page: "ticket", key: "T-3", sessionId: null } },
+    ]);
+  });
+});
+
 describe("collectNotices", () => {
   it("keeps every source, the behalf answers and the info flow ones included, in a fixed order", () => {
     const behalf: NowNotice = { kind: "behalf_answered", askId: 7, question: "q", answer: "a", by: "epic 总控", at: 1, target: { page: "ticket", key: "BTL-1", sessionId: null }, title: null };
     const flow: NowNotice = { kind: "flow_synced", actionId: 3, label: "关掉 BTL-12", source: "epic 总控", at: 1 };
-    const empty: NoticeSources = { built: [], ci: [], comments: [], stack: [], behalf: [], infoflow: [] };
+    const empty: NoticeSources = { built: [], ci: [], comments: [], stack: [], behalf: [], infoflow: [], review: [] };
     expect(collectNotices({ ...empty, behalf: [behalf] })).toEqual([behalf]);
     expect(collectNotices({ ...empty, infoflow: [flow] })).toEqual([flow]);
     expect(collectNotices({ ...empty, infoflow: [flow], behalf: [behalf] })).toEqual([behalf, flow]);
